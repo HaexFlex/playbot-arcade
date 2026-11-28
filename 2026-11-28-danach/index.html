@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Das Danach</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23161214' width='32' height='32'/%3E%3Crect x='6' y='8' width='14' height='16' fill='none' stroke='%23f0e2cc' stroke-width='1.4'/%3E%3Cpath d='M22 14h3v6h-3' fill='none' stroke='%23f0e2cc' stroke-width='1.4'/%3E%3C/svg%3E">
+<meta name="description" content="Das Danach: ein Zimmer, das weitergeht, während du fort bist.">
+<meta name="theme-color" content="#161214">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#161214;color:#f3e7d6;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 6px 14px}
+h1{margin:0;font-size:clamp(22px,2.8vw,32px);font-weight:650;letter-spacing:.03em;line-height:1.05}
+#away{margin:3px 0 0;font:600 13px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.78}
+#help,#hint{margin:3px 0 0;font:500 13.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+#hint{font-weight:650;min-height:2.6em;color:#f7efe4}
+#body{flex:1;min-height:0;display:flex;flex-direction:column}
+#stage{flex:1 1 auto;min-height:180px;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+#controls{flex:0 0 auto;padding:8px 10px max(10px,env(safe-area-inset-bottom));background:#221c1a;border-top:1px solid rgba(243,231,214,.14)}
+#bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 14px;border-radius:999px;border:1px solid #7a6556;background:#2a221c;color:#f6ecdf;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button[aria-pressed="true"]{background:#8d6238;color:#1a120c;border-color:#f0d7b0}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#8fd0b0}
+button:focus-visible{outline:2px solid #f0d7b0;outline-offset:2px}
+@media (max-width:520px){#help{display:none}}
+@media (orientation:landscape) and (max-height:560px){
+  #body{flex-direction:row}
+  header{padding-top:4px;padding-bottom:2px}
+  h1{font-size:18px}
+  #help{display:none}
+  #hint{min-height:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #controls{width:min(320px,46vw);border-top:0;border-left:1px solid rgba(243,231,214,.14);display:flex;align-items:center}
+  #bar{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:6px}
+  #bar button{min-width:0;padding:8px 6px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Danach</h1>
+    <p id="away">Du warst eben noch hier.</p>
+    <p id="help">Lass Kerze, Fenster, Glas oder einen Zettel. Das Zimmer macht ohne dich weiter.</p>
+    <p id="hint" role="status" aria-live="polite"></p>
+  </header>
+  <div id="body">
+    <div id="stage">
+      <canvas id="c" aria-label="Ein Zimmer mit Fenster, Kerze, Glas, Zettel und Stuhl"></canvas>
+    </div>
+    <div id="controls">
+      <div id="bar" role="toolbar" aria-label="Handgriffe">
+        <button type="button" id="bCandle">Kerze aus</button>
+        <button type="button" id="bWindow" aria-pressed="false">Fenster auf</button>
+        <button type="button" id="bGlass">Wasser</button>
+        <button type="button" id="bNote">Zettel</button>
+        <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+'use strict';
+(function () {
+  const STORE = 'danach-v1';
+  const HOUR = 3600000;
+  const NOTES = ['', 'Ich komme wieder.', 'Das Fenster bleibt zu.', 'Die Kerze darf brennen.', 'Im Glas ist Wasser.'];
+  const REPLIES = {
+    1: ['', 'Dann warte ich.', 'Warte nicht zu lang.', 'Ein Wort bleibt: wieder.'],
+    2: ['', 'Es war trotzdem offen.', 'Der Regen war da.', 'Ein Wort bleibt: zu.'],
+    3: ['', 'Sie ist schon kalt.', 'Wachs auf dem Tisch.', 'Ein Wort bleibt: Wachs.'],
+    4: ['', 'Es schmeckt nach Staub.', 'Der Ring ist geblieben.', 'Ein Wort bleibt: Glas.']
+  };
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function fresh() {
+    return {
+      t: Date.now(),
+      candle: { lit: true, wax: 1 },
+      windowOpen: false,
+      wet: false,
+      glass: { level: 0, ring: false },
+      note: { id: 0, ageH: 0 },
+      coat: 'none',
+      dust: 0.04
+    };
+  }
+  let S = fresh();
+  let awayHours = 0;
+  let W = 0, H = 0, time = 0, last = 0, lastM = null;
+  let audioOn = false, userMuted = false;
+  const AU = { ac: null, master: null, rain: null, noise: null };
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d');
+
+  function say(msg) {
+    if (say.last === msg) return;
+    say.last = msg;
+    $('hint').textContent = msg;
+  }
+  function setText(el, text) {
+    if (!el || el.dataset.src === text) return;
+    el.dataset.src = text;
+    el.textContent = text;
+  }
+  function setPressed(el, on) {
+    const v = on ? 'true' : 'false';
+    if (el.getAttribute('aria-pressed') !== v) el.setAttribute('aria-pressed', v);
+  }
+  function paintAway(text) {
+    const el = $('away');
+    if (el.dataset.src === text) return;
+    el.dataset.src = text;
+    el.textContent = text;
+  }
+  function awayLine(hours) {
+    if (hours < 0.6) return 'Du warst eben noch hier.';
+    if (hours >= 48) return 'Du warst tagelang fort.';
+    const n = Math.max(1, Math.round(hours));
+    if (n === 1) return 'Du warst 1 Stunde fort.';
+    return 'Du warst ' + n + ' Stunden fort.';
+  }
+  function band(age) {
+    if (age < 2) return 0;
+    if (age < 8) return 1;
+    if (age < 24) return 2;
+    return 3;
+  }
+  function dayRain(day) {
+    const x = Math.abs((day * 1103515245 + 12345) | 0);
+    return (x % 7) < 3;
+  }
+  function rainBetween(t0, t1) {
+    if (t1 <= t0) return false;
+    const start = Math.floor(t0 / 86400000);
+    const end = Math.min(Math.floor(t1 / 86400000), start + 21);
+    for (let d = start; d <= end; d++) if (dayRain(d)) return true;
+    return false;
+  }
+  function ageCoat(coat, hours) {
+    if (coat === 'folded') return hours >= 18 ? 'hung' : 'folded';
+    if (coat === 'hung') return hours >= 36 ? 'none' : 'hung';
+    return hours >= 12 ? 'hung' : 'none';
+  }
+  function clone(s) {
+    return {
+      t: s.t,
+      candle: { lit: !!s.candle.lit, wax: s.candle.wax },
+      windowOpen: !!s.windowOpen,
+      wet: !!s.wet,
+      glass: { level: s.glass.level, ring: !!s.glass.ring },
+      note: { id: s.note.id | 0, ageH: s.note.ageH || 0 },
+      coat: s.coat || 'none',
+      dust: s.dust || 0
+    };
+  }
+  function catchUp(state, now) {
+    const before = clone(state);
+    const elapsed = Math.max(0, now - before.t);
+    const hours = elapsed / HOUR;
+    const next = clone(before);
+    next.t = now;
+    if (hours > 0) {
+      if (next.candle.lit) {
+        next.candle.wax = Math.max(0, next.candle.wax - hours / 8);
+        if (next.candle.wax <= 0.001) {
+          next.candle.wax = 0;
+          next.candle.lit = false;
+        }
+      }
+      if (next.glass.level > 0) {
+        next.glass.level = Math.max(0, next.glass.level - hours / 6);
+        if (next.glass.level <= 0.001) {
+          next.glass.level = 0;
+          next.glass.ring = true;
+        }
+      }
+      next.dust = Math.min(1, (next.dust || 0) + hours / 48);
+      if (next.note.id) next.note.ageH = (next.note.ageH || 0) + hours;
+      if (next.windowOpen && rainBetween(before.t, now)) next.wet = true;
+      next.coat = ageCoat(next.coat, hours);
+    }
+    return { state: next, hours, before };
+  }
+  function summary(before, after, hours) {
+    if (hours < 0.05) return '';
+    if (before.candle.lit && !after.candle.lit) return 'Die Kerze ist heruntergebrannt.';
+    if (!before.wet && after.wet) return 'Der Regen war im Zimmer.';
+    if (before.note.id && band(before.note.ageH || 0) !== band(after.note.ageH || 0) && !after.wet) return 'Jemand hat auf den Zettel geschrieben.';
+    if (before.glass.level > 0.05 && after.glass.level === 0 && after.glass.ring) return 'Das Wasser ist fort. Ein Ring bleibt.';
+    if (before.coat !== after.coat && after.coat === 'hung') return 'Ein Mantel liegt auf dem Stuhl.';
+    if (before.coat !== after.coat && after.coat === 'none') return 'Der Mantel ist fort.';
+    if ((after.dust || 0) - (before.dust || 0) > 0.15) return 'Es liegt mehr Staub.';
+    if (hours >= 48) return 'Du warst tagelang fort.';
+    return 'Das Zimmer hat gewartet.';
+  }
+  function noteLine() {
+    if (!S.note.id) return '';
+    if (S.wet) return 'Die Tinte ist verlaufen.';
+    const b = band(S.note.ageH || 0);
+    if (b === 0) return NOTES[S.note.id];
+    return REPLIES[S.note.id][b];
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE);
+      if (!raw) return null;
+      const d = JSON.parse(raw);
+      if (!d || typeof d.t !== 'number' || !d.candle || !d.glass || !d.note) return null;
+      return {
+        t: d.t,
+        candle: { lit: !!d.candle.lit, wax: clamp(Number(d.candle.wax) || 0, 0, 1) },
+        windowOpen: !!d.windowOpen,
+        wet: !!d.wet,
+        glass: { level: clamp(Number(d.glass.level) || 0, 0, 1), ring: !!d.glass.ring },
+        note: { id: clamp(d.note.id | 0, 0, 4), ageH: Math.max(0, Number(d.note.ageH) || 0) },
+        coat: d.coat === 'hung' || d.coat === 'folded' ? d.coat : 'none',
+        dust: clamp(Number(d.dust) || 0, 0, 1)
+      };
+    } catch (e) { return null; }
+  }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {}
+  }
+
+  function toggleCandle() {
+    if (S.candle.wax <= 0) {
+      S.candle.wax = 1;
+      S.candle.lit = false;
+      say('Eine neue Kerze. Sie brennt noch nicht.');
+    } else if (S.candle.lit) {
+      S.candle.lit = false;
+      say('Die Kerze ist aus.');
+    } else {
+      S.candle.lit = true;
+      say('Die Kerze brennt.');
+    }
+    save();
+  }
+  function toggleWindow() {
+    S.windowOpen = !S.windowOpen;
+    if (!S.windowOpen) S.dust = Math.max(0, S.dust - 0.12);
+    say(S.windowOpen ? 'Das Fenster ist auf.' : 'Das Fenster ist zu.');
+    save();
+  }
+  function pour() {
+    if (S.glass.level > 0.92) { say('Das Glas ist voll.'); return; }
+    S.glass.level = 1;
+    S.glass.ring = false;
+    say('Das Glas ist wieder voll.');
+    save();
+  }
+  function cycleNote() {
+    S.note.id = (S.note.id + 1) % 5;
+    S.note.ageH = 0;
+    say(S.note.id ? 'Du legst den Zettel hin.' : 'Du nimmst den Zettel weg.');
+    save();
+  }
+  function foldCoat() {
+    if (S.coat !== 'hung') { say('Der Stuhl ist leer.'); return; }
+    S.coat = 'folded';
+    say('Der Mantel ist gefaltet.');
+    save();
+  }
+
+  function canPlay() { return !!(AU.ac && audioOn && !userMuted); }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0.3;
+        master.connect(ac.destination);
+        AU.master = master;
+        const n = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+        const data = n.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        AU.noise = n;
+        const src = ac.createBufferSource();
+        src.buffer = n; src.loop = true;
+        const bp = ac.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 0.6;
+        const g = ac.createGain(); g.gain.value = 0;
+        src.connect(bp); bp.connect(g); g.connect(master); src.start();
+        AU.rain = g;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume().catch(() => {});
+      AU.master.gain.value = userMuted ? 0 : 0.3;
+    } catch (e) {}
+  }
+  function tone(freq, dur, vol) {
+    if (!canPlay()) return;
+    const ac = AU.ac, t = ac.currentTime;
+    const o = ac.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g); g.connect(AU.master);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  function syncAudio() {
+    if (!AU.rain) return;
+    const wet = (audioOn && !userMuted && (S.wet || S.windowOpen)) ? (S.wet ? 0.05 : 0.012) : 0;
+    AU.rain.gain.value += (wet - AU.rain.gain.value) * 0.05;
+    if (AU.master) AU.master.gain.value = (audioOn && !userMuted) ? 0.3 : 0;
+  }
+  function worldGesture() {
+    if (userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    syncSound();
+  }
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    setText($('bSound'), on ? 'Ton an' : 'Ton aus');
+    setPressed($('bSound'), on);
+    const label = on ? 'Ton ist an' : 'Ton ist aus';
+    if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
+  }
+  function syncControls() {
+    if (S.candle.wax <= 0) setText($('bCandle'), 'Neue Kerze');
+    else setText($('bCandle'), S.candle.lit ? 'Kerze aus' : 'Kerze an');
+    setPressed($('bCandle'), S.candle.lit);
+    setText($('bWindow'), S.windowOpen ? 'Fenster zu' : 'Fenster auf');
+    setPressed($('bWindow'), S.windowOpen);
+    setText($('bNote'), S.note.id ? 'Zettel weg' : 'Zettel');
+    paintAway(awayLine(awayHours));
+    syncSound();
+  }
+
+  function metrics() {
+    const narrow = W < 720;
+    const s = Math.max(narrow ? 0.58 : 0.7, Math.min(1.15, Math.min(W / 900, H / 520)));
+    const floor = Math.min(H - 8, H * (narrow ? 0.8 : 0.72));
+    const win = {
+      x: narrow ? 14 : W * 0.08,
+      y: 16,
+      w: narrow ? Math.min(W * 0.38, 168) : Math.min(W * 0.34, 280),
+      h: Math.max(72, floor - 34)
+    };
+    const table = floor - 8;
+    let nw = Math.max(156, 168 * Math.min(1, s));
+    let nh = Math.max(46, 54 * s);
+    let cx = W * 0.48, gx = W * 0.62, nx = W * 0.7, hx = Math.min(W - 56, W * 0.9);
+    let ny = table - nh - 6;
+    if (narrow) {
+      const left = win.x + win.w + 16;
+      const right = W - 12;
+      const span = Math.max(1, right - left);
+      nw = Math.min(176, span);
+      nh = 46;
+      nx = left + (span - nw) / 2;
+      ny = Math.max(12, table - nh - 78);
+      cx = left + span * 0.16;
+      gx = left + span * 0.48;
+      hx = left + span * 0.84;
+    }
+    return {
+      s, floor, win,
+      candle: { x: cx, y: table, r: 26 * s },
+      glass: { x: gx, y: table, r: 18 * s },
+      note: { x: nx, y: ny, w: nw, h: nh },
+      chair: { x: hx, y: floor, r: 34 * s }
+    };
+  }
+
+  function skyColor() {
+    const h = new Date().getHours() + new Date().getMinutes() / 60;
+    if (h < 5 || h >= 21) return ['#141822', '#243044'];
+    if (h < 8) return ['#3a2a38', '#d7a07a'];
+    if (h < 17) return ['#8eb4d4', '#d5e4ef'];
+    return ['#3a2a44', '#e0a07a'];
+  }
+  function round(x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+  function draw() {
+    if (W < 2 || H < 2) return;
+    const m = metrics();
+    lastM = m;
+    const sky = skyColor();
+    ctx.fillStyle = '#1a1618';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#2a211c';
+    ctx.fillRect(0, m.floor, W, H - m.floor);
+    ctx.strokeStyle = 'rgba(80,50,30,.35)';
+    for (let y = m.floor + 14; y < H; y += 16) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    const win = m.win;
+    ctx.fillStyle = '#4a342c';
+    round(win.x - 8, win.y - 8, win.w + 16, win.h + 16, 8);
+    ctx.fill();
+    const g = ctx.createLinearGradient(0, win.y, 0, win.y + win.h);
+    g.addColorStop(0, sky[0]);
+    g.addColorStop(1, sky[1]);
+    ctx.fillStyle = g;
+    ctx.fillRect(win.x, win.y, win.w, win.h);
+    const beam = (new Date().getHours() % 12) / 12;
+    ctx.fillStyle = S.candle.lit ? 'rgba(255,220,160,.18)' : 'rgba(255,244,220,.08)';
+    ctx.beginPath();
+    ctx.moveTo(win.x + win.w * 0.3, win.y + win.h);
+    ctx.lineTo(win.x + win.w * (0.2 + beam), m.floor);
+    ctx.lineTo(win.x + win.w * (0.75 + beam * 0.2), m.floor);
+    ctx.closePath();
+    ctx.fill();
+    if (S.wet) {
+      ctx.strokeStyle = 'rgba(190,210,230,.45)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 10; i++) {
+        const x = win.x + ((i * 37) % 100) / 100 * win.w;
+        ctx.beginPath();
+        ctx.moveTo(x, win.y + 8);
+        ctx.lineTo(x + 6, win.y + win.h - 8);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = 'rgba(40,24,16,.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(win.x + win.w / 2, win.y);
+    ctx.lineTo(win.x + win.w / 2, win.y + win.h);
+    ctx.moveTo(win.x, win.y + win.h / 2);
+    ctx.lineTo(win.x + win.w, win.y + win.h / 2);
+    ctx.stroke();
+    if (S.windowOpen) {
+      ctx.strokeStyle = 'rgba(243,231,214,.4)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(win.x - 3, win.y - 3, win.w + 6, win.h + 6);
+    }
+    drawCandle(m);
+    drawGlass(m);
+    drawNote(m);
+    drawChair(m);
+    if (S.dust > 0.02) {
+      ctx.fillStyle = 'rgba(28,24,22,' + (S.dust * 0.42) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+  function drawCandle(m) {
+    const c = m.candle, s = m.s;
+    const h = (18 + S.candle.wax * 46) * s;
+    ctx.fillStyle = '#f4efe4';
+    ctx.fillRect(c.x - 7 * s, c.y - h, 14 * s, h);
+    ctx.fillStyle = '#c4553a';
+    ctx.fillRect(c.x - 8 * s, c.y - h, 16 * s, 4 * s);
+    if (S.candle.lit) {
+      const flick = reduce ? 0 : Math.sin(time * 12) * 2;
+      ctx.fillStyle = 'rgba(255,180,60,.35)';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y - h - 8 * s, 16 * s, 22 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffd27a';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y - h - 8 * s + flick, 4 * s, 10 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  function drawGlass(m) {
+    const g = m.glass, s = m.s;
+    ctx.strokeStyle = 'rgba(220,230,240,.8)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(g.x - 12 * s, g.y - 40 * s, 24 * s, 36 * s);
+    if (S.glass.level > 0) {
+      const lh = 32 * s * S.glass.level;
+      ctx.fillStyle = 'rgba(150,186,210,.55)';
+      ctx.fillRect(g.x - 10 * s, g.y - 6 * s - lh, 20 * s, lh);
+    }
+    if (S.glass.ring) {
+      ctx.strokeStyle = 'rgba(210,196,170,.7)';
+      ctx.beginPath();
+      ctx.ellipse(g.x, g.y + 4 * s, 16 * s, 5 * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  function drawNote(m) {
+    if (!S.note.id) return;
+    const n = m.note;
+    ctx.fillStyle = S.wet ? '#e4d2c0' : '#f6edd8';
+    ctx.fillRect(n.x, n.y, n.w, n.h);
+    ctx.fillStyle = '#5c4636';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const line = noteLine();
+    let size = Math.round(13 * m.s);
+    ctx.font = '600 ' + size + 'px system-ui,sans-serif';
+    while (size > 8 && ctx.measureText(line).width > n.w - 14) {
+      size -= 1;
+      ctx.font = '600 ' + size + 'px system-ui,sans-serif';
+    }
+    ctx.fillText(line, n.x + 7, n.y + n.h / 2);
+  }
+  function drawChair(m) {
+    const c = m.chair, s = m.s;
+    ctx.fillStyle = '#5a3a2c';
+    ctx.fillRect(c.x - 16 * s, c.y - 48 * s, 8 * s, 48 * s);
+    ctx.fillRect(c.x + 10 * s, c.y - 48 * s, 8 * s, 48 * s);
+    ctx.fillRect(c.x - 18 * s, c.y - 52 * s, 38 * s, 8 * s);
+    ctx.fillStyle = '#6b4634';
+    ctx.fillRect(c.x - 18 * s, c.y - 18 * s, 40 * s, 8 * s);
+    if (S.coat === 'hung') {
+      ctx.fillStyle = '#243246';
+      ctx.beginPath();
+      ctx.moveTo(c.x - 14 * s, c.y - 50 * s);
+      ctx.lineTo(c.x + 16 * s, c.y - 46 * s);
+      ctx.lineTo(c.x + 12 * s, c.y - 8 * s);
+      ctx.lineTo(c.x - 16 * s, c.y - 12 * s);
+      ctx.fill();
+    } else if (S.coat === 'folded') {
+      ctx.fillStyle = '#243246';
+      ctx.fillRect(c.x - 14 * s, c.y - 16 * s, 28 * s, 8 * s);
+    }
+  }
+
+  function poke(x, y) {
+    const m = lastM || metrics();
+    const hits = [
+      { id: 'candle', x: m.candle.x, y: m.candle.y - 30 * m.s, r: m.candle.r + 10 },
+      { id: 'glass', x: m.glass.x, y: m.glass.y - 18 * m.s, r: m.glass.r + 8 },
+      { id: 'note', x: m.note.x + m.note.w / 2, y: m.note.y + m.note.h / 2, r: Math.max(m.note.w, m.note.h) * 0.6 },
+      { id: 'window', x: m.win.x + m.win.w / 2, y: m.win.y + m.win.h / 2, r: Math.min(m.win.w, m.win.h) * 0.45 },
+      { id: 'chair', x: m.chair.x, y: m.chair.y - 30 * m.s, r: m.chair.r + 8 }
+    ];
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      const dx = x - h.x, dy = y - h.y;
+      if (dx * dx + dy * dy <= h.r * h.r) {
+        act(h.id);
+        return;
+      }
+    }
+  }
+  function act(name) {
+    if (name === 'candle') toggleCandle();
+    else if (name === 'window') toggleWindow();
+    else if (name === 'glass') pour();
+    else if (name === 'note') cycleNote();
+    else if (name === 'chair') foldCoat();
+    else if (name === 'sound') toggleSound();
+    syncControls();
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function snap() {
+    return {
+      candle: { lit: S.candle.lit, wax: S.candle.wax },
+      windowOpen: S.windowOpen,
+      wet: S.wet,
+      glass: { level: S.glass.level, ring: S.glass.ring },
+      note: { id: S.note.id, ageH: S.note.ageH, line: noteLine() },
+      coat: S.coat,
+      dust: S.dust,
+      hours: awayHours,
+      away: $('away').textContent,
+      hint: $('hint').textContent,
+      sound: audioOn && !userMuted,
+      t: S.t
+    };
+  }
+
+  const had = load();
+  if (had) {
+    const up = catchUp(had, Date.now());
+    S = up.state;
+    awayHours = up.hours;
+    const line = summary(up.before, S, up.hours);
+    say(line || 'Das Zimmer hat gewartet.');
+  } else {
+    S = fresh();
+    awayHours = 0;
+    say('Das Zimmer wartet. Was du lasst, bleibt hier.');
+  }
+  save();
+  syncControls();
+
+  document.addEventListener('pointerdown', e => {
+    if (e.target.closest && (e.target.closest('#pb-lang') || e.target.closest('#bSound'))) return;
+    worldGesture();
+  }, true);
+  $('bCandle').addEventListener('click', () => act('candle'));
+  $('bWindow').addEventListener('click', () => act('window'));
+  $('bGlass').addEventListener('click', () => act('glass'));
+  $('bNote').addEventListener('click', () => act('note'));
+  $('bSound').addEventListener('click', () => act('sound'));
+  canvas.addEventListener('pointerdown', e => {
+    if (e.cancelable) e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    poke(e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  document.addEventListener('keydown', e => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const map = { k: 'candle', f: 'window', g: 'glass', n: 'note', m: 'sound' };
+    const name = map[e.key.toLowerCase()];
+    if (name) { act(name); e.preventDefault(); }
+  });
+  window.addEventListener('resize', fit);
+
+  window.__danach = {
+    ready: false,
+    snap,
+    act,
+    hotspots: () => lastM,
+    revisit() {
+      const had = load();
+      if (!had) return null;
+      const up = catchUp(had, Date.now());
+      return { wax: up.state.candle.wax, age: up.state.note.ageH, hours: up.hours };
+    },
+    dayRain,
+    rainBetween,
+    ageCoat,
+    preview: (partial, hours) => {
+      const base = fresh();
+      base.t = 0;
+      if (partial.candle) base.candle = { lit: !!partial.candle.lit, wax: partial.candle.wax };
+      if (typeof partial.windowOpen === 'boolean') base.windowOpen = partial.windowOpen;
+      if (partial.glass) base.glass = { level: partial.glass.level, ring: !!partial.glass.ring };
+      if (partial.note) base.note = { id: partial.note.id | 0, ageH: partial.note.ageH || 0 };
+      if (partial.coat) base.coat = partial.coat;
+      if (typeof partial.dust === 'number') base.dust = partial.dust;
+      if (typeof partial.wet === 'boolean') base.wet = partial.wet;
+      return catchUp(base, hours * HOUR);
+    }
+  };
+
+  function frame(ts) {
+    const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    time += dt;
+    if (W < 2) fit();
+    if (canPlay() && S.candle.lit && Math.random() < dt * 0.4) tone(180 + Math.random() * 40, 0.05, 0.012);
+    syncAudio();
+    draw();
+    window.__danach.ready = true;
+    requestAnimationFrame(frame);
+  }
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Danach":"After",
+"Das Danach":"The After",
+"Das Danach: ein Zimmer, das weitergeht, während du fort bist.":"The After: a room that goes on while you are away.",
+"Du warst eben noch hier.":"You were just here.",
+"Du warst tagelang fort.":"You were gone for days.",
+"Du warst # Stunde fort.":"You were gone for # hour.",
+"Du warst # Stunden fort.":"You were gone for # hours.",
+"Lass Kerze, Fenster, Glas oder einen Zettel. Das Zimmer macht ohne dich weiter.":"Leave a candle, the window, a glass or a note. The room goes on without you.",
+"Ein Zimmer mit Fenster, Kerze, Glas, Zettel und Stuhl":"A room with a window, candle, glass, note and chair",
+"Handgriffe":"Actions",
+"Kerze aus":"Snuff candle",
+"Kerze an":"Light candle",
+"Neue Kerze":"New candle",
+"Fenster auf":"Open window",
+"Fenster zu":"Shut window",
+"Wasser":"Water",
+"Zettel":"Note",
+"Zettel weg":"Take note",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
+"Das Zimmer wartet. Was du lasst, bleibt hier.":"The room is waiting. What you leave stays here.",
+"Das Zimmer hat gewartet.":"The room has been waiting.",
+"Die Kerze ist heruntergebrannt.":"The candle has burned down.",
+"Der Regen war im Zimmer.":"The rain was in the room.",
+"Jemand hat auf den Zettel geschrieben.":"Someone wrote on the note.",
+"Das Wasser ist fort. Ein Ring bleibt.":"The water is gone. A ring remains.",
+"Ein Mantel liegt auf dem Stuhl.":"A coat is on the chair.",
+"Der Mantel ist fort.":"The coat is gone.",
+"Es liegt mehr Staub.":"There is more dust.",
+"Die Kerze ist aus.":"The candle is out.",
+"Die Kerze brennt.":"The candle is burning.",
+"Eine neue Kerze. Sie brennt noch nicht.":"A new candle. It is not burning yet.",
+"Das Fenster ist auf.":"The window is open.",
+"Das Fenster ist zu.":"The window is shut.",
+"Das Glas ist voll.":"The glass is full.",
+"Das Glas ist wieder voll.":"The glass is full again.",
+"Du legst den Zettel hin.":"You put the note down.",
+"Du nimmst den Zettel weg.":"You take the note away.",
+"Der Mantel ist gefaltet.":"The coat is folded.",
+"Der Stuhl ist leer.":"The chair is empty.",
+"Die Tinte ist verlaufen.":"The ink has run.",
+"Ich komme wieder.":"I will come back.",
+"Das Fenster bleibt zu.":"The window stays shut.",
+"Die Kerze darf brennen.":"The candle may burn.",
+"Im Glas ist Wasser.":"There is water in the glass.",
+"Dann warte ich.":"Then I will wait.",
+"Warte nicht zu lang.":"Do not wait too long.",
+"Ein Wort bleibt: wieder.":"One word remains: again.",
+"Es war trotzdem offen.":"It was open anyway.",
+"Der Regen war da.":"The rain was here.",
+"Ein Wort bleibt: zu.":"One word remains: shut.",
+"Sie ist schon kalt.":"It is already cold.",
+"Wachs auf dem Tisch.":"Wax on the table.",
+"Ein Wort bleibt: Wachs.":"One word remains: wax.",
+"Es schmeckt nach Staub.":"It tastes of dust.",
+"Der Ring ist geblieben.":"The ring stayed.",
+"Ein Wort bleibt: Glas.":"One word remains: glass."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
