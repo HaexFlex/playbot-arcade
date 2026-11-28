@@ -17,14 +17,21 @@ h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.01e
 #body{flex:1;min-height:0;display:flex}
 #stage{flex:1;min-width:0;min-height:140px;position:relative}
 canvas#map{display:block;width:100%;height:100%;touch-action:manipulation;cursor:pointer;background:#d5e4e2}
-aside{width:300px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px 8px;background:#f7edd6;border-left:1px solid rgba(42,36,28,.14);overflow:auto}
+aside{width:300px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px 8px;border-left:1px solid rgba(42,36,28,.14);overflow:auto;background-color:#f4e6c6;background-image:linear-gradient(180deg,rgba(255,252,245,.75),rgba(255,252,245,0) 42px),linear-gradient(90deg,rgba(90,70,40,.09),rgba(90,70,40,0) 20px);box-shadow:inset 0 -22px 28px -22px rgba(70,50,20,.35),inset 16px 0 18px -16px rgba(70,50,20,.4)}
 aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
+.mast{margin:0;font:700 11px/1.2 system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7}
+.dateline{margin:3px 0 6px;padding-bottom:5px;border-bottom:1px solid rgba(42,36,28,.28);font:600 13px/1.3 Georgia,serif}
+.lead{margin:6px 0 0;font:600 14.5px/1.45 Georgia,serif}
+.fold{height:12px;margin:8px 0 2px;background:linear-gradient(180deg,rgba(42,36,28,.07),rgba(255,252,245,.8) 46%,rgba(42,36,28,.08));pointer-events:none}
 .sec{margin-top:8px}
 .sec b{display:block;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 .sec p{margin:2px 0 0;font:600 14px/1.4 Georgia,serif}
 #folk{border-top:1px solid rgba(42,36,28,.12);padding-top:8px}
 #folk h3{margin:0 0 4px;font-size:16px}
 #folk p{margin:0 0 6px;font:600 13.5px/1.35 Georgia,serif}
+#folk button.person{display:block;width:100%;min-height:40px;margin:0 0 6px;padding:6px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:600 13.5px/1.35 Georgia,serif;text-align:left;cursor:pointer;touch-action:manipulation}
+#folk button.person.on{border-color:rgba(42,36,28,.22);background:rgba(255,250,240,.72)}
+#folk button.person .secret{display:block;margin-top:4px;font-style:italic}
 #atlasWrap{flex:0 0 auto;padding:6px 12px 0;border-top:1px solid rgba(42,36,28,.12);background:#f7edd6}
 #atlasWrap h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 #atlas{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
@@ -44,7 +51,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
   h1{font-size:18px}
   #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   aside{width:220px;padding:6px 8px}
-  .sec p,#folk p{font-size:12px}
+  .sec p,#folk p,#folk button.person,.lead{font-size:12px}
   #atlasWrap{padding-top:2px}
   #atlas canvas{height:32px}
   #bar{padding-top:4px;padding-bottom:4px;flex-wrap:nowrap;overflow-x:auto}
@@ -90,6 +97,11 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     de: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
     en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
   };
+  const WEEK = {
+    de: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  };
+  const KINDS = ['quarrel', 'wreck', 'festival', 'catch', 'animal', 'works', 'visitor', 'keeper', 'storm', 'mystery', 'elder'];
   const TOPICS = [
     { de: 'den Brunnen', en: 'the well' },
     { de: 'die Ziege', en: 'the goat' },
@@ -137,6 +149,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
 
   let isle = null;
   let picked = -1;
+  let personClicks = {};
   let W = 2, H = 2;
 
   function hashStr(s) {
@@ -219,6 +232,117 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     const month = MONTHS[L][d.getMonth()];
     if (L === 'de') return d.getDate() + '. ' + month + ' ' + d.getFullYear();
     return d.getDate() + ' ' + month + ' ' + d.getFullYear();
+  }
+  function printedDate(s, L) {
+    const d = parseISO(s);
+    return WEEK[L][d.getDay()] + ', ' + longDate(s, L);
+  }
+  function dayNumber(date) {
+    return Math.round(parseISO(date).getTime() / 86400000);
+  }
+  function islandName(date) {
+    return word(mulberry32(hashStr(date)), 2, {});
+  }
+  function seaPos(date) {
+    const n = dayNumber(date);
+    const rnd = mulberry32(hashStr('sea|' + date));
+    const spin = rnd() * Math.PI * 2;
+    const reach = 9 + rnd() * 16;
+    const drift = n * 0.47;
+    return {
+      x: Math.cos(drift) * 6 + Math.cos(spin) * reach,
+      y: Math.sin(drift) * 6 + Math.sin(spin) * reach
+    };
+  }
+  function kindOf(date) {
+    const phase = hashStr(date.slice(0, 7)) % KINDS.length;
+    return KINDS[(dayNumber(date) + phase) % KINDS.length];
+  }
+  function leadArticle(kind, c) {
+    const boatDe = 'Ein Boot von ' + c.yName + ', der Insel von gestern, ';
+    const boatEn = 'A boat from ' + c.yName + ', the island of yesterday, ';
+    if (kind === 'quarrel') {
+      return {
+        h: { de: 'Streit um ' + c.topic.de + ' in ' + c.place, en: 'A quarrel over ' + c.topic.en + ' in ' + c.place },
+        de: c.qa + ' und ' + c.qb + ' streiten in ' + c.place + ' um ' + c.topic.de + '. ' + c.pc + ' hat beide an einen Tisch gebeten, doch der Tisch blieb leer. ' + boatDe + 'hörte den Lärm und legte nicht an.',
+        en: c.qa + ' and ' + c.qb + ' are quarrelling in ' + c.place + ' over ' + c.topic.en + '. ' + c.pc + ' asked them both to a table, but the table stayed empty. ' + boatEn + 'heard the noise and did not land.'
+      };
+    }
+    if (kind === 'wreck') {
+      return {
+        h: { de: 'Fremde Fracht vor ' + c.place, en: 'Strange cargo off ' + c.place },
+        de: 'Vor ' + c.place + ' liegt ein Boot ohne Namen. ' + c.qa + ' zog ein Fass an Land, und ' + c.qb + ' will es nicht öffnen. ' + boatDe + 'sagt, die Fracht gehöre niemandem.',
+        en: 'A nameless boat lies off ' + c.place + '. ' + c.qa + ' hauled a barrel ashore, and ' + c.qb + ' will not open it. ' + boatEn + 'says the cargo belongs to no one.'
+      };
+    }
+    if (kind === 'festival') {
+      return {
+        h: { de: 'Fest in ' + c.place, en: 'A festival in ' + c.place },
+        de: 'In ' + c.place + ' ist heute Fest. ' + c.qa + ' hat den langen Tisch gedeckt, und ' + c.qb + ' zündet die Laternen an. Drei Boote kamen von ' + c.yName + ', der Insel von gestern, und brachten Ziegen mit.',
+        en: 'Today there is a festival in ' + c.place + '. ' + c.qa + ' set the long table, and ' + c.qb + ' is lighting the lanterns. Three boats came from ' + c.yName + ', the island of yesterday, and brought goats with them.'
+      };
+    }
+    if (kind === 'catch') {
+      return {
+        h: { de: 'Der grösste Fang vor ' + c.place, en: 'The largest catch off ' + c.place },
+        de: c.qa + ' kam mit einem Fisch zurück, der länger ist als das Boot. ' + c.qb + ' hat ihn zweimal gemessen und dann noch einmal. Auf ' + c.yName + ', der Insel von gestern, glaubt man die Zahl nicht.',
+        en: c.qa + ' came back with a fish longer than the boat. ' + c.qb + ' measured it twice and then once more. On ' + c.yName + ', the island of yesterday, no one believes the number.'
+      };
+    }
+    if (kind === 'animal') {
+      return {
+        h: { de: 'Eine Ziege fehlt in ' + c.place, en: 'A goat is missing in ' + c.place },
+        de: 'Die Ziege von ' + c.qa + ' ist seit dem Morgen fort. ' + c.qb + ' suchte den Hügel ab und fand nur eine Spur zum Wasser. ' + c.pc + ' sagt, ein Boot von ' + c.yName + ', der Insel von gestern, habe etwas Blökendes an Bord gehabt.',
+        en: 'The goat of ' + c.qa + ' has been gone since morning. ' + c.qb + ' searched the hill and found only a track toward the water. ' + c.pc + ' says a boat from ' + c.yName + ', the island of yesterday, had something bleating on board.'
+      };
+    }
+    if (kind === 'works') {
+      if (c.mill) {
+        return {
+          h: { de: 'Eine neue Mühle bei ' + c.place, en: 'A new mill near ' + c.place },
+          de: 'Bei ' + c.place + ' dreht sich eine neue Mühle. ' + c.qa + ' schüttet das erste Korn ein, und ' + c.qb + ' hält den Sack. Die Steine kamen von ' + c.yName + ', der Insel von gestern.',
+          en: 'A new mill is turning near ' + c.place + '. ' + c.qa + ' pours in the first grain, and ' + c.qb + ' holds the sack. The stones came from ' + c.yName + ', the island of yesterday.'
+        };
+      }
+      return {
+        h: { de: 'Eine neue Brücke bei ' + c.place, en: 'A new bridge near ' + c.place },
+        de: c.qa + ' und ' + c.qb + ' haben die neue Brücke über den Bach gelegt. ' + c.pc + ' ging als erste Person hinüber und kam trocken an. Das Holz kam mit einem Boot von ' + c.yName + ', der Insel von gestern.',
+        en: c.qa + ' and ' + c.qb + ' have laid the new bridge over the stream. ' + c.pc + ' was the first person across and arrived dry. The timber came by boat from ' + c.yName + ', the island of yesterday.'
+      };
+    }
+    if (kind === 'visitor') {
+      return {
+        h: { de: 'Besuch aus ' + c.yName, en: 'A visitor from ' + c.yName },
+        de: 'Ein Gast aus ' + c.yName + ', der Insel von gestern, geht mit ' + c.qa + ' durch ' + c.place + '. Der Gast heisst ' + c.guest + ' und fragt nach dem Brunnen. ' + c.qb + ' deckt einen Teller mehr und sagt wenig.',
+        en: 'A guest from ' + c.yName + ', the island of yesterday, walks through ' + c.place + ' with ' + c.qa + '. The guest is called ' + c.guest + ' and asks about the well. ' + c.qb + ' sets one more plate and says little.'
+      };
+    }
+    if (kind === 'keeper') {
+      return {
+        h: { de: 'Streit um den Leuchtturmwärter', en: 'An argument about the lighthouse keeper' },
+        de: c.qa + ' sagt, ' + c.pc + ' lasse das Licht zu spät aufflammen. ' + c.qb + ' sagt, das Licht sei richtig gewesen, als das Boot von ' + c.yName + ' anlegte. ' + c.pc + ' hört zu und putzt die Lampe weiter.',
+        en: c.qa + ' says ' + c.pc + ' lights the lamp too late. ' + c.qb + ' says the light was right when the boat from ' + c.yName + ' came in. ' + c.pc + ' listens and keeps polishing the lamp.'
+      };
+    }
+    if (kind === 'storm') {
+      return {
+        h: { de: 'Sturmwarnung für ' + c.name, en: 'A storm warning for ' + c.name },
+        de: 'Über ' + c.name + ' zieht ein Sturm heran. ' + c.qa + ' holt die Boote nach ' + c.place + ', und ' + c.qb + ' bindet die Ziegen fest. Von ' + c.yName + ', der Insel von gestern, kam die Warnung noch vor dem Wind.',
+        en: 'A storm is drawing over ' + c.name + '. ' + c.qa + ' is bringing the boats in to ' + c.place + ', and ' + c.qb + ' is tying the goats. The warning came from ' + c.yName + ', the island of yesterday, ahead of the wind.'
+      };
+    }
+    if (kind === 'mystery') {
+      return {
+        h: { de: 'Lichter in der Ruine über ' + c.place, en: 'Lights in the ruin above ' + c.place },
+        de: 'In der Ruine über ' + c.place + ' brannten heute Nacht drei Lichter. ' + c.qa + ' sah sie, und ' + c.qb + ' sah sie auch, doch beide zählen anders. ' + boatDe + 'blieb auf dem Wasser und drehte ab.',
+        en: 'Three lights burned in the ruin above ' + c.place + ' last night. ' + c.qa + ' saw them, and ' + c.qb + ' saw them too, but the two of them count differently. ' + boatEn + 'stayed on the water and turned away.'
+      };
+    }
+    return {
+      h: { de: 'Wahl der Ältesten in ' + c.place, en: 'Election of the elder in ' + c.place },
+      de: 'In ' + c.place + ' werden heute Steine in eine Schale gelegt. ' + c.qa + ' und ' + c.qb + ' stehen zur Wahl, und ' + c.pc + ' zählt, ohne selbst einen Stein zu legen. Ein Gast von ' + c.yName + ', der Insel von gestern, sieht zu und wählt nicht mit.',
+      en: 'In ' + c.place + ', stones are being placed in a bowl today. ' + c.qa + ' and ' + c.qb + ' are standing for the vote, and ' + c.pc + ' counts without placing a stone. A guest from ' + c.yName + ', the island of yesterday, watches and does not vote.'
+    };
   }
 
   function build(date) {
@@ -344,6 +468,70 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     } else {
       fx = top % GW; fy = (top / GW) | 0;
     }
+    const yName = islandName(addDays(date, -1));
+    const guest = word(mulberry32(hashStr('guest|' + date)), 2, {});
+    const kind = kindOf(date);
+    const lead = leadArticle(kind, {
+      name: name,
+      place: place,
+      topic: topic,
+      qa: qa.name,
+      qb: qb.name,
+      pc: hamlets[0].people[2].name,
+      yName: yName,
+      guest: guest,
+      mill: dayNumber(date) % 2 === 0
+    });
+    const hostI = (rnd() * hamlets.length) | 0;
+    const host = hamlets[hostI];
+    const whoI = (rnd() * host.people.length) | 0;
+    const who = host.people[whoI];
+    const otherP = host.people[(whoI + 1) % host.people.length];
+    const secrets = [
+      {
+        token: 'blauen Schlüssel',
+        de: who.name + ' verwahrt einen blauen Schlüssel unter der Bettkante und hat ' + otherP.name + ' nichts davon gesagt.',
+        en: who.name + ' keeps a blue key under the edge of the bed and has told ' + otherP.name + ' nothing about it.',
+        hintDe: 'In ' + host.name + ' wurde ein Versteck erwähnt und gleich wieder verneint.',
+        hintEn: 'In ' + host.name + ' a hiding place was mentioned and at once denied.'
+      },
+      {
+        token: 'Mehltüte',
+        de: who.name + ' hat einen Brief von ' + yName + ' in der Mehltüte und zeigt ihn ' + otherP.name + ' nicht.',
+        en: who.name + ' has a letter from ' + yName + ' in the flour bag and does not show it to ' + otherP.name + '.',
+        hintDe: 'In ' + host.name + ' lag Mehl auf dem Boden, und darin eine Ecke Papier, die gleich fort war.',
+        hintEn: 'In ' + host.name + ' flour lay on the floor, and in it a corner of paper that was gone at once.'
+      },
+      {
+        token: 'den Laden geschlossen',
+        de: who.name + ' hat die Lichter gesehen und den Laden geschlossen, bevor ' + otherP.name + ' fragen konnte.',
+        en: who.name + ' saw the lights and closed the shutter before ' + otherP.name + ' could ask.',
+        hintDe: 'Als es über ' + host.name + ' hell wurde, ging irgendwo ein Fensterladen zu.',
+        hintEn: 'When it grew bright above ' + host.name + ', a shutter closed somewhere.'
+      },
+      {
+        token: 'Lampenöl',
+        de: who.name + ' hat Lampenöl in einem Krug hinter dem Brot und sagt ' + otherP.name + ' nichts.',
+        en: who.name + ' keeps lamp oil in a jug behind the bread and tells ' + otherP.name + ' nothing.',
+        hintDe: 'Die Lampe brannte klein, und jemand in ' + host.name + ' kam mit dunklen Händen nach Hause.',
+        hintEn: 'The lamp burned low, and someone in ' + host.name + ' came home with dark hands.'
+      }
+    ];
+    const secret = secrets[(rnd() * secrets.length) | 0];
+    who.secret = { de: secret.de, en: secret.en, token: secret.token };
+    const blocks = [
+      { h: { de: 'Wetter', en: 'Weather' }, de: weather.de, en: weather.en },
+      { h: { de: 'Markt', en: 'Market' }, de: 'Auf dem Markt kostet ' + good.de + ' ' + price + ' Münzen.', en: 'At the market, ' + good.en + ' costs ' + price + ' coins today.' }
+    ];
+    if (kind !== 'quarrel') {
+      blocks.push({ h: { de: 'Streit', en: 'Quarrel' }, de: qa.name + ' und ' + qb.name + ' streiten in ' + place + ' um ' + topic.de + '.', en: qa.name + ' and ' + qb.name + ' are quarrelling in ' + place + ' over ' + topic.en + '.' });
+    }
+    blocks.push(
+      { h: { de: 'Verloren', en: 'Lost' }, de: 'Verloren in ' + hamlets[hamlets.length - 1].name + ': ' + lost.de + ' von ' + lostWho.name + '.', en: 'Lost in ' + hamlets[hamlets.length - 1].name + ': ' + lost.en + ' belonging to ' + lostWho.name + '.' },
+      { h: { de: 'Familiennachricht', en: 'Family notice' }, de: lifeDe, en: lifeEn },
+      { h: { de: 'Gesehen', en: 'Seen' }, de: 'Jemand sah ' + sight.de + ' vor ' + sightWhere.name + '.', en: 'Someone saw ' + sight.en + ' off ' + sightWhere.name + '.' },
+      { h: { de: 'Am Rande', en: 'In passing' }, de: secret.hintDe, en: secret.hintEn }
+    );
     return {
       date: date,
       name: name,
@@ -355,19 +543,14 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
       fx: fx,
       fy: fy,
       seed: seed,
+      sea: seaPos(date),
+      yName: yName,
+      kind: kind,
       quarrel: [qa.name, qb.name],
-      headline: {
-        de: 'Streit um ' + topic.de + ' in ' + place,
-        en: 'A quarrel over ' + topic.en + ' in ' + place
-      },
-      blocks: [
-        { h: { de: 'Wetter', en: 'Weather' }, de: weather.de, en: weather.en },
-        { h: { de: 'Markt', en: 'Market' }, de: 'Auf dem Markt kostet ' + good.de + ' ' + price + ' Münzen.', en: 'At the market, ' + good.en + ' costs ' + price + ' coins today.' },
-        { h: { de: 'Streit', en: 'Quarrel' }, de: qa.name + ' und ' + qb.name + ' streiten in ' + place + ' um ' + topic.de + '.', en: qa.name + ' and ' + qb.name + ' are quarrelling in ' + place + ' over ' + topic.en + '.' },
-        { h: { de: 'Verloren', en: 'Lost' }, de: 'Verloren in ' + hamlets[hamlets.length - 1].name + ': ' + lost.de + ' von ' + lostWho.name + '.', en: 'Lost in ' + hamlets[hamlets.length - 1].name + ': ' + lost.en + ' belonging to ' + lostWho.name + '.' },
-        { h: { de: 'Familiennachricht', en: 'Family notice' }, de: lifeDe, en: lifeEn },
-        { h: { de: 'Gesehen', en: 'Seen' }, de: 'Jemand sah ' + sight.de + ' vor ' + sightWhere.name + '.', en: 'Someone saw ' + sight.en + ' off ' + sightWhere.name + '.' }
-      ]
+      headline: lead.h,
+      lead: { de: lead.de, en: lead.en },
+      secret: { name: who.name, hi: hostI, pi: whoI, de: secret.de, en: secret.en, token: secret.token, place: host.name },
+      blocks: blocks
     };
   }
 
@@ -503,7 +686,50 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
       c.font = '650 18px Georgia, serif';
       c.textAlign = 'left';
       c.fillText(data.name, 12, 24);
+      drawChart(c, w, h, data);
     }
+  }
+  function drawChart(c, w, h, data) {
+    const atlas = loadAtlas();
+    if (!atlas.length) return;
+    const boxW = Math.min(190, Math.max(110, w * 0.32));
+    const boxH = Math.min(128, Math.max(84, h * 0.28));
+    const ox = 12;
+    const oy = h - boxH - 12;
+    c.save();
+    c.fillStyle = 'rgba(213, 228, 226, .72)';
+    c.strokeStyle = 'rgba(42, 36, 28, .35)';
+    c.lineWidth = 1;
+    c.fillRect(ox, oy, boxW, boxH);
+    c.strokeRect(ox, oy, boxW, boxH);
+    c.beginPath();
+    c.moveTo(ox + 8, oy + boxH / 2);
+    c.lineTo(ox + boxW - 8, oy + boxH / 2);
+    c.moveTo(ox + boxW / 2, oy + 8);
+    c.lineTo(ox + boxW / 2, oy + boxH - 8);
+    c.stroke();
+    const here = data.sea;
+    let max = 10;
+    const dots = atlas.map(item => {
+      const p = item.date === data.date ? here : seaPos(item.date);
+      max = Math.max(max, Math.abs(p.x - here.x), Math.abs(p.y - here.y));
+      return { name: item.name, self: item.date === data.date, p: p };
+    });
+    const scale = (Math.min(boxW, boxH) / 2 - 16) / max;
+    dots.forEach(dot => {
+      const x = ox + boxW / 2 + (dot.p.x - here.x) * scale;
+      const y = oy + boxH / 2 + (dot.p.y - here.y) * scale;
+      c.fillStyle = '#2a241c';
+      c.beginPath();
+      c.arc(x, y, dot.self ? 3.6 : 2.2, 0, Math.PI * 2);
+      c.fill();
+      if (dot.self) {
+        c.font = '600 12px Georgia, serif';
+        c.textAlign = 'left';
+        c.fillText(dot.name, x + 6, y - 4);
+      }
+    });
+    c.restore();
   }
 
   function loadAtlas() {
@@ -540,11 +766,20 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     $('when').textContent = longDate(isle.date, L) + ' · ' + isle.name;
     const paper = $('paper');
     paper.replaceChildren();
+    const mast = document.createElement('p');
+    mast.className = 'mast';
+    mast.textContent = L === 'de' ? ('Das Blatt von ' + isle.name) : ('The sheet of ' + isle.name);
+    const dateLine = document.createElement('p');
+    dateLine.className = 'dateline';
+    dateLine.textContent = printedDate(isle.date, L);
     const h = document.createElement('h2');
     h.textContent = isle.headline[L];
-    const sub = document.createElement('p');
-    sub.textContent = L === 'de' ? ('Das Blatt von ' + isle.name) : ('The sheet of ' + isle.name);
-    paper.append(h, sub);
+    const lead = document.createElement('p');
+    lead.className = 'lead';
+    lead.textContent = isle.lead[L];
+    const fold = document.createElement('div');
+    fold.className = 'fold';
+    paper.append(mast, dateLine, h, lead, fold);
     isle.blocks.forEach(block => {
       const sec = document.createElement('div');
       sec.className = 'sec';
@@ -568,9 +803,24 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     title.textContent = hm.name;
     folk.appendChild(title);
     hm.people.forEach(p => {
-      const line = document.createElement('p');
-      line.textContent = p[L];
-      folk.appendChild(line);
+      const n = personClicks[p.name] || 0;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'person' + (n > 0 ? ' on' : '');
+      const life = document.createElement('span');
+      life.textContent = p[L];
+      btn.appendChild(life);
+      if (p.secret && n >= 2) {
+        const hid = document.createElement('span');
+        hid.className = 'secret';
+        hid.textContent = p.secret[L];
+        btn.appendChild(hid);
+      }
+      btn.addEventListener('click', () => {
+        personClicks[p.name] = (personClicks[p.name] || 0) + 1;
+        renderText();
+      });
+      folk.appendChild(btn);
     });
   }
   function fit() {
@@ -597,6 +847,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     if (date < addDays(today, -6)) date = addDays(today, -6);
     isle = build(date);
     picked = -1;
+    personClicks = {};
     remember(isle);
     renderText();
     renderAtlas();
@@ -620,6 +871,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     const ny = (e.clientY - r.top) / r.height;
     const hit = hitHamlet(nx, ny);
     picked = hit === picked ? -1 : hit;
+    personClicks = {};
     renderText();
   });
   $('bYday').addEventListener('click', () => show(addDays(isle.date, -1)));
@@ -637,15 +889,23 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
       return {
         date: isle.date,
         name: isle.name,
+        kind: isle.kind,
         headlineDe: isle.headline.de,
         headlineEn: isle.headline.en,
+        leadDe: isle.lead.de,
+        leadEn: isle.lead.en,
+        datelineDe: printedDate(isle.date, 'de'),
+        datelineEn: printedDate(isle.date, 'en'),
+        yName: isle.yName,
+        sea: isle.sea,
+        secret: isle.secret,
         paperDe: isle.blocks.map(b => b.de),
         paperEn: isle.blocks.map(b => b.en),
         hamlets: isle.hamlets.map(h => ({
           name: h.name,
           x: (h.x + 0.5) / GW,
           y: (h.y + 0.5) / GH,
-          people: h.people.map(p => ({ name: p.name, de: p.de, en: p.en }))
+          people: h.people.map(p => ({ name: p.name, de: p.de, en: p.en, secret: !!p.secret }))
         })),
         quarrel: isle.quarrel.slice(),
         feature: isle.feature,
