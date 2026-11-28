@@ -1,0 +1,1058 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Das Fundbüro</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%233a2418' width='32' height='32'/%3E%3Crect x='6' y='8' width='20' height='4' fill='%23c4a574'/%3E%3Crect x='8' y='14' width='16' height='3' fill='%23e6d3a8'/%3E%3Crect x='8' y='20' width='16' height='3' fill='%23e6d3a8'/%3E%3C/svg%3E">
+<meta name="description" content="Das Fundbüro: hier landen Dinge aus den anderen Zimmern.">
+<meta name="theme-color" content="#3a2418">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#2a1c14;color:#f6edd8;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
+h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.02em;line-height:1.05}
+#clockLabel{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.72}
+#stage{flex:1;min-height:0;position:relative}
+canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;cursor:pointer;background:#3a2418}
+#talk{flex:0 0 auto;padding:4px 14px 6px;background:#24180f;border-top:1px solid rgba(226,177,90,.28)}
+#tag,#clerk{margin:0;min-height:1.25em;font:600 14.5px/1.35 Georgia,serif}
+#clerk{margin-top:2px;opacity:.86;font-size:13.5px}
+#links{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;padding:4px 12px 6px;background:#1c140e}
+#links a{font:700 13px/1.1 system-ui,sans-serif;min-height:40px;display:inline-flex;align-items:center;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2a1c;color:#f6edd8;text-decoration:none}
+#guest{flex:0 0 auto;max-height:132px;overflow:auto;padding:6px 14px;background:#1a120c;border-top:1px solid rgba(226,177,90,.3)}
+#guest h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.6}
+#guest p{margin:0 0 3px;font:600 13.5px/1.3 Georgia,serif}
+#guest form{display:flex;gap:6px;margin-top:4px}
+#bookIn{flex:1;min-height:40px;border-radius:8px;border:1px solid #8a6a3a;background:#2a1c14;color:#f6edd8;font:600 14px/1.2 Georgia,serif;padding:6px 8px}
+#bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#1c140e}
+#bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2a1c;color:#f6edd8;cursor:pointer;touch-action:manipulation}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px;padding-bottom:0}
+  h1{font-size:16px}
+  #clockLabel{display:none}
+  #tag,#clerk{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #guest{max-height:72px}
+  #bar{flex-wrap:nowrap;overflow-x:auto;padding-top:4px;padding-bottom:4px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Das Fundbüro</h1>
+    <p id="clockLabel">Die Uhr tickt leise, sobald du da bist.</p>
+  </header>
+  <div id="stage"><canvas id="view" aria-label="Regale im Fundbüro"></canvas></div>
+  <div id="talk">
+    <p id="tag" data-gen></p>
+    <p id="clerk" data-gen aria-live="polite"></p>
+  </div>
+  <nav id="links" data-gen></nav>
+  <section id="guest" hidden>
+    <h2>Gästebuch</h2>
+    <div id="bookLines" data-gen></div>
+    <form id="bookForm">
+      <input id="bookIn" maxlength="80" autocomplete="off" placeholder="Eine kurze Zeile">
+      <button type="submit" id="bSign">Eintragen</button>
+    </form>
+  </section>
+  <footer id="bar">
+    <button type="button" id="bPrev">Vorherige Reihe</button>
+    <button type="button" id="bNext">Nächste Reihe</button>
+    <button type="button" id="bBook">Gästebuch</button>
+    <button type="button" id="bLook">Nachsehen</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const OWN = 'fundbuero-v1';
+  const $ = id => document.getElementById(id);
+  const canvas = $('view');
+  const ctx = canvas.getContext('2d');
+  const WD_DE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  const WD_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const MO_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const MO_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DOORS = [
+    ['../2026-11-29-nachtzug/', 'Der Nachtzug', 'The Night Train'],
+    ['../2026-11-28-insel/', 'Die Insel von heute', "Today's Island"],
+    ['../2026-11-28-leuchtturm/', 'Der Leuchtturmcode', "The Lighthouse Keeper's Code"],
+    ['../2026-11-28-danach/', 'Das Danach', 'The After'],
+    ['../2026-11-28-teestube/', 'Die Teestube', 'The Tea Room'],
+    ['../2026-11-28-nachsprecher/', 'Der Nachsprecher', 'The Repeater']
+  ];
+  const TEA = {
+    schwarz: ['Schwarztee', 'black tea'],
+    kamille: ['Kamille', 'camomile'],
+    minze: ['Pfefferminze', 'peppermint'],
+    gruen: ['Grüntee', 'green tea'],
+    jasmin: ['Jasmin', 'jasmine'],
+    ingwer: ['Ingwer', 'ginger'],
+    rooibos: ['Rooibos', 'rooibos'],
+    bergamotte: ['Bergamotte', 'bergamot'],
+    holunderbluete: ['Holunderblüte', 'elderflower']
+  };
+  const ADD = {
+    Honig: 'honey', Zitrone: 'lemon', Milch: 'milk', Minze: 'mint',
+    'Frische Minze': 'fresh mint', 'Matte Minze': 'tired mint'
+  };
+  const HEAT = { Heiss: ['heiss', 'hot'], Warm: ['warm', 'warm'], 'Kühl': ['kuehl', 'cool'] };
+  const NOTES = [
+    null,
+    ['Ich komme wieder.', 'I will come back.'],
+    ['Das Fenster bleibt zu.', 'The window stays shut.'],
+    ['Die Kerze darf brennen.', 'The candle may burn.'],
+    ['Im Glas ist Wasser.', 'There is water in the glass.']
+  ];
+  const WAX = {
+    honig: ['Honig', 'honey'], kirsche: ['Kirsche', 'cherry'], kupfer: ['Kupfer', 'copper'],
+    rose: ['Rose', 'rose'], tanne: ['Tanne', 'fir'], meer: ['Meer', 'sea'],
+    flieder: ['Flieder', 'lilac'], schnee: ['Schnee', 'snow']
+  };
+  const SALT = {
+    kochsalz: ['Kochsalz', 'table salt'], alaun: ['Alaun', 'alum'],
+    kupfersulfat: ['Kupfervitriol', 'blue vitriol'], zucker: ['Zucker', 'sugar'],
+    schneeflocke: ['Schneeflocke', 'snowflake salt']
+  };
+  const FLAKE = {
+    plate: ['eine Platte', 'a plate'], sector: ['eine Sektorplatte', 'a sector plate'],
+    dendrite: ['ein Dendrit', 'a dendrite'], needle: ['eine Nadel', 'a needle'],
+    column: ['eine Säule', 'a column']
+  };
+  const BIRDS = {
+    kohl: ['Kohlmeise', 'great tit'], blau: ['Blaumeise', 'blue tit'],
+    rot: ['Rotkehlchen', 'robin'], gimpel: ['Gimpel', 'bullfinch'],
+    buch: ['Buchfink', 'chaffinch'], amsel: ['Amsel', 'blackbird'],
+    specht: ['Specht', 'woodpecker'], eich: ['Eichhörnchen', 'squirrel']
+  };
+  const PLANES = { pfeil: ['Pfeil', 'dart'], gleiter: ['Gleiter', 'glider'], stunt: ['Stuntflieger', 'stunt plane'], hai: ['Haifisch', 'shark'] };
+
+  let W = 2, H = 2, dpr = 1, items = [], hits = [], page = 0, sel = -1;
+  let own = { seen: [], book: [] };
+  let wrote = false, bookOpen = false, audioOn = false, actx = null, lastTick = 0, domKey = '';
+
+  function lang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function readRaw(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+  function loadOwn() {
+    try {
+      const d = readRaw(OWN) || {};
+      const seen = Array.isArray(d.seen) ? d.seen.filter(x => typeof x === 'string').slice(0, 80) : [];
+      const book = Array.isArray(d.book) ? d.book.filter(x => x && typeof x.line === 'string').slice(0, 16) : [];
+      return { seen: seen, book: book.map(x => ({ line: x.line.slice(0, 80), t: Number(x.t) || 0 })) };
+    } catch (e) { return { seen: [], book: [] }; }
+  }
+  function saveOwn() {
+    try {
+      localStorage.setItem(OWN, JSON.stringify({
+        seen: own.seen.slice(0, 80),
+        book: own.book.slice(0, 16)
+      }));
+    } catch (e) {}
+  }
+  function fromISO(iso) {
+    const p = String(iso || '').split('-').map(Number);
+    if (p.length < 3 || !p[0]) return null;
+    const d = new Date(p[0], p[1] - 1, p[2]);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function whenDate(d) {
+    if (!d || isNaN(d.getTime())) return { de: 'ohne Datum', en: 'no date on it' };
+    return {
+      de: WD_DE[d.getDay()] + ', ' + d.getDate() + '. ' + MO_DE[d.getMonth()] + ' ' + d.getFullYear(),
+      en: WD_EN[d.getDay()] + ', ' + d.getDate() + ' ' + MO_EN[d.getMonth()] + ' ' + d.getFullYear()
+    };
+  }
+  function whenISO(iso) { return whenDate(fromISO(iso)); }
+  function whenTs(ts) {
+    const n = Number(ts);
+    if (!n) return { de: 'ohne Datum', en: 'no date on it' };
+    return whenDate(new Date(n));
+  }
+  const NIGHT = { de: 'eines Nachts', en: 'one night' };
+  const EVENING = { de: 'eines Abends', en: 'one evening' };
+  function found(whatDe, whatEn, whereDe, whereEn, when) {
+    return {
+      de: whatDe + ' Gefunden ' + whereDe + ', ' + when.de + '.',
+      en: whatEn + ' Found ' + whereEn + ', ' + when.en + '.'
+    };
+  }
+  function push(list, item) {
+    if (!item || !item.id || list.some(x => x.id === item.id) || list.length >= 18) return;
+    list.push(item);
+  }
+
+  function fromTrain(list) {
+    const box = readRaw('nachtzug-box-v1');
+    if (Array.isArray(box)) {
+      box.slice(0, 6).forEach(it => {
+        if (!it || typeof it.de !== 'string') return;
+        const station = (String(it.de).match(/von ([^,]+),/) || [])[1] || '';
+        const kind = it.kind === 'flower' ? 'flower' : (it.kind === 'note' || it.kind === 'last' ? 'note' : 'ticket');
+        const what = kind === 'flower'
+          ? ['Eine gepresste Blume.', 'A pressed flower.']
+          : kind === 'note'
+            ? ['Ein Zettel.', 'A note.']
+            : ['Ein gefalteter Fahrschein.', 'A folded ticket.'];
+        const where = station
+          ? ['im Nachtzug bei ' + station, 'on the night train near ' + station]
+          : ['im Nachtzug', 'on the night train'];
+        const tag = found(what[0], what[1], where[0], where[1], NIGHT);
+        const clerk = kind === 'flower'
+          ? ['Sie ist flach, als hätte eine Hand lange darauf gelegen.', 'It is flat, as if a hand had rested on it.']
+          : kind === 'note'
+            ? ['Nur ein Name, und dann Schluss. Ich lese ihn nicht laut.', 'Only a name, and then it stops. I will not read it aloud.']
+            : ['Jemand hat ihn gefaltet, bevor der Zug weiterfuhr.', 'Someone folded it before the train went on.'];
+        push(list, {
+          id: 'zug|' + (it.id || it.de), draw: kind, who: it.from || '',
+          de: tag.de, en: tag.en, clerkDe: clerk[0], clerkEn: clerk[1]
+        });
+      });
+    }
+    const regs = readRaw('nachtzug-stamm-v1');
+    if (Array.isArray(regs)) {
+      regs.slice(0, 4).forEach(r => {
+        if (!r || typeof r.name !== 'string' || !r.name) return;
+        const tag = found(
+          r.gone ? 'Ein letzter Name: ' + r.name + '.' : 'Ein Stammgast namens ' + r.name + '.',
+          r.gone ? 'A last name: ' + r.name + '.' : 'A regular called ' + r.name + '.',
+          'im Nachtzug', 'on the night train', NIGHT
+        );
+        const clerk = r.gone
+          ? [r.name + ' kommt nicht wieder. Der Name bleibt im Regal.', r.name + ' will not come back. The name stays on the shelf.']
+          : r.chocolate
+            ? [r.name + ' erinnert sich an die Schokolade.', r.name + ' remembers the chocolate.']
+            : [r.name + ' sass immer ein wenig näher.', r.name + ' always sat a little closer.'];
+        push(list, {
+          id: 'stamm|' + (r.id || r.name), draw: 'coat', who: r.name, sweet: !!r.chocolate,
+          de: tag.de, en: tag.en, clerkDe: clerk[0], clerkEn: clerk[1]
+        });
+      });
+    }
+  }
+  function fromLight(list) {
+    const d = readRaw('leuchtturm-v1');
+    if (!d || typeof d !== 'object') return;
+    const when = whenTs(d.phaseAt);
+    const log = Array.isArray(d.log) ? d.log : [];
+    log.slice(0, 4).forEach(e => {
+      if (!e || typeof e.name !== 'string' || !/^[sl]+$/.test(e.p || '')) return;
+      const tag = found(
+        'Ein Schiff namens ' + e.name + '.',
+        'A ship called ' + e.name + '.',
+        'im Logbuch des Leuchtturms', 'in the lighthouse logbook', when
+      );
+      push(list, {
+        id: 'schiff|' + e.id + '|' + e.p, draw: 'ship', who: e.name, pat: e.p,
+        de: tag.de, en: tag.en,
+        clerkDe: 'Der Code dazu ist ' + e.p.replace(/s/g, 'kurz ').replace(/l/g, 'lang ').trim() + '.',
+        clerkEn: 'The code with it is ' + e.p.replace(/s/g, 'short ').replace(/l/g, 'long ').trim() + '.'
+      });
+    });
+    if (!log.length && Array.isArray(d.known)) {
+      const p = d.known.find(x => typeof x === 'string' && /^[sl]+$/.test(x));
+      if (p) {
+        const tag = found('Ein Lichtcode.', 'A light code.', 'im Logbuch des Leuchtturms', 'in the lighthouse logbook', when);
+        push(list, {
+          id: 'code|' + p, draw: 'blink', pat: p, de: tag.de, en: tag.en,
+          clerkDe: 'Kurz und lang, noch ohne Schiff.',
+          clerkEn: 'Short and long, and no ship yet.'
+        });
+      }
+    }
+  }
+  function fromIslands(list) {
+    const raw = readRaw('insel-atlas-v1');
+    if (!Array.isArray(raw)) return;
+    raw.slice(0, 6).forEach(it => {
+      if (!it || typeof it.name !== 'string' || !it.name) return;
+      const tag = found(
+        'Eine Inselkarte von ' + it.name + '.',
+        'An island chart of ' + it.name + '.',
+        'im Atlas', 'in the atlas', whenISO(it.date)
+      );
+      push(list, {
+        id: 'insel|' + (it.date || it.name), draw: 'island', who: it.name,
+        de: tag.de, en: tag.en,
+        clerkDe: 'Eine Insel namens ' + it.name + '. Ich lege sie zu den Schiffen.',
+        clerkEn: 'An island called ' + it.name + '. I put it with the ships.'
+      });
+    });
+  }
+  function fromAfter(list) {
+    const d = readRaw('danach-v1');
+    if (!d || typeof d !== 'object' || !d.candle) return;
+    const when = whenTs(d.t);
+    const burned = !d.candle.lit || Number(d.candle.wax) < 0.15;
+    const tag = found(
+      burned ? 'Eine Kerze, heruntergebrannt.' : 'Eine Kerze, noch hoch.',
+      burned ? 'A candle, burned down.' : 'A candle, still tall.',
+      'im Danach', 'in the After', when
+    );
+    push(list, {
+      id: 'danach|kerze', draw: 'candle', de: tag.de, en: tag.en,
+      clerkDe: 'Sie wartet, auch wenn niemand im Zimmer ist.',
+      clerkEn: 'It waits, even when nobody is in the room.'
+    });
+    const note = d.note || {};
+    if (note.id && NOTES[note.id]) {
+      const wet = !!d.wet;
+      const tagN = found(
+        wet ? 'Ein Zettel, die Tinte ist verlaufen.' : 'Ein Zettel: ' + NOTES[note.id][0],
+        wet ? 'A note, the ink has run.' : 'A note: ' + NOTES[note.id][1],
+        'im Danach', 'in the After', when
+      );
+      push(list, {
+        id: 'danach|zettel', draw: 'note', de: tagN.de, en: tagN.en,
+        clerkDe: 'Jemand hat ihn hingelegt und ist gegangen.',
+        clerkEn: 'Someone left it and went.'
+      });
+    }
+    if (d.coat === 'folded' || d.coat === 'hung') {
+      const tagC = found(
+        d.coat === 'hung' ? 'Ein Mantel an einem Haken.' : 'Ein gefalteter Mantel.',
+        d.coat === 'hung' ? 'A coat on a hook.' : 'A folded coat.',
+        'im Danach', 'in the After', when
+      );
+      push(list, {
+        id: 'danach|mantel', draw: 'coat', de: tagC.de, en: tagC.en,
+        clerkDe: 'Er ist noch warm, oder ich bilde mir das ein.',
+        clerkEn: 'It is still warm, or I am imagining that.'
+      });
+    }
+    if (d.glass && d.glass.ring) {
+      const tagG = found('Ein Ring im leeren Glas.', 'A ring in the empty glass.', 'im Danach', 'in the After', when);
+      push(list, {
+        id: 'danach|ring', draw: 'glass', de: tagG.de, en: tagG.en,
+        clerkDe: 'Das Wasser ist fort. Der Ring bleibt.',
+        clerkEn: 'The water is gone. The ring remains.'
+      });
+    }
+  }
+  function fromTea(list) {
+    const d = readRaw('teestube-abend-v1');
+    if (!d || typeof d !== 'object') return;
+    const recipes = Array.isArray(d.recipes) ? d.recipes : [];
+    recipes.slice(0, 3).forEach((r, i) => {
+      if (!r || !TEA[r.tea]) return;
+      const adds = Array.isArray(r.adds) ? r.adds : [];
+      const addDe = adds.length ? ' mit ' + adds.join(', ') : '';
+      const addEn = adds.length ? ' with ' + adds.map(a => ADD[a] || a).join(', ') : '';
+      const guest = typeof r.guest === 'string' ? r.guest : '';
+      const tag = found(
+        'Ein Rezept: ' + TEA[r.tea][0] + addDe + (guest ? ', für ' + guest : '') + '.',
+        'A recipe: ' + TEA[r.tea][1] + addEn + (guest ? ', for ' + guest : '') + '.',
+        'in der Teestube', 'in the tea room', EVENING
+      );
+      push(list, {
+        id: 'tee|' + (r.key || i), draw: 'cup', who: guest, de: tag.de, en: tag.en,
+        clerkDe: guest ? guest + ' hat das so gewollt.' : 'Jemand hat es aufgeschrieben, bevor der Abend zu war.',
+        clerkEn: guest ? guest + ' wanted it this way.' : 'Someone wrote it down before the evening closed.'
+      });
+    });
+    if (d.cat) {
+      const tag = found('Eine Untertasse.', 'A saucer.', 'in der Teestube', 'in the tea room', EVENING);
+      push(list, {
+        id: 'tee|katze', draw: 'cup', de: tag.de, en: tag.en,
+        clerkDe: 'Die Katze war da. Die Untertasse ist geblieben.',
+        clerkEn: 'The cat was there. The saucer stayed.'
+      });
+    }
+  }
+  function fromEcho(list) {
+    const d = readRaw('nachsprecher-v1');
+    if (!d || typeof d !== 'object') return;
+    const mouths = Array.isArray(d.mouths) ? d.mouths : [];
+    const drawn = mouths.some(m => m && Array.isArray(m.pts) && m.pts.length > 2);
+    if (drawn) {
+      const tag = found('Ein Blatt mit nachgesprochenen Linien.', 'A sheet of repeated lines.', 'beim Nachsprecher', 'at the repeater', NIGHT);
+      push(list, {
+        id: 'echo|blatt', draw: 'note', de: tag.de, en: tag.en,
+        clerkDe: 'Die Linien wiederholen sich, bis sie etwas anderes meinen.',
+        clerkEn: 'The lines repeat until they mean something else.'
+      });
+    }
+    if (d.dialect && (d.dialect.gen | 0) > 0) {
+      const n = d.dialect.gen | 0;
+      const tag = found(
+        'Ein Zettel zum Dialekt, Generation ' + n + '.',
+        'A note on the dialect, generation ' + n + '.',
+        'beim Nachsprecher', 'at the repeater', NIGHT
+      );
+      push(list, {
+        id: 'echo|dialekt', draw: 'note', de: tag.de, en: tag.en,
+        clerkDe: 'Jede Generation spricht ein wenig schiefer.',
+        clerkEn: 'Each generation speaks a little more askew.'
+      });
+    }
+  }
+  function fromOthers(list) {
+    const zopf = readRaw('zopfbaeckerei-v1');
+    if (zopf && Array.isArray(zopf.rack) && zopf.rack.length) {
+      const n = zopf.rack.filter(it => it && (it.kind === 'zopf' || it.kind === 'figur')).length;
+      if (n) {
+        const tag = found(n + ' Zöpfe oder Figuren aus Teig.', n + ' braids or figures of dough.', 'in der Bäckerei', 'in the bakery', EVENING);
+        push(list, { id: 'zopf|rack', draw: 'braid', de: tag.de, en: tag.en, clerkDe: 'Sie duften noch, oder das Holz tut nur so.', clerkEn: 'They still smell of bread, or the wood is pretending.' });
+      }
+    }
+    const glas = readRaw('glasblaeserei-regal');
+    if (Array.isArray(glas) && glas.length && glas[0] && typeof glas[0].name === 'string') {
+      const name = glas[0].name;
+      const tag = found('Ein Glasstück namens ' + name + '.', 'A piece of glass called ' + name + '.', 'in der Glasbläserei', 'in the glass shop', EVENING);
+      push(list, { id: 'glas|0', draw: 'bottle', de: tag.de, en: tag.en, clerkDe: 'Es ist kühl, auch unter der Lampe.', clerkEn: 'It is cool, even under the lamp.' });
+    }
+    const haus = readRaw('lebkuchenhaus-v1');
+    if (haus && haus.v === 1 && (haus.shape || (Array.isArray(haus.decals) && haus.decals.length))) {
+      const n = Array.isArray(haus.decals) ? haus.decals.length : 0;
+      const tag = found('Ein Lebkuchenhaus mit ' + n + ' Verzierungen.', 'A gingerbread house with ' + n + ' decorations.', 'auf dem Lebkuchenregal', 'on the gingerbread shelf', EVENING);
+      push(list, { id: 'lebkuchen|haus', draw: 'box', de: tag.de, en: tag.en, clerkDe: 'Zucker auf dem Holz. Ich wische es später.', clerkEn: 'Sugar on the wood. I will wipe it later.' });
+    }
+    const kerze = readRaw('kerzenzieher-v1');
+    if (kerze && kerze.v === 1 && Array.isArray(kerze.shelf) && kerze.shelf.length) {
+      const color = kerze.shelf[0] && kerze.shelf[0].layers && kerze.shelf[0].layers[0] && WAX[kerze.shelf[0].layers[0].color];
+      const tag = found(
+        color ? 'Eine gezogene Kerze, ' + color[0] + '.' : 'Eine gezogene Kerze.',
+        color ? 'A dipped candle, ' + color[1] + '.' : 'A dipped candle.',
+        'beim Kerzenzieher', 'at the candle dipper', EVENING
+      );
+      push(list, { id: 'kerze|regal', draw: 'candle', de: tag.de, en: tag.en, clerkDe: 'Der Docht ist noch gerade.', clerkEn: 'The wick is still straight.' });
+    }
+    const kristall = readRaw('kristallgarten-v1');
+    if (kristall && kristall.v === 1 && Array.isArray(kristall.crystals) && kristall.crystals.length) {
+      const salt = SALT[kristall.salt] || ['Salz', 'salt'];
+      const tag = found(
+        kristall.crystals.length + ' Kristalle aus ' + salt[0] + '.',
+        kristall.crystals.length + ' crystals of ' + salt[1] + '.',
+        'im Kristallgarten', 'in the crystal garden', EVENING
+      );
+      push(list, { id: 'kristall|garten', draw: 'flake', de: tag.de, en: tag.en, clerkDe: 'Sie funkeln nur, wenn die Lampe schief steht.', clerkEn: 'They sparkle only when the lamp sits crooked.' });
+    }
+    const wind = readRaw('windspiel-v1');
+    if (wind && wind.v === 1 && Array.isArray(wind.notes) && wind.notes.length) {
+      const mat = typeof wind.material === 'string' ? wind.material : '';
+      const tag = found(
+        mat ? 'Ein Windspiel aus ' + mat + '.' : 'Ein Windspiel.',
+        mat ? 'A wind chime of ' + mat + '.' : 'A wind chime.',
+        'beim Windspiel', 'with the wind chime', EVENING
+      );
+      push(list, { id: 'wind|spiel', draw: 'tune', de: tag.de, en: tag.en, clerkDe: 'Es klingt nicht, solange das Fenster zu ist.', clerkEn: 'It does not sound while the window is shut.' });
+    }
+    const schnee = readRaw('schneeflocken-labor-v1');
+    if (schnee && schnee.v === 1 && Array.isArray(schnee.items) && schnee.items.length) {
+      const shape = FLAKE[schnee.items[0] && schnee.items[0].shape];
+      if (shape) {
+        const tag = found('Eine Schneeflocke, ' + shape[0] + '.', 'A snowflake, ' + shape[1] + '.', 'im Labor', 'in the laboratory', EVENING);
+        push(list, { id: 'schnee|0', draw: 'flake', de: tag.de, en: tag.en, clerkDe: 'Sie schmilzt nicht. Das Papier ist trocken.', clerkEn: 'It does not melt. The paper is dry.' });
+      }
+    }
+    const feuer = readRaw('feuerwerk-show-v1');
+    if (feuer && feuer.v === 1 && Array.isArray(feuer.cues) && feuer.cues.length) {
+      const tag = found('Ein Feuerwerkszettel mit ' + feuer.cues.length + ' Einsätzen.', 'A firework sheet with ' + feuer.cues.length + ' cues.', 'bei der Show', 'at the show', NIGHT);
+      push(list, { id: 'feuer|zettel', draw: 'note', de: tag.de, en: tag.en, clerkDe: 'Die Reihenfolge ist wichtiger als die Farbe.', clerkEn: 'The order matters more than the colour.' });
+    }
+    const dose = readRaw('spieldose-werkstatt-v1');
+    if (dose && dose.v === 1 && Array.isArray(dose.slots) && dose.slots.some(Boolean)) {
+      const tag = found('Eine Walze aus der Spieldose.', 'A cylinder from the music box.', 'in der Werkstatt', 'in the workshop', EVENING);
+      push(list, { id: 'dose|walze', draw: 'tune', de: tag.de, en: tag.en, clerkDe: 'Ich drehe sie nicht. Das Büro ist still.', clerkEn: 'I do not turn it. The office is quiet.' });
+    }
+    const vogel = readRaw('playbot-vogelhaus');
+    if (vogel && vogel.book && typeof vogel.book === 'object') {
+      Object.keys(BIRDS).forEach(id => {
+        const b = vogel.book[id];
+        if (!b || !(b.n > 0)) return;
+        const tag = found(
+          'Eine Notiz: ' + BIRDS[id][0] + ', ' + (b.n | 0) + ' mal.',
+          'A note: ' + BIRDS[id][1] + ', ' + (b.n | 0) + ' times.',
+          'am Vogelhaus', 'at the birdhouse', whenTs(b.t)
+        );
+        push(list, { id: 'vogel|' + id, draw: 'note', de: tag.de, en: tag.en, clerkDe: 'Der Stift ist klein, die Buchstaben auch.', clerkEn: 'The pencil is small, and so are the letters.' });
+      });
+    }
+    const flieger = readRaw('papierflieger-v1');
+    if (flieger && flieger.design && PLANES[flieger.design]) {
+      const tag = found(
+        'Ein Papierflieger, ' + PLANES[flieger.design][0] + '.',
+        'A paper plane, ' + PLANES[flieger.design][1] + '.',
+        'auf dem Pult', 'on the desk', EVENING
+      );
+      push(list, { id: 'flieger|' + flieger.design, draw: 'ticket', de: tag.de, en: tag.en, clerkDe: 'Die Nase ist ein wenig schief.', clerkEn: 'The nose is a little crooked.' });
+    }
+    const tide = readRaw('playbot-tide-pool-journal');
+    if (tide && tide.v === 1 && tide.found && typeof tide.found === 'object') {
+      const n = Object.keys(tide.found).filter(k => tide.found[k]).length;
+      if (n) {
+        const tag = found('Ein Blatt aus dem Gezeitenbecken, ' + n + ' Funde.', 'A page from the tide pool, ' + n + ' finds.', 'am Becken', 'at the pool', EVENING);
+        push(list, { id: 'tide|blatt', draw: 'note', de: tag.de, en: tag.en, clerkDe: 'Es riecht nicht nach Salz. Nur nach Papier.', clerkEn: 'It does not smell of salt. Only of paper.' });
+      }
+    }
+    const wunsch = readRaw('lv-wishes');
+    if (wunsch && wunsch.stars && typeof wunsch.stars === 'object') {
+      let n = 0;
+      Object.keys(wunsch.stars).forEach(k => { n += wunsch.stars[k] | 0; });
+      if (n > 0) {
+        const tag = found('Ein Wunschzettel, ' + n + ' Sterne.', 'A wish slip, ' + n + ' stars.', 'im kleinen Tal', 'in the little valley', EVENING);
+        push(list, { id: 'tal|wunsch', draw: 'note', de: tag.de, en: tag.en, clerkDe: 'Wünsche lege ich nicht zurück.', clerkEn: 'I do not put wishes back.' });
+      }
+    }
+    const bahn = readRaw('modelleisenbahn-v1');
+    if (bahn && bahn.v === 1 && Array.isArray(bahn.track) && bahn.track.length) {
+      let name = '';
+      bahn.track.forEach(t => { if (!name && t && typeof t[6] === 'string' && t[6]) name = t[6]; });
+      const tag = found(
+        name ? 'Ein Gleisplan, Bahnhof ' + name + '.' : 'Ein Gleisplan, ' + bahn.track.length + ' Felder.',
+        name ? 'A track plan, station ' + name + '.' : 'A track plan, ' + bahn.track.length + ' squares.',
+        'bei der Modelleisenbahn', 'with the model railway', EVENING
+      );
+      push(list, { id: 'bahn|plan', draw: 'ticket', de: tag.de, en: tag.en, clerkDe: 'Die Züge darauf sind zu klein für Fahrgäste.', clerkEn: 'The trains on it are too small for passengers.' });
+    }
+  }
+
+  function gather() {
+    const list = [];
+    try { fromIslands(list); } catch (e) {}
+    try { fromLight(list); } catch (e) {}
+    try { fromTrain(list); } catch (e) {}
+    try { fromTea(list); } catch (e) {}
+    try { fromAfter(list); } catch (e) {}
+    try { fromEcho(list); } catch (e) {}
+    try { fromOthers(list); } catch (e) {}
+    items = list;
+    if (page * pageSize() >= items.length) page = 0;
+    if (sel >= items.length) sel = items.length ? 0 : -1;
+  }
+  function pageSize() { return innerHeight < 520 ? 6 : 9; }
+  function visible() {
+    const n = pageSize();
+    return items.slice(page * n, page * n + n);
+  }
+  function linkFor(item) {
+    const ship = items.find(i => i.draw === 'ship' && i.who);
+    const isle = items.find(i => i.draw === 'island' && i.who);
+    if (ship && isle && (item.draw === 'ship' || item.draw === 'island')) {
+      return {
+        de: 'Ein Schiff namens ' + ship.who + ', und eine Insel namens ' + isle.who + '. Ob es je dort angelegt hat.',
+        en: 'A ship called ' + ship.who + ', and an island called ' + isle.who + '. I wonder if it ever docked there.'
+      };
+    }
+    const cup = items.find(i => i.draw === 'cup' && i.who);
+    const rider = items.find(i => i.draw === 'coat' && i.who);
+    if (cup && rider && (item === cup || item === rider) && cup.who !== rider.who) {
+      return {
+        de: 'In der Teestube heisst es ' + cup.who + '. Im Zug war ' + rider.who + '. Vielleicht kennen sie sich.',
+        en: 'In the tea room the name is ' + cup.who + '. On the train there was ' + rider.who + '. Perhaps they know each other.'
+      };
+    }
+    return null;
+  }
+  function speak(item) {
+    const L = lang();
+    if (!item) {
+      return {
+        tag: '',
+        clerk: items.length
+          ? (L === 'de' ? 'Tippe ein Ding an. Ich sage, was ich noch weiss.' : 'Tap a thing. I will say what I still know.')
+          : (L === 'de'
+            ? 'Noch ist fast nichts da. Die Dinge kommen, wenn du gereist bist.'
+            : 'Almost nothing is here yet. Things arrive once you have travelled.')
+      };
+    }
+    const link = linkFor(item);
+    let clerk = L === 'de' ? item.clerkDe : item.clerkEn;
+    if (item.again) clerk = (L === 'de' ? 'Den hattest du schon in der Hand. ' : 'You have held this one before. ') + clerk;
+    if (link) clerk = clerk + ' ' + (L === 'de' ? link.de : link.en);
+    return { tag: L === 'de' ? item.de : item.en, clerk: clerk };
+  }
+
+  function ensureAudio() {
+    if (audioOn) return;
+    audioOn = true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = new AC();
+      if (actx.state === 'suspended') actx.resume();
+    } catch (e) { actx = null; }
+  }
+  function tick() {
+    if (!actx || actx.state !== 'running') return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.frequency.value = 740;
+    o.type = 'sine';
+    g.gain.setValueAtTime(0.0001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.02, actx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.06);
+    o.connect(g); g.connect(actx.destination);
+    o.start();
+    o.stop(actx.currentTime + 0.07);
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawThing(it, x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (it.draw === 'flower') {
+      ctx.fillStyle = '#c45a6a';
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(i) * 7, Math.sin(i) * 7 - 6, 4, 6, i, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#e2b15a';
+      ctx.beginPath();
+      ctx.arc(0, -6, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (it.draw === 'island') {
+      ctx.fillStyle = '#6f9a62';
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 16, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d7e4ea';
+      ctx.fillRect(-18, 4, 36, 4);
+    } else if (it.draw === 'ship') {
+      ctx.fillStyle = '#6a5438';
+      ctx.fillRect(-12, 2, 24, 5);
+      ctx.strokeStyle = '#f3e6c8';
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.lineTo(0, -16);
+      ctx.lineTo(12, -2);
+      ctx.stroke();
+    } else if (it.draw === 'candle') {
+      ctx.fillStyle = '#f3e6c0';
+      ctx.fillRect(-4, -14, 8, 18);
+      ctx.strokeStyle = '#e2b15a';
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(0, -20);
+      ctx.stroke();
+    } else if (it.draw === 'coat') {
+      ctx.fillStyle = '#3a3348';
+      ctx.beginPath();
+      ctx.moveTo(-10, -16);
+      ctx.lineTo(10, -16);
+      ctx.lineTo(14, 6);
+      ctx.lineTo(-14, 6);
+      ctx.fill();
+    } else if (it.draw === 'cup') {
+      ctx.strokeStyle = '#f3e6c8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-8, -10, 16, 12);
+      ctx.beginPath();
+      ctx.arc(10, -4, 4, -1, 1);
+      ctx.stroke();
+    } else if (it.draw === 'bottle' || it.draw === 'glass') {
+      ctx.strokeStyle = '#d5ebe8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-6, -8, 12, 16);
+      ctx.strokeRect(-3, -14, 6, 6);
+    } else if (it.draw === 'braid') {
+      ctx.strokeStyle = '#e2b15a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-8, -14);
+      ctx.bezierCurveTo(8, -6, -8, 0, 8, 8);
+      ctx.stroke();
+    } else if (it.draw === 'flake') {
+      ctx.strokeStyle = '#f4f7fb';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(i) * 12, Math.sin(i) * 12 - 4);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-Math.cos(i) * 12, -Math.sin(i) * 12 - 4);
+        ctx.stroke();
+      }
+    } else if (it.draw === 'tune') {
+      ctx.strokeStyle = '#e2b15a';
+      ctx.strokeRect(-10, -8, 20, 12);
+      ctx.beginPath();
+      ctx.arc(0, -2, 5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (it.draw === 'box') {
+      ctx.fillStyle = '#8a5a32';
+      ctx.fillRect(-12, -10, 24, 16);
+      ctx.strokeStyle = '#f3e6c8';
+      ctx.strokeRect(-12, -10, 24, 16);
+    } else if (it.draw === 'blink') {
+      ctx.fillStyle = '#f6e7b0';
+      const p = it.pat || 's';
+      for (let i = 0; i < p.length; i++) ctx.fillRect(-12 + i * 7, p.charAt(i) === 'l' ? -12 : -8, p.charAt(i) === 'l' ? 5 : 3, 4);
+    } else {
+      ctx.fillStyle = '#f3e6c8';
+      ctx.fillRect(-10, -12, 20, 14);
+      ctx.strokeStyle = '#8a6a3a';
+      ctx.strokeRect(-10, -12, 20, 14);
+    }
+    ctx.restore();
+  }
+  function drawClock(x, y, t) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = '#f6edd8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3a2418';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(t / 60 * Math.PI * 2) * 8, -Math.cos(t / 60 * Math.PI * 2) * 8);
+    ctx.moveTo(0, 0);
+    const m = (t % 3600) / 3600;
+    ctx.lineTo(Math.sin(m * Math.PI * 2) * 11, -Math.cos(m * Math.PI * 2) * 11);
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawClerk(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = '#6b4428';
+    ctx.fillRect(-34, 8, 78, 10);
+    ctx.fillStyle = '#4a3424';
+    ctx.fillRect(-28, -6, 22, 16);
+    ctx.fillStyle = '#e6d2b8';
+    ctx.beginPath();
+    ctx.arc(0, -28, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#c8b8a4';
+    ctx.beginPath();
+    ctx.arc(-4, -28, 3.2, 0, Math.PI * 2);
+    ctx.arc(4, -28, 3.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#d8d0c4';
+    ctx.beginPath();
+    ctx.arc(0, -36, 11, Math.PI, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+  function draw() {
+    const now = new Date();
+    const sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    hits = [];
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#4a3020');
+    g.addColorStop(1, '#2a1c14');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    const lampX = W * 0.72, lampY = 28;
+    ctx.fillStyle = 'rgba(242, 196, 110, .16)';
+    ctx.beginPath();
+    ctx.ellipse(lampX, lampY + 70, W * 0.28, H * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e2b15a';
+    ctx.beginPath();
+    ctx.arc(lampX, lampY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    drawClock(W - 36, 36, sec);
+    const rows = pageSize() > 6 ? 3 : 2;
+    const cols = 3;
+    const top = 58;
+    const shelfH = Math.max(78, (H - top - 78) / rows);
+    const show = visible();
+    for (let r = 0; r < rows; r++) {
+      const y = top + r * shelfH + shelfH - 18;
+      ctx.fillStyle = '#6b4428';
+      ctx.fillRect(18, y, W - 36, 10);
+      ctx.fillStyle = 'rgba(0,0,0,.25)';
+      ctx.fillRect(18, y + 10, W - 36, 4);
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (i >= show.length) continue;
+        const it = show[i];
+        const x = 18 + (c + 0.5) * ((W - 36) / cols);
+        ctx.strokeStyle = '#c4a574';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y - 28);
+        ctx.stroke();
+        const seen = own.seen.indexOf(it.id) >= 0;
+        ctx.fillStyle = seen ? '#efe4c4' : '#f7f1e2';
+        roundRect(x - 28, y - 46, 56, 18, 2);
+        ctx.fill();
+        ctx.strokeStyle = sel >= 0 && items[sel] === it ? '#e2b15a' : '#8a6a3a';
+        ctx.stroke();
+        ctx.fillStyle = '#3a2418';
+        ctx.font = 'italic 9px Georgia, serif';
+        ctx.textAlign = 'center';
+        const labels = {
+          flower: ['Blume', 'Flower'], ticket: ['Fahrschein', 'Ticket'], note: ['Zettel', 'Note'],
+          candle: ['Kerze', 'Candle'], coat: ['Mantel', 'Coat'], cup: ['Tasse', 'Cup'],
+          bottle: ['Glas', 'Glass'], glass: ['Glas', 'Glass'], braid: ['Zopf', 'Braid'],
+          flake: ['Kristall', 'Crystal'], tune: ['Walze', 'Tune'], box: ['Schachtel', 'Box'],
+          blink: ['Code', 'Code'], island: ['Insel', 'Island'], ship: ['Schiff', 'Ship']
+        };
+        const pair = labels[it.draw] || ['Ding', 'Thing'];
+        const named = it.who && (it.draw === 'island' || it.draw === 'ship' || it.draw === 'coat' || it.draw === 'cup');
+        const short = named ? it.who : (lang() === 'de' ? pair[0] : pair[1]);
+        ctx.fillText(short.slice(0, 14), x, y - 34);
+        drawThing(it, x, y - 8);
+        hits.push({ i: page * pageSize() + i, x: x, y: y - 20, r: 34 });
+      }
+    }
+    if (!items.length) {
+      ctx.fillStyle = 'rgba(246,237,216,.35)';
+      for (let i = 0; i < 18; i++) ctx.fillRect(40 + (i * 97) % (W - 80), 80 + (i * 53) % Math.max(40, H - 160), 2, 2);
+    }
+    drawClerk(72, H - 46);
+  }
+  function paint() {
+    const L = lang();
+    const item = sel >= 0 ? items[sel] : null;
+    const said = speak(item);
+    const key = [L, said.tag, said.clerk, page, items.length, bookOpen, own.book.length, wrote].join('|');
+    if (key !== domKey) {
+      domKey = key;
+      $('tag').textContent = said.tag;
+      $('clerk').textContent = said.clerk;
+      $('bPrev').hidden = items.length <= pageSize();
+      $('bNext').hidden = items.length <= pageSize();
+      const links = $('links');
+      links.hidden = items.length > 0;
+      if (!items.length && !links.childElementCount) {
+        DOORS.forEach(d => {
+          const a = document.createElement('a');
+          a.href = d[0];
+          a.textContent = L === 'de' ? d[1] : d[2];
+          links.appendChild(a);
+        });
+      } else if (!items.length) {
+        [...links.children].forEach((a, i) => { a.textContent = L === 'de' ? DOORS[i][1] : DOORS[i][2]; });
+      }
+      const box = $('bookLines');
+      box.replaceChildren();
+      if (!own.book.length) {
+        const p = document.createElement('p');
+        p.textContent = L === 'de' ? 'Noch keine Zeile.' : 'No line yet.';
+        box.appendChild(p);
+      } else {
+        own.book.forEach(row => {
+          const p = document.createElement('p');
+          p.textContent = row.line;
+          box.appendChild(p);
+        });
+      }
+      $('bookIn').disabled = wrote;
+      $('bSign').disabled = wrote;
+    }
+  }
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    draw();
+  }
+  function choose(i) {
+    if (i < 0 || i >= items.length) return;
+    sel = i;
+    const it = items[i];
+    const already = own.seen.indexOf(it.id) >= 0;
+    it.again = already;
+    if (!already) {
+      own.seen.push(it.id);
+      saveOwn();
+    }
+    domKey = '';
+    paint();
+    draw();
+  }
+  function pointer(e) {
+    ensureAudio();
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    let best = -1, bestD = 1e9;
+    hits.forEach(h => {
+      const d = Math.hypot(h.x - x, h.y - y);
+      if (d < h.r && d < bestD) { best = h.i; bestD = d; }
+    });
+    if (best >= 0) choose(best);
+  }
+  function sign(ev) {
+    ev.preventDefault();
+    ensureAudio();
+    if (wrote) return;
+    let line = $('bookIn').value.replace(/\u00df/g, 'ss').replace(/\u1e9e/g, 'SS').replace(/\s+/g, ' ').trim();
+    if (!line) return;
+    line = line.slice(0, 80);
+    own.book.unshift({ line: line, t: Date.now() });
+    own.book = own.book.slice(0, 16);
+    wrote = true;
+    $('bookIn').value = '';
+    saveOwn();
+    domKey = '';
+    paint();
+  }
+
+  own = loadOwn();
+  gather();
+  $('bPrev').addEventListener('click', () => {
+    ensureAudio();
+    const n = Math.ceil(items.length / pageSize()) || 1;
+    page = (page - 1 + n) % n;
+    domKey = '';
+    paint();
+    draw();
+  });
+  $('bNext').addEventListener('click', () => {
+    ensureAudio();
+    const n = Math.ceil(items.length / pageSize()) || 1;
+    page = (page + 1) % n;
+    domKey = '';
+    paint();
+    draw();
+  });
+  $('bBook').addEventListener('click', () => {
+    ensureAudio();
+    bookOpen = !bookOpen;
+    $('guest').hidden = !bookOpen;
+    domKey = '';
+    paint();
+  });
+  $('bLook').addEventListener('click', () => {
+    ensureAudio();
+    gather();
+    domKey = '';
+    paint();
+    draw();
+  });
+  $('bookForm').addEventListener('submit', sign);
+  canvas.addEventListener('pointerdown', pointer);
+  window.addEventListener('resize', fit);
+  window.addEventListener('pblangchange', () => { domKey = ''; paint(); draw(); });
+  fit();
+  paint();
+  function frame(now) {
+    if (audioOn && actx && now - lastTick > 1000) {
+      lastTick = now;
+      tick();
+      draw();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__fund = {
+    ready: true,
+    pick: choose,
+    snap() {
+      const said = speak(sel >= 0 ? items[sel] : null);
+      return {
+        empty: items.length === 0,
+        n: items.length,
+        page: page,
+        items: items.map(it => ({ id: it.id, draw: it.draw, who: it.who || '', de: it.de, en: it.en, clerkDe: it.clerkDe, clerkEn: it.clerkEn })),
+        tag: said.tag,
+        clerk: said.clerk,
+        seen: own.seen.slice(),
+        book: own.book.map(b => b.line),
+        links: [...$('links').querySelectorAll('a')].map(a => a.getAttribute('href'))
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Das Fundbüro":"The Lost and Found",
+"Das Fundbüro: hier landen Dinge aus den anderen Zimmern.":"The Lost and Found: things from the other rooms end up here.",
+"Die Uhr tickt leise, sobald du da bist.":"The clock ticks quietly once you are here.",
+"Regale im Fundbüro":"Shelves in the lost and found",
+"Gästebuch":"Guest book",
+"Eine kurze Zeile":"A short line",
+"Eintragen":"Sign",
+"Vorherige Reihe":"Previous row",
+"Nächste Reihe":"Next row",
+"Nachsehen":"Look again",
+"Der Nachtzug":"The Night Train",
+"Die Insel von heute":"Today's Island",
+"Der Leuchtturmcode":"The Lighthouse Keeper's Code",
+"Das Danach":"The After",
+"Die Teestube":"The Tea Room",
+"Der Nachsprecher":"The Repeater"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
