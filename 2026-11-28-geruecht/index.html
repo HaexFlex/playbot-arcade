@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Das Gerücht</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23f3e2c4' width='32' height='32'/%3E%3Cpath d='M6 22 L16 8 L26 22Z' fill='%23a6523c'/%3E%3Crect x='10' y='20' width='12' height='8' fill='%23f6efe2'/%3E%3C/svg%3E">
+<meta name="description" content="Das Gerücht: ein Dorf, das Sätze weitererzählt.">
+<meta name="theme-color" content="#f3e2c4">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#f3e2c4;color:#3a2a22;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.02em;line-height:1.05}
+#hint{margin:3px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.62}
+#bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a48;background:#fffaf2;color:#3a2a22;cursor:pointer;touch-action:manipulation}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#1d3a30}
+#body{flex:1;min-height:0;display:flex}
+#stage{flex:1;min-width:0;min-height:140px;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+aside{width:270px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;background:#fff6e8;border-left:1px solid rgba(58,42,34,.12);overflow:auto}
+aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.55}
+#tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#tree li{display:flex;flex-direction:column;gap:2px;padding-bottom:4px;border-bottom:1px solid rgba(58,42,34,.08)}
+.sent{font:600 13.5px/1.35 Georgia,serif}
+.sent span{margin-right:.28em}
+.meta{font:600 11.5px/1.2 system-ui,sans-serif;opacity:.7}
+li.counter .sent{color:#6a4028}
+#controls{flex:0 0 auto;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#fff6e8;border-top:1px solid rgba(58,42,34,.12)}
+#tabs,#chips,#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#chips{min-height:44px;max-height:92px;overflow:auto}
+#who,#line{margin:0;font:600 13px/1.3 system-ui,sans-serif}
+#line{flex:1;min-width:140px;opacity:.8}
+button.chip,button.tab,#whisper,#counter{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 10px;border-radius:999px;border:1px solid #c4a888;background:#fffaf2;color:#3a2a22;cursor:pointer;touch-action:manipulation}
+button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
+#whisper{background:#a6523c;color:#fffaf2;border-color:#7a3828}
+#counter{background:#f0d7b4}
+@media (max-width:760px){
+  #body{flex-direction:column}
+  aside{width:auto;height:128px;border-left:0;border-top:1px solid rgba(58,42,34,.12)}
+}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px;padding-bottom:0}
+  h1{font-size:18px}
+  #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  aside{width:210px}
+  #chips{flex-wrap:nowrap;overflow-x:auto;max-height:none}
+  #controls{padding-top:4px;padding-bottom:4px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <h1>Das Gerücht</h1>
+      <p id="hint">Such dir jemanden und flüster ein paar Worte.</p>
+    </div>
+    <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+  </header>
+  <div id="body">
+    <div id="stage"><canvas id="c" aria-label="Ein Dorf von oben"></canvas></div>
+    <aside>
+      <h2>Stammbaum</h2>
+      <ul id="tree"></ul>
+    </aside>
+  </div>
+  <footer id="controls">
+    <div id="tabs" role="tablist">
+      <button type="button" class="tab" data-slot="0" aria-pressed="true">Wer</button>
+      <button type="button" class="tab" data-slot="1" aria-pressed="false">Tat</button>
+      <button type="button" class="tab" data-slot="2" aria-pressed="false">Was</button>
+      <button type="button" class="tab" data-slot="3" aria-pressed="false">Wo</button>
+    </div>
+    <div id="chips"></div>
+    <div id="bar">
+      <p id="who"></p>
+      <p id="line"></p>
+      <button type="button" id="whisper">Flüstern</button>
+      <button type="button" id="counter">Dagegen</button>
+    </div>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const SUBJ = ['der Bäcker', 'die Müllerin', 'der Bürgermeister', 'die Katze', 'das Kind', 'die Fremde', 'der Pfarrer', 'die Fischerin'];
+  const VERB = ['versteckte', 'stahl', 'sah', 'küsste', 'vergrub', 'jagte'];
+  const OBJ = ['eine Gans', 'drei Gänse', 'ein Wolf', 'eine Münze', 'ein Beutel', 'ein Schatz', 'ein Brief', 'ein Geheimnis', 'ein Fluch', 'ein Schlüssel', 'ein Bund', 'die Tür', 'ein Hut', 'eine Krone', 'der Thron', 'eine Glocke', 'das Geläut', 'der Sturm'];
+  const PLACE = ['an der Brücke', 'am Brunnen', 'auf dem Markt', 'im Wirtshaus', 'in der Mühle', 'am Tor'];
+  const LISTS = [SUBJ, VERB, OBJ, PLACE];
+  const NAMES = ['Ada', 'Otto', 'Mira', 'Lars', 'Nila', 'Enno', 'Thea', 'Ruben', 'Ida', 'Mats', 'Lotte', 'Finn', 'Anja', 'Piet', 'Svea', 'Joris', 'Nele', 'Tammo', 'Elin', 'Bo', 'Kira', 'Holm', 'Ylva', 'Aksel'];
+  const TRAIT_WORD = { forgetful: 'vergesslich', dramatic: 'dramatisch', loyal: 'treu', sceptic: 'skeptisch', gossip: 'geschwätzig' };
+  const CLOTH = ['#a6523c', '#3f6b58', '#c4873a', '#3d5674', '#7a4e74', '#8a5a3a', '#4e6a3a', '#a67858'];
+  const PLACES = [
+    { k: 'bridge', x: 0.50, y: 0.84 },
+    { k: 'well', x: 0.42, y: 0.42 },
+    { k: 'market', x: 0.64, y: 0.36 },
+    { k: 'tavern', x: 0.80, y: 0.50 },
+    { k: 'mill', x: 0.16, y: 0.50 },
+    { k: 'gate', x: 0.12, y: 0.28 },
+    { k: 'house', x: 0.24, y: 0.18 },
+    { k: 'house', x: 0.40, y: 0.16 },
+    { k: 'house', x: 0.56, y: 0.18 },
+    { k: 'house', x: 0.72, y: 0.20 },
+    { k: 'house', x: 0.26, y: 0.58 },
+    { k: 'house', x: 0.42, y: 0.60 },
+    { k: 'house', x: 0.58, y: 0.58 },
+    { k: 'house', x: 0.74, y: 0.62 }
+  ];
+  const SIMILAR = {
+    0: [[0, 1], [2, 6], [4, 5]],
+    1: [[0, 4], [2, 5], [1, 3]],
+    3: [[0, 1], [2, 3], [4, 5]]
+  };
+
+  const $ = id => document.getElementById(id);
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, time = 0, last = 0;
+  let picked = -1;
+  let slot = 0;
+  let choice = [-1, -1, -1, -1];
+  const rumours = [];
+  const villagers = [];
+  let audioOn = false, userMuted = false;
+  const AU = {};
+
+  function traitFor(i) {
+    if (i < 5) return 'forgetful';
+    if (i < 10) return 'dramatic';
+    if (i < 15) return 'loyal';
+    if (i < 19) return 'sceptic';
+    return 'gossip';
+  }
+  function phrase(slotI, index) {
+    if (index < 0) return '…';
+    return LISTS[slotI][index];
+  }
+  function isWild(words) {
+    return words[2] >= 0 && words[2] % 3 === 2;
+  }
+  function similar(slotI, value) {
+    if (value < 0) return value;
+    if (slotI === 2) {
+      const b = Math.floor(value / 3);
+      const lv = value % 3;
+      const pairs = [[0, 3], [1, 4], [2, 5]];
+      const pair = pairs.find(p => p[0] === b || p[1] === b);
+      if (!pair) return value;
+      const nb = pair[0] === b ? pair[1] : pair[0];
+      return nb * 3 + lv;
+    }
+    const pair = (SIMILAR[slotI] || []).find(p => p[0] === value || p[1] === value);
+    if (!pair) return value;
+    return pair[0] === value ? pair[1] : pair[0];
+  }
+  function mutate(words, trait, roll) {
+    const r = roll == null ? Math.random() : roll;
+    const w = words.slice();
+    if (trait === 'loyal') return w;
+    if (trait === 'forgetful') {
+      if (r < 0.35) return null;
+      w[(Math.floor(r * 3) % 3) + 1] = -1;
+      return w;
+    }
+    if (trait === 'dramatic') {
+      if (w[2] >= 0 && w[2] % 3 < 2) w[2] += 1;
+      return w;
+    }
+    const which = r < 0.34 ? 0 : r < 0.67 ? 1 : 3;
+    w[which] = similar(which, w[which]);
+    return w;
+  }
+  function accepts(trait, words, counter) {
+    if (trait === 'sceptic' && isWild(words) && !counter) return false;
+    return true;
+  }
+  function mergeWords(a, b) {
+    return [a[0], a[1], b[2], b[3]];
+  }
+  function keyOf(words, counter) {
+    return (counter ? 'c:' : 'r:') + words.join(',');
+  }
+  function believers(id) {
+    let n = 0;
+    for (let i = 0; i < villagers.length; i++) if (villagers[i].belief === id) n++;
+    return n;
+  }
+  function adopt(words, counter, parent, by) {
+    const k = keyOf(words, !!counter);
+    const found = rumours.find(r => r.k === k);
+    if (found) return found.id;
+    if (rumours.length >= 40) return parent == null ? 0 : parent;
+    const id = rumours.length;
+    rumours.push({ id, k, parent, by, words: words.slice(), counter: !!counter, t: time });
+    return id;
+  }
+  function chooseDest(v, roll) {
+    const w = PLACES.map(() => 1);
+    if (v.belief >= 0) {
+      const r = rumours[v.belief];
+      const obj = r.words[2];
+      const place = r.words[3];
+      if (!r.counter && isWild(r.words) && place >= 0 && place < w.length) w[place] = 0;
+      if (!r.counter && obj >= 0 && Math.floor(obj / 3) === 1 && place === 2 && w[2] > 0) w[2] = 4;
+    }
+    let sum = 0;
+    for (let i = 0; i < w.length; i++) sum += w[i];
+    if (sum <= 0) return 1;
+    let x = (roll == null ? Math.random() : roll) * sum;
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] <= 0) continue;
+      x -= w[i];
+      if (x <= 0) return i;
+    }
+    return 1;
+  }
+  function setDest(v, roll) {
+    v.dest = chooseDest(v, roll);
+    v.tx = PLACES[v.dest].x + ((v.i % 3) - 1) * 0.012;
+    v.ty = PLACES[v.dest].y + (v.i % 2 ? 0.012 : -0.01);
+  }
+  function bubble(v, words) {
+    v.say = words ? words.slice() : null;
+    v.sayUntil = time + 6;
+  }
+  function nearest(from, other) {
+    let best = null, bestD = 0.08;
+    villagers.forEach(v => {
+      if (v === from || v === other) return;
+      const d = Math.hypot(v.x - from.x, v.y - from.y);
+      if (d < bestD) { best = v; bestD = d; }
+    });
+    return best;
+  }
+  function give(v, words, counter, parent, by) {
+    if (!accepts(v.trait, words, counter)) return false;
+    v.belief = adopt(words, counter, parent, by);
+    bubble(v, words);
+    setDest(v);
+    return true;
+  }
+  function exchange(ai, bi) {
+    const a = villagers[ai], b = villagers[bi];
+    if (!a || !b) return;
+    if (a.belief < 0 && b.belief < 0) return;
+    let speaker = a, listener = b;
+    if (a.belief < 0) { speaker = b; listener = a; }
+    else if (b.belief >= 0 && Math.random() < 0.5) { speaker = b; listener = a; }
+    const src = rumours[speaker.belief];
+    if (!src) return;
+    bubble(speaker, src.words);
+    if (speaker.trait === 'sceptic' && isWild(src.words) && !src.counter) return;
+    let words = src.words.slice();
+    let counter = src.counter;
+    if (listener.belief >= 0 && (speaker.trait === 'gossip' || speaker.trait === 'dramatic') && Math.random() < 0.45) {
+      const other = rumours[listener.belief];
+      if (other) words = mergeWords(src.words, other.words);
+      counter = counter && other && other.counter;
+    } else {
+      const next = mutate(words, speaker.trait);
+      if (!next) { speaker.belief = -1; setDest(speaker); renderTree(); return; }
+      words = next;
+    }
+    if (!give(listener, words, counter, src.id, speaker.i)) return;
+    if (speaker.trait === 'gossip') {
+      const third = nearest(speaker, listener);
+      if (third) give(third, words, counter, src.id, speaker.i);
+    }
+    renderTree();
+  }
+  function whisper(i, words, counter) {
+    const v = villagers[i];
+    if (!v || words.some(n => n < 0)) return;
+    v.belief = adopt(words.slice(), !!counter, null, i);
+    bubble(v, words);
+    setDest(v);
+    renderTree();
+    click();
+  }
+
+  function renderLine() {
+    const line = $('line');
+    line.replaceChildren();
+    choice.forEach((n, i) => {
+      const s = document.createElement('span');
+      s.textContent = n < 0 ? '…' : phrase(i, n);
+      line.appendChild(s);
+      if (i < 3) line.appendChild(document.createTextNode(' '));
+    });
+  }
+  function renderChips() {
+    const box = $('chips');
+    box.replaceChildren();
+    const list = slot === 2 ? [0, 3, 6, 9, 12, 15] : LISTS[slot].map((_, i) => i);
+    list.forEach(index => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.textContent = phrase(slot, index);
+      b.setAttribute('aria-pressed', choice[slot] === index ? 'true' : 'false');
+      b.addEventListener('click', () => {
+        choice[slot] = index;
+        renderChips();
+        renderLine();
+        click();
+      });
+      box.appendChild(b);
+    });
+  }
+  function renderWho() {
+    const el = $('who');
+    if (picked < 0) { el.textContent = ''; return; }
+    const v = villagers[picked];
+    el.textContent = NAMES[v.i] + ' · ' + TRAIT_WORD[v.trait];
+  }
+  function renderTree() {
+    const ul = $('tree');
+    ul.replaceChildren();
+    function add(parent, depth) {
+      rumours.filter(r => r.parent === parent).forEach(r => {
+        const li = document.createElement('li');
+        if (r.counter) li.className = 'counter';
+        li.style.marginLeft = (depth * 12) + 'px';
+        const sent = document.createElement('div');
+        sent.className = 'sent';
+        if (r.counter) {
+          const tag = document.createElement('span');
+          tag.textContent = 'Dagegen';
+          sent.appendChild(tag);
+        }
+        r.words.forEach((n, i) => {
+          const s = document.createElement('span');
+          s.textContent = phrase(i, n);
+          sent.appendChild(s);
+        });
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.appendChild(document.createTextNode(NAMES[r.by] + ' · '));
+        const count = document.createElement('span');
+        count.textContent = 'Glauben: ' + believers(r.id);
+        meta.appendChild(count);
+        li.append(sent, meta);
+        ul.appendChild(li);
+        add(r.id, depth + 1);
+      });
+    }
+    add(null, 0);
+  }
+
+  function setText(el, src) {
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.textContent = src;
+  }
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    setText($('bSound'), on ? 'Ton an' : 'Ton aus');
+    $('bSound').setAttribute('aria-pressed', on ? 'true' : 'false');
+    const label = on ? 'Ton ist an' : 'Ton ist aus';
+    if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
+    const talking = villagers.some(v => v.say && time < v.sayUntil);
+    if (AU.sea) AU.sea.gain.value = on ? (talking ? 0.05 : 0.022) : 0;
+    if (AU.master) AU.master.gain.value = on ? 0.3 : 0;
+  }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0.3;
+        master.connect(ac.destination);
+        AU.master = master;
+        const len = ac.sampleRate * 2;
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        let n = 0;
+        for (let i = 0; i < len; i++) n = n * 0.96 + (Math.random() * 2 - 1) * 0.04, data[i] = n * 4;
+        const src = ac.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 480;
+        const sea = ac.createGain();
+        sea.gain.value = 0.022;
+        src.connect(filter); filter.connect(sea); sea.connect(master); src.start();
+        AU.sea = sea;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume();
+    } catch (e) {}
+  }
+  function tone(freq, dur, vol) {
+    if (!AU.ac || !audioOn || userMuted) return;
+    const t0 = AU.ac.currentTime;
+    const o = AU.ac.createOscillator();
+    const g = AU.ac.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(AU.master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function click() { tone(620, 0.04, 0.02); }
+  function worldGesture() {
+    if (userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    syncSound();
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function house(x, y, s) {
+    ctx.fillStyle = '#a6523c';
+    ctx.beginPath();
+    ctx.moveTo(x - s, y);
+    ctx.lineTo(x, y - s * 0.9);
+    ctx.lineTo(x + s, y);
+    ctx.fill();
+    ctx.fillStyle = '#f6efe2';
+    ctx.fillRect(x - s * 0.72, y, s * 1.44, s * 0.85);
+    ctx.fillStyle = '#e7b15a';
+    ctx.fillRect(x - s * 0.18, y + s * 0.28, s * 0.36, s * 0.28);
+  }
+  function draw() {
+    ctx.fillStyle = '#8eae72';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#7ea062';
+    ctx.beginPath();
+    ctx.ellipse(W * 0.3, H * 0.35, W * 0.22, H * 0.16, 0, 0, Math.PI * 2);
+    ctx.ellipse(W * 0.7, H * 0.55, W * 0.2, H * 0.14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(214,186,140,.75)';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    const wellX = W * 0.42, wellY = H * 0.42;
+    PLACES.forEach(p => {
+      if (p.k === 'well' || p.k === 'house') return;
+      ctx.beginPath();
+      ctx.moveTo(wellX, wellY);
+      ctx.lineTo(p.x * W, p.y * H);
+      ctx.stroke();
+    });
+    ctx.fillStyle = '#6a92a8';
+    ctx.fillRect(0, H * 0.78, W, H * 0.14);
+    ctx.fillStyle = '#c9b18a';
+    ctx.fillRect(W * 0.46, H * 0.76, W * 0.1, H * 0.18);
+    ctx.strokeStyle = '#8a6a48';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(W * 0.47, H * (0.78 + i * 0.04));
+      ctx.lineTo(W * 0.55, H * (0.78 + i * 0.04));
+      ctx.stroke();
+    }
+    let wolves = 0;
+    villagers.forEach(v => {
+      if (v.belief < 0) return;
+      const r = rumours[v.belief];
+      if (r && !r.counter && r.words[2] === 2 && r.words[3] === 0) wolves++;
+    });
+    if (wolves >= 3) {
+      ctx.fillStyle = '#2a241c';
+      ctx.beginPath();
+      ctx.ellipse(W * 0.56, H * 0.84, 10, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    house(W * 0.16, H * 0.46, 26);
+    ctx.fillStyle = '#f6efe2';
+    ctx.fillRect(W * 0.60, H * 0.30, 54, 28);
+    ctx.fillStyle = '#c4553a';
+    ctx.fillRect(W * 0.58, H * 0.27, 64, 8);
+    ctx.fillStyle = '#f6efe2';
+    ctx.fillRect(W * 0.74, H * 0.44, 46, 34);
+    ctx.fillStyle = '#6a3a32';
+    ctx.fillRect(W * 0.74, H * 0.40, 46, 8);
+    ctx.fillStyle = '#8a6a48';
+    ctx.fillRect(W * 0.09, H * 0.22, 5, 30);
+    ctx.fillRect(W * 0.15, H * 0.22, 5, 30);
+    ctx.fillRect(W * 0.09, H * 0.22, W * 0.06, 5);
+    PLACES.forEach(p => { if (p.k === 'house') house(p.x * W, p.y * H, 22); });
+    ctx.fillStyle = '#d7c4a2';
+    ctx.beginPath();
+    ctx.arc(W * 0.42, H * 0.42, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#8a6a48';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    villagers.forEach(drawPerson);
+    const talking = villagers.filter(v => v.say && time < v.sayUntil)
+      .sort((a, b) => b.sayUntil - a.sayUntil)
+      .slice(0, 4);
+    const used = [];
+    talking.forEach(v => drawBubble(v, used));
+  }
+  function drawPerson(v) {
+    const x = v.x * W, y = v.y * H;
+    ctx.fillStyle = CLOTH[v.i % CLOTH.length];
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, 8, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e6b898';
+    ctx.beginPath();
+    ctx.arc(x, y - 6, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (v.trait === 'dramatic') {
+      ctx.fillStyle = '#6a3a32';
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y - 8);
+      ctx.lineTo(x, y - 18);
+      ctx.lineTo(x + 7, y - 8);
+      ctx.fill();
+    } else if (v.trait === 'loyal') {
+      ctx.fillStyle = '#3d5674';
+      ctx.fillRect(x - 7, y - 12, 14, 4);
+    } else if (v.trait === 'gossip') {
+      ctx.fillStyle = '#e6b898';
+      ctx.beginPath();
+      ctx.arc(x - 7, y - 6, 2.2, 0, Math.PI * 2);
+      ctx.arc(x + 7, y - 6, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (v.i === picked) {
+      ctx.strokeStyle = '#e7b15a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 16, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  function drawBubble(v, used) {
+    const parts = v.say.map((n, i) => phrase(i, n));
+    const lines = [parts[0] + ' ' + parts[1], parts[2] + ' ' + parts[3]];
+    ctx.font = '600 12px system-ui,sans-serif';
+    const w = Math.min(W - 8, Math.max(ctx.measureText(lines[0]).width, ctx.measureText(lines[1]).width) + 16);
+    const h = 36;
+    let left = Math.max(4, Math.min(W - w - 4, v.x * W - w / 2));
+    let top = v.y * H - 52;
+    if (top < 4) top = v.y * H + 18;
+    for (let n = 0; n < 6; n++) {
+      const hit = used.find(r => left < r.x + r.w && left + w > r.x && top < r.y + r.h && top + h > r.y);
+      if (!hit) break;
+      top = hit.y - h - 4;
+      if (top < 4) top = hit.y + hit.h + 4;
+    }
+    used.push({ x: left, y: top, w, h });
+    ctx.fillStyle = 'rgba(255,250,242,.95)';
+    ctx.strokeStyle = 'rgba(58,42,34,.28)';
+    ctx.lineWidth = 1;
+    round(left, top, w, h, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#3a2a22';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    lines.forEach((line, i) => ctx.fillText(line, left + 8, top + 12 + i * 14));
+  }
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  NAMES.forEach((name, i) => {
+    const v = {
+      i, name, trait: traitFor(i),
+      x: 0.12 + (i % 8) * 0.1,
+      y: 0.24 + Math.floor(i / 8) * 0.16,
+      belief: -1, say: null, sayUntil: 0, cool: 0, dest: 1, tx: 0.4, ty: 0.4
+    };
+    villagers.push(v);
+    setDest(v, (i % 7) / 7);
+  });
+  renderChips();
+  renderLine();
+
+  function step(dt) {
+    villagers.forEach(v => {
+      if (v.wait > 0) { v.wait -= dt; return; }
+      const dx = v.tx - v.x, dy = v.ty - v.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 0.012) { v.wait = 0.5 + (v.i % 4) * 0.3; setDest(v); return; }
+      const stepN = Math.min(d, dt * 0.04);
+      v.x += dx / d * stepN;
+      v.y += dy / d * stepN;
+    });
+    for (let i = 0; i < villagers.length; i++) {
+      for (let j = i + 1; j < villagers.length; j++) {
+        const a = villagers[i], b = villagers[j];
+        if (time < a.cool || time < b.cool) continue;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 0.034) continue;
+        if (a.belief < 0 && b.belief < 0) continue;
+        exchange(i, j);
+        a.cool = b.cool = time + 1.6;
+      }
+    }
+  }
+  function pointer(e) {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const y = (e.clientY - r.top) / r.height;
+    let best = -1, bestD = 0.045;
+    villagers.forEach(v => {
+      const d = Math.hypot(v.x - x, v.y - y);
+      if (d < bestD) { best = v.i; bestD = d; }
+    });
+    if (best >= 0) { picked = best; renderWho(); click(); }
+  }
+
+  $('bSound').addEventListener('click', toggleSound);
+  document.querySelectorAll('#tabs button').forEach(b => {
+    b.addEventListener('click', () => {
+      slot = b.dataset.slot | 0;
+      document.querySelectorAll('#tabs button').forEach(t => t.setAttribute('aria-pressed', t === b ? 'true' : 'false'));
+      renderChips();
+    });
+  });
+  function plant(counter) {
+    if (picked < 0 || choice.some(n => n < 0)) return;
+    whisper(picked, choice.slice(), counter);
+  }
+  $('whisper').addEventListener('click', () => plant(false));
+  $('counter').addEventListener('click', () => plant(true));
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    pointer(e);
+  });
+  document.addEventListener('pointerdown', e => {
+    const t = e.target;
+    if (t && t.closest && (t.closest('#pb-lang') || t.closest('#bSound'))) return;
+    worldGesture();
+  });
+  window.addEventListener('resize', fit);
+
+  window.__geruecht = {
+    ready: false,
+    snap() {
+      return {
+        n: villagers.length,
+        picked,
+        choice: choice.slice(),
+        people: villagers.map(v => ({ i: v.i, trait: v.trait, belief: v.belief, x: v.x, y: v.y, dest: v.dest })),
+        rumours: rumours.map(r => ({ id: r.id, parent: r.parent, by: r.by, words: r.words.slice(), counter: r.counter, n: believers(r.id) })),
+        sound: audioOn && !userMuted,
+        hint: $('hint').textContent,
+        who: $('who').textContent
+      };
+    },
+    whisper, exchange, mutate, chooseDest, accepts, isWild, mergeWords,
+    pick(i) { picked = i; renderWho(); },
+    setChoice(c) { choice = c.slice(); renderLine(); }
+  };
+
+  function frame(ts) {
+    const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    time += dt;
+    if (W < 2) fit();
+    step(dt);
+    syncSound();
+    draw();
+    window.__geruecht.ready = true;
+    requestAnimationFrame(frame);
+  }
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Das Gerücht":"The Rumour",
+"Das Gerücht: ein Dorf, das Sätze weitererzählt.":"The Rumour: a village that keeps retelling sentences.",
+"Such dir jemanden und flüster ein paar Worte.":"Find someone and whisper a few words.",
+"Ein Dorf von oben":"A village from above",
+"Stammbaum":"Family tree",
+"Flüstern":"Whisper",
+"Dagegen":"Counter",
+"Wer":"Who",
+"Tat":"Deed",
+"Was":"What",
+"Wo":"Where",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
+"vergesslich":"forgetful",
+"dramatisch":"dramatic",
+"treu":"loyal",
+"skeptisch":"sceptic",
+"geschwätzig":"gossip",
+"Glauben: #":"Believe: #",
+"der Bäcker":"the baker",
+"die Müllerin":"the miller",
+"der Bürgermeister":"the mayor",
+"die Katze":"the cat",
+"das Kind":"the child",
+"die Fremde":"the stranger",
+"der Pfarrer":"the priest",
+"die Fischerin":"the fisher",
+"versteckte":"hid",
+"stahl":"stole",
+"sah":"saw",
+"küsste":"kissed",
+"vergrub":"buried",
+"jagte":"chased",
+"eine Gans":"a goose",
+"drei Gänse":"three geese",
+"ein Wolf":"a wolf",
+"eine Münze":"a coin",
+"ein Beutel":"a purse",
+"ein Schatz":"a treasure",
+"ein Brief":"a letter",
+"ein Geheimnis":"a secret",
+"ein Fluch":"a curse",
+"ein Schlüssel":"a key",
+"ein Bund":"a bunch",
+"die Tür":"the door",
+"ein Hut":"a hat",
+"eine Krone":"a crown",
+"der Thron":"the throne",
+"eine Glocke":"a bell",
+"das Geläut":"the peal",
+"der Sturm":"the storm",
+"an der Brücke":"at the bridge",
+"am Brunnen":"at the well",
+"auf dem Markt":"at the market",
+"im Wirtshaus":"in the tavern",
+"in der Mühle":"in the mill",
+"am Tor":"at the gate"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
