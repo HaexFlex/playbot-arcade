@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Die Insel von heute</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23f3e6c8' width='32' height='32'/%3E%3Cpath d='M6 20c4-8 16-8 20 0c-4 3-16 3-20 0z' fill='%23d5e2c4' stroke='%232a241c'/%3E%3C/svg%3E">
+<meta name="description" content="Die Insel von heute: eine Karte, die es nur an diesem Tag gibt.">
+<meta name="theme-color" content="#f3e6c8">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#f3e6c8;color:#2a241c;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.01em;line-height:1.05}
+#hint,#when{margin:3px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.72}
+#body{flex:1;min-height:0;display:flex}
+#stage{flex:1;min-width:0;min-height:140px;position:relative}
+canvas#map{display:block;width:100%;height:100%;touch-action:manipulation;cursor:pointer;background:#d5e4e2}
+aside{width:300px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px 8px;background:#f7edd6;border-left:1px solid rgba(42,36,28,.14);overflow:auto}
+aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
+.sec{margin-top:8px}
+.sec b{display:block;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+.sec p{margin:2px 0 0;font:600 14px/1.4 Georgia,serif}
+#folk{border-top:1px solid rgba(42,36,28,.12);padding-top:8px}
+#folk h3{margin:0 0 4px;font-size:16px}
+#folk p{margin:0 0 6px;font:600 13.5px/1.35 Georgia,serif}
+#atlasWrap{flex:0 0 auto;padding:6px 12px 0;border-top:1px solid rgba(42,36,28,.12);background:#f7edd6}
+#atlasWrap h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+#atlas{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+#atlas button{flex:0 0 auto;display:flex;flex-direction:column;gap:2px;align-items:center;min-width:74px;min-height:40px;padding:4px;border-radius:8px;border:1px solid rgba(42,36,28,.2);background:#f3e6c8;color:#2a241c;cursor:pointer;touch-action:manipulation}
+#atlas canvas{width:72px;height:44px;display:block;background:#d5e4e2;border-radius:4px}
+#atlas span{font:600 10px/1.2 system-ui,sans-serif;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#f7edd6}
+#bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #b79a78;background:#fffaf0;color:#2a241c;cursor:pointer;touch-action:manipulation}
+#bar button[disabled]{opacity:.55;cursor:default}
+#future{margin:0;font:600 12.5px/1.3 system-ui,sans-serif;opacity:.7}
+@media (max-width:760px){
+  #body{flex-direction:column}
+  aside{width:auto;height:168px;border-left:0;border-top:1px solid rgba(42,36,28,.14)}
+}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px;padding-bottom:0}
+  h1{font-size:18px}
+  #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  aside{width:220px;padding:6px 8px}
+  .sec p,#folk p{font-size:12px}
+  #atlasWrap{padding-top:2px}
+  #atlas canvas{height:32px}
+  #bar{padding-top:4px;padding-bottom:4px;flex-wrap:nowrap;overflow-x:auto}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <h1>Die Insel von heute</h1>
+      <p id="hint">Tippe ein Dorf an. Diese Insel gibt es nur heute.</p>
+      <p id="when" data-gen></p>
+    </div>
+  </header>
+  <div id="body">
+    <div id="stage"><canvas id="map" aria-label="Eine Karte der Insel"></canvas></div>
+    <aside>
+      <div id="paper" data-gen></div>
+      <div id="folk" data-gen></div>
+    </aside>
+  </div>
+  <div id="atlasWrap">
+    <h2>Besuchte Inseln</h2>
+    <div id="atlas"></div>
+  </div>
+  <footer id="bar">
+    <button type="button" id="bYday">Die Insel von gestern</button>
+    <button type="button" id="bToday">Heute</button>
+    <button type="button" id="bNext">Nächster Tag</button>
+    <p id="future">Morgen ist noch nicht kartiert.</p>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const STORE = 'insel-atlas-v1';
+  const GW = 76, GH = 50;
+  const $ = id => document.getElementById(id);
+  const canvas = $('map');
+  const ctx = canvas.getContext('2d');
+  const MONTHS = {
+    de: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+    en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+  };
+  const TOPICS = [
+    { de: 'den Brunnen', en: 'the well' },
+    { de: 'die Ziege', en: 'the goat' },
+    { de: 'das Boot', en: 'the boat' },
+    { de: 'den Zaun', en: 'the fence' },
+    { de: 'die Glocke', en: 'the bell' }
+  ];
+  const GOODS = [
+    { de: 'der Fisch', en: 'fish' },
+    { de: 'die Wolle', en: 'wool' },
+    { de: 'der Apfel', en: 'an apple' },
+    { de: 'das Salz', en: 'salt' },
+    { de: 'das Brot', en: 'bread' }
+  ];
+  const LOST = [
+    { de: 'ein blauer Hut', en: 'a blue hat' },
+    { de: 'eine kleine Glocke', en: 'a small bell' },
+    { de: 'ein alter Schlüssel', en: 'an old key' },
+    { de: 'ein Brief ohne Namen', en: 'a letter with no name' },
+    { de: 'ein rotes Band', en: 'a red ribbon' }
+  ];
+  const SIGHT = [
+    { de: 'ein ruhiges Licht auf dem Wasser', en: 'a quiet light on the water' },
+    { de: 'einen grossen Fisch', en: 'a large fish' },
+    { de: 'eine Spur, die im Sand endet', en: 'a track that ends in the sand' },
+    { de: 'einen Stein, der bei Ebbe singt', en: 'a stone that sings at low tide' },
+    { de: 'ein Boot ohne Ruderer', en: 'a boat with no rower' }
+  ];
+  const WEATHER = [
+    { de: 'Der Himmel ist klar, und das Meer liegt flach.', en: 'The sky is clear, and the sea lies flat.' },
+    { de: 'Dunst liegt bis zum Mittag über der Küste.', en: 'Mist lies over the coast until midday.' },
+    { de: 'Regen zieht in kurzen Zügen über die Hügel.', en: 'Rain crosses the hills in short spells.' },
+    { de: 'Der Wind kommt von Westen und trocknet die Netze.', en: 'The wind comes from the west and dries the nets.' },
+    { de: 'Es ist warm, und die Schatten unter den Bäumen sind kurz.', en: 'It is warm, and the shade under the trees is short.' },
+    { de: 'Die Nacht war unruhig, doch der Morgen ist still.', en: 'The night was restless, but the morning is quiet.' }
+  ];
+  const ROLES = [
+    { de: 'fischt vor Sonnenaufgang', en: 'fishes before sunrise' },
+    { de: 'backt Brot für die Nachbarn', en: 'bakes bread for the neighbors' },
+    { de: 'hütet drei Ziegen', en: 'keeps three goats' },
+    { de: 'hält die Lampe in Ordnung', en: 'keeps the lamp in order' },
+    { de: 'kennt jeden Pfad im Hügel', en: 'knows every path in the hills' },
+    { de: 'zählt abends die Boote', en: 'counts the boats at dusk' }
+  ];
+
+  let isle = null;
+  let picked = -1;
+  let W = 2, H = 2;
+
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function pick(rnd, arr) { return arr[(rnd() * arr.length) | 0]; }
+  function h2(ix, iy, seed) {
+    let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + seed;
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  function fade(t) { return t * t * (3 - 2 * t); }
+  function noise2(x, y, seed) {
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const fx = fade(x - x0), fy = fade(y - y0);
+    const a = h2(x0, y0, seed), b = h2(x0 + 1, y0, seed);
+    const c = h2(x0, y0 + 1, seed), d = h2(x0 + 1, y0 + 1, seed);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  }
+  function fbm(x, y, seed) {
+    return noise2(x, y, seed) * 0.62 + noise2(x * 2.1, y * 2.1, seed + 17) * 0.28 + noise2(x * 4.2, y * 4.2, seed + 43) * 0.1;
+  }
+  function syl(rnd) {
+    const A = ['b', 'd', 'f', 'g', 'h', 'k', 'l', 'm', 'n', 'p', 'r', 's', 't', 'v', 'br', 'kl', 'st', 'n'];
+    const V = ['a', 'e', 'i', 'o', 'u', 'ae', 'ei', 'ou'];
+    const C = ['', 'n', 'l', 'r', 's', 'm'];
+    return pick(rnd, A) + pick(rnd, V) + pick(rnd, C);
+  }
+  function word(rnd, n, used) {
+    let name = 'Ora';
+    for (let k = 0; k < 12; k++) {
+      let s = '';
+      for (let i = 0; i < n; i++) s += syl(rnd);
+      name = s.charAt(0).toUpperCase() + s.slice(1);
+      if (!used[name]) break;
+    }
+    used[name] = 1;
+    return name;
+  }
+  function iso(d) {
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  }
+  function parseISO(s) {
+    const p = s.split('-').map(Number);
+    return new Date(p[0], p[1] - 1, p[2]);
+  }
+  function addDays(s, n) {
+    const d = parseISO(s);
+    d.setDate(d.getDate() + n);
+    return iso(d);
+  }
+  function todayISO() { return iso(new Date()); }
+  function lang() {
+    if (window.PB_LANG === 'en' || window.PB_LANG === 'de') return window.PB_LANG;
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return (navigator.language || 'en').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+  }
+  function longDate(s, L) {
+    const d = parseISO(s);
+    const month = MONTHS[L][d.getMonth()];
+    if (L === 'de') return d.getDate() + '. ' + month + ' ' + d.getFullYear();
+    return d.getDate() + ' ' + month + ' ' + d.getFullYear();
+  }
+
+  function build(date) {
+    const rnd = mulberry32(hashStr(date));
+    const seed = hashStr('map' + date);
+    const used = {};
+    const name = word(rnd, 2, used);
+    const elev = new Float32Array(GW * GH);
+    const land = new Uint8Array(GW * GH);
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const dx = (x / (GW - 1) - 0.5) * 2;
+      const dy = (y / (GH - 1) - 0.52) * 2.05;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const n = fbm(x * 0.11, y * 0.11, seed);
+      const e = n * 0.62 + 0.28 - d * 0.72;
+      elev[y * GW + x] = e;
+      land[y * GW + x] = e > 0.16 ? 1 : 0;
+    }
+    let best = -1, top = 0;
+    for (let i = 0; i < elev.length; i++) if (land[i] && elev[i] > best) { best = elev[i]; top = i; }
+    const river = [];
+    const seen = new Uint8Array(GW * GH);
+    let cx = top % GW, cy = (top / GW) | 0;
+    for (let step = 0; step < 80; step++) {
+      river.push({ x: cx, y: cy });
+      seen[cy * GW + cx] = 1;
+      let nx = cx, ny = cy, low = elev[cy * GW + cx];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= GW || y >= GH || seen[y * GW + x]) continue;
+        const e = land[y * GW + x] ? elev[y * GW + x] : -1;
+        if (e < low) { low = e; nx = x; ny = y; }
+      }
+      if (nx === cx && ny === cy) break;
+      cx = nx; cy = ny;
+      if (!land[cy * GW + cx]) { river.push({ x: cx, y: cy }); break; }
+    }
+    const riverAt = new Uint8Array(GW * GH);
+    river.forEach(p => { if (p.x >= 0 && p.y >= 0 && p.x < GW && p.y < GH) riverAt[p.y * GW + p.x] = 1; });
+    const spots = [];
+    for (let y = 2; y < GH - 2; y++) for (let x = 2; x < GW - 2; x++) {
+      const i = y * GW + x;
+      if (!land[i] || riverAt[i]) continue;
+      if (elev[i] < 0.2 || elev[i] > 0.48) continue;
+      let shore = false;
+      for (let dy = -2; dy <= 2 && !shore; dy++) for (let dx = -2; dx <= 2; dx++) {
+        if (!land[(y + dy) * GW + (x + dx)]) shore = true;
+      }
+      if (shore || river.length && Math.abs(x - river[(river.length / 2) | 0].x) < 3) spots.push({ x: x, y: y });
+    }
+    const want = 2 + (rnd() * 3) | 0;
+    const hamlets = [];
+    while (hamlets.length < want && spots.length) {
+      const i = (rnd() * spots.length) | 0;
+      const s = spots.splice(i, 1)[0];
+      if (hamlets.some(h => (h.x - s.x) ** 2 + (h.y - s.y) ** 2 < 90)) continue;
+      hamlets.push({ x: s.x, y: s.y, name: word(rnd, 2, used), people: [] });
+    }
+    while (hamlets.length < 2) {
+      let placed = false;
+      for (let i = 0; i < land.length && !placed; i++) {
+        if (!land[i]) continue;
+        const x = i % GW, y = (i / GW) | 0;
+        if (hamlets.some(h => (h.x - x) ** 2 + (h.y - y) ** 2 < 40)) continue;
+        hamlets.push({ x: x, y: y, name: word(rnd, 2, used), people: [] });
+        placed = true;
+      }
+      if (!placed) break;
+    }
+    const topic = pick(rnd, TOPICS);
+    hamlets.forEach((h, hi) => {
+      const count = 3 + (rnd() < 0.45 ? 1 : 0);
+      const roles = ROLES.slice();
+      for (let i = 0; i < count; i++) {
+        const role = roles.splice((rnd() * roles.length) | 0, 1)[0] || ROLES[i % ROLES.length];
+        h.people.push({ name: word(rnd, 2, used), role: role });
+      }
+      h.people.forEach((p, i) => {
+        const other = (hi === 0 && i < 2) ? h.people[i === 0 ? 1 : 0] : h.people[(i + 1) % h.people.length];
+        if (hi === 0 && i < 2) {
+          p.de = p.name + ' ' + p.role.de + ' und spricht seit dem Streit um ' + topic.de + ' nicht mehr mit ' + other.name + '.';
+          p.en = p.name + ' ' + p.role.en + ' and has not spoken to ' + other.name + ' since the quarrel over ' + topic.en + '.';
+        } else {
+          p.de = p.name + ' ' + p.role.de + ' und bringt ' + other.name + ' manchmal Brot.';
+          p.en = p.name + ' ' + p.role.en + ' and sometimes brings ' + other.name + ' bread.';
+        }
+      });
+    });
+    const qa = hamlets[0].people[0], qb = hamlets[0].people[1];
+    const place = hamlets[0].name;
+    const good = pick(rnd, GOODS);
+    const price = 2 + ((rnd() * 7) | 0);
+    const lost = pick(rnd, LOST);
+    const lostWho = hamlets[hamlets.length - 1].people[0];
+    const sight = pick(rnd, SIGHT);
+    const sightWhere = hamlets[(rnd() * hamlets.length) | 0];
+    const weather = pick(rnd, WEATHER);
+    const wedding = rnd() < 0.5 && hamlets.length > 1;
+    let lifeDe, lifeEn;
+    if (wedding) {
+      const hp = hamlets[1].people;
+      lifeDe = 'In ' + hamlets[1].name + ' haben ' + hp[0].name + ' und ' + hp[1].name + ' geheiratet. Danach gab es Brot für alle.';
+      lifeEn = 'In ' + hamlets[1].name + ', ' + hp[0].name + ' and ' + hp[1].name + ' were married. Afterward there was bread for everyone.';
+    } else {
+      const parent = hamlets[0].people[2];
+      const child = word(rnd, 2, used);
+      lifeDe = 'In ' + place + ' kam ' + child + ' zur Welt. ' + parent.name + ' sagt, die Insel sei heute grösser.';
+      lifeEn = 'In ' + place + ', ' + child + ' was born. ' + parent.name + ' says the island is larger today.';
+    }
+    const feature = rnd() < 0.55 ? 'light' : 'ruin';
+    let fx = hamlets[0].x, fy = hamlets[0].y;
+    if (feature === 'light') {
+      let bestD = -1;
+      for (let y = 1; y < GH - 1; y++) for (let x = 1; x < GW - 1; x++) {
+        if (!land[y * GW + x]) continue;
+        let edge = false;
+        if (!land[y * GW + x - 1] || !land[y * GW + x + 1] || !land[(y - 1) * GW + x] || !land[(y + 1) * GW + x]) edge = true;
+        if (!edge) continue;
+        const d = hamlets.reduce((s, h) => s + (h.x - x) ** 2 + (h.y - y) ** 2, 0);
+        if (d > bestD) { bestD = d; fx = x; fy = y; }
+      }
+    } else {
+      fx = top % GW; fy = (top / GW) | 0;
+    }
+    return {
+      date: date,
+      name: name,
+      elev: elev,
+      land: land,
+      river: river,
+      hamlets: hamlets,
+      feature: feature,
+      fx: fx,
+      fy: fy,
+      seed: seed,
+      quarrel: [qa.name, qb.name],
+      headline: {
+        de: 'Streit um ' + topic.de + ' in ' + place,
+        en: 'A quarrel over ' + topic.en + ' in ' + place
+      },
+      blocks: [
+        { h: { de: 'Wetter', en: 'Weather' }, de: weather.de, en: weather.en },
+        { h: { de: 'Markt', en: 'Market' }, de: 'Auf dem Markt kostet ' + good.de + ' ' + price + ' Münzen.', en: 'At the market, ' + good.en + ' costs ' + price + ' coins today.' },
+        { h: { de: 'Streit', en: 'Quarrel' }, de: qa.name + ' und ' + qb.name + ' streiten in ' + place + ' um ' + topic.de + '.', en: qa.name + ' and ' + qb.name + ' are quarrelling in ' + place + ' over ' + topic.en + '.' },
+        { h: { de: 'Verloren', en: 'Lost' }, de: 'Verloren in ' + hamlets[hamlets.length - 1].name + ': ' + lost.de + ' von ' + lostWho.name + '.', en: 'Lost in ' + hamlets[hamlets.length - 1].name + ': ' + lost.en + ' belonging to ' + lostWho.name + '.' },
+        { h: { de: 'Familiennachricht', en: 'Family notice' }, de: lifeDe, en: lifeEn },
+        { h: { de: 'Gesehen', en: 'Seen' }, de: 'Jemand sah ' + sight.de + ' vor ' + sightWhere.name + '.', en: 'Someone saw ' + sight.en + ' off ' + sightWhere.name + '.' }
+      ]
+    };
+  }
+
+  function cellX(x, w) { return (x + 0.5) / GW * w; }
+  function cellY(y, h) { return (y + 0.5) / GH * h; }
+  function drawMap(target, w, h, data, rich) {
+    const c = target;
+    c.fillStyle = '#d5e4e2';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = rich ? 'rgba(214, 196, 150, .55)' : 'rgba(214, 196, 150, .8)';
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      if (!data.land[y * GW + x]) continue;
+      const e = data.elev[y * GW + x];
+      if (rich) {
+        c.fillStyle = e > 0.55 ? 'rgba(214, 186, 140, .38)' : 'rgba(188, 210, 154, .46)';
+        c.beginPath();
+        c.ellipse(cellX(x, w), cellY(y, h), (w / GW) * 1.7, (h / GH) * 1.7, 0, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.fillRect(x / GW * w, y / GH * h, w / GW + 1, h / GH + 1);
+      }
+    }
+    if (rich) {
+      c.fillStyle = 'rgba(90, 122, 78, .55)';
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        if (!data.land[i]) continue;
+        const e = data.elev[i];
+        if (e < 0.28 || e > 0.52) continue;
+        if (h2(x, y, data.seed + 9) < 0.72) continue;
+        const px = cellX(x, w), py = cellY(y, h);
+        c.beginPath();
+        c.moveTo(px, py + 3);
+        c.lineTo(px - 3, py - 4);
+        c.lineTo(px + 3, py - 4);
+        c.fill();
+      }
+    }
+    c.strokeStyle = '#3d7f92';
+    c.lineWidth = rich ? 2.4 : 1.2;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.beginPath();
+    data.river.forEach((p, i) => {
+      const px = cellX(p.x, w), py = cellY(p.y, h);
+      if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+    });
+    c.stroke();
+    const edges = [];
+    const atLand = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && data.land[y * GW + x];
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      if (!atLand(x, y)) continue;
+      if (!atLand(x - 1, y)) edges.push({ x0: x, y0: y + 1, x1: x, y1: y });
+      if (!atLand(x + 1, y)) edges.push({ x0: x + 1, y0: y, x1: x + 1, y1: y + 1 });
+      if (!atLand(x, y - 1)) edges.push({ x0: x, y0: y, x1: x + 1, y1: y });
+      if (!atLand(x, y + 1)) edges.push({ x0: x + 1, y0: y + 1, x1: x, y1: y + 1 });
+    }
+    const byStart = new Map();
+    edges.forEach(e => byStart.set(e.x0 + ',' + e.y0, e));
+    const usedE = new Set();
+    c.strokeStyle = '#2a241c';
+    c.lineWidth = rich ? 1.6 : 1;
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    edges.forEach(start => {
+      const key0 = start.x0 + ',' + start.y0;
+      if (usedE.has(key0)) return;
+      const loop = [];
+      let e = start;
+      for (let guard = 0; guard < edges.length + 2 && e && !usedE.has(e.x0 + ',' + e.y0); guard++) {
+        usedE.add(e.x0 + ',' + e.y0);
+        loop.push(e);
+        e = byStart.get(e.x1 + ',' + e.y1);
+        if (e === start) break;
+      }
+      if (loop.length < 8) return;
+      const pt = (x, y) => {
+        const j = rich ? (h2(x, y, data.seed) - 0.5) * 2.2 : 0;
+        return [x / GW * w + j, y / GH * h + (rich ? (h2(y, x, data.seed + 3) - 0.5) * 2.2 : 0)];
+      };
+      c.beginPath();
+      const p0 = pt(loop[0].x0, loop[0].y0);
+      c.moveTo(p0[0], p0[1]);
+      loop.forEach(seg => {
+        const a = pt(seg.x0, seg.y0);
+        const b = pt(seg.x1, seg.y1);
+        c.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      });
+      c.closePath();
+      c.stroke();
+    });
+    if (data.feature === 'light') {
+      const px = cellX(data.fx, w), py = cellY(data.fy, h);
+      c.strokeStyle = '#2a241c';
+      c.lineWidth = rich ? 2 : 1;
+      c.beginPath();
+      c.moveTo(px, py + 6);
+      c.lineTo(px, py - 8);
+      c.stroke();
+      c.beginPath();
+      c.arc(px, py - 10, rich ? 3 : 2, 0, Math.PI * 2);
+      c.stroke();
+    } else {
+      const px = cellX(data.fx, w), py = cellY(data.fy, h);
+      c.strokeStyle = '#2a241c';
+      c.strokeRect(px - 5, py - 4, 10, 8);
+      c.beginPath();
+      c.moveTo(px - 5, py - 4);
+      c.lineTo(px + 1, py + 4);
+      c.stroke();
+    }
+    data.hamlets.forEach(hm => {
+      const px = cellX(hm.x, w), py = cellY(hm.y, h);
+      c.fillStyle = '#f7edd6';
+      c.strokeStyle = '#2a241c';
+      c.lineWidth = 1;
+      c.fillRect(px - 4, py - 4, 8, 7);
+      c.strokeRect(px - 4, py - 4, 8, 7);
+      c.beginPath();
+      c.moveTo(px - 5, py - 4);
+      c.lineTo(px, py - 9);
+      c.lineTo(px + 5, py - 4);
+      c.stroke();
+      if (rich) {
+        c.fillStyle = '#2a241c';
+        c.font = '600 13px Georgia, serif';
+        c.textAlign = 'center';
+        c.fillText(hm.name, px, py + 18);
+      }
+    });
+    if (rich) {
+      c.fillStyle = '#2a241c';
+      c.font = '650 18px Georgia, serif';
+      c.textAlign = 'left';
+      c.fillText(data.name, 12, 24);
+    }
+  }
+
+  function loadAtlas() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(x => x && typeof x.date === 'string' && typeof x.name === 'string').slice(0, 14);
+    } catch (e) { return []; }
+  }
+  function remember(data) {
+    const list = loadAtlas().filter(x => x.date !== data.date);
+    list.unshift({ date: data.date, name: data.name });
+    try { localStorage.setItem(STORE, JSON.stringify(list.slice(0, 14))); } catch (e) {}
+  }
+  function renderAtlas() {
+    const box = $('atlas');
+    box.replaceChildren();
+    loadAtlas().forEach(item => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const c = document.createElement('canvas');
+      c.width = 72; c.height = 44;
+      const mini = build(item.date);
+      drawMap(c.getContext('2d'), 72, 44, mini, false);
+      const s = document.createElement('span');
+      s.textContent = item.name;
+      b.append(c, s);
+      b.addEventListener('click', () => show(item.date));
+      box.appendChild(b);
+    });
+  }
+  function renderText() {
+    const L = lang();
+    $('when').textContent = longDate(isle.date, L) + ' · ' + isle.name;
+    const paper = $('paper');
+    paper.replaceChildren();
+    const h = document.createElement('h2');
+    h.textContent = isle.headline[L];
+    const sub = document.createElement('p');
+    sub.textContent = L === 'de' ? ('Das Blatt von ' + isle.name) : ('The sheet of ' + isle.name);
+    paper.append(h, sub);
+    isle.blocks.forEach(block => {
+      const sec = document.createElement('div');
+      sec.className = 'sec';
+      const b = document.createElement('b');
+      b.textContent = block.h[L];
+      const p = document.createElement('p');
+      p.textContent = block[L];
+      sec.append(b, p);
+      paper.appendChild(sec);
+    });
+    const folk = $('folk');
+    folk.replaceChildren();
+    if (picked < 0 || !isle.hamlets[picked]) {
+      const p = document.createElement('p');
+      p.textContent = L === 'de' ? 'Tippe ein Dorf an.' : 'Tap a hamlet.';
+      folk.appendChild(p);
+      return;
+    }
+    const hm = isle.hamlets[picked];
+    const title = document.createElement('h3');
+    title.textContent = hm.name;
+    folk.appendChild(title);
+    hm.people.forEach(p => {
+      const line = document.createElement('p');
+      line.textContent = p[L];
+      folk.appendChild(line);
+    });
+  }
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (isle) drawMap(ctx, W, H, isle, true);
+  }
+  function paintNav() {
+    const today = todayISO();
+    const next = addDays(isle.date, 1);
+    const prev = addDays(isle.date, -1);
+    $('bNext').disabled = next > today;
+    $('bYday').disabled = prev < addDays(today, -6);
+    $('bNext').textContent = next > today ? 'Noch nicht kartiert' : 'Nächster Tag';
+  }
+  function show(date) {
+    const today = todayISO();
+    if (date > today) return false;
+    if (date < addDays(today, -6)) date = addDays(today, -6);
+    isle = build(date);
+    picked = -1;
+    remember(isle);
+    renderText();
+    renderAtlas();
+    paintNav();
+    fit();
+    return true;
+  }
+  function hitHamlet(nx, ny) {
+    let best = -1, bestD = 0.06;
+    isle.hamlets.forEach((h, i) => {
+      const dx = nx - (h.x + 0.5) / GW, dy = ny - (h.y + 0.5) / GH;
+      const d = Math.hypot(dx, dy);
+      if (d < bestD) { best = i; bestD = d; }
+    });
+    return best;
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const r = canvas.getBoundingClientRect();
+    const nx = (e.clientX - r.left) / r.width;
+    const ny = (e.clientY - r.top) / r.height;
+    const hit = hitHamlet(nx, ny);
+    picked = hit === picked ? -1 : hit;
+    renderText();
+  });
+  $('bYday').addEventListener('click', () => show(addDays(isle.date, -1)));
+  $('bToday').addEventListener('click', () => show(todayISO()));
+  $('bNext').addEventListener('click', () => { if (!$('bNext').disabled) show(addDays(isle.date, 1)); });
+  window.addEventListener('resize', fit);
+  window.addEventListener('pblangchange', () => { if (isle) { renderText(); paintNav(); } });
+
+  show(todayISO());
+  window.__insel = {
+    ready: true,
+    today: todayISO(),
+    show: show,
+    snap() {
+      return {
+        date: isle.date,
+        name: isle.name,
+        headlineDe: isle.headline.de,
+        headlineEn: isle.headline.en,
+        paperDe: isle.blocks.map(b => b.de),
+        paperEn: isle.blocks.map(b => b.en),
+        hamlets: isle.hamlets.map(h => ({
+          name: h.name,
+          x: (h.x + 0.5) / GW,
+          y: (h.y + 0.5) / GH,
+          people: h.people.map(p => ({ name: p.name, de: p.de, en: p.en }))
+        })),
+        quarrel: isle.quarrel.slice(),
+        feature: isle.feature,
+        atlas: loadAtlas(),
+        nextDisabled: $('bNext').disabled,
+        when: $('when').textContent,
+        folk: $('folk').innerText
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Die Insel von heute":"Today's Island",
+"Die Insel von heute: eine Karte, die es nur an diesem Tag gibt.":"Today's Island: a map that exists only for this day.",
+"Tippe ein Dorf an. Diese Insel gibt es nur heute.":"Tap a hamlet. This island exists only today.",
+"Eine Karte der Insel":"A map of the island",
+"Besuchte Inseln":"Islands visited",
+"Die Insel von gestern":"Yesterday's island",
+"Heute":"Today",
+"Nächster Tag":"Next day",
+"Noch nicht kartiert":"Not yet charted",
+"Morgen ist noch nicht kartiert.":"Tomorrow is not yet charted."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
