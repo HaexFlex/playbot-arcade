@@ -43,12 +43,12 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
   <header>
     <h1>Nachsprecher</h1>
     <p id="meta"><span id="habit">Noch leer</span></p>
-    <p id="help">Zeichne auf die Scheibe. Die Münder üben es nach, und dann einander.</p>
+    <p id="help">Zeichne auf die Scheibe. Das Ohr hört falsch mit, die Münder üben weiter.</p>
     <p id="hint" role="status" aria-live="polite"></p>
   </header>
   <div id="body">
     <div id="stage">
-      <canvas id="c" aria-label="Dunkle Scheibe mit sechs Mündern"></canvas>
+      <canvas id="c" aria-label="Zwei Scheiben, sechs Münder und ein Ohr"></canvas>
     </div>
     <div id="controls">
       <div id="bar" role="toolbar" aria-label="Handgriffe">
@@ -80,12 +80,16 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     haste: false,
     aloneSaid: false,
     alone: 0,
-    spreadT: 0
+    spreadT: 0,
+    listenT: 0,
+    ear: Array.from({ length: 3 }, blankMouth),
+    dialect: { rot: 0.2, shear: 0, pinch: 1, gen: 0 },
+    dialectSaid: false
   };
   let W = 0, H = 0, time = 0, last = 0, lastM = null;
   let audioOn = false, userMuted = false;
   let stroke = null;
-  const AU = { ac: null, master: null };
+  const AU = { ac: null, master: null, hum: null, hum2: null, earHum: null, whisper: null };
 
   const canvas = $('c');
   const ctx = canvas.getContext('2d');
@@ -190,6 +194,34 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
       return { x: clamp(x, -1.25, 1.25), y: clamp(y, -1.25, 1.25) };
     });
   }
+  function driftDialect() {
+    const d = S.dialect;
+    d.rot += 0.18;
+    d.shear = clamp(d.shear + 0.06, -0.55, 0.55);
+    d.pinch = clamp(d.pinch * 0.9, 0.42, 1);
+    d.gen += 1;
+  }
+  function dialectWarp(pts, d) {
+    const co = Math.cos(d.rot), si = Math.sin(d.rot);
+    return pts.map((p, i) => {
+      let x = p.x * co - p.y * si;
+      let y = (p.x * si + p.y * co) * d.pinch;
+      x += d.shear * y;
+      if (i % 4 === 0) y += 0.07 * d.gen * (i % 8 === 0 ? 1 : -1);
+      return { x: clamp(x, -1.25, 1.25), y: clamp(y, -1.25, 1.25) };
+    });
+  }
+  function earKind() {
+    const c = { schleife: 0, strich: 0, knoten: 0, punkt: 0, wanderung: 0 };
+    let best = null, n = 0;
+    S.ear.forEach(m => {
+      if (m.pts.length < 2) return;
+      const k = classify(m.pts);
+      c[k]++;
+      if (c[k] > n) { n = c[k]; best = k; }
+    });
+    return best;
+  }
   function blend(a, b) {
     const n = Math.max(8, Math.min(a.length, b.length, 18));
     const out = [];
@@ -259,6 +291,33 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     return null;
   }
 
+  function listenOnce() {
+    let best = -1;
+    S.mouths.forEach((m, i) => {
+      if (m.pts.length < 2) return;
+      if (best < 0 || m.will > S.mouths[best].will) best = i;
+    });
+    if (best < 0) return null;
+    driftDialect();
+    const warped = dialectWarp(S.mouths[best].pts, S.dialect);
+    let idx = 0;
+    S.ear.forEach((m, i) => { if (m.will < S.ear[idx].will) idx = i; });
+    const pupil = S.ear[idx];
+    pupil.pts = warped;
+    pupil.cursor = 0;
+    pupil.lap = 0;
+    pupil.will = Math.min(1, Math.max(pupil.will, 0.46));
+    pupil.faith = 0.62;
+    const kind = classify(warped);
+    if (S.dialect.gen === 1) say('Das Ohr hat mitgehört.');
+    else if (S.dialect.gen === 4 && !S.dialectSaid) {
+      S.dialectSaid = true;
+      say('Das Ohr spricht einen Dialekt, den du nie gezeichnet hast.');
+    }
+    save();
+    return { from: best, to: idx, kind, gen: S.dialect.gen };
+  }
+
   function checkHaste() {
     if (S.haste) return;
     const d = dominant();
@@ -274,6 +333,8 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     if (!d.best) { say('Noch ist nichts zu hören.'); return; }
     const label = KIND_DE[d.best];
     const tail = d.second > 0 ? ' Jemand widerspricht.' : '';
+    const ek = earKind();
+    if (ek && ek !== d.best) { say('Das Ohr übt einen anderen Strich.'); return; }
     if (d.n === 1) say('Ein Mund übt: ' + label + '.' + tail);
     else say(d.n + ' Münder üben: ' + label + '.' + tail);
   }
@@ -336,6 +397,21 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
       });
       if (typeof d.wind === 'number') S.wind = d.wind > 1 ? d.wind : 1;
       if (d.haste) S.haste = true;
+      if (Array.isArray(d.ear)) {
+        d.ear.slice(0, 3).forEach((m, i) => {
+          if (!m || !Array.isArray(m.pts)) return;
+          S.ear[i].pts = m.pts.filter(p => p && typeof p.x === 'number').slice(0, 28).map(p => ({ x: clamp(p.x, -1.25, 1.25), y: clamp(p.y, -1.25, 1.25) }));
+          S.ear[i].will = clamp(Number(m.will) || 0.2, 0, 1);
+          S.ear[i].faith = clamp(Number(m.faith) || 0.7, 0.3, 1);
+        });
+      }
+      if (d.dialect && typeof d.dialect.gen === 'number') {
+        S.dialect.rot = Number(d.dialect.rot) || 0.2;
+        S.dialect.shear = clamp(Number(d.dialect.shear) || 0, -0.55, 0.55);
+        S.dialect.pinch = clamp(Number(d.dialect.pinch) || 1, 0.42, 1);
+        S.dialect.gen = Math.max(0, d.dialect.gen | 0);
+        if (S.dialect.gen >= 4) S.dialectSaid = true;
+      }
       return true;
     } catch (e) { return false; }
   }
@@ -349,7 +425,18 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
           pinned: m.pinned
         })),
         wind: S.wind,
-        haste: S.haste
+        haste: S.haste,
+        ear: S.ear.map(m => ({
+          pts: m.pts.map(p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 })),
+          will: Math.round(m.will * 100) / 100,
+          faith: Math.round(m.faith * 100) / 100
+        })),
+        dialect: {
+          rot: Math.round(S.dialect.rot * 100) / 100,
+          shear: Math.round(S.dialect.shear * 100) / 100,
+          pinch: Math.round(S.dialect.pinch * 100) / 100,
+          gen: S.dialect.gen
+        }
       }));
     } catch (e) {}
   }
@@ -364,6 +451,30 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
         master.gain.value = 0.35;
         master.connect(ac.destination);
         AU.master = master;
+        const make = (type, freq) => {
+          const o = ac.createOscillator();
+          o.type = type;
+          o.frequency.value = freq;
+          const g = ac.createGain();
+          g.gain.value = 0;
+          o.connect(g); g.connect(master);
+          o.start();
+          return { o, g };
+        };
+        AU.hum = make('sine', 196);
+        AU.hum2 = make('sine', 154);
+        AU.earHum = make('triangle', 247);
+        const n = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+        const data = n.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        const src = ac.createBufferSource();
+        src.buffer = n; src.loop = true;
+        const bp = ac.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 3.2;
+        const g = ac.createGain(); g.gain.value = 0;
+        src.connect(bp); bp.connect(g); g.connect(master);
+        src.start();
+        AU.whisper = { bp, g };
       }
       if (AU.ac.state === 'suspended') AU.ac.resume().catch(() => {});
       AU.master.gain.value = userMuted ? 0 : 0.35;
@@ -380,6 +491,37 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g); g.connect(AU.master);
     o.start(t); o.stop(t + dur + 0.02);
+  }
+  function glide(param, target, dt) {
+    param.value += (target - param.value) * Math.min(1, dt * 3);
+  }
+  function voiceTargets() {
+    const kind = dominant().best;
+    const ear = earKind();
+    let f = 196, f2 = 154, g = 0, g2 = 0, w = 0, ef = 240, eg = 0;
+    if (kind === 'schleife') { f = 196; g = 0.045; }
+    else if (kind === 'strich') { f = 330; g = 0.03 + Math.sin(time * 9) * 0.012; }
+    else if (kind === 'knoten') { f = 146; f2 = 157; g = 0.028; g2 = 0.024; w = 0.02; }
+    else if (kind === 'punkt') { f = 98; g = 0.012; w = 0.016 * (0.35 + 0.65 * Math.abs(Math.sin(time * 14))); }
+    else if (kind === 'wanderung') { f = 220 + Math.sin(time * 0.7) * 50; g = 0.03; w = 0.012; }
+    if (ear === 'schleife') { ef = 247; eg = 0.02; }
+    else if (ear === 'strich') { ef = 415; eg = 0.016; }
+    else if (ear === 'knoten') { ef = 175; eg = 0.02; }
+    else if (ear === 'punkt') { ef = 130; eg = 0.012; }
+    else if (ear === 'wanderung') { ef = 290 + Math.sin(time * 0.5) * 30; eg = 0.016; }
+    if (!canPlay()) return { f, f2, g: 0, g2: 0, w: 0, ef, eg: 0, kind: kind || 'leer', ear: ear || 'leer' };
+    return { f, f2, g, g2, w, ef, eg, kind: kind || 'leer', ear: ear || 'leer' };
+  }
+  function syncVoice(dt) {
+    if (!AU.hum) return;
+    const v = voiceTargets();
+    glide(AU.hum.o.frequency, v.f, dt);
+    glide(AU.hum2.o.frequency, v.f2, dt);
+    glide(AU.earHum.o.frequency, v.ef, dt);
+    glide(AU.hum.g.gain, v.g, dt);
+    glide(AU.hum2.g.gain, v.g2, dt);
+    glide(AU.earHum.g.gain, v.eg, dt);
+    glide(AU.whisper.g.gain, v.w, dt);
   }
   function worldGesture() {
     if (userMuted || audioOn) return;
@@ -401,33 +543,57 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
   }
 
-  function metrics() {
-    const cx = W * 0.5, cy = H * 0.5;
-    const maxR = Math.min(cx - 28, cy - 26) / 1.62;
-    const r = Math.max(46, Math.min(maxR, 168));
-    const mouths = [];
-    for (let i = 0; i < N; i++) {
-      const a = -Math.PI / 2 + i * (Math.PI * 2 / N);
-      mouths.push({
+  function ringOf(disc, count, spin) {
+    const out = [];
+    const orbit = disc.r * 1.46;
+    for (let i = 0; i < count; i++) {
+      const a = spin + i * (Math.PI * 2 / count);
+      out.push({
         i,
-        x: cx + Math.cos(a) * r * 1.62,
-        y: cy + Math.sin(a) * r * 1.62,
-        r: Math.max(15, r * 0.15)
+        x: disc.cx + Math.cos(a) * orbit,
+        y: disc.cy + Math.sin(a) * orbit,
+        r: Math.max(13, disc.r * 0.16)
       });
     }
-    return { cx, cy, r, mouths };
+    return out;
+  }
+  function metrics() {
+    const wide = W >= H;
+    let main, ear;
+    if (wide) {
+      const maxR = Math.min((H * 0.5 - 10) / 1.55, (W * 0.46) / 3.2);
+      const r = Math.max(42, Math.min(maxR, 128));
+      const cy = H * 0.52;
+      main = { cx: W * 0.30, cy, r };
+      ear = { cx: W * 0.73, cy, r: r * 0.86 };
+    } else {
+      const maxR = Math.min((W * 0.5 - 10) / 1.55, (H * 0.46) / 3.15);
+      const r = Math.max(36, Math.min(maxR, 108));
+      main = { cx: W * 0.5, cy: H * 0.28, r };
+      ear = { cx: W * 0.5, cy: H * 0.74, r: r * 0.84 };
+    }
+    return { main, ear, mainMouths: ringOf(main, N, -Math.PI / 2), earMouths: ringOf(ear, 3, Math.PI / 6) };
   }
   function mouthAt(x, y, m) {
-    for (let i = m.mouths.length - 1; i >= 0; i--) {
-      const h = m.mouths[i];
-      const dx = x - h.x, dy = y - h.y;
-      if (dx * dx + dy * dy <= (h.r + 6) * (h.r + 6)) return i;
+    const lists = [['main', m.mainMouths], ['ear', m.earMouths]];
+    for (let L = 0; L < lists.length; L++) {
+      const hits = lists[L][1];
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const h = hits[i];
+        const dx = x - h.x, dy = y - h.y;
+        if (dx * dx + dy * dy <= (h.r + 6) * (h.r + 6)) return { disc: lists[L][0], i };
+      }
     }
-    return -1;
+    return null;
+  }
+  function inside(p, disc) {
+    const dx = (p.x - disc.cx) / disc.r;
+    const dy = (p.y - disc.cy) / disc.r;
+    return dx * dx + dy * dy <= 1.15;
   }
 
-  function inkSeg(a, b, alpha) {
-    ictx.strokeStyle = 'rgba(230,215,195,' + alpha + ')';
+  function inkSeg(a, b, alpha, rgb) {
+    ictx.strokeStyle = 'rgba(' + (rgb || '230,215,195') + ',' + alpha + ')';
     ictx.lineWidth = 1.6;
     ictx.lineCap = 'round';
     ictx.beginPath();
@@ -444,11 +610,8 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     ictx.restore();
   }
 
-  function step(dt) {
-    const m = lastM || metrics();
-    fadeInk(dt);
-    const rate = reduce ? 0.45 : 1;
-    S.mouths.forEach((mouth, i) => {
+  function traceSet(mouths, disc, rgb, dt, rate, wobble) {
+    mouths.forEach((mouth, i) => {
       if (mouth.pts.length < 2) return;
       const speed = (5.5 + mouth.will * 7) * S.wind * rate * (0.55 + mouth.faith * 0.5);
       const before = mouth.cursor;
@@ -461,7 +624,7 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
         if (mouth.lap === 1 || mouth.lap % 4 === 0) tone(150 + i * 36, 0.08, 0.03);
         if (!mouth.pinned && mouth.faith < 0.62) {
           const k = (mouth.lap + i) % mouth.pts.length;
-          const wob = (1 - mouth.faith) * 0.08;
+          const wob = (1 - mouth.faith) * wobble;
           mouth.pts[k].x = clamp(mouth.pts[k].x + Math.sin(time + i) * wob, -1.25, 1.25);
           mouth.pts[k].y = clamp(mouth.pts[k].y + Math.cos(time * 0.7 + i) * wob, -1.25, 1.25);
         }
@@ -473,15 +636,28 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
         if (!prev || !q) continue;
         const j = (1 - mouth.faith) * 0.06;
         const n1 = { x: q.x + Math.sin(time * 2 + i) * j, y: q.y + Math.cos(time * 1.6 + i) * j };
-        inkSeg(toScreen(prev, m), toScreen(n1, m), 0.35 + mouth.faith * 0.55);
+        inkSeg(toScreen(prev, disc), toScreen(n1, disc), 0.35 + mouth.faith * 0.55, rgb);
         prev = n1;
       }
     });
+  }
+  function step(dt) {
+    const m = lastM || metrics();
+    fadeInk(dt);
+    const rate = reduce ? 0.45 : 1;
+    traceSet(S.mouths, m.main, '230,215,195', dt, rate, 0.08);
+    traceSet(S.ear, m.ear, '168,196,214', dt, rate * 0.85, 0.12);
     S.spreadT += dt;
     if (S.spreadT > (reduce ? 4.8 : 2.6)) {
       S.spreadT = 0;
       contagion();
     }
+    S.listenT += dt;
+    if (S.listenT > (reduce ? 5.2 : 3.4)) {
+      S.listenT = 0;
+      listenOnce();
+    }
+    syncVoice(dt);
     const busy = S.mouths.some(mouth => mouth.pts.length >= 2);
     if (busy && !stroke) {
       S.alone += dt;
@@ -504,38 +680,52 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     ctx.drawImage(ink, 0, 0);
     const dpr = canvas.width / W;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.strokeStyle = '#3a342c';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(m.cx, m.cy, m.r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(230,215,195,.18)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(m.cx, m.cy, m.r * 0.78, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(230,215,195,.28)';
-    ctx.beginPath();
-    ctx.moveTo(m.cx - 8, m.cy); ctx.lineTo(m.cx + 8, m.cy);
-    ctx.moveTo(m.cx, m.cy - 8); ctx.lineTo(m.cx, m.cy + 8);
-    ctx.stroke();
+    drawDisc(m.main, '#3a342c', 'rgba(230,215,195,.18)', true);
+    drawDisc(m.ear, '#31404c', 'rgba(168,196,214,.2)', false);
+    ctx.fillStyle = 'rgba(186,206,220,.8)';
+    ctx.font = '600 12px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('Ohr', m.ear.cx, m.ear.cy - m.ear.r - m.ear.r * 0.55);
     if (stroke && stroke.length) {
       ctx.strokeStyle = '#f4ead8';
       ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
       stroke.forEach((p, i) => {
-        const s = toScreen(p, m);
+        const s = toScreen(p, m.main);
         if (i === 0) ctx.moveTo(s.x, s.y);
         else ctx.lineTo(s.x, s.y);
       });
       ctx.stroke();
     }
-    m.mouths.forEach((h, i) => {
-      const mouth = S.mouths[i];
+    drawMouths(m.mainMouths, S.mouths, m.main, '230,215,195');
+    drawMouths(m.earMouths, S.ear, m.ear, '168,196,214');
+  }
+  function drawDisc(disc, ring, inner, cross) {
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(disc.cx, disc.cy, disc.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = inner;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(disc.cx, disc.cy, disc.r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+    if (!cross) return;
+    ctx.strokeStyle = 'rgba(230,215,195,.28)';
+    ctx.beginPath();
+    ctx.moveTo(disc.cx - 8, disc.cy); ctx.lineTo(disc.cx + 8, disc.cy);
+    ctx.moveTo(disc.cx, disc.cy - 8); ctx.lineTo(disc.cx, disc.cy + 8);
+    ctx.stroke();
+  }
+  function drawMouths(hits, mouths, disc, rgb) {
+    hits.forEach((h, i) => {
+      const mouth = mouths[i];
       const open = mouth.pts.length >= 2 ? (0.55 + mouth.will * 0.9) : 0.22;
-      const pull = mouth.will > 0.75 ? (mouth.will - 0.75) * 18 : 0;
-      const ang = Math.atan2(m.cy - h.y, m.cx - h.x);
+      const pull = mouth.will > 0.75 ? (mouth.will - 0.75) * 14 : 0;
+      const ang = Math.atan2(disc.cy - h.y, disc.cx - h.x);
       const x = h.x + Math.cos(ang) * pull;
       const y = h.y + Math.sin(ang) * pull;
       ctx.save();
@@ -545,7 +735,7 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
       ctx.beginPath();
       ctx.ellipse(0, 0, h.r * 1.05, h.r * 0.78, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = mouth.pinned ? '#e0c27a' : 'rgba(230,215,195,.55)';
+      ctx.strokeStyle = mouth.pinned ? '#e0c27a' : 'rgba(' + rgb + ',.7)';
       ctx.lineWidth = mouth.pinned ? 2 : 1;
       ctx.stroke();
       ctx.fillStyle = '#070605';
@@ -556,8 +746,8 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
       if (mouth.pts.length >= 2) {
         const tip = pointAt(mouth.pts, mouth.cursor);
         if (tip) {
-          const s = toScreen(tip, m);
-          ctx.strokeStyle = 'rgba(230,215,195,' + (0.15 + mouth.faith * 0.25) + ')';
+          const s = toScreen(tip, disc);
+          ctx.strokeStyle = 'rgba(' + rgb + ',' + (0.15 + mouth.faith * 0.25) + ')';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(x, y);
@@ -599,6 +789,8 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
   }
 
   function snap() {
+    const geo = lastM || metrics();
+    const voice = AU.hum ? voiceTargets() : { kind: 'leer', ear: 'leer', g: 0, eg: 0 };
     return {
       mouths: S.mouths.map(m => ({
         n: m.pts.length,
@@ -607,6 +799,22 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
         pinned: m.pinned,
         kind: m.pts.length >= 2 ? classify(m.pts) : 'leer'
       })),
+      ear: S.ear.map(m => ({
+        n: m.pts.length,
+        will: m.will,
+        kind: m.pts.length >= 2 ? classify(m.pts) : 'leer'
+      })),
+      dialect: { gen: S.dialect.gen, pinch: S.dialect.pinch, shear: S.dialect.shear },
+      discs: {
+        main: { x: geo.main.cx, y: geo.main.cy, r: geo.main.r },
+        ear: { x: geo.ear.cx, y: geo.ear.cy, r: geo.ear.r }
+      },
+      voice: {
+        on: !!(audioOn && !userMuted),
+        kind: voice.kind,
+        ear: voice.ear,
+        gain: AU.hum ? AU.hum.g.gain.value : 0
+      },
       wind: S.wind,
       haste: S.haste,
       sound: audioOn && !userMuted,
@@ -634,8 +842,14 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     const p = localPoint(e);
     const m = lastM || metrics();
     const hit = mouthAt(p.x, p.y, m);
-    if (hit >= 0) { stroke = null; act('pin:' + hit); return; }
-    const n = { x: (p.x - m.cx) / m.r, y: (p.y - m.cy) / m.r };
+    if (hit) {
+      stroke = null;
+      if (hit.disc === 'ear') { say('Das Ohr hört nur. Es nimmt keinen Strich.'); return; }
+      act('pin:' + hit.i);
+      return;
+    }
+    if (inside(p, m.ear)) { stroke = null; say('Das Ohr hört nur. Es nimmt keinen Strich.'); return; }
+    const n = { x: (p.x - m.main.cx) / m.main.r, y: (p.y - m.main.cy) / m.main.r };
     if (n.x * n.x + n.y * n.y > 1.15) { stroke = null; return; }
     stroke = [n];
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
@@ -644,12 +858,12 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     if (!stroke) return;
     const p = localPoint(e);
     const m = lastM || metrics();
-    const n = { x: clamp((p.x - m.cx) / m.r, -1.2, 1.2), y: clamp((p.y - m.cy) / m.r, -1.2, 1.2) };
+    const n = { x: clamp((p.x - m.main.cx) / m.main.r, -1.2, 1.2), y: clamp((p.y - m.main.cy) / m.main.r, -1.2, 1.2) };
     const lastP = stroke[stroke.length - 1];
     if (Math.hypot(n.x - lastP.x, n.y - lastP.y) < 0.045) return;
     stroke.push(n);
     if (stroke.length > 28) stroke.shift();
-    const a = toScreen(lastP, m), b = toScreen(n, m);
+    const a = toScreen(lastP, m.main), b = toScreen(n, m.main);
     inkSeg(a, b, 0.9);
   });
   function endStroke() {
@@ -683,6 +897,7 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     contagion,
     hear,
     act,
+    listen: listenOnce,
     sample: kind => kind === 'strich' ? linePts() : circlePts(),
     setWills: v => {
       S.mouths.forEach(m => {
@@ -715,6 +930,13 @@ var SRC='de',CORNER='tr',D={
 "Noch leer":"Still empty",
 "Zeichne auf die Scheibe. Die Münder üben es nach, und dann einander.":"Draw on the disc. The mouths practise it, and then each other.",
 "Dunkle Scheibe mit sechs Mündern":"Dark disc with six mouths",
+"Zeichne auf die Scheibe. Das Ohr hört falsch mit, die Münder üben weiter.":"Draw on the disc. The ear listens wrong, and the mouths keep practising.",
+"Zwei Scheiben, sechs Münder und ein Ohr":"Two discs, six mouths and an ear",
+"Ohr":"Ear",
+"Das Ohr hat mitgehört.":"The ear heard along.",
+"Das Ohr spricht einen Dialekt, den du nie gezeichnet hast.":"The ear speaks a dialect you never drew.",
+"Das Ohr hört nur. Es nimmt keinen Strich.":"The ear only listens. It does not take a stroke.",
+"Das Ohr übt einen anderen Strich.":"The ear practises a different stroke.",
 "Handgriffe":"Actions",
 "Aufziehen":"Wind up",
 "Langsam":"Slow",
