@@ -21,12 +21,16 @@ h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.02e
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
 aside{width:270px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;background:#fff6e8;border-left:1px solid rgba(58,42,34,.12);overflow:auto}
 aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.55}
-#tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;flex:1;overflow:auto;min-height:0}
 #tree li{display:flex;flex-direction:column;gap:2px;padding-bottom:4px;border-bottom:1px solid rgba(58,42,34,.08)}
-.sent{font:600 13.5px/1.35 Georgia,serif}
-.sent span{margin-right:.28em}
+.sent{font:600 13.5px/1.4 Georgia,serif}
 .meta{font:600 11.5px/1.2 system-ui,sans-serif;opacity:.7}
+#tree li{cursor:pointer;border-radius:8px;padding:4px 4px 6px}
+#tree li.on{background:#f3d7a4}
 li.counter .sent{color:#6a4028}
+#chron{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;max-height:6.2em;overflow:auto}
+#chron li{font:600 12.5px/1.35 Georgia,serif}
+#phase{margin:2px 0 0;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 #controls{flex:0 0 auto;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#fff6e8;border-top:1px solid rgba(58,42,34,.12)}
 #tabs,#chips,#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #chips{min-height:44px;max-height:92px;overflow:auto}
@@ -38,15 +42,18 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
 #counter{background:#f0d7b4}
 @media (max-width:760px){
   #body{flex-direction:column}
-  aside{width:auto;height:128px;border-left:0;border-top:1px solid rgba(58,42,34,.12)}
+  aside{width:auto;height:156px;border-left:0;border-top:1px solid rgba(58,42,34,.12)}
+  #tree{min-height:0}
 }
 @media (orientation:landscape) and (max-height:560px){
   header{padding-top:2px;padding-bottom:0}
   h1{font-size:18px}
   #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  aside{width:210px}
+  aside{width:200px}
   #chips{flex-wrap:nowrap;overflow-x:auto;max-height:none}
+  #chron{max-height:2.7em}
   #controls{padding-top:4px;padding-bottom:4px}
+  #phase{display:inline;margin-left:8px}
 }
 </style>
 </head>
@@ -56,6 +63,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     <div>
       <h1>Das Gerücht</h1>
       <p id="hint">Such dir jemanden und flüster ein paar Worte.</p>
+      <p id="phase">Morgen</p>
     </div>
     <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
   </header>
@@ -64,6 +72,8 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     <aside>
       <h2>Stammbaum</h2>
       <ul id="tree"></ul>
+      <h2>Chronik</h2>
+      <ul id="chron"></ul>
     </aside>
   </div>
   <footer id="controls">
@@ -119,11 +129,17 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   const canvas = $('c');
   const ctx = canvas.getContext('2d');
   let W = 2, H = 2, time = 0, last = 0;
+  const DAY = 40;
+  const BAKERY = 6;
   let picked = -1;
+  let focusId = -1;
   let slot = 0;
   let choice = [-1, -1, -1, -1];
+  let noted = 1;
+  let seenPhase = 'morning';
   const rumours = [];
   const villagers = [];
+  const chronicle = [];
   let audioOn = false, userMuted = false;
   const AU = {};
 
@@ -156,10 +172,14 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     if (!pair) return value;
     return pair[0] === value ? pair[1] : pair[0];
   }
-  function mutate(words, trait, roll) {
+  function mutate(words, trait, roll, night) {
     const r = roll == null ? Math.random() : roll;
     const w = words.slice();
-    if (trait === 'loyal') return w;
+    const calm = !night && clock() === 'morning';
+    if (trait === 'loyal') {
+      if (night && r < 0.2 && w[3] >= 0) w[3] = similar(3, w[3]);
+      return w;
+    }
     if (trait === 'forgetful') {
       if (r < 0.35) return null;
       w[(Math.floor(r * 3) % 3) + 1] = -1;
@@ -167,8 +187,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     }
     if (trait === 'dramatic') {
       if (w[2] >= 0 && w[2] % 3 < 2) w[2] += 1;
+      if (night && w[2] >= 0 && w[2] % 3 < 2) w[2] += 1;
       return w;
     }
+    if (calm && r > 0.45) return w;
     const which = r < 0.34 ? 0 : r < 0.67 ? 1 : 3;
     w[which] = similar(which, w[which]);
     return w;
@@ -177,35 +199,82 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     if (trait === 'sceptic' && isWild(words) && !counter) return false;
     return true;
   }
+  function wildness(words) {
+    if (!words || words[2] < 0) return 0;
+    return words[2] % 3;
+  }
+  function prefer(trait, held, incoming) {
+    if (!held) return 'in';
+    const hw = wildness(held.words);
+    const iw = wildness(incoming.words);
+    if (trait === 'loyal') return 'held';
+    if (trait === 'sceptic') return iw < hw ? 'in' : 'held';
+    if (trait === 'dramatic') return iw > hw ? 'in' : 'held';
+    return 'in';
+  }
+  function clock() {
+    const u = (time % DAY) / DAY;
+    if (u < 0.22) return 'morning';
+    if (u < 0.62) return 'day';
+    return 'night';
+  }
+  function dayIndex() { return Math.floor(time / DAY) + 1; }
+  function countWhere(pred) {
+    let n = 0;
+    villagers.forEach(v => {
+      if (v.belief < 0) return;
+      const r = rumours[v.belief];
+      if (r && pred(r)) n++;
+    });
+    return n;
+  }
+  function wolfFear() { return countWhere(r => !r.counter && r.words[2] === 2) >= 3; }
+  function thiefFear() { return countWhere(r => !r.counter && r.words[0] === 0 && r.words[1] === 1) >= 4; }
   function mergeWords(a, b) {
     return [a[0], a[1], b[2], b[3]];
   }
-  function keyOf(words, counter) {
-    return (counter ? 'c:' : 'r:') + words.join(',');
+  function keyOf(words, counter, against) {
+    return (counter ? 'c' + (against >= 0 ? against : '') : 'r') + ':' + words.join(',');
   }
   function believers(id) {
     let n = 0;
     for (let i = 0; i < villagers.length; i++) if (villagers[i].belief === id) n++;
     return n;
   }
-  function adopt(words, counter, parent, by) {
-    const k = keyOf(words, !!counter);
+  function adopt(words, counter, parent, by, against) {
+    const mark = against == null ? -1 : against;
+    const k = keyOf(words, !!counter, mark);
     const found = rumours.find(r => r.k === k);
     if (found) return found.id;
-    if (rumours.length >= 40) return parent == null ? 0 : parent;
+    if (rumours.length >= 48) return parent == null ? 0 : parent;
     const id = rumours.length;
-    rumours.push({ id, k, parent, by, words: words.slice(), counter: !!counter, t: time });
+    rumours.push({
+      id, k, parent, by, words: words.slice(), counter: !!counter,
+      against: mark, t: time, hops: []
+    });
     return id;
   }
+  function remember(id, a, b) {
+    const r = rumours[id];
+    if (!r) return;
+    if (!r.hops) r.hops = [];
+    r.hops.push({ a, b });
+    if (r.hops.length > 16) r.hops.shift();
+  }
   function chooseDest(v, roll) {
+    if (v.child && wolfFear() && v.home >= 0) return v.home;
     const w = PLACES.map(() => 1);
-    if (v.belief >= 0) {
+    if (thiefFear()) w[BAKERY] = 0;
+    if (v.belief >= 0 && rumours[v.belief]) {
       const r = rumours[v.belief];
       const obj = r.words[2];
       const place = r.words[3];
       if (!r.counter && isWild(r.words) && place >= 0 && place < w.length) w[place] = 0;
       if (!r.counter && obj >= 0 && Math.floor(obj / 3) === 1 && place === 2 && w[2] > 0) w[2] = 4;
     }
+    const phase = clock();
+    if (phase === 'morning' && w[1] > 0) return 1;
+    if (phase === 'night' && w[3] > 0) return 3;
     let sum = 0;
     for (let i = 0; i < w.length; i++) sum += w[i];
     if (sum <= 0) return 1;
@@ -235,9 +304,19 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     });
     return best;
   }
-  function give(v, words, counter, parent, by) {
-    if (!accepts(v.trait, words, counter)) return false;
-    v.belief = adopt(words, counter, parent, by);
+  function give(v, words, counter, parent, by, from) {
+    if (!v) return false;
+    if (v.belief >= 0 && rumours[v.belief]) {
+      if (prefer(v.trait, rumours[v.belief], { words: words, counter: !!counter }) === 'held') {
+        bubble(v, rumours[v.belief].words);
+        return false;
+      }
+    } else if (!accepts(v.trait, words, counter)) return false;
+    const against = counter && v.belief >= 0 ? v.belief : -1;
+    const id = adopt(words, counter, parent, by, against);
+    v.belief = id;
+    if (v.first < 0) v.first = id;
+    remember(id, from == null ? by : from, v.i);
     bubble(v, words);
     setDest(v);
     return true;
@@ -255,30 +334,52 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     if (speaker.trait === 'sceptic' && isWild(src.words) && !src.counter) return;
     let words = src.words.slice();
     let counter = src.counter;
-    if (listener.belief >= 0 && (speaker.trait === 'gossip' || speaker.trait === 'dramatic') && Math.random() < 0.45) {
+    const night = clock() === 'night';
+    if (listener.belief >= 0 && (speaker.trait === 'gossip' || speaker.trait === 'dramatic' || night) && Math.random() < (night ? 0.7 : 0.45)) {
       const other = rumours[listener.belief];
       if (other) words = mergeWords(src.words, other.words);
-      counter = counter && other && other.counter;
+      counter = counter && !!(other && other.counter);
     } else {
-      const next = mutate(words, speaker.trait);
-      if (!next) { speaker.belief = -1; setDest(speaker); renderTree(); return; }
+      const next = mutate(words, speaker.trait, null, night);
+      if (!next) { speaker.belief = -1; speaker.first = -1; setDest(speaker); renderTree(); return; }
       words = next;
     }
-    if (!give(listener, words, counter, src.id, speaker.i)) return;
-    if (speaker.trait === 'gossip') {
+    if (!give(listener, words, counter, src.id, speaker.i, speaker.i)) { renderTree(); return; }
+    if (speaker.trait === 'gossip' || night) {
       const third = nearest(speaker, listener);
-      if (third) give(third, words, counter, src.id, speaker.i);
+      if (third) give(third, words, counter, src.id, speaker.i, speaker.i);
     }
     renderTree();
   }
   function whisper(i, words, counter) {
     const v = villagers[i];
     if (!v || words.some(n => n < 0)) return;
-    v.belief = adopt(words.slice(), !!counter, null, i);
-    bubble(v, words);
-    setDest(v);
+    const against = counter ? (focusId >= 0 ? focusId : v.belief) : -1;
+    if (counter && v.belief >= 0 && rumours[v.belief]) {
+      const id = adopt(words.slice(), true, null, i, against);
+      const held = rumours[v.belief];
+      if (prefer(v.trait, held, rumours[id]) === 'in') {
+        v.belief = id;
+        if (v.first < 0) v.first = id;
+        setDest(v);
+      }
+      remember(v.belief, i, i);
+      bubble(v, rumours[v.belief].words);
+    } else {
+      v.belief = adopt(words.slice(), !!counter, null, i, against);
+      if (v.first < 0) v.first = v.belief;
+      remember(v.belief, i, i);
+      bubble(v, words);
+      setDest(v);
+    }
     renderTree();
     click();
+  }
+  function hear(i, words, counter) {
+    const v = villagers[i];
+    give(v, words.slice(), !!counter, v.belief >= 0 ? v.belief : null, i, i);
+    renderTree();
+    return v.belief;
   }
 
   function renderLine() {
@@ -326,15 +427,22 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
         li.style.marginLeft = (depth * 12) + 'px';
         const sent = document.createElement('div');
         sent.className = 'sent';
+        if (r.id === focusId) li.classList.add('on');
         if (r.counter) {
           const tag = document.createElement('span');
           tag.textContent = 'Dagegen';
           sent.appendChild(tag);
+          sent.appendChild(document.createTextNode(' '));
         }
         r.words.forEach((n, i) => {
+          if (i) sent.appendChild(document.createTextNode(' '));
           const s = document.createElement('span');
           s.textContent = phrase(i, n);
           sent.appendChild(s);
+        });
+        li.addEventListener('click', () => {
+          focusId = focusId === r.id ? -1 : r.id;
+          renderTree();
         });
         const meta = document.createElement('div');
         meta.className = 'meta';
@@ -348,6 +456,60 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       });
     }
     add(null, 0);
+  }
+  function topRumour() {
+    let best = null, n = 0;
+    rumours.forEach(r => {
+      const c = believers(r.id);
+      if (c > n) { best = r; n = c; }
+    });
+    return { r: best, n };
+  }
+  function entryFor(day) {
+    const top = topRumour();
+    if (!top.r || top.n <= 0) return 'Am ' + day + '. Tag blieb das Dorf still.';
+    const w = top.r.words;
+    if (!top.r.counter && w[2] === 2 && w[3] === 0) return 'Am ' + day + '. Abend wollte die Hälfte nicht über die Brücke.';
+    if (!top.r.counter && w[2] === 2) return 'Am ' + day + '. Abend blieben die Kinder daheim.';
+    if (!top.r.counter && w[0] === 0 && w[1] === 1) return 'Am ' + day + '. Tag mied man die Bäckerei.';
+    if (w[3] === 1) return 'Am ' + day + '. Morgen war der Brunnen voller leiser Worte.';
+    if (w[3] === 3) return 'Am ' + day + '. Nacht sprach man im Wirtshaus schnell und leise.';
+    return 'Am ' + day + '. Tag glaubten die meisten eine neue Fassung.';
+  }
+  function renderChron() {
+    const ul = $('chron');
+    ul.replaceChildren();
+    chronicle.forEach(line => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    });
+  }
+  function noteDay() {
+    const d = dayIndex();
+    if (d <= noted) return;
+    while (noted < d) {
+      chronicle.push(entryFor(noted));
+      noted++;
+    }
+    if (chronicle.length > 12) chronicle.splice(0, chronicle.length - 12);
+    renderChron();
+  }
+  function paintPhase() {
+    const src = clock() === 'night' ? 'Nacht' : clock() === 'morning' ? 'Morgen' : 'Mittag';
+    const el = $('phase');
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.textContent = src;
+  }
+  function syncPhase() {
+    const p = clock();
+    if (p !== seenPhase) {
+      seenPhase = p;
+      villagers.forEach(v => setDest(v));
+    }
+    paintPhase();
+    noteDay();
   }
 
   function setText(el, src) {
@@ -441,8 +603,15 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     ctx.fillRect(x - s * 0.18, y + s * 0.28, s * 0.36, s * 0.28);
   }
   function draw() {
-    ctx.fillStyle = '#8eae72';
+    const phase = clock();
+    ctx.fillStyle = phase === 'night' ? '#5d7a62' : phase === 'morning' ? '#c5d39a' : '#8eae72';
     ctx.fillRect(0, 0, W, H);
+    if (phase === 'night') {
+      ctx.fillStyle = 'rgba(244,236,210,.9)';
+      ctx.beginPath();
+      ctx.arc(W * 0.8, H * 0.12, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#7ea062';
     ctx.beginPath();
     ctx.ellipse(W * 0.3, H * 0.35, W * 0.22, H * 0.16, 0, 0, Math.PI * 2);
@@ -505,6 +674,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     ctx.lineWidth = 3;
     ctx.stroke();
     villagers.forEach(drawPerson);
+    drawPaths();
     const talking = villagers.filter(v => v.say && time < v.sayUntil)
       .sort((a, b) => b.sayUntil - a.sayUntil)
       .slice(0, 4);
@@ -538,6 +708,13 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       ctx.arc(x + 7, y - 6, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (focusId >= 0 && v.belief === focusId) {
+      ctx.strokeStyle = 'rgba(166,82,60,.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y + 2, v.child ? 12 : 15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (v.i === picked) {
       ctx.strokeStyle = '#e7b15a';
       ctx.lineWidth = 2;
@@ -545,6 +722,23 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       ctx.arc(x, y, 16, 0, Math.PI * 2);
       ctx.stroke();
     }
+  }
+  function drawPaths() {
+    if (focusId < 0 || !rumours[focusId]) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(166,82,60,.55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    (rumours[focusId].hops || []).forEach(h => {
+      if (h.a === h.b || h.a < 0 || h.b < 0) return;
+      const A = villagers[h.a], B = villagers[h.b];
+      if (!A || !B) return;
+      ctx.beginPath();
+      ctx.moveTo(A.x * W, A.y * H);
+      ctx.lineTo(B.x * W, B.y * H);
+      ctx.stroke();
+    });
+    ctx.restore();
   }
   function drawBubble(v, used) {
     const parts = v.say.map((n, i) => phrase(i, n));
@@ -586,6 +780,9 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   NAMES.forEach((name, i) => {
     const v = {
       i, name, trait: traitFor(i),
+      child: i % 8 === 4,
+      home: 6 + (i % 8),
+      first: -1,
       x: 0.12 + (i % 8) * 0.1,
       y: 0.24 + Math.floor(i / 8) * 0.16,
       belief: -1, say: null, sayUntil: 0, cool: 0, dest: 1, tx: 0.4, ty: 0.4
@@ -597,6 +794,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   renderLine();
 
   function step(dt) {
+    syncPhase();
+    const phase = clock();
+    const reach = phase === 'night' ? 0.05 : phase === 'morning' ? 0.026 : 0.034;
+    const pause = phase === 'night' ? 0.75 : phase === 'morning' ? 2.2 : 1.6;
     villagers.forEach(v => {
       if (v.wait > 0) { v.wait -= dt; return; }
       const dx = v.tx - v.x, dy = v.ty - v.y;
@@ -610,10 +811,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       for (let j = i + 1; j < villagers.length; j++) {
         const a = villagers[i], b = villagers[j];
         if (time < a.cool || time < b.cool) continue;
-        if (Math.hypot(a.x - b.x, a.y - b.y) > 0.034) continue;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > reach) continue;
         if (a.belief < 0 && b.belief < 0) continue;
         exchange(i, j);
-        a.cool = b.cool = time + 1.6;
+        a.cool = b.cool = time + pause;
       }
     }
   }
@@ -662,16 +863,40 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
         n: villagers.length,
         picked,
         choice: choice.slice(),
-        people: villagers.map(v => ({ i: v.i, trait: v.trait, belief: v.belief, x: v.x, y: v.y, dest: v.dest })),
-        rumours: rumours.map(r => ({ id: r.id, parent: r.parent, by: r.by, words: r.words.slice(), counter: r.counter, n: believers(r.id) })),
+        people: villagers.map(v => ({
+          i: v.i, trait: v.trait, child: v.child, home: v.home,
+          belief: v.belief, x: v.x, y: v.y, dest: v.dest
+        })),
+        rumours: rumours.map(r => ({
+          id: r.id, parent: r.parent, by: r.by, words: r.words.slice(),
+          counter: r.counter, against: r.against, n: believers(r.id),
+          hops: (r.hops || []).length
+        })),
         sound: audioOn && !userMuted,
         hint: $('hint').textContent,
-        who: $('who').textContent
+        who: $('who').textContent,
+        phase: clock(),
+        day: dayIndex(),
+        focus: focusId,
+        chronicle: chronicle.slice(),
+        tree: $('tree').innerText
       };
     },
-    whisper, exchange, mutate, chooseDest, accepts, isWild, mergeWords,
+    whisper, exchange, mutate, chooseDest, accepts, isWild, mergeWords, prefer, hear,
     pick(i) { picked = i; renderWho(); },
-    setChoice(c) { choice = c.slice(); renderLine(); }
+    setChoice(c) { choice = c.slice(); renderLine(); },
+    focus(id) { focusId = id; renderTree(); },
+    setTime(t) { time = t; syncPhase(); },
+    seek(sec) {
+      const target = time + sec;
+      while (time < target - 0.001) {
+        const dt = Math.min(0.2, target - time);
+        time += dt;
+        step(dt);
+      }
+      renderTree();
+      renderChron();
+    }
   };
 
   function frame(ts) {
@@ -750,7 +975,18 @@ var SRC='de',CORNER='tr',D={
 "auf dem Markt":"at the market",
 "im Wirtshaus":"in the tavern",
 "in der Mühle":"in the mill",
-"am Tor":"at the gate"
+"am Tor":"at the gate",
+"Chronik":"Chronicle",
+"Morgen":"Morning",
+"Mittag":"Midday",
+"Nacht":"Night",
+"Am #. Abend wollte die Hälfte nicht über die Brücke.":"By evening #, half the village would not cross the bridge.",
+"Am #. Tag mied man die Bäckerei.":"On day #, people stayed away from the bakery.",
+"Am #. Abend blieben die Kinder daheim.":"By evening #, the children stayed home.",
+"Am #. Morgen war der Brunnen voller leiser Worte.":"On morning #, the well was full of quiet words.",
+"Am #. Nacht sprach man im Wirtshaus schnell und leise.":"On night #, the tavern spoke quickly and quietly.",
+"Am #. Tag glaubten die meisten eine neue Fassung.":"On day #, most of the village believed a new version.",
+"Am #. Tag blieb das Dorf still.":"On day #, the village stayed quiet."
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
