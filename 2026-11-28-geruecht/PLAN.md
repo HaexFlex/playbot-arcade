@@ -12,7 +12,9 @@ One self-contained `index.html`. Swiss German on the page, English through `play
 - Clicking a version marks everyone who believes it and draws the path it travelled
 - A second whisper can contradict the selected version. Sceptics, loyal neighbours and dramatic tellers choose differently when they hear both
 - Mornings gather people at the well. Nights gather them in the tavern, and retellings change faster
-- The chronicle writes one line each day about the most believed version
+- Every noun has a gender and a plural. Sentences use accusative objects, dative places, and adjective endings
+- The chronicle writes one fresh line each day about what changed, and does not repeat a line
+- Belief fades when nobody retells a version. Forgotten versions stay in the tree, grey
 - A wolf sends children home. A thief rumour empties the bakery
 - A soft murmur and a click after the first gesture, with mute
 - Desktop, portrait phone, and short landscape
@@ -20,5 +22,5 @@ One self-contained `index.html`. Swiss German on the page, English through `play
 ## Next
 
 - A bell in the evening that makes the gossip walk faster
-- The chronicle quotes the sentence, not only the place
+- The chronicle quotes the sentence itself, word for word
 - A person who only repeats what they heard at the well
