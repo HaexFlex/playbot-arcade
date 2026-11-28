@@ -13,10 +13,11 @@ One self-contained `index.html`. Swiss German on the page, English through `play
 - Saved on this device (`nachsprecher-v1`)
 - Web Audio tick after the first gesture, with mute
 - Desktop, portrait phone, and short landscape
+- A second disc, the ear, copies the surest mouth through a warp that grows each time it listens, until the shape is a dialect
+- Each shape keeps a faint voice after the first gesture: hum, pulse, sour pair, whisper. The ear hums under it. Mute still cuts everything
 
 ## Next
 
-- A second disc that only hears, and answers with its own stroke
 - Let a pinned mouth teach harder than the others
 - A minute-long trace you can play back without the mouths present
-- Pitch that follows the curvature, so a knot sounds different from a slash
+- A third disc that only hears the ear, and drifts further
