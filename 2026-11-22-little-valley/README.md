@@ -234,6 +234,17 @@ sound on a landing gives the same soft 'pff' as a snowball fight (at most one pe
 `screenshot-sledball.png` shows the two sledgers by their cottage at the foot of the run during a snowball break (the
 ball is tiny at this size); `tools/sledball-check.js` checks it on a desktop and a phone.
 
+**Star singers**: on midwinter evenings (from about 17:30 to 21:00, no storm or heavy rain) now and then three village
+children dressed as the three kings, in paper crowns and long robes (white, crimson and royal blue), go carol singing from
+door to door. The first carries a golden paper star on a pole that glows in the dusk. They walk in single file to a
+cottage door and stop in a row; the door opens and warm light spills out while they sing (little notes rise over their
+heads), then the star bearer reaches up and chalks the blessing over the door, and they walk on along dry ground to the
+next cottage, up to three doors a round, before walking off into the evening. The white chalk marks stay over the doors
+for the rest of the winter and are gone by spring. The first round in a valley gives a hint (English and German); with
+sound on, a soft little three-voice carol at every door. Never by day, outside midwinter or in the map view; about 0.14 ms
+a frame. `screenshot-starsingers.png` shows them singing at a lit door on a snowy evening (small at this size);
+`tools/starsingers-check.js` checks it on a desktop and a phone.
+
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the
 planks go down one by one from the near bank over about 8 seconds, then it stands with posts and two hand rails, a faint
