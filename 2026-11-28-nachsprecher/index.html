@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Nachsprecher</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%230e0d0c' width='32' height='32'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%23e6d7c3' stroke-width='1.4'/%3E%3Ccircle cx='16' cy='6' r='2' fill='%23e6d7c3'/%3E%3Ccircle cx='25' cy='11' r='2' fill='%23e6d7c3'/%3E%3Ccircle cx='25' cy='21' r='2' fill='%23e6d7c3'/%3E%3Ccircle cx='16' cy='26' r='2' fill='%23e6d7c3'/%3E%3Ccircle cx='7' cy='21' r='2' fill='%23e6d7c3'/%3E%3Ccircle cx='7' cy='11' r='2' fill='%23e6d7c3'/%3E%3C/svg%3E">
+<meta name="description" content="Der Nachsprecher: sechs Münder lernen einen Strich und geben ihn weiter.">
+<meta name="theme-color" content="#0e0d0c">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0e0d0c;color:#e6d7c3;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 6px 14px}
+h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.04em;line-height:1.05}
+#meta{margin:2px 0 0;font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.8}
+#help,#hint{margin:3px 0 0;font:500 13.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+#hint{font-weight:650;min-height:2.6em;color:#f0e6d4}
+#body{flex:1;min-height:0;display:flex;flex-direction:column}
+#stage{flex:1 1 auto;min-height:180px;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#controls{flex:0 0 auto;padding:8px 10px max(10px,env(safe-area-inset-bottom));background:#161310;border-top:1px solid rgba(230,215,195,.14)}
+#bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 14px;border-radius:999px;border:1px solid #6d6254;background:#241f1a;color:#f0e6d4;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button[aria-pressed="true"]{background:#8a6a3a;color:#1a140c;border-color:#e6d3a4}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#8fd0b0}
+button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
+@media (max-width:520px){#help{display:none}}
+@media (orientation:landscape) and (max-height:560px){
+  #body{flex-direction:row}
+  header{padding-top:4px;padding-bottom:2px}
+  h1{font-size:18px}
+  #help{display:none}
+  #hint{min-height:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #controls{width:min(300px,46vw);border-top:0;border-left:1px solid rgba(230,215,195,.14);display:flex;align-items:center}
+  #bar{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:6px}
+  #bar button{min-width:0;padding:8px 6px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Nachsprecher</h1>
+    <p id="meta"><span id="habit">Noch leer</span></p>
+    <p id="help">Zeichne auf die Scheibe. Die Münder üben es nach, und dann einander.</p>
+    <p id="hint" role="status" aria-live="polite"></p>
+  </header>
+  <div id="body">
+    <div id="stage">
+      <canvas id="c" aria-label="Dunkle Scheibe mit sechs Mündern"></canvas>
+    </div>
+    <div id="controls">
+      <div id="bar" role="toolbar" aria-label="Handgriffe">
+        <button type="button" id="bWind" aria-pressed="false">Aufziehen</button>
+        <button type="button" id="bForget">Vergessen</button>
+        <button type="button" id="bHear">Hören</button>
+        <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+'use strict';
+(function () {
+  const STORE = 'nachsprecher-v1';
+  const N = 6;
+  const KIND_DE = { schleife: 'Schleife', strich: 'Strich', knoten: 'Knoten', punkt: 'Punkt', wanderung: 'Wanderung' };
+  const ART = { schleife: 'die', strich: 'den', knoten: 'den', punkt: 'den', wanderung: 'die' };
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function blankMouth() {
+    return { pts: [], cursor: 0, will: 0.2, faith: 0.9, pinned: false, lap: 0 };
+  }
+  const S = {
+    mouths: Array.from({ length: N }, blankMouth),
+    wind: 1,
+    haste: false,
+    aloneSaid: false,
+    alone: 0,
+    spreadT: 0
+  };
+  let W = 0, H = 0, time = 0, last = 0, lastM = null;
+  let audioOn = false, userMuted = false;
+  let stroke = null;
+  const AU = { ac: null, master: null };
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d');
+  const ink = document.createElement('canvas');
+  const ictx = ink.getContext('2d');
+
+  function say(msg) {
+    if (say.last === msg) return;
+    say.last = msg;
+    $('hint').textContent = msg;
+  }
+  function setText(el, text) {
+    if (!el || el.dataset.src === text) return;
+    el.dataset.src = text;
+    el.textContent = text;
+  }
+  function setPressed(el, on) {
+    const v = on ? 'true' : 'false';
+    if (el.getAttribute('aria-pressed') !== v) el.setAttribute('aria-pressed', v);
+  }
+  function paintHabit(text) {
+    const el = $('habit');
+    if (el.dataset.src === text) return;
+    el.dataset.src = text;
+    el.textContent = text;
+  }
+
+  function circlePts() {
+    const pts = [];
+    for (let i = 0; i < 18; i++) {
+      const a = i / 18 * Math.PI * 2;
+      pts.push({ x: Math.cos(a) * 0.7, y: Math.sin(a) * 0.7 });
+    }
+    pts.push({ x: pts[0].x, y: pts[0].y });
+    return pts;
+  }
+  function linePts() {
+    const pts = [];
+    for (let i = 0; i < 8; i++) pts.push({ x: -0.9 + i * 0.25, y: 0 });
+    return pts;
+  }
+  function classify(pts) {
+    if (!pts || pts.length < 2) return 'punkt';
+    let len = 0, turn = 0, maxTurn = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const dx = pts[i].x - pts[i - 1].x;
+      const dy = pts[i].y - pts[i - 1].y;
+      len += Math.hypot(dx, dy);
+      if (i >= 2) {
+        const px = pts[i - 1].x - pts[i - 2].x;
+        const py = pts[i - 1].y - pts[i - 2].y;
+        let d = Math.atan2(dy, dx) - Math.atan2(py, px);
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        turn += Math.abs(d);
+        if (Math.abs(d) > maxTurn) maxTurn = Math.abs(d);
+      }
+    }
+    const end = Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
+    const closed = end < Math.max(0.36, len * 0.16);
+    if (len < 0.18) return 'punkt';
+    if (closed && len > 0.45 && turn < 9 && maxTurn < 1.35) return 'schleife';
+    if (turn > 7.5 || (turn > 3.4 && maxTurn > 1.5)) return 'knoten';
+    if (turn < 0.85) return 'strich';
+    return 'wanderung';
+  }
+  function tally() {
+    const c = { schleife: 0, strich: 0, knoten: 0, punkt: 0, wanderung: 0, leer: 0 };
+    S.mouths.forEach(m => {
+      if (m.pts.length < 2) c.leer++;
+      else c[classify(m.pts)]++;
+    });
+    return c;
+  }
+  function dominant() {
+    const c = tally();
+    let best = null, n = 0, second = 0;
+    Object.keys(c).forEach(k => {
+      if (k === 'leer') return;
+      if (c[k] > n) { second = n; best = k; n = c[k]; }
+      else if (c[k] > second) second = c[k];
+    });
+    return { best, n, second, counts: c };
+  }
+  function habitLine() {
+    const d = dominant();
+    if (!d.best) return 'Noch leer';
+    if (d.best === 'schleife') return 'Die Schleife setzt sich durch.';
+    if (d.best === 'strich') return 'Der Strich setzt sich durch.';
+    if (d.best === 'knoten') return 'Der Knoten setzt sich durch.';
+    if (d.best === 'punkt') return 'Der Punkt setzt sich durch.';
+    return 'Die Wanderung setzt sich durch.';
+  }
+  function mutate(pts, salt) {
+    const a = 0.28 + (salt % 3) * 0.06;
+    const co = Math.cos(a), si = Math.sin(a);
+    return pts.map((p, i) => {
+      let x = p.x * co - p.y * si;
+      let y = p.x * si + p.y * co;
+      x *= 0.94; y *= 0.94;
+      if (i === (salt % pts.length)) { x += 0.05; y -= 0.03; }
+      return { x: clamp(x, -1.25, 1.25), y: clamp(y, -1.25, 1.25) };
+    });
+  }
+  function blend(a, b) {
+    const n = Math.max(8, Math.min(a.length, b.length, 18));
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const pa = a[Math.min(a.length - 1, Math.floor(i * a.length / n))];
+      const pb = b[Math.min(b.length - 1, Math.floor(i * b.length / n))];
+      out.push({ x: pa.x * 0.65 + pb.x * 0.35, y: pa.y * 0.65 + pb.y * 0.35 });
+    }
+    return out;
+  }
+  function takesLine(idx, kind) {
+    return 'Mund ' + (idx + 1) + ' nimmt ' + ART[kind] + ' ' + KIND_DE[kind] + '.';
+  }
+
+  function offerStroke(pts) {
+    const clean = pts.map(p => ({ x: clamp(p.x, -1.25, 1.25), y: clamp(p.y, -1.25, 1.25) }));
+    if (classify(clean) === 'punkt' && clean.length < 2) {
+      say('Die Scheibe hat den Strich nicht behalten.');
+      return { refused: false, kind: 'punkt', idx: -1 };
+    }
+    const kind = classify(clean);
+    let idx = 0;
+    S.mouths.forEach((m, i) => { if (m.will < S.mouths[idx].will) idx = i; });
+    const m = S.mouths[idx];
+    if (m.will > 0.82 && m.pts.length >= 2) {
+      m.pts = blend(m.pts, clean);
+      m.faith = Math.max(0.45, m.faith - 0.05);
+      say('Sie wollen das nicht lernen.');
+      paintHabit(habitLine());
+      save();
+      return { refused: true, kind, idx };
+    }
+    m.pts = clean;
+    m.cursor = 0;
+    m.lap = 0;
+    m.will = Math.min(1, m.will + 0.32);
+    m.faith = 0.92;
+    say(takesLine(idx, kind));
+    checkHaste();
+    paintHabit(habitLine());
+    save();
+    return { refused: false, kind, idx };
+  }
+
+  function contagion() {
+    let best = 0;
+    S.mouths.forEach((m, i) => { if (m.will > S.mouths[best].will) best = i; });
+    const teacher = S.mouths[best];
+    if (teacher.pts.length < 2 || teacher.will < 0.45) return null;
+    const tk = classify(teacher.pts);
+    for (let k = 1; k <= N - 1; k++) {
+      const to = (best + k) % N;
+      const pupil = S.mouths[to];
+      if (pupil.pinned) continue;
+      if (pupil.pts.length >= 2 && classify(pupil.pts) === tk) continue;
+      pupil.pts = mutate(teacher.pts, to + k);
+      pupil.cursor = 0;
+      pupil.lap = 0;
+      pupil.will = Math.max(pupil.will, teacher.will * 0.72);
+      pupil.faith = Math.max(0.4, teacher.faith * 0.9);
+      say('Die Gewohnheit wandert zum nächsten Mund.');
+      checkHaste();
+      paintHabit(habitLine());
+      save();
+      return { from: best, to, kind: classify(pupil.pts) };
+    }
+    return null;
+  }
+
+  function checkHaste() {
+    if (S.haste) return;
+    const d = dominant();
+    if (d.n >= 4) {
+      S.haste = true;
+      S.wind = Math.max(S.wind, 2.4);
+      say('Vier Münder sind sich einig. Sie geraten in Eile.');
+    }
+  }
+
+  function hear() {
+    const d = dominant();
+    if (!d.best) { say('Noch ist nichts zu hören.'); return; }
+    const label = KIND_DE[d.best];
+    const tail = d.second > 0 ? ' Jemand widerspricht.' : '';
+    if (d.n === 1) say('Ein Mund übt: ' + label + '.' + tail);
+    else say(d.n + ' Münder üben: ' + label + '.' + tail);
+  }
+  function forget() {
+    let idx = 0;
+    S.mouths.forEach((m, i) => { if (m.will > S.mouths[idx].will) idx = i; });
+    const m = S.mouths[idx];
+    if (m.pts.length < 2 && m.will < 0.25) { say('Es gibt nichts zu vergessen.'); return; }
+    m.pts = [];
+    m.will = 0.12;
+    m.faith = 0.85;
+    m.pinned = false;
+    m.cursor = 0;
+    say('Ein Mund vergisst. Die anderen behalten.');
+    paintHabit(habitLine());
+    save();
+  }
+  function toggleWind() {
+    if (S.wind > 1) { S.wind = 1; say('Das Werk läuft wieder langsam.'); }
+    else { S.wind = 2.2; say('Aufgezogen. Sie sprechen schneller.'); }
+    save();
+  }
+  function pin(i) {
+    const m = S.mouths[i];
+    if (!m) return;
+    m.pinned = !m.pinned;
+    if (m.pinned) {
+      m.faith = Math.max(m.faith, 0.88);
+      say('Dieser Mund bleibt bei seiner Gewohnheit.');
+    } else say('Dieser Mund darf wieder vergessen.');
+    save();
+  }
+
+  function pointAt(pts, t) {
+    const n = pts.length;
+    if (n < 2) return null;
+    let f = t % n;
+    if (f < 0) f += n;
+    const i = Math.floor(f) % n;
+    const u = f - Math.floor(f);
+    const a = pts[i], b = pts[(i + 1) % n];
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+  }
+  function toScreen(p, m) {
+    return { x: m.cx + p.x * m.r * 0.78, y: m.cy + p.y * m.r * 0.78 };
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE);
+      if (!raw) return false;
+      const d = JSON.parse(raw);
+      if (!Array.isArray(d.mouths)) return false;
+      d.mouths.slice(0, N).forEach((m, i) => {
+        if (!m || !Array.isArray(m.pts)) return;
+        S.mouths[i].pts = m.pts.filter(p => p && typeof p.x === 'number').slice(0, 28).map(p => ({ x: clamp(p.x, -1.25, 1.25), y: clamp(p.y, -1.25, 1.25) }));
+        S.mouths[i].will = clamp(Number(m.will) || 0.2, 0, 1);
+        S.mouths[i].faith = clamp(Number(m.faith) || 0.8, 0.3, 1);
+        S.mouths[i].pinned = !!m.pinned;
+      });
+      if (typeof d.wind === 'number') S.wind = d.wind > 1 ? d.wind : 1;
+      if (d.haste) S.haste = true;
+      return true;
+    } catch (e) { return false; }
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        mouths: S.mouths.map(m => ({
+          pts: m.pts.map(p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 })),
+          will: Math.round(m.will * 100) / 100,
+          faith: Math.round(m.faith * 100) / 100,
+          pinned: m.pinned
+        })),
+        wind: S.wind,
+        haste: S.haste
+      }));
+    } catch (e) {}
+  }
+
+  function canPlay() { return !!(AU.ac && audioOn && !userMuted); }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0.35;
+        master.connect(ac.destination);
+        AU.master = master;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume().catch(() => {});
+      AU.master.gain.value = userMuted ? 0 : 0.35;
+    } catch (e) {}
+  }
+  function tone(freq, dur, vol) {
+    if (!canPlay()) return;
+    const ac = AU.ac, t = ac.currentTime;
+    const o = ac.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(Math.max(40, freq), t);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g); g.connect(AU.master);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  function worldGesture() {
+    if (userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    syncSound();
+  }
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    setText($('bSound'), on ? 'Ton an' : 'Ton aus');
+    setPressed($('bSound'), on);
+    const label = on ? 'Ton ist an' : 'Ton ist aus';
+    if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
+  }
+
+  function metrics() {
+    const cx = W * 0.5, cy = H * 0.5;
+    const maxR = Math.min(cx - 28, cy - 26) / 1.62;
+    const r = Math.max(46, Math.min(maxR, 168));
+    const mouths = [];
+    for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + i * (Math.PI * 2 / N);
+      mouths.push({
+        i,
+        x: cx + Math.cos(a) * r * 1.62,
+        y: cy + Math.sin(a) * r * 1.62,
+        r: Math.max(15, r * 0.15)
+      });
+    }
+    return { cx, cy, r, mouths };
+  }
+  function mouthAt(x, y, m) {
+    for (let i = m.mouths.length - 1; i >= 0; i--) {
+      const h = m.mouths[i];
+      const dx = x - h.x, dy = y - h.y;
+      if (dx * dx + dy * dy <= (h.r + 6) * (h.r + 6)) return i;
+    }
+    return -1;
+  }
+
+  function inkSeg(a, b, alpha) {
+    ictx.strokeStyle = 'rgba(230,215,195,' + alpha + ')';
+    ictx.lineWidth = 1.6;
+    ictx.lineCap = 'round';
+    ictx.beginPath();
+    ictx.moveTo(a.x, a.y);
+    ictx.lineTo(b.x, b.y);
+    ictx.stroke();
+  }
+  function fadeInk(dt) {
+    const a = reduce ? 0.04 : 0.1;
+    ictx.save();
+    ictx.setTransform(1, 0, 0, 1, 0, 0);
+    ictx.fillStyle = 'rgba(14,13,12,' + Math.min(0.35, a * dt * 8) + ')';
+    ictx.fillRect(0, 0, ink.width, ink.height);
+    ictx.restore();
+  }
+
+  function step(dt) {
+    const m = lastM || metrics();
+    fadeInk(dt);
+    const rate = reduce ? 0.45 : 1;
+    S.mouths.forEach((mouth, i) => {
+      if (mouth.pts.length < 2) return;
+      const speed = (5.5 + mouth.will * 7) * S.wind * rate * (0.55 + mouth.faith * 0.5);
+      const before = mouth.cursor;
+      mouth.cursor += dt * speed;
+      const laps = Math.floor(mouth.cursor / mouth.pts.length) - Math.floor(before / mouth.pts.length);
+      if (laps > 0) {
+        mouth.lap += laps;
+        mouth.will = Math.min(1, mouth.will + 0.018 * laps);
+        if (!mouth.pinned) mouth.faith = Math.max(0.38, mouth.faith - 0.012 * laps);
+        if (mouth.lap === 1 || mouth.lap % 4 === 0) tone(150 + i * 36, 0.08, 0.03);
+        if (!mouth.pinned && mouth.faith < 0.62) {
+          const k = (mouth.lap + i) % mouth.pts.length;
+          const wob = (1 - mouth.faith) * 0.08;
+          mouth.pts[k].x = clamp(mouth.pts[k].x + Math.sin(time + i) * wob, -1.25, 1.25);
+          mouth.pts[k].y = clamp(mouth.pts[k].y + Math.cos(time * 0.7 + i) * wob, -1.25, 1.25);
+        }
+      }
+      const steps = Math.max(1, Math.min(8, Math.ceil(dt * speed)));
+      let prev = pointAt(mouth.pts, before);
+      for (let s = 1; s <= steps; s++) {
+        const q = pointAt(mouth.pts, before + (mouth.cursor - before) * (s / steps));
+        if (!prev || !q) continue;
+        const j = (1 - mouth.faith) * 0.06;
+        const n1 = { x: q.x + Math.sin(time * 2 + i) * j, y: q.y + Math.cos(time * 1.6 + i) * j };
+        inkSeg(toScreen(prev, m), toScreen(n1, m), 0.35 + mouth.faith * 0.55);
+        prev = n1;
+      }
+    });
+    S.spreadT += dt;
+    if (S.spreadT > (reduce ? 4.8 : 2.6)) {
+      S.spreadT = 0;
+      contagion();
+    }
+    const busy = S.mouths.some(mouth => mouth.pts.length >= 2);
+    if (busy && !stroke) {
+      S.alone += dt;
+      if (S.alone > 9 && !S.aloneSaid) {
+        S.aloneSaid = true;
+        say('Sie üben weiter, auch ohne dich.');
+      }
+    } else S.alone = 0;
+    paintHabit(habitLine());
+    syncControls();
+  }
+
+  function draw() {
+    if (W < 2 || H < 2) return;
+    const m = metrics();
+    lastM = m;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#0e0d0c';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(ink, 0, 0);
+    const dpr = canvas.width / W;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.strokeStyle = '#3a342c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(m.cx, m.cy, m.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(230,215,195,.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(m.cx, m.cy, m.r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(230,215,195,.28)';
+    ctx.beginPath();
+    ctx.moveTo(m.cx - 8, m.cy); ctx.lineTo(m.cx + 8, m.cy);
+    ctx.moveTo(m.cx, m.cy - 8); ctx.lineTo(m.cx, m.cy + 8);
+    ctx.stroke();
+    if (stroke && stroke.length) {
+      ctx.strokeStyle = '#f4ead8';
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      stroke.forEach((p, i) => {
+        const s = toScreen(p, m);
+        if (i === 0) ctx.moveTo(s.x, s.y);
+        else ctx.lineTo(s.x, s.y);
+      });
+      ctx.stroke();
+    }
+    m.mouths.forEach((h, i) => {
+      const mouth = S.mouths[i];
+      const open = mouth.pts.length >= 2 ? (0.55 + mouth.will * 0.9) : 0.22;
+      const pull = mouth.will > 0.75 ? (mouth.will - 0.75) * 18 : 0;
+      const ang = Math.atan2(m.cy - h.y, m.cx - h.x);
+      const x = h.x + Math.cos(ang) * pull;
+      const y = h.y + Math.sin(ang) * pull;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(ang + Math.PI / 2);
+      ctx.fillStyle = '#1c1814';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, h.r * 1.05, h.r * 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = mouth.pinned ? '#e0c27a' : 'rgba(230,215,195,.55)';
+      ctx.lineWidth = mouth.pinned ? 2 : 1;
+      ctx.stroke();
+      ctx.fillStyle = '#070605';
+      ctx.beginPath();
+      ctx.ellipse(0, h.r * 0.08, h.r * 0.46, Math.max(1.2, h.r * 0.1 * open), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      if (mouth.pts.length >= 2) {
+        const tip = pointAt(mouth.pts, mouth.cursor);
+        if (tip) {
+          const s = toScreen(tip, m);
+          ctx.strokeStyle = 'rgba(230,215,195,' + (0.15 + mouth.faith * 0.25) + ')';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(s.x, s.y);
+          ctx.stroke();
+        }
+      }
+    });
+  }
+
+  function syncControls() {
+    setText($('bWind'), S.wind > 1 ? 'Langsam' : 'Aufziehen');
+    setPressed($('bWind'), S.wind > 1);
+    syncSound();
+  }
+
+  function act(name) {
+    if (name === 'wind') toggleWind();
+    else if (name === 'forget') forget();
+    else if (name === 'hear') hear();
+    else if (name === 'sound') toggleSound();
+    else if (name.indexOf('pin:') === 0) pin(Number(name.slice(4)));
+    syncControls();
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ink.width !== canvas.width || ink.height !== canvas.height) {
+      ink.width = canvas.width;
+      ink.height = canvas.height;
+    }
+    ictx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function snap() {
+    return {
+      mouths: S.mouths.map(m => ({
+        n: m.pts.length,
+        will: m.will,
+        faith: m.faith,
+        pinned: m.pinned,
+        kind: m.pts.length >= 2 ? classify(m.pts) : 'leer'
+      })),
+      wind: S.wind,
+      haste: S.haste,
+      sound: audioOn && !userMuted,
+      hint: $('hint').textContent,
+      habit: $('habit').textContent
+    };
+  }
+
+  const had = load();
+  syncControls();
+  say(had ? 'Sie haben geübt, während du weg warst.' : 'Zeichne auf die Scheibe. Die Münder lernen mit.');
+  paintHabit(habitLine());
+
+  document.addEventListener('pointerdown', e => {
+    if (e.target.closest && (e.target.closest('#pb-lang') || e.target.closest('#bSound'))) return;
+    worldGesture();
+  }, true);
+
+  function localPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (e.cancelable) e.preventDefault();
+    const p = localPoint(e);
+    const m = lastM || metrics();
+    const hit = mouthAt(p.x, p.y, m);
+    if (hit >= 0) { stroke = null; act('pin:' + hit); return; }
+    const n = { x: (p.x - m.cx) / m.r, y: (p.y - m.cy) / m.r };
+    if (n.x * n.x + n.y * n.y > 1.15) { stroke = null; return; }
+    stroke = [n];
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  }, { passive: false });
+  canvas.addEventListener('pointermove', e => {
+    if (!stroke) return;
+    const p = localPoint(e);
+    const m = lastM || metrics();
+    const n = { x: clamp((p.x - m.cx) / m.r, -1.2, 1.2), y: clamp((p.y - m.cy) / m.r, -1.2, 1.2) };
+    const lastP = stroke[stroke.length - 1];
+    if (Math.hypot(n.x - lastP.x, n.y - lastP.y) < 0.045) return;
+    stroke.push(n);
+    if (stroke.length > 28) stroke.shift();
+    const a = toScreen(lastP, m), b = toScreen(n, m);
+    inkSeg(a, b, 0.9);
+  });
+  function endStroke() {
+    if (!stroke) return;
+    const pts = stroke;
+    stroke = null;
+    if (pts.length >= 2) offerStroke(pts);
+    else say('Die Scheibe hat den Strich nicht behalten.');
+  }
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+
+  $('bWind').addEventListener('click', () => act('wind'));
+  $('bForget').addEventListener('click', () => act('forget'));
+  $('bHear').addEventListener('click', () => act('hear'));
+  $('bSound').addEventListener('click', () => act('sound'));
+  document.addEventListener('keydown', e => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const map = { w: 'wind', f: 'forget', h: 'hear', m: 'sound' };
+    if (map[k]) { act(map[k]); e.preventDefault(); return; }
+    if (k >= '1' && k <= '6') { act('pin:' + (Number(k) - 1)); e.preventDefault(); }
+  });
+  window.addEventListener('resize', fit);
+
+  window.__nach = {
+    ready: false,
+    snap,
+    classify,
+    offer: offerStroke,
+    contagion,
+    hear,
+    act,
+    sample: kind => kind === 'strich' ? linePts() : circlePts(),
+    setWills: v => {
+      S.mouths.forEach(m => {
+        m.will = v;
+        if (m.pts.length < 2) m.pts = circlePts();
+      });
+    }
+  };
+
+  function frame(ts) {
+    const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    time += dt;
+    if (W < 2) fit();
+    step(dt);
+    draw();
+    window.__nach.ready = true;
+    requestAnimationFrame(frame);
+  }
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Nachsprecher":"Repeater",
+"Der Nachsprecher":"The Repeater",
+"Der Nachsprecher: sechs Münder lernen einen Strich und geben ihn weiter.":"The Repeater: six mouths learn a stroke and pass it on.",
+"Noch leer":"Still empty",
+"Zeichne auf die Scheibe. Die Münder üben es nach, und dann einander.":"Draw on the disc. The mouths practise it, and then each other.",
+"Dunkle Scheibe mit sechs Mündern":"Dark disc with six mouths",
+"Handgriffe":"Actions",
+"Aufziehen":"Wind up",
+"Langsam":"Slow",
+"Vergessen":"Forget",
+"Hören":"Listen",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
+"Zeichne auf die Scheibe. Die Münder lernen mit.":"Draw on the disc. The mouths learn along.",
+"Sie haben geübt, während du weg warst.":"They have been practising while you were away.",
+"Die Scheibe hat den Strich nicht behalten.":"The disc did not keep the stroke.",
+"Sie wollen das nicht lernen.":"They do not want to learn that.",
+"Die Gewohnheit wandert zum nächsten Mund.":"The habit walks to the next mouth.",
+"Vier Münder sind sich einig. Sie geraten in Eile.":"Four mouths agree. They fall into a hurry.",
+"Noch ist nichts zu hören.":"There is nothing to hear yet.",
+"Es gibt nichts zu vergessen.":"There is nothing to forget.",
+"Ein Mund vergisst. Die anderen behalten.":"One mouth forgets. The others keep it.",
+"Das Werk läuft wieder langsam.":"The works run slowly again.",
+"Aufgezogen. Sie sprechen schneller.":"Wound up. They speak faster.",
+"Dieser Mund bleibt bei seiner Gewohnheit.":"This mouth stays with its habit.",
+"Dieser Mund darf wieder vergessen.":"This mouth may forget again.",
+"Sie üben weiter, auch ohne dich.":"They keep practising, even without you.",
+"Die Schleife setzt sich durch.":"The loop is taking over.",
+"Der Strich setzt sich durch.":"The slash is taking over.",
+"Der Knoten setzt sich durch.":"The knot is taking over.",
+"Der Punkt setzt sich durch.":"The dot is taking over.",
+"Die Wanderung setzt sich durch.":"The wander is taking over.",
+"Mund # nimmt die Schleife.":"Mouth # takes the loop.",
+"Mund # nimmt den Strich.":"Mouth # takes the slash.",
+"Mund # nimmt den Knoten.":"Mouth # takes the knot.",
+"Mund # nimmt den Punkt.":"Mouth # takes the dot.",
+"Mund # nimmt die Wanderung.":"Mouth # takes the wander.",
+"Ein Mund übt: Schleife.":"One mouth practises: loop.",
+"Ein Mund übt: Strich.":"One mouth practises: slash.",
+"Ein Mund übt: Knoten.":"One mouth practises: knot.",
+"Ein Mund übt: Punkt.":"One mouth practises: dot.",
+"Ein Mund übt: Wanderung.":"One mouth practises: wander.",
+"Ein Mund übt: Schleife. Jemand widerspricht.":"One mouth practises: loop. Someone disagrees.",
+"Ein Mund übt: Strich. Jemand widerspricht.":"One mouth practises: slash. Someone disagrees.",
+"Ein Mund übt: Knoten. Jemand widerspricht.":"One mouth practises: knot. Someone disagrees.",
+"Ein Mund übt: Punkt. Jemand widerspricht.":"One mouth practises: dot. Someone disagrees.",
+"Ein Mund übt: Wanderung. Jemand widerspricht.":"One mouth practises: wander. Someone disagrees.",
+"# Münder üben: Schleife.":"# mouths practise: loop.",
+"# Münder üben: Strich.":"# mouths practise: slash.",
+"# Münder üben: Knoten.":"# mouths practise: knot.",
+"# Münder üben: Punkt.":"# mouths practise: dot.",
+"# Münder üben: Wanderung.":"# mouths practise: wander.",
+"# Münder üben: Schleife. Jemand widerspricht.":"# mouths practise: loop. Someone disagrees.",
+"# Münder üben: Strich. Jemand widerspricht.":"# mouths practise: slash. Someone disagrees.",
+"# Münder üben: Knoten. Jemand widerspricht.":"# mouths practise: knot. Someone disagrees.",
+"# Münder üben: Punkt. Jemand widerspricht.":"# mouths practise: dot. Someone disagrees.",
+"# Münder üben: Wanderung. Jemand widerspricht.":"# mouths practise: wander. Someone disagrees."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
