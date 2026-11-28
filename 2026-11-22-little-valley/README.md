@@ -241,7 +241,9 @@ cottage door and stop in a row; the door opens and warm light spills out while t
 heads), then the star bearer reaches up and chalks the blessing over the door, and they walk on along dry ground to the
 next cottage, up to three doors a round, before walking off into the evening. The white chalk marks stay over the doors
 for the rest of the winter and are gone by spring. The first round in a valley gives a hint (English and German); with
-sound on, a soft little three-voice carol at every door. Never by day, outside midwinter or in the map view; about 0.14 ms
+sound on, a soft little three-voice carol at every door. At most doors a grown-up steps into the lit doorway and tosses
+a treat, a coin or a cookie, in a little arc into the box the third king carries (the box hops; with sound on a bright clink
+for a coin, a soft tock for a cookie). In fresh snow the three leave a trail of footprints from door to door. Never by day, outside midwinter or in the map view; about 0.14 ms
 a frame. `screenshot-starsingers.png` shows them singing at a lit door on a snowy evening (small at this size);
 `tools/starsingers-check.js` checks it on a desktop and a phone.
 
