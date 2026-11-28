@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Die Ameisenstrasse</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23c6ae84' width='32' height='32'/%3E%3Cellipse cx='16' cy='18' rx='5' ry='7' fill='%232a211c'/%3E%3Ccircle cx='16' cy='9' r='3' fill='%232a211c'/%3E%3C/svg%3E">
+<meta name="description" content="Die Ameisenstrasse: ein Beet, in dem Ameisen ihre Wege selbst legen.">
+<meta name="theme-color" content="#c6ae84">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#c6ae84;color:#2c241c;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.02em;line-height:1.05}
+#hint{margin:3px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.7}
+#bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 12px;border-radius:999px;border:1px solid #7a6248;background:#fff6e8;color:#2c241c;cursor:pointer;touch-action:manipulation}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#1d3a30}
+#phase{margin:2px 0 0;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+#body{flex:1;min-height:0;display:flex}
+#stage{flex:1;min-width:0;min-height:120px;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+aside{width:250px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;background:#f3e6d0;border-left:1px solid rgba(44,36,28,.12);overflow:auto}
+aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+#journal{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;overflow:auto}
+#journal li{font:600 13px/1.4 Georgia,serif}
+#tools{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:#f3e6d0;border-top:1px solid rgba(44,36,28,.12)}
+#tools button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #b79a78;background:#fff6e8;color:#2c241c;cursor:pointer;touch-action:manipulation}
+#tools button[aria-pressed="true"]{background:#e0b15a;border-color:#8a5a20}
+@media (max-width:760px){
+  #body{flex-direction:column}
+  aside{width:auto;height:132px;border-left:0;border-top:1px solid rgba(44,36,28,.12)}
+}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px;padding-bottom:0}
+  h1{font-size:18px}
+  #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  aside{width:190px}
+  #journal{max-height:7em}
+  #tools{flex-wrap:nowrap;overflow-x:auto;padding-top:4px;padding-bottom:4px}
+  #phase{display:inline;margin-left:8px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <h1>Die Ameisenstrasse</h1>
+      <p id="hint">Lege etwas ins Beet. Die Ameisen finden den Weg selbst.</p>
+      <p id="phase">Morgen</p>
+    </div>
+    <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+  </header>
+  <div id="body">
+    <div id="stage"><canvas id="c" aria-label="Ein Beet von oben"></canvas></div>
+    <aside>
+      <h2>Feldtagebuch</h2>
+      <ul id="journal"></ul>
+    </aside>
+  </div>
+  <footer id="tools">
+    <button type="button" id="bCrumb" aria-pressed="true">Krümel</button>
+    <button type="button" id="bPebble" aria-pressed="false">Kiesel</button>
+    <button type="button" id="bWater" aria-pressed="false">Wasser</button>
+    <button type="button" id="bTwig" aria-pressed="false">Zweig</button>
+    <button type="button" id="bRain" aria-pressed="false">Regen</button>
+    <button type="button" id="bScent" aria-pressed="false">Duft</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const COLS = 140, ROWS = 90, N = COLS * ROWS;
+  const DAY = 40;
+  const CAP = 600;
+  const $ = id => document.getElementById(id);
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const home = [new Float32Array(N), new Float32Array(N)];
+  const foodS = [new Float32Array(N), new Float32Array(N)];
+  const water = new Uint8Array(N);
+  const ants = [];
+  const foods = [];
+  const pebbles = [];
+  const twigs = [];
+  const strokes = [];
+  const nests = [{ x: 0.48, y: 0.58, col: 0, stock: 0 }];
+  const journal = [];
+  const used = new Set();
+  const tufts = [];
+  let W = 2, H = 2, time = 0, last = 0;
+  let mode = 'crumb';
+  let showScent = false;
+  let raining = 0;
+  let rainEvents = 0;
+  let standoffs = 0;
+  let hatches = 0;
+  let bridgeUses = 0;
+  let waterBounces = 0;
+  let trailPeak = 0;
+  let pebbleRoad = false;
+  let noted = 1;
+  let prev = null;
+  let drag = null;
+  const found = { apple: false, crumb: false };
+  const sn = { best: 0, turn: 0 };
+  let audioOn = false, userMuted = false;
+  const AU = {};
+
+  for (let i = 0; i < 18; i++) tufts.push({ x: 0.08 + Math.random() * 0.84, y: 0.08 + Math.random() * 0.84, r: 0.03 + Math.random() * 0.05 });
+  foods.push({ x: 0.7, y: 0.36, r: 0.042, left: 40, kind: 'apple' });
+
+  function idx(x, y) {
+    let c = (x * COLS) | 0, r = (y * ROWS) | 0;
+    if (c < 0) c = 0; else if (c >= COLS) c = COLS - 1;
+    if (r < 0) r = 0; else if (r >= ROWS) r = ROWS - 1;
+    return r * COLS + c;
+  }
+  function at(map, x, y) {
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) return 0;
+    return map[idx(x, y)];
+  }
+  function stamp(map, x, y, q) {
+    if (x < 0.01 || y < 0.01 || x > 0.99 || y > 0.99) return;
+    const c = (x * COLS) | 0, r = (y * ROWS) | 0;
+    const i = r * COLS + c;
+    const add = (k, s) => { if (k >= 0 && k < N) map[k] = Math.min(6, map[k] + s); };
+    add(i, q);
+    if (map[i] > trailPeak) trailPeak = map[i];
+    add(i - 1, q * 0.45);
+    add(i + 1, q * 0.45);
+    add(i - COLS, q * 0.45);
+    add(i + COLS, q * 0.45);
+  }
+  function sniff(map, x, y, ang) {
+    sn.best = 0; sn.turn = 0;
+    for (let s = -1; s <= 1; s++) {
+      const t = ang + s * 0.55;
+      const v = at(map, x + Math.cos(t) * 0.02, y + Math.sin(t) * 0.02);
+      if (v > sn.best) { sn.best = v; sn.turn = s; }
+    }
+  }
+  function wet(x, y) {
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) return true;
+    return water[idx(x, y)] === 1;
+  }
+  function onBridge(x, y) {
+    for (let i = 0; i < twigs.length; i++) {
+      const g = twigs[i];
+      const vx = g.x1 - g.x0, vy = g.y1 - g.y0;
+      const l2 = vx * vx + vy * vy || 1;
+      let t = ((x - g.x0) * vx + (y - g.y0) * vy) / l2;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      const dx = x - (g.x0 + vx * t), dy = y - (g.y0 + vy * t);
+      if (dx * dx + dy * dy < 0.00022) return true;
+    }
+    return false;
+  }
+  function hitPebble(x, y) {
+    for (let i = 0; i < pebbles.length; i++) {
+      const p = pebbles[i];
+      const dx = x - p.x, dy = y - p.y;
+      if (dx * dx + dy * dy < p.r * p.r) return true;
+    }
+    return false;
+  }
+  function blocked(x, y) {
+    if (x < 0.015 || y < 0.015 || x > 0.985 || y > 0.985) return true;
+    if (hitPebble(x, y)) return true;
+    if (wet(x, y) && !onBridge(x, y)) return true;
+    return false;
+  }
+  function spawn(col, n, countHatch) {
+    const nest = nests[col];
+    let made = 0;
+    for (let i = 0; i < n && ants.length < CAP; i++) {
+      ants.push({
+        x: nest.x + (Math.random() - 0.5) * 0.03,
+        y: nest.y + (Math.random() - 0.5) * 0.03,
+        ang: Math.random() * Math.PI * 2,
+        col: col, carry: 0, wait: 0, bridged: false
+      });
+      made++;
+    }
+    if (countHatch) hatches += made;
+  }
+  function paintDisc(grid, x0, y0, x1, y1, rad) {
+    const steps = Math.ceil(Math.hypot((x1 - x0) * COLS, (y1 - y0) * ROWS)) + 1;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+      const cr = (rad * COLS) | 0;
+      const c = (x * COLS) | 0, r = (y * ROWS) | 0;
+      for (let dy = -cr; dy <= cr; dy++) for (let dx = -cr; dx <= cr; dx++) {
+        if (dx * dx + dy * dy > cr * cr) continue;
+        const cc = c + dx, rr = r + dy;
+        if (cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS) grid[rr * COLS + cc] = 1;
+      }
+    }
+  }
+  function clock() {
+    const u = (time % DAY) / DAY;
+    if (u < 0.28) return 'morning';
+    if (u < 0.68) return 'day';
+    return 'evening';
+  }
+  function dayIndex() { return Math.floor(time / DAY) + 1; }
+  function checkWorld() {
+    if (!pebbleRoad) {
+      for (let i = 0; i < pebbles.length; i++) {
+        const p = pebbles[i];
+        for (let k = 0; k < 8; k++) {
+          const t = k * Math.PI / 4;
+          if (at(foodS[0], p.x + Math.cos(t) * 0.045, p.y + Math.sin(t) * 0.045) > 1.1) pebbleRoad = true;
+        }
+      }
+    }
+  }
+  function facts() {
+    return {
+      apple: found.apple ? 1 : 0,
+      crumb: found.crumb ? 1 : 0,
+      road: trailPeak > 2.4 ? 1 : 0,
+      pebble: pebbleRoad ? 1 : 0,
+      rain: rainEvents,
+      rival: nests.length > 1 ? 1 : 0,
+      stand: standoffs,
+      hatch: hatches,
+      bridge: bridgeUses,
+      water: waterBounces
+    };
+  }
+  function take(list, day) {
+    for (let i = 0; i < list.length; i++) {
+      const tpl = list[(day + i) % list.length];
+      if (used.has(tpl)) continue;
+      used.add(tpl);
+      return tpl.replace(/#/g, String(day));
+    }
+    return null;
+  }
+  const TALES = {
+    both: ['Tag #: die Kolonie fand den Apfelrest. Gegen Abend hatte sich ein Weg um den Kiesel gebildet.'],
+    apple: [
+      'Tag #: die Kolonie fand den Apfelrest.',
+      'Am #. Tag trugen sie den ersten Bissen vom Apfelrest heim.'
+    ],
+    crumb: [
+      'Tag #: ein Krümel wurde gefunden.',
+      'Jemand hatte einen Krümel gelegt. Am #. Tag lag eine Spur dort.'
+    ],
+    pebble: [
+      'Gegen Abend hatte sich ein Weg um den Kiesel gebildet.',
+      'Die Spur bog um den Kiesel, statt über ihn zu gehen.'
+    ],
+    road: [
+      'Bis zum Abend hatte sich eine Strasse gebildet.',
+      'Gegen Abend war aus der Spur ein Weg geworden.'
+    ],
+    rain: [
+      'Der Regen wusch die Strassen dünn.',
+      'Nach dem Regen war der Duft fast fort.'
+    ],
+    rival: [
+      'Am Rand erschien ein zweites Nest.',
+      'Tag #: eine fremde Kolonie sass am Rand des Beetes.'
+    ],
+    stand: [
+      'Wo die Wege sich trafen, standen die Ameisen einen Moment still.',
+      'Zwei Kolonien hielten an derselben Stelle inne.'
+    ],
+    hatch: [
+      'Im Nest schlüpften neue Ameisen.',
+      'Die Kolonie wurde grösser, nachdem Futter ankam.'
+    ],
+    bridge: [
+      'Sie gingen über den Zweig, wo das Wasser lag.',
+      'Der Zweig trug sie über das Wasser.'
+    ],
+    water: [
+      'Sie mieden das Wasser und suchten einen anderen Rand.',
+      'Am Wasser kehrten sie um und suchten trockene Erde.'
+    ],
+    quiet: [
+      'Tag #: auf der Erde lag nichts Neues.',
+      'Der Abend kam, und die Strassen blieben, wie sie waren.',
+      'Nur der Duft wurde leiser. Sonst geschah nichts.',
+      'Am #. Tag raschelte nichts als das Beet selbst.',
+      'Die Kolonie ging ihren Wegen nach, und kein Satz war neu.',
+      'Stille lag über dem #. Tag im Beet.'
+    ]
+  };
+  function tell(day, now, was) {
+    const w = was || { apple: 0, crumb: 0, road: 0, pebble: 0, rain: 0, rival: 0, stand: 0, hatch: 0, bridge: 0, water: 0 };
+    const options = [
+      [now.apple > w.apple && now.pebble > w.pebble, TALES.both, ['apple', 'pebble']],
+      [now.rival > w.rival, TALES.rival, ['rival']],
+      [now.rain > w.rain, TALES.rain, ['rain']],
+      [now.apple > w.apple, TALES.apple, ['apple']],
+      [now.crumb > w.crumb, TALES.crumb, ['crumb']],
+      [now.pebble > w.pebble, TALES.pebble, ['pebble']],
+      [now.bridge > w.bridge, TALES.bridge, ['bridge']],
+      [now.stand > w.stand + 4, TALES.stand, ['stand']],
+      [now.hatch > w.hatch, TALES.hatch, ['hatch']],
+      [now.road > w.road, TALES.road, ['road']],
+      [now.water > w.water + 8, TALES.water, ['water']]
+    ];
+    for (let i = 0; i < options.length; i++) {
+      if (!options[i][0]) continue;
+      const line = take(options[i][1], day);
+      if (line) return { line: line, cover: options[i][2] };
+    }
+    const quiet = take(TALES.quiet, day) || ('Am ' + day + '. Tag blieb das Beet still, und keine neue Spur hielt.');
+    return { line: quiet, cover: [] };
+  }
+  function renderJournal() {
+    const ul = $('journal');
+    ul.replaceChildren();
+    journal.forEach(line => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    });
+  }
+  function noteDay() {
+    const d = dayIndex();
+    if (d <= noted) return;
+    while (noted < d) {
+      const now = facts();
+      const told = tell(noted, now, prev);
+      journal.push(told.line);
+      const next = Object.assign({ apple: 0, crumb: 0, road: 0, pebble: 0, rain: 0, rival: 0, stand: 0, hatch: 0, bridge: 0, water: 0 }, prev);
+      told.cover.forEach(k => { next[k] = now[k]; });
+      prev = next;
+      noted++;
+    }
+    if (journal.length > 16) journal.splice(0, journal.length - 16);
+    renderJournal();
+  }
+  function paintPhase() {
+    const src = clock() === 'evening' ? 'Abend' : clock() === 'morning' ? 'Morgen' : 'Mittag';
+    const el = $('phase');
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.textContent = src;
+  }
+  function updateAnt(a, dt) {
+    if (a.wait > 0) { a.wait -= dt; return; }
+    const nest = nests[a.col];
+    const follow = a.carry ? home[a.col] : foodS[a.col];
+    sniff(follow, a.x, a.y, a.ang);
+    if (sn.best > 0.12) a.ang += sn.turn * 2.6 * dt;
+    else a.ang += (Math.random() - 0.5) * 2.8 * dt;
+    if (!a.carry && sn.best < 0.1) {
+      const dx = a.x - nest.x, dy = a.y - nest.y;
+      if (dx * dx + dy * dy < 0.004) a.ang = Math.atan2(dy, dx);
+    }
+    if (a.carry && sn.best < 0.18) {
+      const want = Math.atan2(nest.y - a.y, nest.x - a.x);
+      let d = want - a.ang;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      a.ang += d * 0.9 * dt;
+    }
+    const sp = 0.08 * dt;
+    const nx = a.x + Math.cos(a.ang) * sp;
+    const ny = a.y + Math.sin(a.ang) * sp;
+    if (blocked(nx, ny)) {
+      a.ang += 1.4 + Math.random();
+      if (wet(nx, ny) && !onBridge(nx, ny)) waterBounces++;
+      return;
+    }
+    const wasBridge = a.bridged;
+    a.bridged = wet(nx, ny) && onBridge(nx, ny);
+    if (a.bridged && !wasBridge) bridgeUses++;
+    a.x = nx; a.y = ny;
+    stamp(a.carry ? foodS[a.col] : home[a.col], a.x, a.y, a.carry ? 0.7 : 0.42);
+    if (!a.carry) {
+      for (let i = 0; i < foods.length; i++) {
+        const f = foods[i];
+        if (f.left <= 0) continue;
+        const dx = a.x - f.x, dy = a.y - f.y;
+        if (dx * dx + dy * dy < f.r * f.r) {
+          a.carry = 1;
+          f.left--;
+          a.ang += Math.PI;
+          if (f.kind === 'apple') found.apple = true;
+          else found.crumb = true;
+          return;
+        }
+      }
+    } else {
+      const dx = a.x - nest.x, dy = a.y - nest.y;
+      if (dx * dx + dy * dy < 0.001) {
+        a.carry = 0;
+        nest.stock++;
+        a.ang += Math.PI;
+        if (nest.stock % 3 === 0) spawn(a.col, 2, true);
+      }
+    }
+  }
+  function standoffPass() {
+    const buckets = new Map();
+    for (let i = 0; i < ants.length; i++) {
+      const a = ants[i];
+      const k = ((a.x * 36) | 0) + ((a.y * 28) | 0) * 36;
+      let b = buckets.get(k);
+      if (!b) { b = []; buckets.set(k, b); }
+      b.push(i);
+    }
+    for (let i = 0; i < ants.length; i += 4) {
+      const a = ants[i];
+      if (a.wait > 0) continue;
+      const k = ((a.x * 36) | 0) + ((a.y * 28) | 0) * 36;
+      const b = buckets.get(k);
+      if (!b) continue;
+      for (let n = 0; n < b.length; n++) {
+        const o = ants[b[n]];
+        if (o.col === a.col || o.wait > 0) continue;
+        const dx = a.x - o.x, dy = a.y - o.y;
+        if (dx * dx + dy * dy < 0.00018) {
+          const here = at(foodS[a.col], a.x, a.y) + at(home[a.col], a.x, a.y);
+          const there = at(foodS[o.col], o.x, o.y) + at(home[o.col], o.x, o.y);
+          if (here > 0.45 && there > 0.45) {
+            a.wait = 0.7;
+            o.wait = 0.7;
+            a.ang = Math.atan2(o.y - a.y, o.x - a.x);
+            o.ang = a.ang + Math.PI;
+            standoffs++;
+            break;
+          }
+        }
+      }
+    }
+  }
+  function evaporate(dt) {
+    const k = Math.exp(-0.05 * dt) * (raining > 0 ? Math.exp(-1.4 * dt) : 1);
+    for (let c = 0; c < 2; c++) {
+      const h = home[c], f = foodS[c];
+      for (let i = 0; i < N; i++) {
+        h[i] *= k;
+        f[i] *= k;
+      }
+    }
+  }
+  function step(dt) {
+    if (nests.length === 1 && time > DAY * 1.65) {
+      nests.push({ x: 0.14, y: 0.2, col: 1, stock: 0 });
+      spawn(1, 56, false);
+    }
+    if (raining > 0) raining -= dt;
+    evaporate(dt);
+    for (let c = 0; c < nests.length; c++) {
+      stamp(home[c], nests[c].x, nests[c].y, 1.4 * dt);
+    }
+    for (let i = 0; i < ants.length; i++) updateAnt(ants[i], dt);
+    if (((time * 5) | 0) !== (((time - dt) * 5) | 0)) {
+      standoffPass();
+      checkWorld();
+    }
+    noteDay();
+    paintPhase();
+  }
+
+  function setText(el, src) {
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.textContent = src;
+  }
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    setText($('bSound'), on ? 'Ton an' : 'Ton aus');
+    $('bSound').setAttribute('aria-pressed', on ? 'true' : 'false');
+    const label = on ? 'Ton ist an' : 'Ton ist aus';
+    if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
+    if (AU.sea) AU.sea.gain.value = on ? 0.03 : 0;
+    if (AU.master) AU.master.gain.value = on ? 0.28 : 0;
+  }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0.28;
+        master.connect(ac.destination);
+        AU.master = master;
+        const len = ac.sampleRate * 2;
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        let n = 0;
+        for (let i = 0; i < len; i++) n = n * 0.98 + (Math.random() * 2 - 1) * 0.02, data[i] = n * 5;
+        const src = ac.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 700;
+        const sea = ac.createGain();
+        sea.gain.value = 0.03;
+        src.connect(filter); filter.connect(sea); sea.connect(master); src.start();
+        AU.sea = sea;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume();
+    } catch (e) {}
+  }
+  function tone(freq, dur, vol) {
+    if (!AU.ac || !audioOn || userMuted) return;
+    const t0 = AU.ac.currentTime;
+    const o = AU.ac.createOscillator();
+    const g = AU.ac.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(AU.master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function click() { tone(540, 0.04, 0.02); }
+  function worldGesture() {
+    if (userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    syncSound();
+  }
+  function doRain() {
+    raining = 3.2;
+    rainEvents++;
+    for (let c = 0; c < 2; c++) {
+      for (let i = 0; i < N; i++) { home[c][i] *= 0.08; foodS[c][i] *= 0.08; }
+    }
+    trailPeak *= 0.2;
+    click();
+  }
+  function setMode(next) {
+    mode = next;
+    ['crumb', 'pebble', 'water', 'twig'].forEach(name => {
+      const b = $('b' + name.charAt(0).toUpperCase() + name.slice(1));
+      if (b) b.setAttribute('aria-pressed', name === mode ? 'true' : 'false');
+    });
+    click();
+  }
+  function localPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+  function placeAt(p) {
+    if (mode === 'crumb' && foods.length < 18) foods.push({ x: p.x, y: p.y, r: 0.02, left: 10, kind: 'crumb' });
+    else if (mode === 'pebble' && pebbles.length < 14) pebbles.push({ x: p.x, y: p.y, r: 0.03 });
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function soil() {
+    const phase = clock();
+    return phase === 'evening' ? '#b08968' : phase === 'morning' ? '#d2c09a' : '#c6ae84';
+  }
+  let scentCanvas = null;
+  let scentImg = null;
+  function drawScent() {
+    if (!scentCanvas) {
+      scentCanvas = document.createElement('canvas');
+      scentCanvas.width = COLS;
+      scentCanvas.height = ROWS;
+      scentImg = scentCanvas.getContext('2d').createImageData(COLS, ROWS);
+    }
+    const img = scentImg;
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const h = home[0][i] + home[1][i] * 0.8;
+      const f = foodS[0][i] + foodS[1][i];
+      const o = i * 4;
+      d[o] = Math.min(255, 40 + h * 28);
+      d[o + 1] = Math.min(255, 50 + f * 36);
+      d[o + 2] = 30;
+      d[o + 3] = Math.min(140, (h + f) * 28);
+    }
+    scentCanvas.getContext('2d').putImageData(img, 0, 0);
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(scentCanvas, 0, 0, W, H);
+    ctx.restore();
+  }
+  function draw() {
+    ctx.fillStyle = soil();
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(90,120,70,.28)';
+    tufts.forEach(t => {
+      ctx.beginPath();
+      ctx.ellipse(t.x * W, t.y * H, t.r * W, t.r * H * 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    if (showScent) drawScent();
+    ctx.fillStyle = 'rgba(90,130,160,.55)';
+    for (let i = 0; i < strokes.length; i++) {
+      const s = strokes[i];
+      ctx.beginPath();
+      ctx.moveTo(s.x0 * W, s.y0 * H);
+      ctx.lineTo(s.x1 * W, s.y1 * H);
+      ctx.lineWidth = Math.max(6, s.r * W * 2);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(90,130,160,.5)';
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#6e4a2e';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    twigs.forEach(g => {
+      ctx.beginPath();
+      ctx.moveTo(g.x0 * W, g.y0 * H);
+      ctx.lineTo(g.x1 * W, g.y1 * H);
+      ctx.stroke();
+    });
+    pebbles.forEach(p => {
+      ctx.fillStyle = '#8a8680';
+      ctx.beginPath();
+      ctx.ellipse(p.x * W, p.y * H, p.r * W, p.r * H * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    foods.forEach(f => {
+      if (f.left <= 0 && f.kind !== 'apple') return;
+      ctx.globalAlpha = f.left > 0 ? 1 : 0.4;
+      ctx.fillStyle = f.kind === 'apple' ? '#a33d32' : '#e4d2a4';
+      ctx.beginPath();
+      ctx.arc(f.x * W, f.y * H, f.r * Math.min(W, H), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+    nests.forEach(nest => {
+      ctx.fillStyle = nest.col === 0 ? '#6b442c' : '#5c3a4a';
+      ctx.beginPath();
+      ctx.ellipse(nest.x * W, nest.y * H, 18, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#241810';
+      ctx.beginPath();
+      ctx.arc(nest.x * W, nest.y * H, 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    for (let col = 0; col < 2; col++) {
+      ctx.strokeStyle = col === 0 ? '#2a211c' : '#7a3038';
+      ctx.beginPath();
+      for (let i = 0; i < ants.length; i++) {
+        const a = ants[i];
+        if (a.col !== col || a.carry) continue;
+        const x = a.x * W, y = a.y * H;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - Math.cos(a.ang) * 5, y - Math.sin(a.ang) * 5);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = col === 0 ? '#6a3a28' : '#a05048';
+      ctx.beginPath();
+      for (let i = 0; i < ants.length; i++) {
+        const a = ants[i];
+        if (a.col !== col || !a.carry) continue;
+        const x = a.x * W, y = a.y * H;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - Math.cos(a.ang) * 5.4, y - Math.sin(a.ang) * 5.4);
+      }
+      ctx.stroke();
+    }
+    if (raining > 0) {
+      ctx.strokeStyle = 'rgba(80,110,140,.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < 40; i++) {
+        const x = (i * 97 + time * 220) % W;
+        const y = (i * 53 + time * 360) % H;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 3, y + 10);
+      }
+      ctx.stroke();
+    }
+    const u = (time % DAY) / DAY;
+    if (u < 0.28) {
+      ctx.fillStyle = 'rgba(255,236,206,.16)';
+      ctx.fillRect(0, 0, W, H);
+    } else if (u > 0.68) {
+      ctx.fillStyle = 'rgba(180,96,52,.14)';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  spawn(0, 220, false);
+  renderJournal();
+
+  $('bCrumb').addEventListener('click', () => setMode('crumb'));
+  $('bPebble').addEventListener('click', () => setMode('pebble'));
+  $('bWater').addEventListener('click', () => setMode('water'));
+  $('bTwig').addEventListener('click', () => setMode('twig'));
+  $('bRain').addEventListener('click', doRain);
+  $('bScent').addEventListener('click', () => {
+    showScent = !showScent;
+    $('bScent').setAttribute('aria-pressed', showScent ? 'true' : 'false');
+    click();
+  });
+  $('bSound').addEventListener('click', toggleSound);
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId);
+    const p = localPoint(e);
+    drag = { x: p.x, y: p.y, px: p.x, py: p.y };
+    if (mode === 'crumb' || mode === 'pebble') placeAt(p);
+    click();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const p = localPoint(e);
+    if (mode === 'water') {
+      paintDisc(water, drag.px, drag.py, p.x, p.y, 0.012);
+      strokes.push({ x0: drag.px, y0: drag.py, x1: p.x, y1: p.y, r: 0.012 });
+    }
+    drag.px = p.x; drag.py = p.y;
+  });
+  canvas.addEventListener('pointerup', e => {
+    if (!drag) return;
+    const p = localPoint(e);
+    if (mode === 'twig') twigs.push({ x0: drag.x, y0: drag.y, x1: p.x, y1: p.y });
+    drag = null;
+  });
+  document.addEventListener('pointerdown', e => {
+    const t = e.target;
+    if (t && t.closest && (t.closest('#pb-lang') || t.closest('#bSound'))) return;
+    worldGesture();
+  });
+  window.addEventListener('resize', fit);
+
+  window.__ameisen = {
+    ready: false,
+    snap() {
+      return {
+        ants: ants.length,
+        nests: nests.length,
+        foods: foods.map(f => ({ kind: f.kind, left: f.left })),
+        pebbles: pebbles.length,
+        twigs: twigs.length,
+        day: dayIndex(),
+        phase: clock(),
+        journal: journal.slice(),
+        found: { apple: found.apple, crumb: found.crumb },
+        scent: showScent,
+        sound: audioOn && !userMuted,
+        standoffs: standoffs,
+        hatches: hatches,
+        rain: rainEvents,
+        hint: $('hint').textContent
+      };
+    },
+    seek(sec) {
+      const target = time + sec;
+      while (time < target - 0.001) {
+        const dt = Math.min(0.05, target - time);
+        time += dt;
+        step(dt);
+      }
+      renderJournal();
+      paintPhase();
+    },
+    drop(kind, x, y) {
+      foods.push({ x: x, y: y, r: kind === 'apple' ? 0.04 : 0.02, left: kind === 'apple' ? 30 : 10, kind: kind });
+    },
+    pebble(x, y) { pebbles.push({ x: x, y: y, r: 0.03 }); },
+    water(x0, y0, x1, y1) { paintDisc(water, x0, y0, x1, y1, 0.014); strokes.push({ x0: x0, y0: y0, x1: x1, y1: y1, r: 0.014 }); },
+    twig(x0, y0, x1, y1) { twigs.push({ x0: x0, y0: y0, x1: x1, y1: y1 }); },
+    rain: doRain,
+    scent() { showScent = !showScent; $('bScent').setAttribute('aria-pressed', showScent ? 'true' : 'false'); }
+  };
+
+  function frame(ts) {
+    const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    time += dt;
+    if (W < 2) fit();
+    step(dt);
+    syncSound();
+    draw();
+    window.__ameisen.ready = true;
+    requestAnimationFrame(frame);
+  }
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Die Ameisenstrasse":"The Ant Road",
+"Die Ameisenstrasse: ein Beet, in dem Ameisen ihre Wege selbst legen.":"The Ant Road: a garden bed where ants lay their own roads.",
+"Lege etwas ins Beet. Die Ameisen finden den Weg selbst.":"Put something in the bed. The ants find the way themselves.",
+"Ein Beet von oben":"A garden bed from above",
+"Feldtagebuch":"Field journal",
+"Krümel":"Crumb",
+"Kiesel":"Pebble",
+"Wasser":"Water",
+"Zweig":"Twig",
+"Regen":"Rain",
+"Duft":"Scent",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
+"Morgen":"Morning",
+"Mittag":"Midday",
+"Abend":"Evening",
+"Tag #: die Kolonie fand den Apfelrest. Gegen Abend hatte sich ein Weg um den Kiesel gebildet.":"Day #: the colony found the apple core. By dusk, a road had formed around the pebble.",
+"Tag #: die Kolonie fand den Apfelrest.":"Day #: the colony found the apple core.",
+"Am #. Tag trugen sie den ersten Bissen vom Apfelrest heim.":"On day #, they carried the first bite of the apple core home.",
+"Tag #: ein Krümel wurde gefunden.":"Day #: a crumb was found.",
+"Jemand hatte einen Krümel gelegt. Am #. Tag lag eine Spur dort.":"Someone had laid a crumb. On day #, a trail lay there.",
+"Gegen Abend hatte sich ein Weg um den Kiesel gebildet.":"By dusk, a road had formed around the pebble.",
+"Die Spur bog um den Kiesel, statt über ihn zu gehen.":"The trail bent around the pebble instead of crossing it.",
+"Bis zum Abend hatte sich eine Strasse gebildet.":"By evening a road had formed.",
+"Gegen Abend war aus der Spur ein Weg geworden.":"By dusk the trail had become a road.",
+"Der Regen wusch die Strassen dünn.":"The rain washed the roads thin.",
+"Nach dem Regen war der Duft fast fort.":"After the rain the scent was almost gone.",
+"Am Rand erschien ein zweites Nest.":"A second nest appeared at the edge.",
+"Tag #: eine fremde Kolonie sass am Rand des Beetes.":"Day #: a foreign colony sat at the edge of the bed.",
+"Wo die Wege sich trafen, standen die Ameisen einen Moment still.":"Where the roads met, the ants stood still for a moment.",
+"Zwei Kolonien hielten an derselben Stelle inne.":"Two colonies paused in the same place.",
+"Im Nest schlüpften neue Ameisen.":"New ants hatched in the nest.",
+"Die Kolonie wurde grösser, nachdem Futter ankam.":"The colony grew after food arrived.",
+"Sie gingen über den Zweig, wo das Wasser lag.":"They walked the twig where the water lay.",
+"Der Zweig trug sie über das Wasser.":"The twig carried them over the water.",
+"Sie mieden das Wasser und suchten einen anderen Rand.":"They avoided the water and looked for another edge.",
+"Am Wasser kehrten sie um und suchten trockene Erde.":"At the water they turned back and looked for dry earth.",
+"Tag #: auf der Erde lag nichts Neues.":"Day #: nothing new lay on the earth.",
+"Der Abend kam, und die Strassen blieben, wie sie waren.":"Evening came, and the roads stayed as they were.",
+"Nur der Duft wurde leiser. Sonst geschah nichts.":"Only the scent grew quieter. Nothing else happened.",
+"Am #. Tag raschelte nichts als das Beet selbst.":"On day #, nothing rustled but the bed itself.",
+"Die Kolonie ging ihren Wegen nach, und kein Satz war neu.":"The colony kept to its roads, and no sentence was new.",
+"Stille lag über dem #. Tag im Beet.":"Quiet lay over day # in the bed.",
+"Am #. Tag blieb das Beet still, und keine neue Spur hielt.":"On day #, the bed stayed quiet, and no new trail held."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
