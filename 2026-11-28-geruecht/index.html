@@ -28,7 +28,9 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
 #tree li{cursor:pointer;border-radius:8px;padding:4px 4px 6px}
 #tree li.on{background:#f3d7a4}
 li.counter .sent{color:#6a4028}
-#chron{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;max-height:6.2em;overflow:auto}
+#tree li.gone{opacity:.42}
+#tree li.gone .sent{color:#7d736a}
+#chron{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;max-height:9.2em;overflow:auto}
 #chron li{font:600 12.5px/1.35 Georgia,serif}
 #phase{margin:2px 0 0;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 #controls{flex:0 0 auto;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#fff6e8;border-top:1px solid rgba(58,42,34,.12)}
@@ -95,10 +97,83 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
 <script>
 'use strict';
 (function () {
-  const SUBJ = ['der Bäcker', 'die Müllerin', 'der Bürgermeister', 'die Katze', 'das Kind', 'die Fremde', 'der Pfarrer', 'die Fischerin'];
+  const ART = {
+    m: { nom: ['der', 'ein'], acc: ['den', 'einen'], dat: ['dem', 'einem'] },
+    f: { nom: ['die', 'eine'], acc: ['die', 'eine'], dat: ['der', 'einer'] },
+    n: { nom: ['das', 'ein'], acc: ['das', 'ein'], dat: ['dem', 'einem'] },
+    p: { nom: ['die', ''], acc: ['die', ''], dat: ['den', ''] }
+  };
+  const ADJEND = {
+    strong: { m: { nom: 'er', acc: 'en', dat: 'em' }, f: { nom: 'e', acc: 'e', dat: 'er' }, n: { nom: 'es', acc: 'es', dat: 'em' }, p: { nom: 'e', acc: 'e', dat: 'en' } },
+    weak: { m: { nom: 'e', acc: 'en', dat: 'en' }, f: { nom: 'e', acc: 'e', dat: 'en' }, n: { nom: 'e', acc: 'e', dat: 'en' }, p: { nom: 'en', acc: 'en', dat: 'en' } },
+    mixed: { m: { nom: 'er', acc: 'en', dat: 'en' }, f: { nom: 'e', acc: 'e', dat: 'en' }, n: { nom: 'es', acc: 'es', dat: 'en' }, p: { nom: 'en', acc: 'en', dat: 'en' } }
+  };
+  const SUBJ_N = [
+    { g: 'm', def: true, w: 'Bäcker', pl: 'Bäcker' },
+    { g: 'f', def: true, w: 'Müllerin', pl: 'Müllerinnen' },
+    { g: 'm', def: true, w: 'Bürgermeister', pl: 'Bürgermeister' },
+    { g: 'f', def: true, w: 'Katze', pl: 'Katzen' },
+    { g: 'n', def: true, w: 'Kind', pl: 'Kinder' },
+    { g: 'f', def: true, w: 'Fremde', pl: 'Fremden' },
+    { g: 'm', def: true, w: 'Pfarrer', pl: 'Pfarrer' },
+    { g: 'f', def: true, w: 'Fischerin', pl: 'Fischerinnen' }
+  ];
+  const OBJ_N = [
+    { g: 'f', def: false, w: 'Gans', pl: 'Gänse' },
+    { g: 'f', def: false, w: 'Gans', pl: 'Gänse', num: 'pl', count: 'drei' },
+    { g: 'm', def: false, w: 'Wolf', pl: 'Wölfe' },
+    { g: 'f', def: false, w: 'Münze', pl: 'Münzen' },
+    { g: 'm', def: false, w: 'Beutel', pl: 'Beutel' },
+    { g: 'm', def: false, w: 'Schatz', pl: 'Schätze' },
+    { g: 'm', def: false, w: 'Brief', pl: 'Briefe' },
+    { g: 'n', def: false, w: 'Geheimnis', pl: 'Geheimnisse' },
+    { g: 'm', def: false, w: 'Fluch', pl: 'Flüche' },
+    { g: 'm', def: false, w: 'Schlüssel', pl: 'Schlüssel' },
+    { g: 'm', def: false, w: 'Bund', pl: 'Bünde' },
+    { g: 'f', def: true, w: 'Tür', pl: 'Türen' },
+    { g: 'm', def: false, w: 'Hut', pl: 'Hüte' },
+    { g: 'f', def: false, w: 'Krone', pl: 'Kronen' },
+    { g: 'm', def: true, w: 'Thron', pl: 'Throne', adj: 'alt' },
+    { g: 'f', def: false, w: 'Glocke', pl: 'Glocken' },
+    { g: 'n', def: true, w: 'Geläut', pl: 'Geläute' },
+    { g: 'm', def: true, w: 'Sturm', pl: 'Stürme', adj: 'wild' }
+  ];
+  const PLACE_N = [
+    { prep: 'unter', g: 'f', w: 'Brücke', pl: 'Brücken' },
+    { prep: 'in', g: 'm', w: 'Brunnen', pl: 'Brunnen' },
+    { prep: 'auf', g: 'm', w: 'Markt', pl: 'Märkte' },
+    { prep: 'in', g: 'n', w: 'Wirtshaus', pl: 'Wirtshäuser' },
+    { prep: 'in', g: 'f', w: 'Mühle', pl: 'Mühlen' },
+    { prep: 'an', g: 'n', w: 'Tor', pl: 'Tore' }
+  ];
+  function artOf(g, kase, def) {
+    const pair = ART[g][kase];
+    return def ? pair[0] : pair[1];
+  }
+  function sayNoun(n, kase) {
+    const plural = n.num === 'pl';
+    const g = plural ? 'p' : n.g;
+    const word = plural ? n.pl : n.w;
+    if (n.count) {
+      const adj = n.adj ? n.adj + ADJEND.strong[g][kase] + ' ' : '';
+      return n.count + ' ' + adj + word;
+    }
+    const a = artOf(g, kase, !!n.def);
+    const kind = n.def ? 'weak' : 'mixed';
+    const adj = n.adj ? n.adj + ADJEND[kind][g][kase] + ' ' : '';
+    return (a ? a + ' ' : '') + adj + word;
+  }
+  function sayPlace(p) {
+    const a = artOf(p.g, 'dat', true);
+    if (p.prep === 'an' && a === 'dem') return 'am ' + p.w;
+    if (p.prep === 'in' && a === 'dem') return 'im ' + p.w;
+    if (p.prep === 'in' && a === 'das') return 'ins ' + p.w;
+    return p.prep + ' ' + a + ' ' + p.w;
+  }
   const VERB = ['versteckte', 'stahl', 'sah', 'küsste', 'vergrub', 'jagte'];
-  const OBJ = ['eine Gans', 'drei Gänse', 'ein Wolf', 'eine Münze', 'ein Beutel', 'ein Schatz', 'ein Brief', 'ein Geheimnis', 'ein Fluch', 'ein Schlüssel', 'ein Bund', 'die Tür', 'ein Hut', 'eine Krone', 'der Thron', 'eine Glocke', 'das Geläut', 'der Sturm'];
-  const PLACE = ['an der Brücke', 'am Brunnen', 'auf dem Markt', 'im Wirtshaus', 'in der Mühle', 'am Tor'];
+  const SUBJ = SUBJ_N.map(n => sayNoun(n, 'nom'));
+  const OBJ = OBJ_N.map(n => sayNoun(n, 'acc'));
+  const PLACE = PLACE_N.map(sayPlace);
   const LISTS = [SUBJ, VERB, OBJ, PLACE];
   const NAMES = ['Ada', 'Otto', 'Mira', 'Lars', 'Nila', 'Enno', 'Thea', 'Ruben', 'Ida', 'Mats', 'Lotte', 'Finn', 'Anja', 'Piet', 'Svea', 'Joris', 'Nele', 'Tammo', 'Elin', 'Bo', 'Kira', 'Holm', 'Ylva', 'Aksel'];
   const TRAIT_WORD = { forgetful: 'vergesslich', dramatic: 'dramatisch', loyal: 'treu', sceptic: 'skeptisch', gossip: 'geschwätzig' };
@@ -137,6 +212,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   let choice = [-1, -1, -1, -1];
   let noted = 1;
   let seenPhase = 'morning';
+  let mindChanges = 0;
+  let forgotCount = 0;
+  let prevSnap = null;
+  const usedLines = new Set();
   const rumours = [];
   const villagers = [];
   const chronicle = [];
@@ -153,6 +232,12 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   function phrase(slotI, index) {
     if (index < 0) return '…';
     return LISTS[slotI][index];
+  }
+  function pluralOf(index) {
+    return 'drei ' + OBJ_N[index].pl;
+  }
+  function sentence(words) {
+    return words.map((n, i) => phrase(i, n)).join(' ');
   }
   function isWild(words) {
     return words[2] >= 0 && words[2] % 3 === 2;
@@ -250,9 +335,32 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     const id = rumours.length;
     rumours.push({
       id, k, parent, by, words: words.slice(), counter: !!counter,
-      against: mark, t: time, hops: []
+      against: mark, t: time, lastTold: time, hops: []
     });
     return id;
+  }
+  function hold(v, id) {
+    if (v.belief >= 0 && v.belief !== id) mindChanges++;
+    v.belief = id;
+    v.sure = 1;
+    if (v.first < 0) v.first = id;
+    if (rumours[id]) rumours[id].lastTold = time;
+  }
+  function fade(dt) {
+    villagers.forEach(v => {
+      if (v.belief < 0) return;
+      const r = rumours[v.belief];
+      if (!r) { v.belief = -1; return; }
+      const told = r.lastTold == null ? time : r.lastTold;
+      if (time - told < 16) return;
+      const rate = v.trait === 'loyal' ? 0.018 : 0.03;
+      v.sure = (v.sure == null ? 1 : v.sure) - dt * rate;
+      if (v.sure <= 0) {
+        v.belief = -1;
+        v.sure = 0;
+        forgotCount++;
+      }
+    });
   }
   function remember(id, a, b) {
     const r = rumours[id];
@@ -308,14 +416,15 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     if (!v) return false;
     if (v.belief >= 0 && rumours[v.belief]) {
       if (prefer(v.trait, rumours[v.belief], { words: words, counter: !!counter }) === 'held') {
+        rumours[v.belief].lastTold = time;
+        v.sure = Math.max(v.sure || 0, 0.7);
         bubble(v, rumours[v.belief].words);
         return false;
       }
     } else if (!accepts(v.trait, words, counter)) return false;
     const against = counter && v.belief >= 0 ? v.belief : -1;
     const id = adopt(words, counter, parent, by, against);
-    v.belief = id;
-    if (v.first < 0) v.first = id;
+    hold(v, id);
     remember(id, from == null ? by : from, v.i);
     bubble(v, words);
     setDest(v);
@@ -331,6 +440,8 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     const src = rumours[speaker.belief];
     if (!src) return;
     bubble(speaker, src.words);
+    src.lastTold = time;
+    speaker.sure = Math.max(speaker.sure || 0, 0.7);
     if (speaker.trait === 'sceptic' && isWild(src.words) && !src.counter) return;
     let words = src.words.slice();
     let counter = src.counter;
@@ -341,7 +452,15 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       counter = counter && !!(other && other.counter);
     } else {
       const next = mutate(words, speaker.trait, null, night);
-      if (!next) { speaker.belief = -1; speaker.first = -1; setDest(speaker); renderTree(); return; }
+      if (!next) {
+        if (speaker.belief >= 0) forgotCount++;
+        speaker.belief = -1;
+        speaker.first = -1;
+        speaker.sure = 0;
+        setDest(speaker);
+        renderTree();
+        return;
+      }
       words = next;
     }
     if (!give(listener, words, counter, src.id, speaker.i, speaker.i)) { renderTree(); return; }
@@ -359,15 +478,16 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       const id = adopt(words.slice(), true, null, i, against);
       const held = rumours[v.belief];
       if (prefer(v.trait, held, rumours[id]) === 'in') {
-        v.belief = id;
-        if (v.first < 0) v.first = id;
+        hold(v, id);
         setDest(v);
+      } else {
+        held.lastTold = time;
+        v.sure = Math.max(v.sure || 0, 0.7);
       }
       remember(v.belief, i, i);
       bubble(v, rumours[v.belief].words);
     } else {
-      v.belief = adopt(words.slice(), !!counter, null, i, against);
-      if (v.first < 0) v.first = v.belief;
+      hold(v, adopt(words.slice(), !!counter, null, i, against));
       remember(v.belief, i, i);
       bubble(v, words);
       setDest(v);
@@ -444,11 +564,13 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
           focusId = focusId === r.id ? -1 : r.id;
           renderTree();
         });
+        const nBel = believers(r.id);
+        if (nBel === 0) li.classList.add('gone');
         const meta = document.createElement('div');
         meta.className = 'meta';
         meta.appendChild(document.createTextNode(NAMES[r.by] + ' · '));
         const count = document.createElement('span');
-        count.textContent = 'Glauben: ' + believers(r.id);
+        count.textContent = nBel === 0 ? 'Vergessen' : 'Glauben: ' + nBel;
         meta.appendChild(count);
         li.append(sent, meta);
         ul.appendChild(li);
@@ -465,16 +587,124 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     });
     return { r: best, n };
   }
-  function entryFor(day) {
+  const TALES = {
+    quiet: [
+      'Nichts Neues wurde am Brunnen gesagt. Die Brücke blieb leer.',
+      'Am Brunnen fiel kein neues Wort. Die Wege blieben ruhig.',
+      'Man hörte nur das Rad der Mühle. Sonst wurde nichts gesagt.',
+      'Der Tag blieb ohne Geschichte. Abends ging man einfach heim.',
+      'Niemand wiederholte etwas. Das Dorf ass Brot und schwieg.',
+      'Am #. Tag sagte niemand etwas Neues.',
+      'Die Gasse blieb freundlich und leer von Geschichten.'
+    ],
+    took: [
+      'Eine neue Fassung ging um, und die alte wurde leiser.',
+      'Bis zum Abend glaubten die meisten etwas anderes.',
+      'Am #. Tag sprach das Dorf auf einmal anders.',
+      'Was gestern galt, galt heute nicht mehr.'
+    ],
+    rise: [
+      'Immer mehr nickten zu derselben Geschichte.',
+      'Der Glaube wuchs, und man sprach sie auch am Tor.',
+      'Am #. Tag glaubten noch mehr Leute dieselbe Fassung.'
+    ],
+    fade: [
+      'Weniger Leute wiederholten sie. Die Fassung wurde dünn.',
+      'Man glaubte sie noch, aber schon mit halber Stimme.',
+      'Am #. Tag wurde die Geschichte leiser.'
+    ],
+    mind: [
+      'Jemand wechselte die Seite und sprach anders weiter.',
+      'Ein Nachbar nahm die andere Fassung an.',
+      'Am #. Tag änderte jemand die Meinung und behielt sie.'
+    ],
+    forgot: [
+      'Eine alte Fassung wurde grau, und niemand sagte sie mehr.',
+      'Das Dorf vergass eine Geschichte und ging wieder aus.',
+      'Was niemand mehr erzählte, blieb nur noch im Stammbaum.'
+    ],
+    bakery: [
+      'Die Bäckerei blieb leer, weil man dem Bäcker nicht traute.',
+      'Am #. Tag mied man die Bäckerei.',
+      'Kaum jemand kaufte Brot. Die Geschichte vom Dieb hielt sich.'
+    ],
+    bakeryOff: [
+      'Die Bäckerei roch wieder nach warmem Brot.',
+      'Man traute dem Bäcker wieder und ging hinein.'
+    ],
+    wolf: [
+      'Die Kinder blieben daheim, solange vom Wolf die Rede war.',
+      'Am #. Abend blieben die Kinder daheim.',
+      'Die Mütter riefen die Kinder herein. Draussen sollte ein Wolf sein.'
+    ],
+    wolfOff: [
+      'Die Kinder kamen wieder vor die Tür.',
+      'Vom Wolf sprach kaum noch jemand, und die Gasse wurde laut.'
+    ],
+    bridge: [
+      'Am #. Abend wollte die Hälfte nicht über die Brücke.',
+      'Die Brücke blieb leer. Zu viele glaubten an den Wolf dort.',
+      'Niemand wollte als Erster über die Brücke gehen.'
+    ],
+    bridgeOff: [
+      'Jemand ging wieder über die Brücke, und andere folgten.',
+      'Am #. Tag war die Brücke wieder ein Weg und keine Schwelle.'
+    ],
+    bridgeStill: [
+      'Die Brücke blieb leer, und man ging den langen Weg.',
+      'Am Brunnen redete man von anderem. Die Brücke schwieg weiter.'
+    ],
+    quietMore: [
+      'Am #. Tag blieb es stiller als am Tag davor.',
+      'Stille lag über dem #. Tag, und niemand fügte ein Wort hinzu.',
+      'Der Abend kam ohne eine neue Fassung.',
+      'Man nickte sich zu und liess die Geschichten liegen.'
+    ]
+  };
+  function take(list, day) {
+    if (!list) return null;
+    for (let k = 0; k < list.length; k++) {
+      const tpl = list[(day + k) % list.length];
+      if (usedLines.has(tpl)) continue;
+      usedLines.add(tpl);
+      return tpl.replace(/#/g, String(day));
+    }
+    return null;
+  }
+  function snapBelief() {
     const top = topRumour();
-    if (!top.r || top.n <= 0) return 'Am ' + day + '. Tag blieb das Dorf still.';
-    const w = top.r.words;
-    if (!top.r.counter && w[2] === 2 && w[3] === 0) return 'Am ' + day + '. Abend wollte die Hälfte nicht über die Brücke.';
-    if (!top.r.counter && w[2] === 2) return 'Am ' + day + '. Abend blieben die Kinder daheim.';
-    if (!top.r.counter && w[0] === 0 && w[1] === 1) return 'Am ' + day + '. Tag mied man die Bäckerei.';
-    if (w[3] === 1) return 'Am ' + day + '. Morgen war der Brunnen voller leiser Worte.';
-    if (w[3] === 3) return 'Am ' + day + '. Nacht sprach man im Wirtshaus schnell und leise.';
-    return 'Am ' + day + '. Tag glaubten die meisten eine neue Fassung.';
+    return {
+      id: top.r ? top.r.id : -1,
+      n: top.n,
+      wolf: wolfFear(),
+      thief: thiefFear(),
+      bridge: countWhere(r => !r.counter && r.words[2] === 2 && r.words[3] === 0) >= 3,
+      minds: mindChanges,
+      forgot: forgotCount
+    };
+  }
+  function entryFor(day, now, prev) {
+    const was = prev || { id: -1, n: 0, wolf: false, thief: false, bridge: false, minds: 0, forgot: 0 };
+    const picks = [];
+    if (!was.bridge && now.bridge) picks.push(TALES.bridge);
+    else if (was.bridge && !now.bridge) picks.push(TALES.bridgeOff);
+    if (!was.thief && now.thief) picks.push(TALES.bakery);
+    else if (was.thief && !now.thief) picks.push(TALES.bakeryOff);
+    if (!was.wolf && now.wolf) picks.push(TALES.wolf);
+    else if (was.wolf && !now.wolf) picks.push(TALES.wolfOff);
+    if (now.forgot > was.forgot) picks.push(TALES.forgot);
+    if (now.id >= 0 && now.id !== was.id && now.n > 0) picks.push(TALES.took);
+    if (now.id >= 0 && now.id === was.id && now.n >= was.n + 2) picks.push(TALES.rise);
+    if (now.n > 0 && now.n + 1 < was.n) picks.push(TALES.fade);
+    if (now.minds > was.minds) picks.push(TALES.mind);
+    if (now.bridge && was.bridge) picks.push(TALES.bridgeStill);
+    if (now.thief && was.thief) picks.push(TALES.bakery);
+    picks.push(TALES.quiet, TALES.quietMore);
+    for (let i = 0; i < picks.length; i++) {
+      const line = take(picks[i], day);
+      if (line) return line;
+    }
+    return 'Am ' + day + '. Tag schwieg das Dorf, und der Wind trug kein Wort weiter.';
   }
   function renderChron() {
     const ul = $('chron');
@@ -489,7 +719,9 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     const d = dayIndex();
     if (d <= noted) return;
     while (noted < d) {
-      chronicle.push(entryFor(noted));
+      const now = snapBelief();
+      chronicle.push(entryFor(noted, now, prevSnap));
+      prevSnap = now;
       noted++;
     }
     if (chronicle.length > 12) chronicle.splice(0, chronicle.length - 12);
@@ -783,6 +1015,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       child: i % 8 === 4,
       home: 6 + (i % 8),
       first: -1,
+      sure: 0,
       x: 0.12 + (i % 8) * 0.1,
       y: 0.24 + Math.floor(i / 8) * 0.16,
       belief: -1, say: null, sayUntil: 0, cool: 0, dest: 1, tx: 0.4, ty: 0.4
@@ -795,6 +1028,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
 
   function step(dt) {
     syncPhase();
+    fade(dt);
     const phase = clock();
     const reach = phase === 'night' ? 0.05 : phase === 'morning' ? 0.026 : 0.034;
     const pause = phase === 'night' ? 0.75 : phase === 'morning' ? 2.2 : 1.6;
@@ -883,6 +1117,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       };
     },
     whisper, exchange, mutate, chooseDest, accepts, isWild, mergeWords, prefer, hear,
+    line: sentence, plural: pluralOf,
     pick(i) { picked = i; renderWho(); },
     setChoice(c) { choice = c.slice(); renderLine(); },
     focus(id) { focusId = id; renderTree(); },
@@ -896,6 +1131,13 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       }
       renderTree();
       renderChron();
+    },
+    starve(id) {
+      const r = rumours[id];
+      if (r) r.lastTold = time - 100;
+      villagers.forEach(v => { if (v.belief === id) v.sure = 0.01; });
+      fade(1);
+      renderTree();
     }
   };
 
@@ -986,7 +1228,63 @@ var SRC='de',CORNER='tr',D={
 "Am #. Morgen war der Brunnen voller leiser Worte.":"On morning #, the well was full of quiet words.",
 "Am #. Nacht sprach man im Wirtshaus schnell und leise.":"On night #, the tavern spoke quickly and quietly.",
 "Am #. Tag glaubten die meisten eine neue Fassung.":"On day #, most of the village believed a new version.",
-"Am #. Tag blieb das Dorf still.":"On day #, the village stayed quiet."
+"Am #. Tag blieb das Dorf still.":"On day #, the village stayed quiet.",
+"einen Wolf":"a wolf",
+"einen Beutel":"a purse",
+"einen Schatz":"a treasure",
+"einen Brief":"a letter",
+"einen Fluch":"a curse",
+"einen Schlüssel":"a key",
+"einen Bund":"a bunch",
+"einen Hut":"a hat",
+"den alten Thron":"the old throne",
+"den wilden Sturm":"the wild storm",
+"drei Wölfe":"three wolves",
+"unter der Brücke":"under the bridge",
+"im Brunnen":"in the well",
+"Vergessen":"Forgotten",
+"Nichts Neues wurde am Brunnen gesagt. Die Brücke blieb leer.":"Nothing new was said at the well. The bridge stayed empty.",
+"Am Brunnen fiel kein neues Wort. Die Wege blieben ruhig.":"No new word fell at the well. The paths stayed quiet.",
+"Man hörte nur das Rad der Mühle. Sonst wurde nichts gesagt.":"Only the mill wheel was heard. Nothing else was said.",
+"Der Tag blieb ohne Geschichte. Abends ging man einfach heim.":"The day stayed without a story. In the evening people simply went home.",
+"Niemand wiederholte etwas. Das Dorf ass Brot und schwieg.":"Nobody repeated anything. The village ate bread and stayed quiet.",
+"Am #. Tag sagte niemand etwas Neues.":"On day #, nobody said anything new.",
+"Die Gasse blieb freundlich und leer von Geschichten.":"The lane stayed friendly and empty of stories.",
+"Eine neue Fassung ging um, und die alte wurde leiser.":"A new version went around, and the old one grew quieter.",
+"Bis zum Abend glaubten die meisten etwas anderes.":"By evening most people believed something else.",
+"Am #. Tag sprach das Dorf auf einmal anders.":"On day #, the village suddenly spoke differently.",
+"Was gestern galt, galt heute nicht mehr.":"What held yesterday did not hold today.",
+"Immer mehr nickten zu derselben Geschichte.":"More and more people nodded at the same story.",
+"Der Glaube wuchs, und man sprach sie auch am Tor.":"Belief grew, and people told it at the gate as well.",
+"Am #. Tag glaubten noch mehr Leute dieselbe Fassung.":"On day #, still more people believed the same version.",
+"Weniger Leute wiederholten sie. Die Fassung wurde dünn.":"Fewer people repeated it. The version grew thin.",
+"Man glaubte sie noch, aber schon mit halber Stimme.":"People still believed it, but only at half voice.",
+"Am #. Tag wurde die Geschichte leiser.":"On day #, the story grew quieter.",
+"Jemand wechselte die Seite und sprach anders weiter.":"Someone changed sides and carried the other telling.",
+"Ein Nachbar nahm die andere Fassung an.":"A neighbour accepted the other version.",
+"Am #. Tag änderte jemand die Meinung und behielt sie.":"On day #, someone changed their mind and kept it.",
+"Eine alte Fassung wurde grau, und niemand sagte sie mehr.":"An old version went grey, and nobody said it anymore.",
+"Das Dorf vergass eine Geschichte und ging wieder aus.":"The village forgot a story and went out again.",
+"Was niemand mehr erzählte, blieb nur noch im Stammbaum.":"What nobody retold stayed only in the family tree.",
+"Die Bäckerei blieb leer, weil man dem Bäcker nicht traute.":"The bakery stayed empty, because people did not trust the baker.",
+"Kaum jemand kaufte Brot. Die Geschichte vom Dieb hielt sich.":"Hardly anyone bought bread. The story of the thief held.",
+"Die Bäckerei roch wieder nach warmem Brot.":"The bakery smelled of warm bread again.",
+"Man traute dem Bäcker wieder und ging hinein.":"People trusted the baker again and went in.",
+"Die Kinder blieben daheim, solange vom Wolf die Rede war.":"The children stayed home while people spoke of the wolf.",
+"Die Mütter riefen die Kinder herein. Draussen sollte ein Wolf sein.":"The mothers called the children in. A wolf was said to be outside.",
+"Die Kinder kamen wieder vor die Tür.":"The children came outside again.",
+"Vom Wolf sprach kaum noch jemand, und die Gasse wurde laut.":"Hardly anyone still spoke of the wolf, and the lane grew loud.",
+"Die Brücke blieb leer. Zu viele glaubten an den Wolf dort.":"The bridge stayed empty. Too many believed in the wolf there.",
+"Niemand wollte als Erster über die Brücke gehen.":"Nobody wanted to be first across the bridge.",
+"Jemand ging wieder über die Brücke, und andere folgten.":"Someone crossed the bridge again, and others followed.",
+"Am #. Tag war die Brücke wieder ein Weg und keine Schwelle.":"On day #, the bridge was a path again and not a threshold.",
+"Am #. Tag blieb es stiller als am Tag davor.":"On day #, it stayed quieter than the day before.",
+"Stille lag über dem #. Tag, und niemand fügte ein Wort hinzu.":"Quiet lay over day #, and nobody added a word.",
+"Die Brücke blieb leer, und man ging den langen Weg.":"The bridge stayed empty, and people took the long way.",
+"Am Brunnen redete man von anderem. Die Brücke schwieg weiter.":"At the well people spoke of other things. The bridge stayed silent.",
+"Der Abend kam ohne eine neue Fassung.":"Evening came without a new version.",
+"Man nickte sich zu und liess die Geschichten liegen.":"People nodded to each other and left the stories lying.",
+"Am #. Tag schwieg das Dorf, und der Wind trug kein Wort weiter.":"On day #, the village was silent, and the wind carried no word on."
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
