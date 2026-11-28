@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Die Werkbank des Uhrmachers</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%233a2818' width='32' height='32'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23e2b15a' stroke-width='2'/%3E%3Cpath d='M16 16 L16 10 M16 16 L20 18' stroke='%23e2b15a' stroke-width='1.4'/%3E%3C/svg%3E">
+<meta name="description" content="Die Werkbank des Uhrmachers: Räder, Pendel und eine ehrliche Abweichung.">
+<meta name="theme-color" content="#3a2818">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#2c2118;color:#f6edd8;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:max(6px,env(safe-area-inset-top)) 96px 2px 14px}
+h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.02em;line-height:1.05}
+#hint{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
+#plate{flex:0 0 auto;margin:4px 12px;padding:8px 12px;background:linear-gradient(#e6c98a,#c4a15a);color:#2a1c10;border-radius:4px;border:1px solid #8a6a32;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+#plate b{display:block;font:700 18px/1.2 Georgia,serif}
+#plate span{display:block;margin-top:2px;font:600 12.5px/1.35 system-ui,sans-serif}
+#stage{flex:1;min-height:80px;position:relative}
+canvas#view{width:100%;height:100%;display:block;touch-action:none;background:#6b4a2e;cursor:crosshair}
+#formula{flex:0 0 auto;margin:0;padding:3px 14px;font:600 12px/1.35 system-ui,sans-serif;opacity:.8}
+#tray,#tune,#bar{flex:0 0 auto;display:flex;gap:6px;align-items:center;padding:4px 10px;background:#24180f;overflow-x:auto}
+#tune{padding-top:0}
+button,select{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 10px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2a1c;color:#f6edd8;cursor:pointer;touch-action:manipulation}
+button.on{background:#6a4a22;border-color:#e2b15a;color:#f6d48a}
+select{border-radius:10px}
+label{font:700 12px/1 system-ui,sans-serif;display:flex;align-items:center;gap:6px;white-space:nowrap}
+input[type=range]{width:140px;min-height:40px}
+#drawer{flex:0 0 auto;display:flex;gap:8px;overflow-x:auto;padding:6px 12px;background:#1a120c;border-top:1px solid rgba(226,177,90,.3)}
+#drawer[hidden]{display:none}
+.job{flex:0 0 auto;min-width:180px;max-width:260px;padding:6px 8px;border:1px solid #8a6a3a;border-radius:8px;background:#2a1c14}
+.job b{display:block;font:700 13px/1.3 Georgia,serif}
+.job i{display:inline-block;margin-top:4px;font:700 11px/1 system-ui,sans-serif;font-style:normal;letter-spacing:.08em;text-transform:uppercase;opacity:.7}
+.job.done{border-color:#e2b15a}
+.job.done i{opacity:1;color:#f0d48a}
+#bar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px}
+  h1{font-size:16px}
+  #hint,#formula{display:none}
+  #plate b{font-size:15px}
+  #tune{display:none}
+  #bar,#tray{padding-top:2px;padding-bottom:2px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Die Werkbank des Uhrmachers</h1>
+    <p id="hint">Baue, wenn du willst, eine Uhr, deren Minutenzeiger mit der Zeit geht.</p>
+  </header>
+  <div id="plate"><b data-gen id="drift">noch keine Uhr</b><span data-gen id="meta"></span></div>
+  <div id="stage"><canvas id="view" aria-label="Werkbank mit Zahnrädern"></canvas></div>
+  <p id="formula">T = 2π√(L/g) mit g = 9.81 m/s². Die Hemmung gibt einen Zahn pro Halbschwingung frei (t = T/2). Verhältnis = Zähne des Treibers / Zähne des Getriebenen.</p>
+  <div id="tray">
+    <button type="button" id="bGear">Zahnrad</button>
+    <button type="button" id="bWeight">Gewicht</button>
+    <button type="button" id="bSpring">Feder</button>
+    <button type="button" id="bPend">Pendel</button>
+    <button type="button" id="bEsc">Hemmung</button>
+    <button type="button" id="bHands">Zeiger</button>
+    <button type="button" id="bDance">Tänzer</button>
+    <button type="button" id="bBell">Glocke</button>
+  </div>
+  <div id="tune">
+    <label>Zähne <select id="teeth" aria-label="Zähne"></select></label>
+    <label>Pendellänge <input id="len" type="range" min="200" max="2000" value="994" aria-label="Pendellänge"> <span id="lenOut" data-gen>0.994 m</span></label>
+    <label>Glocke alle <input id="every" type="range" min="1" max="12" value="1" aria-label="Glocke alle N Umdrehungen"> <span id="everyOut" data-gen>1</span></label>
+  </div>
+  <div id="drawer" hidden></div>
+  <footer id="bar">
+    <button type="button" id="bDrawer">Aufträge</button>
+    <button type="button" id="bDel">Entfernen</button>
+    <button type="button" id="bClear">Werkbank leeren</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'uhrmacher-v1';
+  const G = 9.81;
+  const MOD = 1.05;
+  const TEETH = [8, 10, 12, 15, 20, 24, 30, 40, 48, 50, 60, 72, 80, 90, 96, 100, 120];
+  const JOBS = [
+    { id: 'time', de: 'Eine Uhr, die richtig geht', en: 'A clock that keeps time' },
+    { id: 'day', de: 'Ein Rad, einmal am Tag', en: 'A wheel, once a day' },
+    { id: 'bell', de: 'Eine Glocke alle 15 Minuten der Uhr', en: 'A bell every 15 minutes of the clock' }
+  ];
+  const $ = id => document.getElementById(id);
+  const canvas = $('view');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1;
+  let parts = [];
+  let stamps = { time: false, day: false, bell: false };
+  let nextId = 1;
+  let tool = 'gear';
+  let teeth = 30;
+  let pendLen = 0.994;
+  let everyN = 1;
+  let selected = -1;
+  let drag = null;
+  let sim = { gears: [], tau: 0, drift: null, reason: 'empty', minute: 0, bells: [] };
+  let audioOn = false, actx = null, tickAcc = 0, saveT = 0;
+  let drawerOpen = false;
+
+  function lang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function idealL() { return G / (Math.PI * Math.PI); }
+  function radius(t) { return t * MOD; }
+  function hypot(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (!d || typeof d !== 'object') return;
+      if (Array.isArray(d.parts)) {
+        parts = d.parts.filter(p => p && typeof p.kind === 'string').slice(0, 40).map(p => ({
+          id: nextId++,
+          kind: p.kind,
+          x: Number(p.x) || 0,
+          y: Number(p.y) || 0,
+          teeth: TEETH.indexOf(p.teeth | 0) >= 0 ? p.teeth | 0 : 30,
+          len: Math.min(2, Math.max(0.2, Number(p.len) || idealL())),
+          every: Math.min(12, Math.max(1, p.every | 0 || 1))
+        }));
+      }
+      if (d.stamps && typeof d.stamps === 'object') {
+        stamps.time = !!d.stamps.time;
+        stamps.day = !!d.stamps.day;
+        stamps.bell = !!d.stamps.bell;
+      }
+    } catch (e) {}
+  }
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        parts: parts.map(p => ({ kind: p.kind, x: Math.round(p.x), y: Math.round(p.y), teeth: p.teeth, len: p.len, every: p.every })),
+        stamps: stamps
+      }));
+    } catch (e) {}
+  }
+
+  function solve() {
+    const gears = parts.filter(p => p.kind === 'gear').map(p => ({ part: p, w: 0 }));
+    const n = gears.length;
+    const shaft = gears.map((_, i) => i);
+    function find(i) { while (shaft[i] !== i) i = shaft[i] = shaft[shaft[i]]; return i; }
+    function nearGear(p) {
+      let best = -1, bestD = 160;
+      for (let i = 0; i < n; i++) {
+        const d = hypot(p, gears[i].part);
+        if (d < bestD) { best = i; bestD = d; }
+      }
+      return best;
+    }
+    const adj = gears.map(() => []);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const d = hypot(gears[i].part, gears[j].part);
+        const meshAt = radius(gears[i].part.teeth) + radius(gears[j].part.teeth);
+        if (d < 8) {
+          const a = find(i), b = find(j);
+          if (a !== b) shaft[b] = a;
+          adj[i].push({ j: j, ratio: 1, sign: 1 });
+          adj[j].push({ j: i, ratio: 1, sign: 1 });
+        } else if (Math.abs(d - meshAt) < 7) {
+          adj[i].push({ j: j, ratio: gears[i].part.teeth / gears[j].part.teeth, sign: -1 });
+          adj[j].push({ j: i, ratio: gears[j].part.teeth / gears[i].part.teeth, sign: -1 });
+        }
+      }
+    }
+    function componentOf(i) { return find(i); }
+    const comps = new Map();
+    for (let i = 0; i < n; i++) {
+      const c = find(i);
+      if (!comps.has(c)) comps.set(c, []);
+      comps.get(c).push(i);
+    }
+    function spread(start, w0) {
+      const seen = new Array(n).fill(false);
+      const q = [start];
+      gears[start].w = w0;
+      seen[start] = true;
+      while (q.length) {
+        const i = q.shift();
+        adj[i].forEach(e => {
+          if (seen[e.j]) return;
+          seen[e.j] = true;
+          gears[e.j].w = gears[i].w * e.ratio * e.sign;
+          q.push(e.j);
+        });
+      }
+    }
+    let tau = 0;
+    let reason = n ? 'idle' : 'empty';
+    let escapeIdx = -1;
+    let pend = null;
+    parts.forEach(p => {
+      if (p.kind !== 'escape' && p.kind !== 'pendulum') return;
+      const i = nearGear(p);
+      if (i < 0) return;
+      if (p.kind === 'escape' && escapeIdx < 0) escapeIdx = i;
+      if (p.kind === 'pendulum' && !pend) pend = p;
+    });
+    if (escapeIdx >= 0 && pend) {
+      const powered = parts.some(p => (p.kind === 'weight' || p.kind === 'spring') && nearGear(p) >= 0 && find(nearGear(p)) === find(escapeIdx));
+      tau = Math.PI * Math.sqrt(pend.len / G);
+      if (!powered) reason = 'nopower';
+      else {
+        spread(escapeIdx, 1 / (tau * gears[escapeIdx].part.teeth));
+        reason = 'run';
+      }
+    } else if (escapeIdx < 0) {
+      const weight = parts.find(p => p.kind === 'weight' || p.kind === 'spring');
+      const i = weight ? nearGear(weight) : -1;
+      if (i >= 0) {
+        spread(i, 0.35);
+        reason = 'free';
+      } else reason = parts.length ? 'noescape' : 'empty';
+    } else reason = 'nopend';
+
+    let minute = 0;
+    let handsOn = false;
+    parts.forEach(p => {
+      if (p.kind !== 'hands') return;
+      const i = nearGear(p);
+      if (i < 0) return;
+      handsOn = true;
+      minute = Math.abs(gears[i].w);
+    });
+    let drift = null;
+    if (reason === 'run' && handsOn && minute > 0) drift = 60 * (3600 * minute - 1);
+    else if (!handsOn && reason === 'run') reason = 'nohands';
+
+    const bells = [];
+    parts.forEach(p => {
+      if (p.kind !== 'bell') return;
+      const i = nearGear(p);
+      if (i < 0 || !gears[i].w || !minute) return;
+      const clockMin = (p.every || 1) / Math.abs(gears[i].w) * minute * 60;
+      bells.push({ clockMin: clockMin, part: p });
+    });
+    const periods = gears.map(g => g.w ? 1 / Math.abs(g.w) : 0);
+    if (reason === 'run' && drift !== null && Math.abs(drift) < 0.2) stamps.time = true;
+    if (periods.some(t => t > 0 && Math.abs(t - 86400) / 86400 < 0.01)) stamps.day = true;
+    if (bells.some(b => Math.abs(b.clockMin - 15) < 0.25)) stamps.bell = true;
+    sim = { gears: gears, tau: tau, drift: drift, reason: reason, minute: minute, bells: bells, periods: periods };
+    return sim;
+  }
+
+  function plateText() {
+    const L = lang();
+    const d = sim.drift;
+    if (d === null) {
+      const map = {
+        empty: ['Lege Räder auf die Bank.', 'Put wheels on the bench.'],
+        idle: ['Die Räder sind noch still.', 'The wheels are still.'],
+        nopower: ['Ohne Gewicht oder Feder läuft nichts.', 'Nothing runs without a weight or a spring.'],
+        noescape: ['Ohne Hemmung keine Uhr, nur ein Spiel.', 'Without an escapement this is a toy, not a clock.'],
+        nopend: ['Die Hemmung braucht ein Pendel.', 'The escapement needs a pendulum.'],
+        nohands: ['Es läuft, aber es hat keine Zeiger.', 'It runs, but it has no hands.'],
+        free: ['Freier Lauf, ohne Hemmung.', 'Free spin, no escapement.']
+      };
+      const row = map[sim.reason] || map.idle;
+      return { title: row[L === 'de' ? 0 : 1], sub: '' };
+    }
+    const v = Math.round(d * 10) / 10;
+    const num = (v > 0 ? '+' : '') + v.toFixed(1);
+    let word;
+    if (v > 0.05) word = L === 'de' ? 'geht vor' : 'runs fast';
+    else if (v < -0.05) word = L === 'de' ? 'geht nach' : 'runs slow';
+    else word = L === 'de' ? 'hält die Zeit' : 'keeps time';
+    const T = sim.tau * 2;
+    const per = sim.minute > 0 ? 1 / sim.minute : 0;
+    const sub = L === 'de'
+      ? 'T = ' + T.toFixed(3) + ' s, Minutenzeiger ' + per.toFixed(1) + ' s pro Umdrehung'
+      : 'T = ' + T.toFixed(3) + ' s, minute hand ' + per.toFixed(1) + ' s per turn';
+    return { title: num + ' min/h, ' + word, sub: sub };
+  }
+
+  function ensureAudio() {
+    if (audioOn) return;
+    audioOn = true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = new AC();
+      if (actx.state === 'suspended') actx.resume();
+    } catch (e) { actx = null; }
+  }
+  function blip(freq, gain) {
+    if (!actx || actx.state !== 'running') return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.value = freq;
+    const t = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t);
+    o.stop(t + 0.04);
+  }
+
+  function drawGear(p, angle) {
+    const r = radius(p.teeth);
+    const teethN = p.teeth;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    for (let i = 0; i < teethN; i++) {
+      const a0 = (i / teethN) * Math.PI * 2;
+      const a1 = ((i + 0.45) / teethN) * Math.PI * 2;
+      const a2 = ((i + 0.55) / teethN) * Math.PI * 2;
+      const a3 = ((i + 1) / teethN) * Math.PI * 2;
+      const inner = r - 3.2;
+      const outer = r + 1.4;
+      if (i === 0) ctx.moveTo(Math.cos(a0) * inner, Math.sin(a0) * inner);
+      else ctx.lineTo(Math.cos(a0) * inner, Math.sin(a0) * inner);
+      ctx.lineTo(Math.cos(a1) * outer, Math.sin(a1) * outer);
+      ctx.lineTo(Math.cos(a2) * outer, Math.sin(a2) * outer);
+      ctx.lineTo(Math.cos(a3) * inner, Math.sin(a3) * inner);
+    }
+    ctx.closePath();
+    ctx.fillStyle = p.id === selected ? '#f0d48a' : '#d7b56a';
+    ctx.fill();
+    ctx.strokeStyle = '#6a4e22';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(5, r * 0.28), 0, Math.PI * 2);
+    ctx.fillStyle = '#4a3418';
+    ctx.fill();
+    ctx.fillStyle = '#2a1c10';
+    ctx.font = '700 11px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(p.teeth), 0, 4);
+    ctx.restore();
+  }
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#6b4a2e';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#5c3e26';
+    for (let y = 18; y < H; y += 28) ctx.fillRect(0, y, W, 2);
+    const t = performance.now() / 1000;
+    const gears = sim.gears || [];
+    ctx.strokeStyle = 'rgba(226,177,90,.45)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < gears.length; i++) {
+      for (let j = i + 1; j < gears.length; j++) {
+        const d = hypot(gears[i].part, gears[j].part);
+        const meshAt = radius(gears[i].part.teeth) + radius(gears[j].part.teeth);
+        if (d >= 8 && Math.abs(d - meshAt) < 7) {
+          ctx.beginPath();
+          ctx.moveTo(gears[i].part.x, gears[i].part.y);
+          ctx.lineTo(gears[j].part.x, gears[j].part.y);
+          ctx.stroke();
+        }
+      }
+    }
+    parts.filter(p => p.kind === 'gear').forEach(p => {
+      const g = gears.find(q => q.part === p);
+      const w = g ? g.w : 0;
+      drawGear(p, w * t * Math.PI * 2);
+    });
+    parts.forEach(p => {
+      if (p.kind === 'gear') return;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const on = p.id === selected;
+      ctx.strokeStyle = on ? '#f0d48a' : '#3a2818';
+      ctx.fillStyle = '#c4a15a';
+      if (p.kind === 'pendulum') {
+        const ang = sim.tau ? Math.sin((t / (sim.tau * 2)) * Math.PI * 2) * 0.35 : 0.2;
+        ctx.rotate(ang);
+        ctx.fillStyle = '#8a7048';
+        ctx.fillRect(-2, 0, 4, p.len * 90);
+        ctx.beginPath();
+        ctx.arc(0, p.len * 90, 8, 0, Math.PI * 2);
+        ctx.fillStyle = '#e2b15a';
+        ctx.fill();
+      } else if (p.kind === 'weight') {
+        ctx.fillRect(-8, 10, 16, 22);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 10);
+        ctx.stroke();
+      } else if (p.kind === 'spring') {
+        ctx.beginPath();
+        for (let i = 0; i < 24; i++) {
+          const a = i / 24 * Math.PI * 4;
+          const rr = 3 + i * 0.45;
+          ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        ctx.stroke();
+      } else if (p.kind === 'escape') {
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(16, -6);
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else if (p.kind === 'hands') {
+        const g = gears.find(q => q.part && Math.hypot(q.part.x - p.x, q.part.y - p.y) < 8);
+        const ang = g ? g.w * t * Math.PI * 2 : 0;
+        ctx.rotate(ang);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -22);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(12, 4);
+        ctx.stroke();
+      } else if (p.kind === 'dancer') {
+        const g = gears.find(q => Math.hypot(q.part.x - p.x, q.part.y - p.y) < 160);
+        const ang = g ? g.w * t * Math.PI * 2 : 0;
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.arc(0, -10, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(0, 6);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-7, 4);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(7, 4);
+        ctx.stroke();
+      } else if (p.kind === 'bell') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, Math.PI, 0);
+        ctx.lineTo(10, 4);
+        ctx.lineTo(-10, 4);
+        ctx.fill();
+        ctx.fillStyle = '#2a1c10';
+        ctx.font = '700 10px system-ui,sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(p.every), 0, 2);
+      }
+      ctx.restore();
+    });
+  }
+
+  function paint() {
+    const said = plateText();
+    $('drift').textContent = said.title;
+    $('meta').textContent = said.sub;
+    $('lenOut').textContent = pendLen.toFixed(3) + ' m';
+    $('everyOut').textContent = String(everyN);
+    document.querySelectorAll('#tray button').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+    const box = $('drawer');
+    box.hidden = !drawerOpen;
+    if (drawerOpen) {
+      const L = lang();
+      box.replaceChildren();
+      JOBS.forEach(job => {
+        const el = document.createElement('div');
+        el.className = 'job' + (stamps[job.id] ? ' done' : '');
+        const b = document.createElement('b');
+        b.textContent = L === 'de' ? job.de : job.en;
+        const i = document.createElement('i');
+        i.textContent = stamps[job.id] ? (L === 'de' ? 'Gestempelt' : 'Stamped') : (L === 'de' ? 'Offen' : 'Open');
+        el.append(b, i);
+        box.appendChild(el);
+      });
+    }
+  }
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    draw();
+  }
+  function changed() {
+    solve();
+    paint();
+    draw();
+    saveT = performance.now() + 200;
+  }
+  function addPart(kind, x, y, extra) {
+    const p = {
+      id: nextId++,
+      kind: kind,
+      x: x,
+      y: y,
+      teeth: extra && extra.teeth ? extra.teeth : teeth,
+      len: extra && extra.len ? extra.len : pendLen,
+      every: extra && extra.every ? extra.every : everyN
+    };
+    if (kind === 'gear') snapGear(p);
+    parts.push(p);
+    selected = p.id;
+    if (kind === 'pendulum') pendLen = p.len;
+    changed();
+    return p.id;
+  }
+  function snapGear(p) {
+    let best = null;
+    parts.forEach(o => {
+      if (o.kind !== 'gear' || o === p) return;
+      const d = hypot(p, o);
+      if (d < 18 && (!best || d < best.d)) best = { d: d, o: o, mode: 'shaft' };
+      const meshAt = radius(p.teeth) + radius(o.teeth);
+      const err = Math.abs(d - meshAt);
+      if (err < 16 && d > 8 && (!best || (best.mode !== 'shaft' && err < best.err))) {
+        best = { d: d, err: err, o: o, mode: 'mesh', meshAt: meshAt };
+      }
+    });
+    if (!best) return;
+    if (best.mode === 'shaft') { p.x = best.o.x; p.y = best.o.y; return; }
+    const dx = p.x - best.o.x, dy = p.y - best.o.y;
+    const len = Math.hypot(dx, dy) || 1;
+    p.x = best.o.x + dx / len * best.meshAt;
+    p.y = best.o.y + dy / len * best.meshAt;
+  }
+  function hitPart(x, y) {
+    let best = null, bestD = 28;
+    parts.forEach(p => {
+      const reach = p.kind === 'gear' ? radius(p.teeth) : 22;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < Math.max(reach, 18) && d < bestD + reach) {
+        if (!best || d < best.d) best = { p: p, d: d };
+      }
+    });
+    return best ? best.p : null;
+  }
+  function pointerDown(e) {
+    ensureAudio();
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const hit = hitPart(x, y);
+    if (hit && !e.shiftKey) {
+      selected = hit.id;
+      if (hit.kind === 'pendulum') { pendLen = hit.len; $('len').value = String(Math.round(hit.len * 1000)); }
+      if (hit.kind === 'bell') { everyN = hit.every; $('every').value = String(hit.every); }
+      drag = { id: hit.id, dx: x - hit.x, dy: y - hit.y };
+      paint();
+      draw();
+      return;
+    }
+    addPart(tool, x, y);
+  }
+  function pointerMove(e) {
+    if (!drag) return;
+    const r = canvas.getBoundingClientRect();
+    const p = parts.find(q => q.id === drag.id);
+    if (!p) return;
+    p.x = e.clientX - r.left - drag.dx;
+    p.y = e.clientY - r.top - drag.dy;
+    if (p.kind === 'gear') snapGear(p);
+    solve();
+    draw();
+  }
+  function pointerUp() {
+    if (!drag) return;
+    drag = null;
+    changed();
+  }
+
+  function bootUI() {
+    const sel = $('teeth');
+    TEETH.forEach(t => {
+      const o = document.createElement('option');
+      o.value = String(t);
+      o.textContent = String(t);
+      if (t === 30) o.selected = true;
+      sel.appendChild(o);
+    });
+    $('bGear').dataset.tool = 'gear';
+    $('bWeight').dataset.tool = 'weight';
+    $('bSpring').dataset.tool = 'spring';
+    $('bPend').dataset.tool = 'pendulum';
+    $('bEsc').dataset.tool = 'escape';
+    $('bHands').dataset.tool = 'hands';
+    $('bDance').dataset.tool = 'dancer';
+    $('bBell').dataset.tool = 'bell';
+    document.querySelectorAll('#tray button').forEach(b => b.addEventListener('click', () => {
+      ensureAudio();
+      tool = b.dataset.tool;
+      paint();
+    }));
+    sel.addEventListener('change', () => {
+      teeth = parseInt(sel.value, 10);
+      const p = parts.find(q => q.id === selected && q.kind === 'gear');
+      if (p) { p.teeth = teeth; changed(); }
+    });
+    $('len').addEventListener('input', () => {
+      pendLen = Number($('len').value) / 1000;
+      parts.forEach(p => { if (p.kind === 'pendulum' && (p.id === selected || selected < 0)) p.len = pendLen; });
+      const one = parts.find(p => p.id === selected && p.kind === 'pendulum');
+      if (one) one.len = pendLen;
+      changed();
+    });
+    $('every').addEventListener('input', () => {
+      everyN = parseInt($('every').value, 10);
+      const p = parts.find(q => q.id === selected && q.kind === 'bell');
+      if (p) p.every = everyN;
+      changed();
+    });
+    $('bDel').addEventListener('click', () => {
+      ensureAudio();
+      parts = parts.filter(p => p.id !== selected);
+      selected = -1;
+      changed();
+    });
+    $('bClear').addEventListener('click', () => {
+      ensureAudio();
+      parts = [];
+      selected = -1;
+      changed();
+    });
+    $('bDrawer').addEventListener('click', () => {
+      ensureAudio();
+      drawerOpen = !drawerOpen;
+      paint();
+    });
+    canvas.addEventListener('pointerdown', pointerDown);
+    window.addEventListener('pointermove', pointerMove);
+    window.addEventListener('pointerup', pointerUp);
+    window.addEventListener('resize', fit);
+    window.addEventListener('pblangchange', paint);
+  }
+
+  load();
+  bootUI();
+  solve();
+  fit();
+  paint();
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (saveT && now > saveT) { saveT = 0; save(); }
+    if (audioOn && sim.reason === 'run' && sim.tau) {
+      tickAcc += dt;
+      let n = 0;
+      while (tickAcc >= sim.tau && n < 4) {
+        tickAcc -= sim.tau;
+        blip(880, 0.03);
+        n++;
+      }
+    } else tickAcc = 0;
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__uhr = {
+    ready: true,
+    g: G,
+    mod: MOD,
+    idealL: idealL,
+    clear() { parts = []; selected = -1; changed(); },
+    add(spec) { return addPart(spec.kind, spec.x, spec.y, spec); },
+    setLen(id, len) {
+      const p = parts.find(q => q.id === id);
+      if (p) { p.len = len; pendLen = len; changed(); }
+    },
+    snap() {
+      const said = plateText();
+      return {
+        drift: sim.drift,
+        reason: sim.reason,
+        tau: sim.tau,
+        minute: sim.minute,
+        plateDe: lang() === 'de' ? said.title : plateTextDe(),
+        plateEn: plateEn(),
+        sub: said.sub,
+        stamps: Object.assign({}, stamps),
+        periods: (sim.periods || []).slice(),
+        bells: (sim.bells || []).map(b => b.clockMin),
+        n: parts.length
+      };
+    }
+  };
+  function plateTextDe() {
+    const cur = lang();
+    if (cur === 'de') return plateText().title;
+    const d = sim.drift;
+    if (d === null) return plateText().title;
+    const v = Math.round(d * 10) / 10;
+    const num = (v > 0 ? '+' : '') + v.toFixed(1);
+    const word = v > 0.05 ? 'geht vor' : v < -0.05 ? 'geht nach' : 'hält die Zeit';
+    return num + ' min/h, ' + word;
+  }
+  function plateEn() {
+    const d = sim.drift;
+    if (d === null) {
+      const map = {
+        empty: 'Put wheels on the bench.',
+        nopower: 'Nothing runs without a weight or a spring.',
+        noescape: 'Without an escapement this is a toy, not a clock.',
+        nopend: 'The escapement needs a pendulum.',
+        nohands: 'It runs, but it has no hands.',
+        free: 'Free spin, no escapement.'
+      };
+      return map[sim.reason] || 'The wheels are still.';
+    }
+    const v = Math.round(d * 10) / 10;
+    const num = (v > 0 ? '+' : '') + v.toFixed(1);
+    const word = v > 0.05 ? 'runs fast' : v < -0.05 ? 'runs slow' : 'keeps time';
+    return num + ' min/h, ' + word;
+  }
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Die Werkbank des Uhrmachers":"The Clockmaker's Bench",
+"Die Werkbank des Uhrmachers: Räder, Pendel und eine ehrliche Abweichung.":"The Clockmaker's Bench: wheels, a pendulum, and an honest drift.",
+"Baue, wenn du willst, eine Uhr, deren Minutenzeiger mit der Zeit geht.":"Build, if you like, a clock whose minute hand keeps time.",
+"Werkbank mit Zahnrädern":"A bench of gears",
+"T = 2π√(L/g) mit g = 9.81 m/s². Die Hemmung gibt einen Zahn pro Halbschwingung frei (t = T/2). Verhältnis = Zähne des Treibers / Zähne des Getriebenen.":"T = 2π√(L/g) with g = 9.81 m/s². The escapement lets one tooth go each half-swing (t = T/2). Ratio = teeth of the driver / teeth of the driven wheel.",
+"Zahnrad":"Gear",
+"Gewicht":"Weight",
+"Feder":"Spring",
+"Pendel":"Pendulum",
+"Hemmung":"Escapement",
+"Zeiger":"Hands",
+"Tänzer":"Dancer",
+"Glocke":"Bell",
+"Zähne":"Teeth",
+"Pendellänge":"Pendulum length",
+"Glocke alle":"Bell every",
+"Aufträge":"Commissions",
+"Entfernen":"Remove",
+"Werkbank leeren":"Clear the bench"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
