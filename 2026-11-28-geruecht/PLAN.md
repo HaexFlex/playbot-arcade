@@ -1,0 +1,19 @@
+# The Rumour: plan
+
+One self-contained `index.html`. Swiss German on the page, English through `playbot-lang`. Nothing is saved except the language.
+
+## Done
+
+- About two dozen villagers wander between houses, the well, the market, the tavern, the mill, the gate and the bridge
+- A sentence is four tiles. A whisper or a counter-whisper plants it on the person you chose
+- Meetings pass a rumour on. Loyal, forgetful, dramatic, gossip and sceptic each change that passing in their own way
+- Two rumours can fold together. A wild belief keeps its holder away from that place
+- The side panel is a family tree: each version, who held it first, and how many believe it
+- A soft murmur and a click after the first gesture, with mute
+- Desktop, portrait phone, and short landscape
+
+## Next
+
+- A bell in the evening that makes the gossip walk faster
+- The tree remembers the hour a version appeared
+- A person who only repeats what they heard at the well
