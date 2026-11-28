@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Nachtzug</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%230c1018' width='32' height='32'/%3E%3Crect x='6' y='10' width='20' height='12' rx='2' fill='%23141c2e' stroke='%23e2b15a'/%3E%3C/svg%3E">
+<meta name="description" content="Der Nachtzug: ein Abteil auf der Fahrt durch die Nacht.">
+<meta name="theme-color" content="#0c1018">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0c1018;color:#f3e6c8;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
+h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.02em;line-height:1.05}
+#phase,#hint{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.72}
+#stage{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipulation;cursor:pointer;background:#070b14}
+#sign{position:absolute;left:50%;top:12%;transform:translateX(-50%);min-width:140px;text-align:center;background:#141820;color:#f6edd8;border:2px solid #e2b15a;border-radius:3px;padding:6px 16px 8px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#sign b{display:block;font:600 10px/1 system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase;opacity:.6}
+#sign span{display:block;margin-top:3px;font:650 22px/1.1 Georgia,serif;letter-spacing:.06em}
+#ear{flex:0 0 auto;padding:4px 14px 6px;background:#10151f;border-top:1px solid rgba(226,177,90,.25)}
+#earLabel{margin:0;font:600 10px/1.2 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.5}
+#overheard,#status{margin:2px 0 0;min-height:1.3em;font:600 14.5px/1.35 Georgia,serif}
+#status{opacity:.75;font-size:13px}
+#box{flex:0 0 auto;max-height:120px;overflow:auto;padding:6px 14px;background:#16110c;border-top:1px solid rgba(226,177,90,.3)}
+#box h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.6}
+#box p{margin:0 0 4px;font:600 13.5px/1.35 Georgia,serif}
+#bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#10151f}
+#bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#1c2433;color:#f3e6c8;cursor:pointer;touch-action:manipulation}
+#bar button[aria-pressed="true"]{background:#3a2e1c;border-color:#e2b15a;color:#f6d48a}
+#bar button[hidden]{display:none}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:2px;padding-bottom:0}
+  h1{font-size:16px}
+  #phase,#hint{display:none}
+  #sign{top:8%}
+  #sign span{font-size:16px}
+  #overheard{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #status{display:none}
+  #bar{flex-wrap:nowrap;overflow-x:auto;padding-top:4px;padding-bottom:4px}
+  #box{max-height:72px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Der Nachtzug</h1>
+    <p id="phase" data-gen></p>
+    <p id="hint" data-gen></p>
+  </header>
+  <div id="stage">
+    <canvas id="view" aria-label="Blick aus dem Abteilfenster"></canvas>
+    <div id="sign" data-gen hidden><b></b><span></span></div>
+    <div id="ear">
+      <p id="earLabel">Nebenbei</p>
+      <p id="overheard" data-gen aria-live="polite"></p>
+      <p id="status" data-gen></p>
+    </div>
+  </div>
+  <div id="box" data-gen hidden></div>
+  <footer id="bar">
+    <button type="button" id="bWin">Fenster öffnen</button>
+    <button type="button" id="bLamp" aria-pressed="true">Leselampe</button>
+    <button type="button" id="bChoc">Schokolade anbieten</button>
+    <button type="button" id="bBox">Das Kästchen</button>
+    <button type="button" id="bNew" hidden>Neue Nacht</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const BOX = 'nachtzug-box-v1';
+  const JKEY = 'nachtzug-journey-v1';
+  const $ = id => document.getElementById(id);
+  const canvas = $('view');
+  const ctx = canvas.getContext('2d');
+  const PHASES = [
+    { id: 'dusk', de: 'Dämmerung', en: 'Dusk' },
+    { id: 'night', de: 'Tiefe Nacht', en: 'Deep night' },
+    { id: 'quiet', de: 'Die stille Strecke', en: 'The quiet stretch' },
+    { id: 'grey', de: 'Das erste Grau', en: 'The first grey' },
+    { id: 'dawn', de: 'Sonnenaufgang', en: 'Sunrise' }
+  ];
+  const SKY = [
+    { u: 0, top: [26, 32, 72], bot: [196, 122, 85] },
+    { u: 0.16, top: [16, 22, 46], bot: [58, 51, 88] },
+    { u: 0.42, top: [7, 11, 22], bot: [32, 48, 74] },
+    { u: 0.68, top: [8, 12, 20], bot: [22, 30, 44] },
+    { u: 0.86, top: [42, 53, 72], bot: [141, 151, 166] },
+    { u: 1, top: [110, 136, 176], bot: [240, 176, 122] }
+  ];
+  const LUGGAGE = [
+    { de: 'einen Koffer', en: 'a suitcase', kind: 'case' },
+    { de: 'einen Korb', en: 'a basket', kind: 'basket' },
+    { de: 'einen Geigenkasten', en: 'a violin case', kind: 'violin' },
+    { de: 'ein Paket', en: 'a parcel', kind: 'parcel' },
+    { de: 'eine Hutschachtel', en: 'a hatbox', kind: 'hat' }
+  ];
+  const COATS = ['#3a2a3a', '#2a3348', '#3a2c24', '#24362e', '#3e2a2a'];
+  let W = 2, H = 2, dpr = 1;
+  let journeyNo = 1;
+  let journey = null;
+  let st = null;
+  let hits = [];
+  let actx = null;
+  let windGain = null;
+  let clackAcc = 0;
+  let ffLock = false;
+  let domKey = '';
+  let boxOpen = false;
+
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function pick(rnd, arr) { return arr[(rnd() * arr.length) | 0]; }
+  function h2(ix, seed) {
+    let n = Math.imul(ix, 374761393) + seed;
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  function n1(x, seed) {
+    const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+    return h2(i, seed) * (1 - u) + h2(i + 1, seed) * u;
+  }
+  function syl(rnd) {
+    const A = ['b', 'd', 'f', 'g', 'h', 'k', 'l', 'm', 'n', 'p', 'r', 's', 't', 'v', 'br', 'kl', 'st'];
+    const V = ['a', 'e', 'i', 'o', 'u', 'au', 'ei'];
+    const C = ['', 'n', 'l', 'r', 's', 'm'];
+    return pick(rnd, A) + pick(rnd, V) + pick(rnd, C);
+  }
+  function word(rnd, used) {
+    let name = 'Mira';
+    for (let k = 0; k < 12; k++) {
+      const s = syl(rnd) + syl(rnd);
+      name = s.charAt(0).toUpperCase() + s.slice(1);
+      if (!used[name]) break;
+    }
+    used[name] = 1;
+    return name;
+  }
+  function lang() {
+    if (window.PB_LANG === 'en' || window.PB_LANG === 'de') return window.PB_LANG;
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return (navigator.language || 'en').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+  }
+  function phaseOf(t) {
+    const u = journey ? t / journey.end : 0;
+    if (u < 0.16) return PHASES[0];
+    if (u < 0.42) return PHASES[1];
+    if (u < 0.68) return PHASES[2];
+    if (u < 0.86) return PHASES[3];
+    return PHASES[4];
+  }
+  function inStop(t) {
+    if (!journey) return false;
+    if (t >= journey.end) return true;
+    for (let i = 0; i < journey.stations.length; i++) {
+      const s = journey.stations[i];
+      if (t >= s.arrive && t < s.depart) return true;
+    }
+    return false;
+  }
+  function cruise(t) {
+    if (inStop(t)) return 0;
+    const id = phaseOf(t).id;
+    let v = id === 'quiet' ? 0.58 : id === 'dawn' ? 0.75 : 1;
+    const stations = journey.stations;
+    for (let i = 0; i < stations.length; i++) {
+      const dt = stations[i].arrive - t;
+      if (dt > 0 && dt < 8) v = Math.min(v, dt / 8);
+    }
+    return v;
+  }
+  function lerp(a, b, u) { return a + (b - a) * u; }
+  function skyAt(u) {
+    let i = 0;
+    while (i < SKY.length - 2 && u > SKY[i + 1].u) i++;
+    const a = SKY[i], b = SKY[i + 1];
+    const f = (u - a.u) / (b.u - a.u || 1);
+    return {
+      top: a.top.map((c, k) => lerp(c, b.top[k], f) | 0),
+      bot: a.bot.map((c, k) => lerp(c, b.bot[k], f) | 0)
+    };
+  }
+  function rgb(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
+
+  function arcs(n, dest, bag) {
+    return [
+      [
+        [n + ' sagt leise, der Zug sei heute pünktlich.', n + ' says quietly that the train is on time today.'],
+        [n + ' nennt ' + dest + ' und wird dann still.', n + ' names ' + dest + ' and then goes quiet.'],
+        [n + ' sagt, im Haus brenne noch ein Fenster.', n + ' says a window is still lit in the house.'],
+        [n + ' rückt ' + bag.de + ' zurecht und atmet aus.', n + ' shifts ' + bag.en + ' and breathes out.']
+      ],
+      [
+        [n + ' faltet ein Blatt Papier und faltet es wieder zu.', n + ' folds a sheet of paper and folds it shut again.'],
+        [n + ' liest eine Zeile und schüttelt den Kopf.', n + ' reads one line and shakes their head.'],
+        [n + ' sagt, der Brief sei ohne Absender.', n + ' says the letter has no sender.'],
+        [n + ' schiebt das Blatt in ' + bag.de + '.', n + ' slides the sheet into ' + bag.en + '.']
+      ],
+      [
+        [n + ' sieht auf die Uhr und steckt sie wieder weg.', n + ' looks at a watch and puts it away again.'],
+        [n + ' zählt die Stationen an den Fingern ab.', n + ' counts the stations on their fingers.'],
+        [n + ' sagt, die Nacht sei länger als die Strecke.', n + ' says the night is longer than the route.'],
+        [n + ' sagt, nach ' + dest + ' sei es nicht mehr weit.', n + ' says it is not far past ' + dest + '.']
+      ],
+      [
+        [n + ' spricht im Halbschlaf einen Ort aus: ' + dest + '.', n + ' says a place in half-sleep: ' + dest + '.'],
+        [n + ' wacht auf und tut, als sei nichts gewesen.', n + ' wakes and acts as if nothing had happened.'],
+        [n + ' legt eine Hand auf ' + bag.de + ' und atmet langsam.', n + ' rests a hand on ' + bag.en + ' and breathes slowly.'],
+        [n + ' schliesst die Augen, als der Zug wieder schneller wird.', n + ' closes their eyes as the train gathers speed again.']
+      ]
+    ];
+  }
+
+  function build(no) {
+    const rnd = mulberry32(hashStr('nachtzug|' + no));
+    const used = {};
+    const stations = [];
+    let t = 62 + rnd() * 12;
+    const gaps = [76, 84, 124, 80, 70];
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) t += gaps[i - 1] + (rnd() * 10 - 5);
+      const last = i === 5;
+      stations.push({
+        name: word(rnd, used),
+        arrive: t,
+        depart: last ? 1e9 : t + 16,
+        last: last
+      });
+      if (!last) t = stations[i].depart;
+    }
+    const end = stations[5].arrive;
+    const plan = [
+      { board: -1, alight: 2, seat: 0 },
+      { board: 1, alight: 4, seat: 1 },
+      { board: 2, alight: 5, seat: 2 },
+      { board: 3, alight: 5, seat: 0 },
+      { board: -1, alight: 1, seat: 2 }
+    ];
+    const people = plan.map((p, i) => {
+      const name = word(rnd, used);
+      const bag = pick(rnd, LUGGAGE);
+      const dest = stations[p.alight].name;
+      const boardT = p.board < 0 ? 0 : stations[p.board].arrive;
+      const alightT = stations[p.alight].arrive;
+      const arcFor = [0, 1, 2, 3, 2];
+      const pack = arcs(name, dest, bag)[(arcFor[i] + ((no * 3) % 4)) % 4];
+      const lines = [];
+      const marks = [8, 36, 72, 112];
+      for (let k = 0; k < 4; k++) {
+        const at = boardT + marks[k];
+        if (at < alightT - 1) lines.push({ t: at, de: pack[k][0], en: pack[k][1] });
+      }
+      return {
+        name: name,
+        seat: p.seat,
+        board: p.board,
+        alight: p.alight,
+        boardT: boardT,
+        alightT: alightT,
+        bag: bag,
+        habit: ['window', 'book', 'knit', 'sleep', 'watch', 'letter'][(rnd() * 6) | 0],
+        coat: COATS[i % COATS.length],
+        lines: lines,
+        sweet: false,
+        on: p.board < 0
+      };
+    });
+    const link = [people[1].name, people[2].name];
+    const late = people[1].lines[people[1].lines.length - 1];
+    if (late) {
+      late.de = people[1].name + ' sagt, ' + people[2].name + ' sitze im selben Zug, ohne hinzusehen.';
+      late.en = people[1].name + ' says ' + people[2].name + ' is on the same train, without looking over.';
+    }
+    const mid = people[2].lines[Math.min(2, people[2].lines.length - 1)];
+    if (mid) {
+      mid.de = people[2].name + ' sagt leise den Namen ' + people[1].name + ' und stockt.';
+      mid.en = people[2].name + ' quietly says the name ' + people[1].name + ' and stops.';
+    }
+    const events = [];
+    stations.forEach((s, i) => {
+      events.push({ t: s.arrive, type: 'stop', i: i });
+      if (!s.last) events.push({ t: s.depart, type: 'go', i: i });
+    });
+    people.forEach((p, i) => {
+      if (p.board >= 0) events.push({ t: p.boardT, type: 'on', i: i });
+      events.push({ t: p.alightT, type: 'off', i: i });
+      p.lines.forEach((ln, li) => events.push({ t: ln.t, type: 'line', i: i, li: li }));
+    });
+    const rank = { off: 0, stop: 1, on: 2, line: 3, go: 4 };
+    events.sort((a, b) => a.t - b.t || rank[a.type] - rank[b.type]);
+    const stars = [];
+    for (let i = 0; i < 36; i++) stars.push({ x: rnd(), y: rnd() * 0.48, a: 0.25 + rnd() * 0.75 });
+    return { no: no, stations: stations, people: people, events: events, end: end, stars: stars, link: link, seed: hashStr('nachtzug|' + no) };
+  }
+
+  function loadBox() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(BOX) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(0, 24);
+    } catch (e) { return []; }
+  }
+  function saveBox(list) {
+    try { localStorage.setItem(BOX, JSON.stringify(list.slice(0, 24))); } catch (e) {}
+  }
+  function leaveItem(p) {
+    const list = loadBox();
+    const id = journey.no + '|' + p.name;
+    if (list.some(x => x.id === id)) return;
+    const rnd = mulberry32(hashStr('item|' + id));
+    const kind = (rnd() * 3) | 0;
+    const station = journey.stations[p.alight].name;
+    const other = p.name === journey.link[0] ? journey.link[1] : (p.name === journey.link[1] ? journey.link[0] : station);
+    let de, en, sort;
+    if (kind === 0) {
+      sort = 'stub';
+      de = 'Ein Fahrschein von ' + station + ', einmal gefaltet.';
+      en = 'A ticket from ' + station + ', folded once.';
+    } else if (kind === 1) {
+      sort = 'flower';
+      de = 'Eine gepresste Blume, flach und blass.';
+      en = 'A pressed flower, flat and pale.';
+    } else {
+      sort = 'note';
+      de = 'Ein Zettel, nur ein Name: ' + other + '.';
+      en = 'A note, only a name: ' + other + '.';
+    }
+    list.unshift({ id: id, kind: sort, from: p.name, de: de, en: en });
+    saveBox(list);
+    st.status = { de: p.name + ' legt etwas ins Kästchen.', en: p.name + ' leaves something in the box.' };
+  }
+
+  function fresh(no) {
+    journey = build(no);
+    st = {
+      t: 0,
+      dist: 0,
+      ev: 0,
+      done: false,
+      stop: -1,
+      heard: [],
+      status: { de: 'Es ist noch still.', en: 'It is still quiet.' },
+      windowOpen: false,
+      lamp: true,
+      selected: 0,
+      nod: 0,
+      lastBell: -1
+    };
+    domKey = '';
+    journey.people.forEach(p => { p.on = p.board < 0; p.sweet = false; });
+  }
+
+  function fire(e) {
+    if (e.type === 'stop') {
+      st.stop = e.i;
+      return;
+    }
+    if (e.type === 'go') {
+      if (st.stop === e.i) st.stop = -1;
+      return;
+    }
+    const p = journey.people[e.i];
+    if (e.type === 'on') { p.on = true; return; }
+    if (e.type === 'off') {
+      if (p.sweet) leaveItem(p);
+      p.on = false;
+      if (st.selected === e.i) st.selected = -1;
+      return;
+    }
+    if (e.type === 'line' && p.on) {
+      const ln = p.lines[e.li];
+      st.heard.push({ who: p.name, de: ln.de, en: ln.en });
+    }
+  }
+  function addDist(a, b) {
+    const d0 = st.dist;
+    let t = a;
+    while (t < b - 1e-4) {
+      let end = b;
+      if (inStop(t)) {
+        for (let i = 0; i < journey.stations.length; i++) {
+          const s = journey.stations[i];
+          if (t >= s.arrive && t < s.depart) end = Math.min(b, s.depart);
+        }
+        t = end;
+        continue;
+      }
+      for (let i = 0; i < journey.stations.length; i++) {
+        const s = journey.stations[i];
+        if (s.arrive > t && s.arrive < end) end = s.arrive;
+      }
+      st.dist += 150 * cruise(t) * (end - t);
+      t = end;
+    }
+    maybeBell(d0, st.dist);
+  }
+  function step(dt) {
+    if (!journey || st.done) return;
+    const target = Math.min(journey.end, st.t + dt);
+    while (st.ev < journey.events.length && journey.events[st.ev].t <= target + 1e-6) {
+      const et = journey.events[st.ev].t;
+      if (et > st.t) addDist(st.t, et);
+      st.t = Math.max(st.t, et);
+      fire(journey.events[st.ev]);
+      st.ev++;
+    }
+    if (target > st.t) addDist(st.t, target);
+    st.t = target;
+    if (st.t >= journey.end - 1e-3) {
+      st.done = true;
+      st.stop = journey.stations.length - 1;
+    }
+  }
+  function crossingCenter(i) {
+    const rnd = mulberry32(hashStr('xing|' + journey.no + '|' + i));
+    if (rnd() > 0.62) return null;
+    return i * 2200 + 500 + rnd() * 900;
+  }
+  function maybeBell(d0, d1) {
+    if (!actx || ffLock || d1 <= d0) return;
+    const a = Math.floor(d0 / 2200) - 1;
+    const b = Math.floor(d1 / 2200) + 1;
+    for (let i = a; i <= b; i++) {
+      const c = crossingCenter(i);
+      if (c != null && d0 < c && d1 >= c && st.lastBell !== i) {
+        st.lastBell = i;
+        ding();
+      }
+    }
+  }
+
+  function ensureAudio() {
+    try {
+      if (!actx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        actx = new AC();
+        const buf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        const src = actx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filt = actx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 400;
+        windGain = actx.createGain();
+        windGain.gain.value = 0;
+        src.connect(filt); filt.connect(windGain); windGain.connect(actx.destination);
+        src.start();
+      }
+      if (actx.state === 'suspended') actx.resume();
+      applyWind();
+    } catch (e) {}
+  }
+  function applyWind() {
+    if (!windGain || !actx) return;
+    const g = st && st.windowOpen && !inStop(st.t) ? 0.015 : 0;
+    windGain.gain.setTargetAtTime(g, actx.currentTime, 0.2);
+  }
+  function knock(vol, freq) {
+    if (!actx || actx.state !== 'running') return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    const f = actx.createBiquadFilter();
+    o.type = 'triangle';
+    o.frequency.value = freq;
+    f.type = 'lowpass';
+    f.frequency.value = st.windowOpen ? 1400 : 480;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.07);
+    o.connect(f); f.connect(g); g.connect(actx.destination);
+    o.start();
+    o.stop(actx.currentTime + 0.08);
+  }
+  function ding() {
+    if (!actx || actx.state !== 'running') return;
+    [620, 780].forEach((freq, i) => {
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      const t0 = actx.currentTime + i * 0.18;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.03, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0);
+      o.stop(t0 + 0.6);
+    });
+  }
+  function audioFrame(dt) {
+    if (!actx || ffLock || !st || st.done || cruise(st.t) < 0.2) return;
+    clackAcc += dt;
+    const gap = 0.48;
+    if (clackAcc >= gap) {
+      clackAcc = 0;
+      const vol = st.windowOpen ? 0.045 : 0.018;
+      const freq = st.windowOpen ? 180 : 110;
+      knock(vol, freq);
+      setTimeout(() => knock(vol * 0.8, freq * 0.9), 110);
+    }
+  }
+
+  function winRect() {
+    return { x: 36, y: 16, w: Math.max(40, W - 72), h: Math.max(40, H * 0.6) };
+  }
+  function draw() {
+    if (!journey) return;
+    const u = Math.min(1, st.t / journey.end);
+    const sky = skyAt(u);
+    const win = winRect();
+    hits = [];
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#1a140f';
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(win.x, win.y, win.w, win.h);
+    ctx.clip();
+    const g = ctx.createLinearGradient(0, win.y, 0, win.y + win.h);
+    g.addColorStop(0, rgb(sky.top));
+    g.addColorStop(1, rgb(sky.bot));
+    ctx.fillStyle = g;
+    ctx.fillRect(win.x, win.y, win.w, win.h);
+    const moonA = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.2);
+    if (moonA > 0.02) {
+      ctx.globalAlpha = moonA;
+      ctx.fillStyle = '#f4ecd4';
+      ctx.beginPath();
+      ctx.arc(win.x + win.w * 0.74, win.y + win.h * 0.24, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = '#f4ecd4';
+    journey.stars.forEach(s => {
+      ctx.globalAlpha = s.a * moonA;
+      ctx.fillRect(win.x + s.x * win.w, win.y + s.y * win.h, 1.5, 1.5);
+    });
+    ctx.globalAlpha = 1;
+    hillLayer(win, 0.18, win.h * 0.46, 58, 0.0016, 0.28, 'rgba(46,68,104,.96)');
+    hillLayer(win, 0.28, win.h * 0.58, 42, 0.0028, 0.5, 'rgba(24,48,62,.97)');
+    hillLayer(win, 0.4, win.h * 0.7, 26, 0.0042, 0.82, 'rgba(12,20,32,.98)');
+    ctx.fillStyle = '#14110e';
+    ctx.fillRect(win.x, win.y + win.h * 0.78, win.w, win.h * 0.22);
+    drawRivers(win, moonA);
+    drawVillages(win);
+    drawStation(win);
+    drawCrossings(win);
+    drawTrack(win);
+    if (inTunnel(st.dist)) {
+      ctx.fillStyle = '#05060a';
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+      ctx.fillStyle = 'rgba(240,220,160,.35)';
+      for (let i = 0; i < 4; i++) {
+        const x = win.x + ((st.dist * 0.8 + i * 140) % (win.w + 40)) - 20;
+        ctx.fillRect(x, win.y + win.h * 0.45, 10, 3);
+      }
+    }
+    ctx.restore();
+    const curtain = st.windowOpen ? 14 : 42;
+    ctx.fillStyle = '#4a2c2c';
+    ctx.fillRect(win.x, win.y, curtain, win.h);
+    ctx.fillRect(win.x + win.w - curtain, win.y, curtain, win.h);
+    ctx.strokeStyle = '#2a2118';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(win.x - 6, win.y - 6, win.w + 12, win.h + 12);
+    ctx.fillStyle = '#3a2a1c';
+    ctx.fillRect(win.x - 8, win.y + win.h, win.w + 16, 16);
+    const cabinY = win.y + win.h + 16;
+    const benchY = Math.min(H - 28, cabinY + Math.min(92, (H - cabinY) * 0.72));
+    ctx.fillStyle = '#3a2418';
+    ctx.fillRect(28, benchY, W - 56, 10);
+    ctx.fillStyle = st.lamp ? '#2a2118' : '#12151c';
+    ctx.fillRect(0, cabinY, W, H - cabinY);
+    if (st.lamp) {
+      const lg = ctx.createRadialGradient(W * 0.5, cabinY + 10, 10, W * 0.5, cabinY + 40, W * 0.55);
+      lg.addColorStop(0, 'rgba(226,177,90,.45)');
+      lg.addColorStop(1, 'rgba(226,177,90,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, cabinY, W, H - cabinY);
+    }
+    ctx.fillStyle = st.lamp ? '#e2b15a' : '#3a3428';
+    ctx.beginPath();
+    ctx.arc(W - 28, cabinY + 18, 6, 0, Math.PI * 2);
+    ctx.fill();
+    journey.people.forEach((p, i) => {
+      if (!p.on) return;
+      const x = W * (0.2 + p.seat * 0.3);
+      const y = benchY - 8;
+      drawPerson(x, y, p, i === st.selected);
+      hits.push({ i: i, x: x, y: y - 10, r: 34 });
+    });
+  }
+  function hillLayer(win, yf, base, amp, scale, parallax, color) {
+    ctx.beginPath();
+    ctx.moveTo(win.x, win.y + win.h);
+    for (let x = 0; x <= win.w; x += 10) {
+      const wx = (st.dist * parallax + x) * scale;
+      const y = win.y + base - n1(wx, journey.seed + (scale * 1000 | 0)) * amp;
+      ctx.lineTo(win.x + x, y);
+    }
+    ctx.lineTo(win.x + win.w, win.y + win.h);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  function worldFeatures(kind, spacing, chance) {
+    const win = winRect();
+    const out = [];
+    const parallax = 1;
+    const left = st.dist - 40;
+    const right = st.dist + win.w + 40;
+    const i0 = Math.floor(left / spacing) - 1;
+    const i1 = Math.floor(right / spacing) + 1;
+    for (let i = i0; i <= i1; i++) {
+      const rnd = mulberry32(hashStr(kind + '|' + journey.no + '|' + i));
+      if (rnd() > chance) continue;
+      const x = i * spacing + rnd() * spacing * 0.55;
+      const quiet = phaseOf(st.t).id === 'quiet';
+      if (quiet && rnd() < 0.62 && kind === 'village') continue;
+      out.push({ x: x, rnd: rnd, i: i });
+    }
+    return out;
+  }
+  function drawVillages(win) {
+    worldFeatures('village', 980, 0.7).forEach(v => {
+      const sx = win.x + (v.x - st.dist);
+      if (sx < win.x - 80 || sx > win.x + win.w + 80) return;
+      const ground = win.y + win.h * 0.7;
+      const n = 3 + (v.rnd() * 4) | 0;
+      for (let k = 0; k < n; k++) {
+        const hw = 10 + v.rnd() * 8;
+        const hh = 14 + v.rnd() * 16;
+        const hx = sx + k * 18;
+        ctx.fillStyle = '#16120e';
+        ctx.fillRect(hx, ground - hh, hw, hh);
+        const lit = v.rnd() > (phaseOf(st.t).id === 'dawn' ? 0.75 : 0.35);
+        if (lit) {
+          ctx.fillStyle = '#f0c27a';
+          ctx.fillRect(hx + 3, ground - hh + 4, 3, 4);
+        }
+      }
+    });
+  }
+  function drawRivers(win) {
+    worldFeatures('river', 2600, 0.55).forEach(r => {
+      const w = 280 + r.rnd() * 220;
+      const x0 = win.x + (r.x - st.dist);
+      const y0 = win.y + win.h * 0.62;
+      ctx.fillStyle = '#16343f';
+      ctx.fillRect(x0, y0, w, 18);
+      const mx = win.x + win.w * 0.74;
+      if (mx > x0 && mx < x0 + w) {
+        ctx.strokeStyle = 'rgba(244,236,212,.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let y = y0; y < y0 + 18; y += 3) {
+          const j = Math.sin(st.t * 2 + y) * 2;
+          ctx.lineTo(mx + j, y);
+        }
+        ctx.stroke();
+      }
+    });
+  }
+  function drawStation(win) {
+    let eta = null;
+    if (st.stop >= 0) eta = 0;
+    else {
+      for (let i = 0; i < journey.stations.length; i++) {
+        const dt = journey.stations[i].arrive - st.t;
+        if (dt > 0 && dt < 18) { eta = dt; break; }
+      }
+    }
+    if (eta == null) return;
+    const x = win.x + win.w * 0.46 + eta * 46;
+    const ground = win.y + win.h * 0.76;
+    ctx.fillStyle = '#4a4036';
+    ctx.fillRect(x - 150, ground, 300, 7);
+    for (let k = 0; k < 5; k++) {
+      const hx = x - 120 + k * 42;
+      ctx.fillStyle = '#1a140e';
+      ctx.fillRect(hx, ground - 34, 26, 34);
+      ctx.fillStyle = (k % 2 === 0) ? '#f0c27a' : '#2a241c';
+      ctx.fillRect(hx + 6, ground - 24, 5, 6);
+      ctx.fillRect(hx + 15, ground - 24, 5, 6);
+    }
+    ctx.fillStyle = '#c8c2b4';
+    ctx.fillRect(x + 78, ground - 46, 3, 46);
+    ctx.fillStyle = '#f0c27a';
+    ctx.beginPath();
+    ctx.arc(x + 79, ground - 50, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawCrossings(win) {
+    const spacing = 2200;
+    const i0 = Math.floor((st.dist - 100) / spacing) - 1;
+    const i1 = Math.floor((st.dist + win.w) / spacing) + 1;
+    for (let i = i0; i <= i1; i++) {
+      const c = crossingCenter(i);
+      if (c == null) continue;
+      const sx = win.x + (c - st.dist);
+      if (sx < win.x - 30 || sx > win.x + win.w + 30) continue;
+      const y = win.y + win.h * 0.86;
+      ctx.strokeStyle = '#d8d2c4';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx - 16, y);
+      ctx.lineTo(sx + 16, y - 10);
+      ctx.stroke();
+      ctx.fillStyle = (Math.floor(st.t * 2) % 2 === 0) ? '#c4443a' : '#5a201c';
+      ctx.beginPath();
+      ctx.arc(sx, y - 14, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  function drawTrack(win) {
+    const y = win.y + win.h * 0.86;
+    ctx.strokeStyle = '#8a8172';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(win.x, y);
+    ctx.lineTo(win.x + win.w, y);
+    ctx.moveTo(win.x, y + 8);
+    ctx.lineTo(win.x + win.w, y + 8);
+    ctx.stroke();
+    ctx.strokeStyle = '#5c564c';
+    for (let x = -((st.dist * 1.4) % 22); x < win.w; x += 22) {
+      ctx.beginPath();
+      ctx.moveTo(win.x + x, y - 2);
+      ctx.lineTo(win.x + x, y + 10);
+      ctx.stroke();
+    }
+  }
+  function inTunnel(dist) {
+    const spacing = 4600;
+    const i = Math.floor(dist / spacing);
+    for (let k = i - 1; k <= i + 1; k++) {
+      const rnd = mulberry32(hashStr('tun|' + journey.no + '|' + k));
+      if (rnd() > 0.45) continue;
+      const a = k * spacing + 800;
+      const b = a + 520 + rnd() * 280;
+      if (dist > a && dist < b) return true;
+    }
+    return false;
+  }
+  function drawPerson(x, y, p, sel) {
+    ctx.save();
+    if (sel) {
+      ctx.strokeStyle = '#e2b15a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 24, y - 48, 48, 78);
+    }
+    const bob = p.habit === 'sleep' ? Math.sin(st.t * 1.4) * 2 : 0;
+    const nod = st.nod > st.t && st.selected >= 0 && journey.people[st.selected] === p ? Math.sin((st.nod - st.t) * 10) * 4 : 0;
+    ctx.fillStyle = '#e6d2b8';
+    ctx.beginPath();
+    ctx.arc(x, y - 30 + bob + nod, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = p.coat;
+    ctx.fillRect(x - 12, y - 20 + bob, 24, 32);
+    ctx.fillStyle = '#1a140f';
+    ctx.fillRect(x - 8, y + 12, 5, 14);
+    ctx.fillRect(x + 3, y + 12, 5, 14);
+    if (p.habit === 'book' || p.habit === 'letter') {
+      ctx.fillStyle = '#f3e6c8';
+      ctx.fillRect(x - 4, y - 8, 10, 7);
+    } else if (p.habit === 'watch') {
+      ctx.strokeStyle = '#f3e6c8';
+      ctx.beginPath();
+      ctx.arc(x + 14, y - 6, 4, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (p.habit === 'knit') {
+      ctx.strokeStyle = '#e2b15a';
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y - 4 + Math.sin(st.t * 3) * 2);
+      ctx.lineTo(x + 8, y - 2);
+      ctx.stroke();
+    } else if (p.habit === 'window') {
+      ctx.fillStyle = '#2a241c';
+      ctx.fillRect(x + 4, y - 32, 2, 2);
+    }
+    ctx.fillStyle = '#6a5438';
+    if (p.bag.kind === 'case' || p.bag.kind === 'violin') ctx.fillRect(x + 16, y - 4, 12, 18);
+    else if (p.bag.kind === 'basket') {
+      ctx.beginPath();
+      ctx.arc(x + 20, y + 6, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else ctx.fillRect(x + 16, y, 12, 12);
+    if (p.sweet) {
+      ctx.fillStyle = '#6b3e22';
+      ctx.fillRect(x - 16, y - 8, 6, 4);
+    }
+    ctx.fillStyle = '#f3e6c8';
+    ctx.font = '600 11px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(p.name, x, y + 36);
+    ctx.restore();
+  }
+
+  function paint() {
+    if (!journey) return;
+    const L = lang();
+    const ph = phaseOf(st.t);
+    const last = st.heard.length ? st.heard[st.heard.length - 1] : null;
+    const heard = last ? last[L] : (L === 'de' ? 'Im Abteil ist es noch still.' : 'The compartment is still quiet.');
+    const sign = st.stop >= 0 ? journey.stations[st.stop].name : '';
+    const key = [L, ph.id, sign, heard, st.status[L], st.windowOpen, st.lamp, boxOpen, st.done, loadBox().length].join('|');
+    if (key === domKey) return;
+    domKey = key;
+    $('phase').textContent = ph[L];
+    $('hint').textContent = st.done
+      ? (L === 'de' ? 'Der Morgen ist da. Eine neue Nacht kann beginnen.' : 'Morning is here. A new night can begin.')
+      : (L === 'de' ? 'Leise. Der Zug fährt durch die Nacht.' : 'Quiet. The train moves through the night.');
+    $('overheard').textContent = heard;
+    $('status').textContent = st.status[L];
+    const signEl = $('sign');
+    signEl.hidden = !sign;
+    if (sign) {
+      signEl.querySelector('b').textContent = L === 'de' ? 'Bahnhof' : 'Station';
+      signEl.querySelector('span').textContent = sign;
+    }
+    $('bWin').textContent = st.windowOpen ? 'Fenster schliessen' : 'Fenster öffnen';
+    $('bWin').setAttribute('aria-pressed', st.windowOpen ? 'true' : 'false');
+    $('bLamp').setAttribute('aria-pressed', st.lamp ? 'true' : 'false');
+    $('bNew').hidden = !st.done;
+    const box = $('box');
+    box.hidden = !boxOpen;
+    if (boxOpen) {
+      box.replaceChildren();
+      const h = document.createElement('h2');
+      h.textContent = L === 'de' ? 'Zurückgelassen' : 'Left behind';
+      box.appendChild(h);
+      const items = loadBox();
+      if (!items.length) {
+        const p = document.createElement('p');
+        p.textContent = L === 'de' ? 'Noch liegt nichts im Kästchen.' : 'Nothing is in the box yet.';
+        box.appendChild(p);
+      } else {
+        items.forEach(item => {
+          const p = document.createElement('p');
+          p.textContent = item.from + ': ' + item[L];
+          box.appendChild(p);
+        });
+      }
+    }
+  }
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+  function offer() {
+    const p = journey.people[st.selected];
+    if (!p || !p.on) {
+      st.status = { de: 'Tippe eine Person an.', en: 'Tap a person.' };
+      domKey = '';
+      paint();
+      return;
+    }
+    if (p.sweet) return;
+    p.sweet = true;
+    st.nod = st.t + 1.2;
+    st.status = { de: p.name + ' nimmt die Schokolade und nickt.', en: p.name + ' takes the chocolate and nods.' };
+    domKey = '';
+    paint();
+  }
+  function pointer(e) {
+    ensureAudio();
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    let best = -1, bestD = 1e9;
+    hits.forEach(h => {
+      const d = Math.hypot(h.x - x, h.y - y);
+      if (d < h.r && d < bestD) { best = h.i; bestD = d; }
+    });
+    if (best >= 0) st.selected = best;
+  }
+
+  function boot() {
+    try {
+      const n = parseInt(localStorage.getItem(JKEY) || '1', 10);
+      journeyNo = n > 0 ? n : 1;
+    } catch (e) { journeyNo = 1; }
+    fresh(journeyNo);
+    fit();
+    paint();
+  }
+  $('bWin').addEventListener('click', () => {
+    ensureAudio();
+    st.windowOpen = !st.windowOpen;
+    applyWind();
+    domKey = '';
+    paint();
+  });
+  $('bLamp').addEventListener('click', () => {
+    ensureAudio();
+    st.lamp = !st.lamp;
+    domKey = '';
+    paint();
+    draw();
+  });
+  $('bChoc').addEventListener('click', () => { ensureAudio(); offer(); });
+  $('bBox').addEventListener('click', () => { boxOpen = !boxOpen; domKey = ''; paint(); });
+  $('bNew').addEventListener('click', () => {
+    journeyNo += 1;
+    try { localStorage.setItem(JKEY, String(journeyNo)); } catch (e) {}
+    fresh(journeyNo);
+    domKey = '';
+    paint();
+    draw();
+  });
+  canvas.addEventListener('pointerdown', pointer);
+  window.addEventListener('resize', fit);
+  window.addEventListener('pblangchange', () => { domKey = ''; paint(); });
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!ffLock && st) {
+      step(dt);
+      audioFrame(dt);
+      if (st.nod && st.t > st.nod) st.nod = 0;
+    }
+    draw();
+    paint();
+    requestAnimationFrame(frame);
+  }
+  boot();
+  requestAnimationFrame(frame);
+
+  function ff(sec) {
+    ffLock = true;
+    const n = Math.ceil(sec / 0.25);
+    for (let i = 0; i < n; i++) step(0.25);
+    ffLock = false;
+    domKey = '';
+    draw();
+    paint();
+  }
+  function ffToEnd() {
+    ffLock = true;
+    let guard = 0;
+    while (st && !st.done && guard < 6000) { step(0.25); guard++; }
+    ffLock = false;
+    domKey = '';
+    draw();
+    paint();
+  }
+  window.__nachtzug = {
+    ready: true,
+    ff: ff,
+    ffToEnd: ffToEnd,
+    snap() {
+      const ph = phaseOf(st.t);
+      return {
+        t: st.t,
+        done: st.done,
+        phase: ph.id,
+        phaseDe: ph.de,
+        phaseEn: ph.en,
+        stop: st.stop,
+        stations: journey.stations.map(s => s.name),
+        heard: st.heard.map(h => ({ who: h.who, de: h.de, en: h.en })),
+        link: journey.link.slice(),
+        aboard: journey.people.filter(p => p.on).map(p => {
+          const hit = hits.find(h => journey.people[h.i] === p);
+          return { name: p.name, seat: p.seat, sweet: p.sweet, x: hit ? hit.x : 0, y: hit ? hit.y : 0 };
+        }),
+        people: journey.people.map(p => p.name),
+        box: loadBox(),
+        windowOpen: st.windowOpen,
+        lamp: st.lamp,
+        sign: st.stop >= 0 ? journey.stations[st.stop].name : '',
+        status: st.status
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Der Nachtzug":"The Night Train",
+"Der Nachtzug: ein Abteil auf der Fahrt durch die Nacht.":"The Night Train: a compartment moving through the night.",
+"Blick aus dem Abteilfenster":"A view from the compartment window",
+"Nebenbei":"Overheard",
+"Fenster öffnen":"Open the window",
+"Fenster schliessen":"Close the window",
+"Leselampe":"Reading lamp",
+"Schokolade anbieten":"Offer chocolate",
+"Das Kästchen":"The little box",
+"Neue Nacht":"A new night"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
