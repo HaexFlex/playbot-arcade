@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Leuchtturmcode</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23070b18' width='32' height='32'/%3E%3Cpath d='M14 28V12h4v16' fill='%23d7c4a2'/%3E%3Cpath d='M10 14h12L16 6z' fill='%23ffe7a8'/%3E%3C/svg%3E">
+<meta name="description" content="Der Leuchtturmcode: ein Nachtmeer, Schiffe und ein Logbuch.">
+<meta name="theme-color" content="#070b18">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#070b18;color:#f3e7d6;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:max(8px,env(safe-area-inset-top)) 96px 6px 16px}
+h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.04em;line-height:1.05}
+#hint{margin:4px 0 0;max-width:42rem;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.42}
+#bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 14px;border-radius:999px;border:1px solid #6d6048;background:#16141c;color:#f6ecdf;touch-action:manipulation;cursor:pointer}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#8fd0b0}
+#body{flex:1;min-height:0;display:flex}
+#stage{flex:1;min-width:0;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+aside{width:220px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:12px 12px 16px;background:#101624;border-left:1px solid rgba(243,231,214,.12);overflow:auto}
+aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.55}
+#log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#log li{display:flex;flex-direction:column;gap:2px}
+.marks{color:#e6c27a;letter-spacing:.12em;font:600 14px/1.2 system-ui,sans-serif}
+.nm{font:600 13px/1.2 system-ui,sans-serif;opacity:.8}
+@media (max-width:720px){
+  #body{flex-direction:column}
+  aside{width:auto;height:112px;border-left:0;border-top:1px solid rgba(243,231,214,.12);padding:8px 12px}
+  #log{flex-direction:row;gap:14px}
+  #log li{min-width:72px}
+}
+@media (orientation:landscape) and (max-height:560px){
+  header{padding-top:4px;padding-bottom:2px}
+  h1{font-size:18px}
+  #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  aside{width:180px;padding:8px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <h1>Leuchtturmcode</h1>
+      <p id="hint">Halt den Strahl. Die Schiffe antworten auf ihre Art.</p>
+    </div>
+    <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+  </header>
+  <div id="body">
+    <div id="stage">
+      <canvas id="c" aria-label="Nachtmeer vom Leuchtturm"></canvas>
+    </div>
+    <aside>
+      <h2>Logbuch</h2>
+      <ul id="log"></ul>
+    </aside>
+  </div>
+</div>
+<script>
+'use strict';
+(function () {
+  const STORE = 'leuchtturm-v1';
+  const WEATHERS = ['klar', 'dunst', 'nebel', 'regen'];
+  const REACH = [1, 0.78, 0.5, 0.64];
+  const STEP = 48000;
+  const SHIPS = [
+    { id: 'nebel', habit: 'fog', dist: 0.28, x: 0.34 },
+    { id: 'echo', habit: 'echo', dist: 0.46, x: 0.5 },
+    { id: 'bekannt', habit: 'known', dist: 0.62, x: 0.66 },
+    { id: 'kehr', habit: 'invert', dist: 0.86, x: 0.82 }
+  ];
+  const SYL = ['lu', 'na', 'ko', 'ri', 'sa', 'mi', 'to', 've', 'lo', 'pe', 'di', 'ka', 'ne', 'mo', 'ru'];
+  const stars = Array.from({ length: 42 }, (_, i) => ({
+    x: ((i * 97) % 1000) / 1000,
+    y: ((i * 53) % 620) / 1000,
+    r: (i % 3) * 0.45 + 0.35
+  }));
+
+  const $ = id => document.getElementById(id);
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, time = 0, last = 0;
+  let phase = 0, phaseAt = Date.now();
+  let known = [];
+  let invertSeen = 0;
+  let answers = {};
+  let log = [];
+  let pattern = [];
+  let downAt = 0;
+  let held = false;
+  let gapTimer = 0;
+  let beamUntil = 0;
+  let blinks = [];
+  let audioOn = false, userMuted = false;
+  const AU = {};
+
+  function weatherIndex(now) {
+    const steps = Math.floor(Math.max(0, (now || Date.now()) - phaseAt) / STEP);
+    return (phase + steps) % 4;
+  }
+  function reachOf(i) { return REACH[i]; }
+  function nameFor(id, p) {
+    let h = 2166136261;
+    const s = id + ':' + p;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    h >>>= 0;
+    return SYL[h % SYL.length] + SYL[(h >>> 7) % SYL.length];
+  }
+  function invert(p) {
+    return p.replace(/s/g, 'L').replace(/l/g, 's').replace(/L/g, 'l');
+  }
+
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (!d || typeof d.phase !== 'number' || typeof d.phaseAt !== 'number') return;
+      phase = ((d.phase % 4) + 4) % 4;
+      phaseAt = d.phaseAt;
+      known = Array.isArray(d.known) ? d.known.filter(x => typeof x === 'string').slice(0, 16) : [];
+      invertSeen = Math.max(0, d.invertSeen | 0);
+      answers = d.answers && typeof d.answers === 'object' ? d.answers : {};
+      log = Array.isArray(d.log) ? d.log.filter(e => e && e.p && e.name && e.id).slice(0, 24) : [];
+    } catch (e) {}
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        phase, phaseAt, known, invertSeen, answers, log
+      }));
+    } catch (e) {}
+  }
+  function renderLog() {
+    const ul = $('log');
+    ul.replaceChildren();
+    log.forEach(e => {
+      const li = document.createElement('li');
+      const marks = document.createElement('span');
+      marks.className = 'marks';
+      marks.textContent = e.p.replace(/s/g, '• ').replace(/l/g, '— ');
+      const nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = e.name;
+      li.append(marks, nm);
+      ul.append(li);
+    });
+  }
+
+  function schedule(id, p) {
+    let t = performance.now() + 480;
+    for (const bit of p) {
+      const dur = bit === 'l' ? 360 : 130;
+      blinks.push({ id, on: t, off: t + dur });
+      t += dur + 150;
+    }
+  }
+  function answer(id, p) {
+    const k = id + '|' + p;
+    answers[k] = (answers[k] | 0) + 1;
+    schedule(id, p);
+    if (answers[k] === 3 && !log.some(e => e.id === id && e.p === p)) {
+      log.push({ id, p, name: nameFor(id, p) });
+      if (log.length > 24) log.shift();
+      renderLog();
+    }
+    blip(id);
+  }
+  function offer(p) {
+    if (!p) return;
+    const w = weatherIndex();
+    const reach = reachOf(w);
+    SHIPS.forEach(ship => {
+      if (ship.dist > reach + 0.001) return;
+      if (ship.habit === 'fog') {
+        if (w === 2) answer(ship.id, 'l');
+        return;
+      }
+      if (ship.habit === 'echo') { answer(ship.id, p); return; }
+      if (ship.habit === 'known') {
+        if (known.indexOf(p) >= 0) answer(ship.id, p);
+        else if (known.length < 16) known.push(p);
+        return;
+      }
+      invertSeen += 1;
+      if (invertSeen >= 4) answer(ship.id, invert(p));
+    });
+    save();
+  }
+  function commit() {
+    if (!pattern.length) return;
+    const p = pattern.join('');
+    pattern = [];
+    offer(p);
+  }
+  function armGap() {
+    clearTimeout(gapTimer);
+    gapTimer = setTimeout(commit, 720);
+  }
+  function beginFlash() {
+    if (held) return;
+    held = true;
+    downAt = performance.now();
+    beamUntil = Infinity;
+    clearTimeout(gapTimer);
+    tick();
+  }
+  function endFlash() {
+    if (!held) return;
+    held = false;
+    const dur = performance.now() - downAt;
+    beamUntil = performance.now() + 90;
+    pattern.push(dur < 260 ? 's' : 'l');
+    if (pattern.length >= 6) commit();
+    else armGap();
+  }
+
+  function setText(el, src) {
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.textContent = src;
+  }
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    setText($('bSound'), on ? 'Ton an' : 'Ton aus');
+    $('bSound').setAttribute('aria-pressed', on ? 'true' : 'false');
+    const label = on ? 'Ton ist an' : 'Ton ist aus';
+    if ($('bSound').getAttribute('aria-label') !== label) $('bSound').setAttribute('aria-label', label);
+    if (AU.sea) AU.sea.gain.value = on ? (weatherIndex() === 3 ? 0.09 : 0.045) : 0;
+    if (AU.master) AU.master.gain.value = on ? 0.35 : 0;
+  }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0.35;
+        master.connect(ac.destination);
+        AU.master = master;
+        const len = ac.sampleRate * 2;
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        let n = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          n = n * 0.94 + white * 0.06;
+          data[i] = n * 3.2;
+        }
+        const src = ac.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 420;
+        const sea = ac.createGain();
+        sea.gain.value = 0.045;
+        src.connect(filter);
+        filter.connect(sea);
+        sea.connect(master);
+        src.start();
+        AU.sea = sea;
+        AU.filter = filter;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume();
+    } catch (e) {}
+  }
+  function tone(freq, dur, vol) {
+    if (!AU.ac || !audioOn || userMuted) return;
+    const t0 = AU.ac.currentTime;
+    const o = AU.ac.createOscillator();
+    const g = AU.ac.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g);
+    g.connect(AU.master);
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
+  }
+  function tick() { tone(196, 0.07, 0.03); }
+  function blip(id) {
+    const f = { nebel: 310, echo: 440, bekannt: 560, kehr: 680 }[id] || 480;
+    tone(f, 0.09, 0.02);
+  }
+  function worldGesture() {
+    if (userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    syncSound();
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function shipLit(id, now) {
+    for (let i = 0; i < blinks.length; i++) {
+      const b = blinks[i];
+      if (b.id === id && now >= b.on && now < b.off) return true;
+    }
+    return false;
+  }
+  function draw() {
+    const w = weatherIndex();
+    const reach = reachOf(w);
+    const beam = (held || performance.now() < beamUntil) ? 1 : 0.06;
+    ctx.fillStyle = '#070b18';
+    ctx.fillRect(0, 0, W, H);
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+    sky.addColorStop(0, '#070b16');
+    sky.addColorStop(1, '#1a3150');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H * 0.62);
+    const starA = w === 2 ? 0.15 : w === 1 ? 0.45 : 0.85;
+    ctx.fillStyle = 'rgba(232,236,246,' + starA + ')';
+    stars.forEach(s => {
+      ctx.beginPath();
+      ctx.arc(s.x * W, s.y * H * 0.55, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = 'rgba(230,224,206,.85)';
+    ctx.beginPath();
+    ctx.arc(W * 0.78, H * 0.16, 16, 0, Math.PI * 2);
+    ctx.fill();
+    const horizon = H * 0.58;
+    const sea = ctx.createLinearGradient(0, horizon - 10, 0, H);
+    sea.addColorStop(0, '#16324a');
+    sea.addColorStop(1, '#071018');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, horizon - 8, W, H);
+    ctx.strokeStyle = 'rgba(170,200,220,.18)';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      const y0 = horizon + 18 + i * ((H - horizon) / 6);
+      for (let x = 0; x <= W; x += 16) {
+        const y = y0 + Math.sin(x * 0.02 + time * (0.6 + i * 0.15) + i) * (2 + i);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    const lampX = W * 0.16;
+    const lampY = H * 0.78;
+    ctx.save();
+    ctx.translate(lampX, lampY);
+    ctx.rotate(-0.42);
+    const len = (0.25 + reach * 0.75) * Math.hypot(W, H) * (0.45 + beam * 0.55);
+    const grd = ctx.createLinearGradient(0, 0, len, 0);
+    grd.addColorStop(0, 'rgba(255,226,150,' + (0.45 + beam * 0.5) + ')');
+    grd.addColorStop(0.28, 'rgba(255,196,70,' + (0.16 + beam * 0.34) + ')');
+    grd.addColorStop(1, 'rgba(255,186,60,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, -22 - beam * 16);
+    ctx.lineTo(len, 22 + beam * 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    const now = performance.now();
+    SHIPS.forEach(ship => {
+      if (ship.dist > reach + 0.04) return;
+      const x = ship.x * W;
+      const y = horizon + (1 - ship.dist) * (H - horizon) * 0.55;
+      const s = 7 + (1 - ship.dist) * 10;
+      ctx.fillStyle = '#101820';
+      ctx.beginPath();
+      ctx.moveTo(x - s, y);
+      ctx.lineTo(x + s * 1.3, y);
+      ctx.lineTo(x + s * 0.7, y + s * 0.45);
+      ctx.lineTo(x - s * 0.5, y + s * 0.45);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214,206,190,.35)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - s * 1.1);
+      ctx.stroke();
+      if (shipLit(ship.id, now)) {
+        ctx.fillStyle = 'rgba(255,220,140,.35)';
+        ctx.beginPath();
+        ctx.arc(x, y - s * 1.15, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffe7a8';
+        ctx.beginPath();
+        ctx.arc(x, y - s * 1.15, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+    ctx.fillStyle = '#c8beb0';
+    ctx.fillRect(lampX - 11, lampY, 22, H - lampY);
+    ctx.fillStyle = '#8d8478';
+    ctx.fillRect(lampX - 16, lampY - 8, 32, 12);
+    ctx.fillStyle = beam > 0.5 ? '#ffe7a8' : '#a89878';
+    ctx.beginPath();
+    ctx.arc(lampX, lampY - 2, 5, 0, Math.PI * 2);
+    ctx.fill();
+    if (w === 3) {
+      ctx.strokeStyle = 'rgba(180,200,220,.28)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 36; i++) {
+        const x = (i * 113 + time * 90) % W;
+        const y = (i * 71 + time * 160) % H;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 5, y + 16);
+        ctx.stroke();
+      }
+    }
+    const fogA = w === 2 ? 0.42 : w === 1 ? 0.16 : 0;
+    if (fogA) {
+      ctx.fillStyle = 'rgba(176,190,204,' + fogA + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function snap() {
+    const w = weatherIndex();
+    return {
+      weather: WEATHERS[w],
+      reach: reachOf(w),
+      log: log.map(e => ({ id: e.id, p: e.p, name: e.name })),
+      known: known.slice(),
+      invertSeen,
+      answers: Object.assign({}, answers),
+      pattern: pattern.join(''),
+      sound: audioOn && !userMuted,
+      beam: (held || performance.now() < beamUntil) ? 1 : 0.06,
+      lit: SHIPS.filter(s => shipLit(s.id, performance.now())).map(s => s.id),
+      hint: $('hint').textContent
+    };
+  }
+
+  load();
+  renderLog();
+  syncSound();
+  $('bSound').addEventListener('click', toggleSound);
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    beginFlash();
+  });
+  canvas.addEventListener('pointerup', endFlash);
+  canvas.addEventListener('pointercancel', endFlash);
+  document.addEventListener('pointerdown', e => {
+    const t = e.target;
+    if (t && t.closest && (t.closest('#pb-lang') || t.closest('#bSound'))) return;
+    worldGesture();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.repeat) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    e.preventDefault();
+    worldGesture();
+    beginFlash();
+  });
+  document.addEventListener('keyup', e => {
+    if (e.code === 'Space') endFlash();
+  });
+  window.addEventListener('resize', fit);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+  window.__turm = {
+    ready: false,
+    snap,
+    send: offer,
+    hold(v) { held = !!v; if (!v) beamUntil = 0; },
+    glow(id, ms) {
+      const n = performance.now();
+      blinks.push({ id, on: n, off: n + (ms || 4000) });
+    },
+    setWeather(name) {
+      const i = WEATHERS.indexOf(name);
+      if (i < 0) return;
+      phase = i;
+      phaseAt = Date.now();
+      save();
+    }
+  };
+
+  function frame(ts) {
+    const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    time += dt;
+    if (W < 2) fit();
+    const now = performance.now();
+    if (blinks.length && blinks[0].off < now - 30) blinks = blinks.filter(b => b.off > now - 30);
+    if (AU.filter) AU.filter.frequency.value = weatherIndex() === 2 ? 240 : weatherIndex() === 3 ? 700 : 420;
+    draw();
+    window.__turm.ready = true;
+    requestAnimationFrame(frame);
+  }
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Der Leuchtturmcode":"The Lighthouse Keeper's Code",
+"Leuchtturmcode":"Lighthouse Code",
+"Der Leuchtturmcode: ein Nachtmeer, Schiffe und ein Logbuch.":"The Lighthouse Keeper's Code: a night sea, ships, and a logbook.",
+"Halt den Strahl. Die Schiffe antworten auf ihre Art.":"Hold the beam. The ships answer in their own way.",
+"Nachtmeer vom Leuchtturm":"Night sea from the lighthouse",
+"Logbuch":"Logbook",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
