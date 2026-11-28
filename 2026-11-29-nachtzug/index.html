@@ -72,7 +72,10 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
 'use strict';
 (function () {
   const BOX = 'nachtzug-box-v1';
+  const REG = 'nachtzug-stamm-v1';
   const JKEY = 'nachtzug-journey-v1';
+  const ISLANDS = 'insel-atlas-v1';
+  const LIGHT = 'leuchtturm-v1';
   const $ = id => document.getElementById(id);
   const canvas = $('view');
   const ctx = canvas.getContext('2d');
@@ -200,19 +203,82 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
   }
   function rgb(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
 
-  function arcs(n, dest, bag) {
-    return [
+  function dayNumber(date) {
+    const p = String(date || '').split('-').map(Number);
+    if (p.length < 3 || !p[0] || !p[1] || !p[2]) return 0;
+    return Math.round(new Date(p[0], p[1] - 1, p[2]).getTime() / 86400000);
+  }
+  function isleKind(date) {
+    const kinds = ['quarrel', 'wreck', 'festival', 'catch', 'animal', 'works', 'visitor', 'keeper', 'storm', 'mystery', 'elder'];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return '';
+    const phase = hashStr(date.slice(0, 7)) % kinds.length;
+    return kinds[(dayNumber(date) + phase) % kinds.length];
+  }
+  function readIslands() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(ISLANDS) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(x => x && typeof x.name === 'string' && x.name && typeof x.date === 'string').slice(0, 14);
+    } catch (e) { return []; }
+  }
+  function readLight() {
+    try {
+      const d = JSON.parse(localStorage.getItem(LIGHT) || 'null');
+      if (!d || typeof d !== 'object') return '';
+      const known = Array.isArray(d.known) ? d.known : [];
+      const fromLog = Array.isArray(d.log) ? d.log.map(e => e && e.p) : [];
+      const all = known.concat(fromLog);
+      for (let i = 0; i < all.length; i++) {
+        if (typeof all[i] === 'string' && /^[sl]+$/.test(all[i])) return all[i];
+      }
+      return '';
+    } catch (e) { return ''; }
+  }
+  function loadRegs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(REG) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').slice(0, 10);
+    } catch (e) { return []; }
+  }
+  function saveRegs(list) {
+    try { localStorage.setItem(REG, JSON.stringify(list.slice(0, 10))); } catch (e) {}
+  }
+  function paperLine(n, isle) {
+    const kind = isleKind(isle.date);
+    const mill = dayNumber(isle.date) % 2 === 0;
+    const name = isle.name;
+    const clause = {
+      quarrel: ['dass im Blatt von ' + name + ' ein Streit stehe', 'that the paper of ' + name + ' tells of a quarrel'],
+      wreck: ['dass im Blatt von ' + name + ' fremde Fracht am Strand liege', 'that the paper of ' + name + ' tells of strange cargo on the shore'],
+      festival: ['dass im Blatt von ' + name + ' ein Fest bevorstehe', 'that the paper of ' + name + ' says a festival is coming'],
+      catch: ['dass im Blatt von ' + name + ' ein grosser Fang gemeldet sei', 'that the paper of ' + name + ' reports a large catch'],
+      animal: ['dass im Blatt von ' + name + ' eine Ziege fehle', 'that the paper of ' + name + ' says a goat is missing'],
+      works: mill
+        ? ['dass im Blatt von ' + name + ' eine neue Mühle stehe', 'that the paper of ' + name + ' tells of a new mill']
+        : ['dass im Blatt von ' + name + ' eine neue Brücke stehe', 'that the paper of ' + name + ' tells of a new bridge'],
+      visitor: ['dass im Blatt von ' + name + ' ein Gast angekommen sei', 'that the paper of ' + name + ' says a guest has arrived'],
+      keeper: ['dass im Blatt von ' + name + ' um den Leuchtturmwärter gestritten werde', 'that the paper of ' + name + ' tells of an argument about the lighthouse keeper'],
+      storm: ['dass im Blatt von ' + name + ' eine Sturmwarnung gelte', 'that the paper of ' + name + ' carries a storm warning'],
+      mystery: ['dass im Blatt von ' + name + ' Lichter in einer Ruine gesehen worden seien', 'that the paper of ' + name + ' tells of lights in a ruin'],
+      elder: ['dass im Blatt von ' + name + ' eine Wahl gehalten werde', 'that the paper of ' + name + ' says an election is being held']
+    }[kind] || ['dass das Blatt von ' + name + ' im Abteil liege', 'that the paper of ' + name + ' is here in the compartment'];
+    return [n + ' sagt, ' + clause[0] + '.', n + ' says ' + clause[1] + '.'];
+  }
+  function tale(n, dest, bag, i) {
+    const b = bag.de, e = bag.en;
+    const all = [
       [
         [n + ' sagt leise, der Zug sei heute pünktlich.', n + ' says quietly that the train is on time today.'],
         [n + ' nennt ' + dest + ' und wird dann still.', n + ' names ' + dest + ' and then goes quiet.'],
         [n + ' sagt, im Haus brenne noch ein Fenster.', n + ' says a window is still lit in the house.'],
-        [n + ' rückt ' + bag.de + ' zurecht und atmet aus.', n + ' shifts ' + bag.en + ' and breathes out.']
+        [n + ' rückt ' + b + ' zurecht und atmet aus.', n + ' shifts ' + e + ' and breathes out.']
       ],
       [
         [n + ' faltet ein Blatt Papier und faltet es wieder zu.', n + ' folds a sheet of paper and folds it shut again.'],
         [n + ' liest eine Zeile und schüttelt den Kopf.', n + ' reads one line and shakes their head.'],
         [n + ' sagt, der Brief sei ohne Absender.', n + ' says the letter has no sender.'],
-        [n + ' schiebt das Blatt in ' + bag.de + '.', n + ' slides the sheet into ' + bag.en + '.']
+        [n + ' schiebt das Blatt in ' + b + '.', n + ' slides the sheet into ' + e + '.']
       ],
       [
         [n + ' sieht auf die Uhr und steckt sie wieder weg.', n + ' looks at a watch and puts it away again.'],
@@ -223,10 +289,117 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       [
         [n + ' spricht im Halbschlaf einen Ort aus: ' + dest + '.', n + ' says a place in half-sleep: ' + dest + '.'],
         [n + ' wacht auf und tut, als sei nichts gewesen.', n + ' wakes and acts as if nothing had happened.'],
-        [n + ' legt eine Hand auf ' + bag.de + ' und atmet langsam.', n + ' rests a hand on ' + bag.en + ' and breathes slowly.'],
+        [n + ' legt eine Hand auf ' + b + ' und atmet langsam.', n + ' rests a hand on ' + e + ' and breathes slowly.'],
         [n + ' schliesst die Augen, als der Zug wieder schneller wird.', n + ' closes their eyes as the train gathers speed again.']
+      ],
+      [
+        [n + ' wischt die Scheibe mit dem Ärmel und sieht hinaus.', n + ' wipes the glass with a sleeve and looks out.'],
+        [n + ' sagt, der Regen sei nur auf dieser Seite des Tals.', n + ' says the rain is only on this side of the valley.'],
+        [n + ' zählt Tropfen, bis die Scheibe wieder klar wird.', n + ' counts drops until the glass is clear again.'],
+        [n + ' sagt, in ' + dest + ' sei es trocken.', n + ' says it is dry in ' + dest + '.']
+      ],
+      [
+        [n + ' durchsucht ' + b + ' und findet den Handschuh nicht.', n + ' searches ' + e + ' and does not find the glove.'],
+        [n + ' sagt, der Handschuh liege vielleicht noch im Gang.', n + ' says the glove may still be in the corridor.'],
+        [n + ' hebt die Hand, und der Satz bleibt ungesagt.', n + ' lifts a hand, and the sentence stays unfinished.'],
+        [n + ' sagt, in ' + dest + ' gebe es einen zweiten.', n + ' says there is a second one in ' + dest + '.']
+      ],
+      [
+        [n + ' spricht leiser, als die stille Strecke beginnt.', n + ' speaks more quietly when the quiet stretch begins.'],
+        [n + ' sagt, hier hielten die Züge sonst nicht.', n + ' says the trains do not usually stop here.'],
+        [n + ' hört eine Weile nur die Räder.', n + ' listens for a while to nothing but the wheels.'],
+        [n + ' sagt, nach ' + dest + ' werde es wieder lebendig.', n + ' says it grows lively again after ' + dest + '.']
+      ],
+      [
+        [n + ' öffnet eine kleine Flasche und riecht daran.', n + ' opens a small bottle and smells it.'],
+        [n + ' sagt, der Tee sei noch warm von zu Hause.', n + ' says the tea is still warm from home.'],
+        [n + ' bietet niemandem etwas und trinkt allein.', n + ' offers no one any and drinks alone.'],
+        [n + ' schraubt die Flasche zu und stellt sie auf ' + b + '.', n + ' screws the bottle shut and sets it on ' + e + '.']
+      ],
+      [
+        [n + ' sagt, zu Hause schlafe jemand bei offener Tür.', n + ' says someone at home is sleeping with the door open.'],
+        [n + ' nennt keinen Namen und lächelt trotzdem.', n + ' names no one and smiles anyway.'],
+        [n + ' sagt, der Morgen in ' + dest + ' sei früh genug.', n + ' says morning in ' + dest + ' is early enough.'],
+        [n + ' zieht den Mantel enger und wird still.', n + ' draws the coat closer and goes quiet.']
+      ],
+      [
+        [n + ' sucht den Mond und findet ihn über dem Hügel.', n + ' looks for the moon and finds it over the hill.'],
+        [n + ' sagt, derselbe Mond liege auch auf ' + dest + '.', n + ' says the same moon is over ' + dest + ' too.'],
+        [n + ' hält einen Moment den Atem an, als der Tunnel kommt.', n + ' holds a breath for a moment when the tunnel comes.'],
+        [n + ' sagt nach dem Licht, der Mond sei noch da.', n + ' says after the light that the moon is still there.']
+      ],
+      [
+        [n + ' sagt, der Hund bleibe bei der Nachbarin.', n + ' says the dog is staying with the neighbour.'],
+        [n + ' beschreibt das Futter, als sei es wichtig.', n + ' describes the food as if it mattered.'],
+        [n + ' sagt, in ' + dest + ' kenne der Hund jede Tür.', n + ' says in ' + dest + ' the dog knows every door.'],
+        [n + ' klopft zweimal auf ' + b + ', wie auf eine Tür.', n + ' taps twice on ' + e + ', as on a door.']
+      ],
+      [
+        [n + ' zieht einen Schuh aus und reibt die Ferse.', n + ' takes off a shoe and rubs the heel.'],
+        [n + ' sagt, der Schuh sei neu und die Nacht lang.', n + ' says the shoe is new and the night is long.'],
+        [n + ' stellt den Schuh neben ' + b + ' und seufzt.', n + ' sets the shoe beside ' + e + ' and sighs.'],
+        [n + ' sagt, bis ' + dest + ' halte man das aus.', n + ' says one can bear it until ' + dest + '.']
+      ],
+      [
+        [n + ' hält ein Foto an die Scheibe und vergleicht.', n + ' holds a photo to the glass and compares.'],
+        [n + ' sagt, die Hügel hier seien flacher als zu Hause.', n + ' says the hills here are flatter than at home.'],
+        [n + ' dreht das Foto um und liest eine Jahreszahl.', n + ' turns the photo over and reads a year.'],
+        [n + ' steckt das Foto in ' + b + ', bevor ' + dest + ' kommt.', n + ' puts the photo into ' + e + ' before ' + dest + ' comes.']
+      ],
+      [
+        [n + ' zählt das Kleingeld und schiebt es zurück.', n + ' counts the coins and slides them back.'],
+        [n + ' sagt, das Billett reiche genau bis ' + dest + '.', n + ' says the ticket reaches exactly to ' + dest + '.'],
+        [n + ' fragt niemanden und rechnet noch einmal.', n + ' asks no one and counts once more.'],
+        [n + ' legt das Billett oben auf ' + b + '.', n + ' lays the ticket on top of ' + e + '.']
+      ],
+      [
+        [n + ' summt vier Töne und hört dann auf.', n + ' hums four notes and then stops.'],
+        [n + ' sagt, das Lied kenne man in ' + dest + ' auch.', n + ' says the song is known in ' + dest + ' too.'],
+        [n + ' klopft den Takt leise auf das Knie.', n + ' taps the beat quietly on a knee.'],
+        [n + ' sagt, nach dem Tunnel sei der Refrain dran.', n + ' says the chorus comes after the tunnel.']
+      ],
+      [
+        [n + ' zieht den Schal höher und sieht in die Kurve.', n + ' pulls the scarf higher and looks into the bend.'],
+        [n + ' sagt, die Kurve vor ' + dest + ' sei die scharfe.', n + ' says the bend before ' + dest + ' is the sharp one.'],
+        [n + ' hält sich kurz am Sitz fest, als der Wagen kippt.', n + ' holds the seat for a moment as the car leans.'],
+        [n + ' sagt, danach sei es gerade bis zum Bahnsteig.', n + ' says after that it is straight to the platform.']
       ]
     ];
+    return all[i % all.length];
+  }
+  function moreLine(n, dest, idx) {
+    const bank = [
+      [n + ' nimmt den Faden von gestern wieder auf.', n + ' picks up yesterday\'s thread.'],
+      [n + ' sagt, die vorige Nacht sei noch nicht zu Ende.', n + ' says the previous night is not over yet.'],
+      [n + ' erkennt den Sitz und setzt sich näher.', n + ' knows the seat and sits closer.'],
+      [n + ' sagt, in ' + dest + ' warte dieselbe Tür.', n + ' says the same door is waiting in ' + dest + '.'],
+      [n + ' spricht langsamer als in der Nacht davor.', n + ' speaks more slowly than on the night before.'],
+      [n + ' sagt, man habe unterwegs einen Namen wiederholt.', n + ' says a name was repeated along the way.'],
+      [n + ' legt die Hand auf die Stelle, wo gestern die Tasche stand.', n + ' lays a hand where the bag stood yesterday.'],
+      [n + ' sagt, nach ' + dest + ' wisse man mehr.', n + ' says one knows more after ' + dest + '.']
+    ];
+    return bank[idx % bank.length];
+  }
+  function exchangePair(a, b, dest) {
+    const pairs = [
+      [
+        [a + ' fragt ' + b + ', ob der Hafen noch Licht habe.', a + ' asks ' + b + ' whether the harbour still has a light.'],
+        [b + ' antwortet ' + a + ', es sei nur ein kleines.', b + ' answers ' + a + ' that it is only a small one.']
+      ],
+      [
+        [a + ' fragt ' + b + ', ob ' + dest + ' die richtige Tür sei.', a + ' asks ' + b + ' whether ' + dest + ' is the right door.'],
+        [b + ' sagt zu ' + a + ', die Tür sei die zweite links.', b + ' tells ' + a + ' that the door is the second on the left.']
+      ],
+      [
+        [a + ' sagt zu ' + b + ', die Nacht sei heute besonders lang.', a + ' says to ' + b + ' that the night is especially long tonight.'],
+        [b + ' antwortet ' + a + ', dann bleibe man eben sitzen.', b + ' answers ' + a + ' that one simply stays seated then.']
+      ],
+      [
+        [a + ' fragt ' + b + ' nach dem Namen auf dem Zettel.', a + ' asks ' + b + ' about the name on the note.'],
+        [b + ' sagt zu ' + a + ', der Name gehöre nicht in den Zug.', b + ' tells ' + a + ' that the name does not belong on the train.']
+      ]
+    ];
+    return pairs[(a.length + b.length) % pairs.length];
   }
 
   function build(no) {
@@ -247,6 +420,15 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       if (!last) t = stations[i].depart;
     }
     const end = stations[5].arrive;
+    const islands = readIslands();
+    if (islands.length) {
+      const isle = islands[no % islands.length];
+      stations[2].name = 'Hafen ' + isle.name;
+      stations[2].nameEn = 'Harbour ' + isle.name;
+      stations[2].harbour = true;
+      stations[2].isle = isle;
+    }
+    stations.forEach(s => { if (!s.nameEn) s.nameEn = s.name; });
     const plan = [
       { board: -1, alight: 2, seat: 0 },
       { board: 1, alight: 4, seat: 1 },
@@ -254,46 +436,84 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       { board: 3, alight: 5, seat: 0 },
       { board: -1, alight: 1, seat: 2 }
     ];
-    const people = plan.map((p, i) => {
-      const name = word(rnd, used);
-      const bag = pick(rnd, LUGGAGE);
-      const dest = stations[p.alight].name;
-      const boardT = p.board < 0 ? 0 : stations[p.board].arrive;
-      const alightT = stations[p.alight].arrive;
-      const arcFor = [0, 1, 2, 3, 2];
-      const pack = arcs(name, dest, bag)[(arcFor[i] + ((no * 3) % 4)) % 4];
-      const lines = [];
-      const marks = [8, 36, 72, 112];
-      for (let k = 0; k < 4; k++) {
-        const at = boardT + marks[k];
-        if (at < alightT - 1) lines.push({ t: at, de: pack[k][0], en: pack[k][1] });
+    const regs = loadRegs();
+    const returning = regs.filter(r => !r.gone).slice(0, 2);
+    let enrolls = 0;
+    const people = plan.map((slot, i) => {
+      const reg = i < returning.length ? returning[i] : null;
+      const dest = stations[slot.alight].name;
+      const boardT = slot.board < 0 ? 0 : stations[slot.board].arrive;
+      const alightT = stations[slot.alight].arrive;
+      let name, bag, habit, coat, arc, lines, finale, regId, sweet, enroll;
+      if (reg) {
+        name = reg.name;
+        used[name] = 1;
+        bag = LUGGAGE.filter(g => g.kind === reg.bag)[0] || LUGGAGE[0];
+        habit = reg.habit || 'window';
+        coat = reg.coat || COATS[i % COATS.length];
+        arc = reg.arc | 0;
+        regId = reg.id;
+        sweet = !!reg.chocolate;
+        finale = (reg.rides | 0) >= 3;
+        lines = [];
+        if (finale) {
+          lines.push({
+            t: boardT + 12,
+            de: name + ' sagt, dies sei die letzte Nacht auf dieser Strecke.',
+            en: name + ' says this is the last night on this route.'
+          });
+        } else {
+          [10, 46].forEach((mark, k) => {
+            const at = boardT + mark;
+            if (at >= alightT - 1) return;
+            const row = moreLine(name, dest, (reg.chapter | 0) + k);
+            lines.push({ t: at, de: row[0], en: row[1] });
+          });
+        }
+      } else {
+        name = word(rnd, used);
+        bag = pick(rnd, LUGGAGE);
+        habit = ['window', 'book', 'knit', 'sleep', 'watch', 'letter'][(rnd() * 6) | 0];
+        coat = COATS[i % COATS.length];
+        arc = (i + no) % 16;
+        sweet = false;
+        finale = false;
+        regId = '';
+        enroll = enrolls < Math.max(0, 2 - returning.length);
+        if (enroll) enrolls++;
+        const pack = tale(name, dest, bag, arc);
+        lines = [];
+        [8, 36, 72, 112].forEach((mark, k) => {
+          const at = boardT + mark;
+          if (at < alightT - 1) lines.push({ t: at, de: pack[k][0], en: pack[k][1] });
+        });
       }
       return {
-        name: name,
-        seat: p.seat,
-        board: p.board,
-        alight: p.alight,
-        boardT: boardT,
-        alightT: alightT,
-        bag: bag,
-        habit: ['window', 'book', 'knit', 'sleep', 'watch', 'letter'][(rnd() * 6) | 0],
-        coat: COATS[i % COATS.length],
-        lines: lines,
-        sweet: false,
-        on: p.board < 0
+        name: name, seat: slot.seat, board: slot.board, alight: slot.alight,
+        boardT: boardT, alightT: alightT, bag: bag, habit: habit, coat: coat,
+        arc: arc, lines: lines, sweet: sweet, sweetNew: false, on: slot.board < 0,
+        near: !!reg, regId: regId, enroll: !!enroll, finale: finale
       };
     });
+    const pair = [people[1], people[2]];
+    if (pair[0] && pair[1]) {
+      const talk = exchangePair(pair[0].name, pair[1].name, stations[pair[1].alight].name);
+      const t0 = stations[2].arrive + 18;
+      if (t0 > pair[0].boardT && t0 < pair[0].alightT && t0 > pair[1].boardT && t0 < pair[1].alightT) {
+        talk.forEach((row, k) => {
+          const who = k === 0 ? pair[0] : pair[1];
+          who.lines.push({ t: t0 + k * 7, de: row[0], en: row[1], exchange: 1 });
+        });
+      }
+    }
+    if (stations[2].harbour) {
+      const speaker = people.filter(p => stations[2].arrive + 6 > p.boardT && stations[2].arrive + 6 < p.alightT)[0];
+      if (speaker) {
+        const row = paperLine(speaker.name, stations[2].isle);
+        speaker.lines.push({ t: stations[2].arrive + 6, de: row[0], en: row[1], exchange: 0 });
+      }
+    }
     const link = [people[1].name, people[2].name];
-    const late = people[1].lines[people[1].lines.length - 1];
-    if (late) {
-      late.de = people[1].name + ' sagt, ' + people[2].name + ' sitze im selben Zug, ohne hinzusehen.';
-      late.en = people[1].name + ' says ' + people[2].name + ' is on the same train, without looking over.';
-    }
-    const mid = people[2].lines[Math.min(2, people[2].lines.length - 1)];
-    if (mid) {
-      mid.de = people[2].name + ' sagt leise den Namen ' + people[1].name + ' und stockt.';
-      mid.en = people[2].name + ' quietly says the name ' + people[1].name + ' and stops.';
-    }
     const events = [];
     stations.forEach((s, i) => {
       events.push({ t: s.arrive, type: 'stop', i: i });
@@ -308,7 +528,12 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     events.sort((a, b) => a.t - b.t || rank[a.type] - rank[b.type]);
     const stars = [];
     for (let i = 0; i < 36; i++) stars.push({ x: rnd(), y: rnd() * 0.48, a: 0.25 + rnd() * 0.75 });
-    return { no: no, stations: stations, people: people, events: events, end: end, stars: stars, link: link, seed: hashStr('nachtzug|' + no) };
+    const light = readLight();
+    return {
+      no: no, stations: stations, people: people, events: events, end: end,
+      stars: stars, link: link, seed: hashStr('nachtzug|' + no),
+      light: light, lightX: coastX(no)
+    };
   }
 
   function loadBox() {
@@ -365,7 +590,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       lastBell: -1
     };
     domKey = '';
-    journey.people.forEach(p => { p.on = p.board < 0; p.sweet = false; });
+    journey.people.forEach(p => { p.on = p.board < 0; });
   }
 
   function fire(e) {
@@ -380,14 +605,15 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     const p = journey.people[e.i];
     if (e.type === 'on') { p.on = true; return; }
     if (e.type === 'off') {
-      if (p.sweet) leaveItem(p);
+      if (p.finale) leaveFinal(p);
+      else if (p.sweetNew) leaveItem(p);
       p.on = false;
       if (st.selected === e.i) st.selected = -1;
       return;
     }
     if (e.type === 'line' && p.on) {
       const ln = p.lines[e.li];
-      st.heard.push({ who: p.name, de: ln.de, en: ln.en });
+      st.heard.push({ who: p.name, de: ln.de, en: ln.en, exchange: ln.exchange || 0 });
     }
   }
   function addDist(a, b) {
@@ -427,7 +653,57 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     if (st.t >= journey.end - 1e-3) {
       st.done = true;
       st.stop = journey.stations.length - 1;
+      commitNight();
     }
+  }
+  function commitNight() {
+    if (!st || st.committed || !st.done) return;
+    st.committed = true;
+    const regs = loadRegs();
+    journey.people.forEach(p => {
+      if (!p.regId) return;
+      const r = regs.filter(x => x.id === p.regId)[0];
+      if (!r) return;
+      if (p.finale) r.gone = true;
+      else {
+        r.rides = (r.rides | 0) + 1;
+        r.chapter = (r.chapter | 0) + 2;
+        r.chocolate = !!(r.chocolate || p.sweet);
+      }
+    });
+    let active = regs.filter(r => !r.gone).length;
+    journey.people.forEach(p => {
+      if (!p.enroll || p.regId || active >= 2) return;
+      if (regs.some(r => r.name === p.name && !r.gone)) return;
+      regs.push({
+        id: journey.no + '|' + p.name,
+        name: p.name,
+        coat: p.coat,
+        habit: p.habit,
+        bag: p.bag.kind,
+        chocolate: !!p.sweet,
+        rides: 1,
+        chapter: 4,
+        arc: p.arc | 0,
+        gone: false
+      });
+      active++;
+    });
+    saveRegs(regs);
+  }
+  function leaveFinal(p) {
+    const list = loadBox();
+    const id = 'last|' + (p.regId || p.name);
+    if (list.some(x => x.id === id)) return;
+    const de = p.sweet
+      ? 'Ein letzter Zettel von ' + p.name + ': die Schokolade war süss.'
+      : 'Ein letzter Zettel von ' + p.name + ', klein und fertig.';
+    const en = p.sweet
+      ? 'A last note from ' + p.name + ': the chocolate was sweet.'
+      : 'A last note from ' + p.name + ', small and finished.';
+    list.unshift({ id: id, kind: 'last', from: p.name, de: de, en: en });
+    saveBox(list);
+    st.status = { de: p.name + ' legt einen letzten Zettel ins Kästchen.', en: p.name + ' leaves a last note in the box.' };
   }
   function crossingCenter(i) {
     const rnd = mulberry32(hashStr('xing|' + journey.no + '|' + i));
@@ -564,6 +840,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     drawRivers(win, moonA);
     drawVillages(win);
     drawStation(win);
+    drawCoastLight(win);
     drawCrossings(win);
     drawTrack(win);
     if (inTunnel(st.dist)) {
@@ -605,9 +882,9 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     journey.people.forEach((p, i) => {
       if (!p.on) return;
       const x = W * (0.2 + p.seat * 0.3);
-      const y = benchY - 8;
+      const y = benchY - (p.near ? 2 : 14);
       drawPerson(x, y, p, i === st.selected);
-      hits.push({ i: i, x: x, y: y - 10, r: 34 });
+      hits.push({ i: i, x: x, y: y - 10, r: p.near ? 42 : 34 });
     });
   }
   function hillLayer(win, yf, base, amp, scale, parallax, color) {
@@ -682,11 +959,12 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
   }
   function drawStation(win) {
     let eta = null;
-    if (st.stop >= 0) eta = 0;
+    let station = null;
+    if (st.stop >= 0) { eta = 0; station = journey.stations[st.stop]; }
     else {
       for (let i = 0; i < journey.stations.length; i++) {
         const dt = journey.stations[i].arrive - st.t;
-        if (dt > 0 && dt < 18) { eta = dt; break; }
+        if (dt > 0 && dt < 18) { eta = dt; station = journey.stations[i]; break; }
       }
     }
     if (eta == null) return;
@@ -702,12 +980,72 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       ctx.fillRect(hx + 6, ground - 24, 5, 6);
       ctx.fillRect(hx + 15, ground - 24, 5, 6);
     }
+    if (station && station.harbour) {
+      ctx.fillStyle = '#16343f';
+      ctx.fillRect(x - 250, ground - 2, 100, 14);
+      ctx.fillRect(x + 150, ground - 2, 100, 14);
+      ctx.strokeStyle = '#d8d2c4';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 210, ground + 8);
+      ctx.lineTo(x - 210, ground - 36);
+      ctx.moveTo(x - 210, ground - 30);
+      ctx.lineTo(x - 188, ground - 10);
+      ctx.stroke();
+    }
     ctx.fillStyle = '#c8c2b4';
     ctx.fillRect(x + 78, ground - 46, 3, 46);
     ctx.fillStyle = '#f0c27a';
     ctx.beginPath();
     ctx.arc(x + 79, ground - 50, 5, 0, Math.PI * 2);
     ctx.fill();
+  }
+  function lampOn(t, pattern) {
+    let cycle = 1.2;
+    for (let i = 0; i < pattern.length; i++) cycle += (pattern.charAt(i) === 'l' ? 0.46 : 0.18) + 0.16;
+    let u = t % cycle;
+    for (let i = 0; i < pattern.length; i++) {
+      const dur = pattern.charAt(i) === 'l' ? 0.46 : 0.18;
+      if (u < dur) return true;
+      u -= dur + 0.16;
+      if (u < 0) return false;
+    }
+    return false;
+  }
+  function coastX(no) {
+    const spacing = 2600;
+    for (let i = 2; i < 14; i++) {
+      const rnd = mulberry32(hashStr('river|' + no + '|' + i));
+      if (rnd() > 0.55) continue;
+      return i * spacing + rnd() * spacing * 0.55 + 30;
+    }
+    return 7200;
+  }
+  function drawCoastLight(win) {
+    if (!journey.light) return;
+    const sx = win.x + (journey.lightX - st.dist);
+    if (sx < win.x - 40 || sx > win.x + win.w + 40) return;
+    const ground = win.y + win.h * 0.64;
+    ctx.fillStyle = '#15202c';
+    ctx.beginPath();
+    ctx.moveTo(sx - 34, ground + 18);
+    ctx.lineTo(sx, ground - 8);
+    ctx.lineTo(sx + 40, ground + 18);
+    ctx.fill();
+    ctx.fillStyle = '#e6e0d4';
+    ctx.fillRect(sx - 3, ground - 34, 6, 28);
+    if (lampOn(st.t, journey.light)) {
+      ctx.fillStyle = '#f6e7b0';
+      ctx.beginPath();
+      ctx.arc(sx, ground - 38, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(246,231,176,.4)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx, ground - 38);
+      ctx.lineTo(sx + 86, ground - 8);
+      ctx.stroke();
+    }
   }
   function drawCrossings(win) {
     const spacing = 2200;
@@ -762,7 +1100,12 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     return false;
   }
   function drawPerson(x, y, p, sel) {
+    const sc = p.near ? 1.18 : 1;
     ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(sc, sc);
+    x = 0;
+    y = 0;
     if (sel) {
       ctx.strokeStyle = '#e2b15a';
       ctx.lineWidth = 2;
@@ -821,7 +1164,8 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     const ph = phaseOf(st.t);
     const last = st.heard.length ? st.heard[st.heard.length - 1] : null;
     const heard = last ? last[L] : (L === 'de' ? 'Im Abteil ist es noch still.' : 'The compartment is still quiet.');
-    const sign = st.stop >= 0 ? journey.stations[st.stop].name : '';
+    const held = st.stop >= 0 ? journey.stations[st.stop] : null;
+    const sign = held ? (L === 'de' ? held.name : (held.nameEn || held.name)) : '';
     const key = [L, ph.id, sign, heard, st.status[L], st.windowOpen, st.lamp, boxOpen, st.done, loadBox().length].join('|');
     if (key === domKey) return;
     domKey = key;
@@ -880,8 +1224,20 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       paint();
       return;
     }
-    if (p.sweet) return;
+    if (p.sweet) {
+      st.nod = st.t + 1.2;
+      st.status = { de: p.name + ' erinnert sich an die Schokolade.', en: p.name + ' remembers the chocolate.' };
+      domKey = '';
+      paint();
+      return;
+    }
     p.sweet = true;
+    p.sweetNew = true;
+    if (p.regId) {
+      const regs = loadRegs();
+      const r = regs.filter(x => x.id === p.regId)[0];
+      if (r) { r.chocolate = true; saveRegs(regs); }
+    }
     st.nod = st.t + 1.2;
     st.status = { de: p.name + ' nimmt die Schokolade und nickt.', en: p.name + ' takes the chocolate and nods.' };
     domKey = '';
@@ -985,11 +1341,15 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
         phaseEn: ph.en,
         stop: st.stop,
         stations: journey.stations.map(s => s.name),
-        heard: st.heard.map(h => ({ who: h.who, de: h.de, en: h.en })),
+        harbour: (journey.stations.filter(s => s.harbour)[0] || {}).name || '',
+        light: journey.light || '',
+        lightOn: journey.light ? lampOn(st.t, journey.light) : false,
+        regulars: loadRegs().map(r => ({ name: r.name, rides: r.rides | 0, chapter: r.chapter | 0, gone: !!r.gone, chocolate: !!r.chocolate })),
+        heard: st.heard.map(h => ({ who: h.who, de: h.de, en: h.en, exchange: h.exchange || 0 })),
         link: journey.link.slice(),
         aboard: journey.people.filter(p => p.on).map(p => {
           const hit = hits.find(h => journey.people[h.i] === p);
-          return { name: p.name, seat: p.seat, sweet: p.sweet, x: hit ? hit.x : 0, y: hit ? hit.y : 0 };
+          return { name: p.name, seat: p.seat, sweet: p.sweet, near: !!p.near, finale: !!p.finale, x: hit ? hit.x : 0, y: hit ? hit.y : 0 };
         }),
         people: journey.people.map(p => p.name),
         box: loadBox(),
