@@ -109,8 +109,16 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   let portRaw = '';
   let hasPool = false;
   let crates = 0;
-  let state = { log: [], guided: 0, nights: 1, night: '' };
+  const PAPER = {
+    creme: '#f6efe0',
+    himmel: '#d5e7f6',
+    rose: '#f6d5d8',
+    blatt: '#d7e6c8',
+    sonne: '#f8e7b0'
+  };
+  let state = { log: [], guided: 0, nights: 1, night: '', paperSeen: [] };
   let raw = null;
+  let paper = null;
   let answer = null;
   let sessionGuided = 0;
   let closed = false;
@@ -322,8 +330,68 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       state.nights += 1;
       state.night = day;
     }
+    state.paperSeen = [];
+    if (raw && Array.isArray(raw.paperSeen)) {
+      state.paperSeen = raw.paperSeen.filter(function (id) {
+        return typeof id === 'string' && id.length > 0 && id.length < 90;
+      }).slice(-200);
+    }
     chooseAnswer(day);
+    choosePaper(day);
     persist();
+  }
+  function paperBoats() {
+    const data = peek('papierboot-v1');
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.boats)) return [];
+    const out = [];
+    data.boats.forEach(function (b) {
+      if (!b || typeof b.colour !== 'string' || !PAPER[b.colour]) return;
+      const note = typeof b.note === 'string'
+        ? b.note.replace(/\u00df/g, 'ss').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+        : '';
+      const date = typeof b.date === 'string' ? b.date.slice(0, 10) : '';
+      const crooked = typeof b.crooked === 'number' && isFinite(b.crooked) ? Math.max(0, Math.min(1, b.crooked)) : 0;
+      out.push({ colour: b.colour, fill: PAPER[b.colour], note: note, date: date, crooked: crooked, id: date + '|' + note });
+    });
+    return out;
+  }
+  function choosePaper(day) {
+    paper = null;
+    const boats = paperBoats();
+    if (!boats.length || hash(day + ':papier') % 3 !== 0) return;
+    const pick = boats[hash(day + ':welches') % boats.length];
+    if (state.paperSeen.indexOf(pick.id) >= 0) return;
+    paper = {
+      x: 102, y: 70, vx: -3.2, lit: 0, bob: 0, quoted: false, done: false,
+      colour: pick.colour, fill: pick.fill, note: pick.note, date: pick.date,
+      crooked: pick.crooked, id: pick.id
+    };
+  }
+  function quotePaper() {
+    if (!paper || paper.quoted) return;
+    paper.quoted = true;
+    const note = paper.note;
+    const de = note
+      ? 'Ein Papierschiffchen trieb vorbei. Auf dem Zettel stand: «' + note + '».'
+      : 'Ein Papierschiffchen trieb vorbei. Auf dem Zettel stand: ohne Worte, nur schief gefaltet.';
+    const en = note
+      ? 'A paper boat drifted past. Its note said: «' + note + '».'
+      : 'A paper boat drifted past. Its note said: no words, just a crooked fold.';
+    state.log.push({ name: 'Papierschiffchen', de: de, en: en, t: Date.now(), paper: true });
+    if (state.log.length > 40) state.log = state.log.slice(-40);
+    if (state.paperSeen.indexOf(paper.id) < 0) state.paperSeen.push(paper.id);
+    if (state.paperSeen.length > 200) state.paperSeen = state.paperSeen.slice(-200);
+    logDirty = true;
+    persist();
+  }
+  function driftPaper(dt) {
+    if (!paper || paper.done) return;
+    paper.bob += dt;
+    paper.x += paper.vx * dt;
+    if (inBeam(paper)) paper.lit = Math.min(2.4, paper.lit + dt);
+    else if (!paper.quoted) paper.lit = Math.max(0, paper.lit - dt * 0.5);
+    if (paper.lit >= 1.5) quotePaper();
+    if (paper.x < -12) paper.done = true;
   }
   function persist() {
     const out = {};
@@ -334,6 +402,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
     out.guided = state.guided;
     out.nights = state.nights;
     out.night = state.night;
+    out.paperSeen = state.paperSeen.slice(-200);
     if (raw && Object.prototype.hasOwnProperty.call(raw, 'log')) out.log = raw.log;
     try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (e) {}
     try { raw = JSON.parse(JSON.stringify(out)); } catch (e2) {}
@@ -408,6 +477,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   function sim(dt) {
     dt = Math.max(0, Math.min(0.05, dt));
     simT += dt;
+    driftPaper(dt);
     if (closed) {
       dawn = Math.min(1, dawn + dt / 3.5);
       return;
@@ -563,6 +633,37 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
         ctx.fill();
       }
     });
+    if (paper && !paper.done) {
+      const p = P(paper.x, paper.y + Math.sin(paper.bob * 1.6) * 0.25);
+      const s = Math.max(6, Math.min(11, W * 0.011));
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.PI + paper.crooked * 0.5);
+      if (paper.lit > 0.35 || paper.quoted) {
+        ctx.fillStyle = 'rgba(255,236,170,' + (paper.quoted ? 0.7 : Math.min(0.65, paper.lit * 0.4)) + ')';
+        ctx.beginPath();
+        ctx.arc(0, 0, s * 2.4, 0, 7);
+        ctx.fill();
+      }
+      ctx.fillStyle = paper.fill;
+      ctx.beginPath();
+      ctx.moveTo(-s, s * 0.2);
+      ctx.lineTo(-s * 0.55, s * 0.55);
+      ctx.lineTo(s * 0.7, s * 0.55);
+      ctx.lineTo(s, s * 0.15);
+      ctx.lineTo(s * 0.1, -s * 0.05);
+      ctx.lineTo(-s * 0.15, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = paper.quoted ? '#fff6d2' : paper.fill;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.05, s * 0.05);
+      ctx.lineTo(0, -s * 0.7);
+      ctx.lineTo(s * 0.28, s * 0.08);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     if (fog > 0.05) {
       ctx.fillStyle = 'rgba(186,196,206,' + (fog * 0.38) + ')';
       ctx.fillRect(0, 0, W, H);
@@ -746,6 +847,10 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
     beam: function (a) { if (typeof a === 'number') beam = a; return beam; },
     endWatch: function () { closeWatch(); paint(); },
     aimAt: function (id) {
+      if (id === 'paper' && paper && !paper.done) {
+        beam = Math.atan2(paper.y - LY, paper.x - LX);
+        return;
+      }
       const ship = ships.find(function (s) { return s.id === id; });
       if (!ship) return;
       beam = Math.atan2(ship.y - LY, ship.x - LX);
@@ -771,7 +876,12 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
         closed: closed,
         dawn: +dawn.toFixed(3),
         session: sessionGuided,
-        blink: ships.filter(function (s) { return s.answer; }).map(function (s) { return blinkOn(s); })
+        blink: ships.filter(function (s) { return s.answer; }).map(function (s) { return blinkOn(s); }),
+        paper: paper && !paper.done ? {
+          x: +paper.x.toFixed(2), y: +paper.y.toFixed(2), lit: +paper.lit.toFixed(2),
+          quoted: paper.quoted, note: paper.note, colour: paper.colour, id: paper.id
+        } : null,
+        paperSeen: state.paperSeen.slice()
       };
     }
   };

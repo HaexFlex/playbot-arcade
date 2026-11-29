@@ -12,5 +12,6 @@ A calm night on a rocky coast. You keep the beam.
 - The island name, the tide pool, and a marble streak are read only, and missing data changes nothing
 - The logbook, the count of ships, and the nights kept stay in `leuchtturm-v1`, and the older toy's `log` is left as it was
 - One ship a night may answer a saved signal, and the watch can close at dawn
+- On some nights one paper boat drifts past, and its note is quoted once in the logbook
 - Sound is the sea, a foghorn on a fog night, and a bell, after the first gesture, with a mute button
 - The page stays inside the screen, in English and German
