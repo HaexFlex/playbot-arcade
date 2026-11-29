@@ -21,6 +21,8 @@ canvas#pool{width:100%;height:100%;display:block;touch-action:none;background:#3
 #chart{width:38%;height:86px;background:#1c1511;border-radius:10px;flex:0 0 auto}
 #book{flex:1;min-width:0;max-height:86px;overflow:auto;margin:0}
 #book p{margin:0 0 4px;font:500 13px/1.35 Georgia,serif}
+#book p[data-id]{cursor:pointer;text-decoration:underline;text-decoration-color:rgba(240,212,138,.45);text-underline-offset:2px}
+#book p.on{color:#f0d48a}
 #legend{display:flex;gap:10px;padding:2px 12px 0;font:600 11px/1.2 system-ui,sans-serif;opacity:.8}
 #legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
@@ -115,25 +117,75 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     for (const s of pool.stones) if (Math.hypot(s.x - x, s.y - y) < s.r + 3.2) return true;
     return false;
   }
-  function pushBeing(kind, x, y, energy, traits) {
-    pool.beings.push({ id: pool.next++, kind: kind, x: x, y: y, energy: energy, age: 0, cool: 3, traits: traits });
+  function pushBeing(kind, x, y, energy, traits, gen) {
+    pool.beings.push({
+      id: pool.next++, kind: kind, x: x, y: y, energy: energy, age: 0, cool: 3,
+      traits: traits, gen: gen || 0, name: '', oldTold: false
+    });
+  }
+  function markGen(parent, gen) {
+    if ({ 4: 1, 5: 1, 8: 1, 10: 1, 12: 1, 15: 1, 20: 1, 25: 1, 30: 1, 40: 1 }[gen] && (pool.genMark[parent.kind] || 0) < gen) {
+      pool.genMark[parent.kind] = gen;
+      pool.pending.push({ kind: 'gen', who: parent.kind, gen: gen });
+    }
   }
   function birth(parent, traits) {
-    if (count(parent.kind) >= CAP[parent.kind]) return;
+    const gen = (parent.gen || 0) + 1;
+    if (count(parent.kind) >= CAP[parent.kind]) {
+      if (parent.kind === 'crab' && parent.traits.claw > 0.2) {
+        let worst = null;
+        pool.beings.forEach(b => {
+          if (b.kind !== 'crab' || b === parent || b.name) return;
+          if (!worst || b.traits.claw < worst.traits.claw) worst = b;
+        });
+        if (worst && traits.claw > worst.traits.claw + 0.015) {
+          worst.traits = traits;
+          worst.gen = gen;
+          worst.energy = Math.max(worst.energy, 0.7);
+          parent.energy -= 0.25;
+          markGen(parent, gen);
+        }
+      }
+      return;
+    }
     const ang = pool.rng() * Math.PI * 2;
     const dist = parent.kind === 'anemone' ? 4.5 : 1.8;
-    pushBeing(parent.kind, parent.x + Math.cos(ang) * dist, parent.y + Math.sin(ang) * dist, 0.62, traits);
+    pushBeing(parent.kind, parent.x + Math.cos(ang) * dist, parent.y + Math.sin(ang) * dist, 0.62, traits, gen);
     parent.energy -= 0.4;
+    markGen(parent, gen);
   }
-  function note(de, en) {
-    pool.log.push({ t: pool.t, de: de, en: en });
-    if (pool.log.length > 14) pool.log.shift();
+  function note(de, en, id) {
+    const last = pool.log[pool.log.length - 1];
+    if (last && last.de === de) return false;
+    pool.log.push({ t: +pool.t.toFixed(1), de: de, en: en, id: id || 0 });
+    if (pool.log.length > 160) pool.log.shift();
+    pool.dirty = true;
+    return true;
+  }
+  function say(key, pairs, wait, id) {
+    if (pool.t < (pool.cd[key] || 0)) return false;
+    let i = pool.varI[key] || 0;
+    let pair = pairs[i % pairs.length];
+    let guard = 0;
+    const last = pool.log[pool.log.length - 1];
+    while (last && last.de === pair[0] && guard < pairs.length) {
+      i++;
+      guard++;
+      pair = pairs[i % pairs.length];
+    }
+    if (!note(pair[0], pair[1], id || 0)) return false;
+    pool.varI[key] = (i + 1) % pairs.length;
+    pool.cd[key] = pool.t + (wait || 160);
+    return true;
   }
   function make(seed) {
     const rng = mulberry32(seed >>> 0);
     pool = {
       seed: seed >>> 0, rng: rng, t: 0, next: 1, beings: [], stones: [], log: [],
-      seen: {}, samples: [], nextSample: 20, shell0: 0, claw0: 0, growth0: 0
+      seen: {}, samples: [], nextSample: 20, shell0: 0, claw0: 0, growth0: 0,
+      cd: { name: 100 }, varI: {}, base: null, genMark: {}, pending: [], usedNames: {},
+      peak: {}, low: {}, nextTalk: 40, nextWeather: 200, heatUntil: 0,
+      focus: 0, lastNameKind: '', records: null, phase: ''
     };
     for (let i = 0; i < 3; i++) {
       const ang = rng() * Math.PI * 2, rad = 6 + rng() * 12;
@@ -145,7 +197,8 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
         pool.beings.push({
           id: pool.next++, kind: kind,
           x: 50 + Math.cos(ang) * rad, y: 50 + Math.sin(ang) * rad,
-          energy: e, age: rng() * 30, cool: rng() * 6, traits: traits(rng)
+          energy: e, age: rng() * 30, cool: rng() * 6, traits: traits(rng),
+          gen: 0, name: '', oldTold: false
         });
       }
     };
@@ -157,11 +210,289 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     pool.shell0 = mean('snail', 'shell');
     pool.claw0 = mean('crab', 'claw');
     pool.growth0 = mean('algae', 'growth');
+    pool.base = { shell: pool.shell0, claw: pool.claw0, growth: pool.growth0 };
+    pool.records = { shell: maxTrait('snail', 'shell'), claw: maxTrait('crab', 'claw') };
+    ['algae', 'snail', 'crab', 'anemone', 'plankton'].forEach(k => { pool.peak[k] = count(k); });
     note(
       'Der Tümpel ist still. Algen, Schnecken, Krabben, Seeanemonen und Plankton teilen ihn sich.',
       'The pool is quiet. Algae, snails, crabs, anemones, and plankton share it.'
     );
   }
+  function maxTrait(kind, key) {
+    let m = 0;
+    for (const b of pool.beings) if (b.kind === kind && b.traits[key] > m) m = b.traits[key];
+    return m;
+  }
+  const ORD = { 4: ['vierte', '4th'], 5: ['fünfte', '5th'], 8: ['achte', '8th'], 10: ['zehnte', '10th'], 12: ['zwölfte', '12th'], 15: ['fünfzehnte', '15th'], 20: ['zwanzigste', '20th'], 25: ['fünfundzwanzigste', '25th'], 30: ['dreissigste', '30th'], 40: ['vierzigste', '40th'] };
+  const OF = {
+    snail: ['der Schnecken', 'snails'],
+    crab: ['der Krabben', 'crabs'],
+    algae: ['der Algen', 'algae'],
+    anemone: ['der Seeanemonen', 'anemones'],
+    plankton: ['des Planktons', 'plankton']
+  };
+  const NAMES = ['Mira', 'Alba', 'Nima', 'Sela', 'Taro', 'Vira', 'Luno', 'Kea', 'Pavo', 'Orin', 'Sura', 'Nela', 'Pico', 'Runa', 'Tilo', 'Esme'];
+  function fewLine(kind, n) {
+    if (kind === 'plankton') {
+      return [
+        ['Das Plankton ist fast verschwunden.', 'The plankton has nearly vanished.'],
+        ['Vom Plankton ist kaum noch etwas übrig.', 'Hardly any plankton is left.']
+      ];
+    }
+    const row = {
+      algae: ['Alge', 'Algen', 'alga', 'algae'],
+      snail: ['Schnecke', 'Schnecken', 'snail', 'snails'],
+      crab: ['Krabbe', 'Krabben', 'crab', 'crabs'],
+      anemone: ['Seeanemone', 'Seeanemonen', 'anemone', 'anemones']
+    }[kind];
+    if (n <= 0) {
+      const gone = { algae: [['Die Algen sind verschwunden.', 'The algae are gone.']], snail: [['Die Schnecken sind verschwunden.', 'The snails are gone.']], crab: [['Die Krabben sind verschwunden.', 'The crabs are gone.']], anemone: [['Die Seeanemonen sind verschwunden.', 'The anemones are gone.']] };
+      return gone[kind];
+    }
+    if (n <= 1) return [['Nur noch eine ' + row[0] + ' ist übrig.', 'Only one ' + row[2] + ' is left.']];
+    return [['Nur noch zwei ' + row[1] + ' sind übrig.', 'Only two ' + row[3] + ' are left.'], ['Die ' + row[1] + ' sind kaum noch da.', 'The ' + row[3] + ' are almost gone.']];
+  }
+  function backLine(kind) {
+    if (kind === 'plankton') return ['Das Plankton ist zurück.', 'The plankton is back.'];
+    const die = { algae: 'Die Algen', snail: 'Die Schnecken', crab: 'Die Krabben', anemone: 'Die Seeanemonen' }[kind];
+    const en = { algae: 'The algae', snail: 'The snails', crab: 'The crabs', anemone: 'The anemones' }[kind];
+    return [die + ' sind zurück.', en + ' are back.'];
+  }
+  function chronicle() {
+    if (!pool.base) pool.base = { shell: mean('snail', 'shell'), claw: mean('crab', 'claw'), growth: mean('algae', 'growth') };
+    if (!pool.records) pool.records = { shell: maxTrait('snail', 'shell'), claw: maxTrait('crab', 'claw') };
+    const lv = tide(pool.t);
+    let phase = 'mid';
+    if (lv < 0.22) phase = 'low';
+    else if (lv > 0.84) phase = 'high';
+    if (phase !== pool.phase && (phase === 'low' || phase === 'high')) {
+      pool.pending.push({ kind: 'tide', phase: phase });
+    }
+    pool.phase = phase;
+    if (pool.t >= pool.nextWeather) {
+      pool.nextWeather = pool.t + 190 + pool.rng() * 140;
+      const roll = pool.rng();
+      if (lv < 0.38 && roll < 0.5) pool.pending.push({ kind: 'gull' });
+      else if (roll < 0.72) pool.pending.push({ kind: 'storm' });
+      else pool.pending.push({ kind: 'warm' });
+    }
+    if (pool.t < pool.nextTalk) return;
+    const said = tellPending() || tellLife() || tellTraits() || tellName() || tellTideQueued();
+    if (said) pool.nextTalk = pool.t + 11;
+  }
+  function tellPending() {
+    if (!pool.pending.length) return false;
+    const ev = pool.pending.shift();
+    if (ev.kind === 'gen') {
+      const ord = ORD[ev.gen] || ['weitere', 'next'];
+      const of = OF[ev.who] || ['der Tiere', 'the animals'];
+      return note('Die ' + ord[0] + ' Generation ' + of[0] + ' ist da.', 'The ' + ord[1] + ' generation of ' + of[1] + ' is here.');
+    }
+    if (ev.kind === 'death') {
+      const old = ev.age > 420;
+      const de = old ? ev.name + ' ist alt geworden und nicht mehr da.' : ev.name + ' ist tot.';
+      const en = old ? ev.name + ' grew old and is gone.' : ev.name + ' has died.';
+      return note(de, en, ev.id);
+    }
+    if (ev.kind === 'tide') {
+      if (ev.phase === 'low') {
+        return say('low', [
+          ['Bei Ebbe wird das Wasser wärmer, und der Sauerstoff nimmt ab.', 'At low tide the water warms, and the oxygen drops.'],
+          ['Es ist wieder Ebbe. Das Wasser steht niedrig und wird wärmer.', 'It is low tide again. The water sits low and grows warmer.'],
+          ['Die Ebbe legt den Rand frei, und im flachen Wasser sinkt der Sauerstoff.', 'The ebb uncovers the rim, and oxygen falls in the shallow water.']
+        ], 200);
+      }
+      return say('high', [
+        ['Die Flut ist zurück. Der Tümpel ist wieder weit und kühler.', 'The tide is back. The pool is wide again, and cooler.'],
+        ['Hochwasser. Es ist mehr Sauerstoff im Wasser.', 'High water. There is more oxygen in the pool.'],
+        ['Die Flut füllt den Tümpel bis an die Steine.', 'The tide fills the pool up to the stones.']
+      ], 200);
+    }
+    if (ev.kind === 'storm') {
+      pool.stones.forEach(s => {
+        const ang = pool.rng() * Math.PI * 2;
+        const rad = s.pebble ? 6 + pool.rng() * 10 : 4 + pool.rng() * 18;
+        s.x = clamp(50 + Math.cos(ang) * rad, 8, 92);
+        s.y = clamp(50 + Math.sin(ang) * rad, 8, 92);
+      });
+      return say('storm', [
+        ['Eine Sturmtide hat die Steine verschoben.', 'A storm tide has shifted the stones.'],
+        ['Eine Sturmtide hat den Tümpel aufgewirbelt. Die Steine liegen anders.', 'A storm tide has stirred the pool. The stones lie differently.']
+      ], 160);
+    }
+    if (ev.kind === 'warm') {
+      pool.heatUntil = pool.t + 50;
+      return say('warm', [
+        ['Ein warmer Nachmittag liegt über dem Tümpel. Das Wasser wird wärmer.', 'A warm afternoon lies over the pool. The water grows warmer.'],
+        ['Die Sonne bleibt lange. Im flachen Wasser staut sich die Wärme.', 'The sun stays. Warmth builds up in the shallow water.']
+      ], 160);
+    }
+    if (ev.kind === 'gull') {
+      let taken = 0;
+      ['snail', 'crab', 'plankton', 'algae'].forEach(k => {
+        if (taken >= 2) return;
+        const crowd = pool.beings.filter(b => b.kind === k && !b.name);
+        if (crowd.length <= 6) return;
+        const victim = crowd[(pool.rng() * crowd.length) | 0];
+        pool.beings = pool.beings.filter(b => b.id !== victim.id);
+        taken++;
+      });
+      if (!taken) return false;
+      return say('gull', [
+        ['Eine Möwe hat bei Ebbe ein paar Tiere mitgenommen.', 'A gull took a few animals at low tide.'],
+        ['Bei Ebbe war eine Möwe da. Ein paar Tiere fehlen.', 'A gull came at low tide. A few animals are missing.']
+      ], 200);
+    }
+    return false;
+  }
+  function tellLife() {
+    const kinds = ['snail', 'crab', 'algae', 'anemone', 'plankton'];
+    for (let i = 0; i < kinds.length; i++) {
+      const k = kinds[i];
+      const n = count(k);
+      if (n > (pool.peak[k] || 0)) pool.peak[k] = n;
+      if (n <= 2 && (pool.peak[k] || 0) >= 6 && !pool.low[k]) {
+        pool.low[k] = true;
+        const line = fewLine(k, n);
+        if (say('low-' + k, line, 240)) return true;
+      }
+      if (pool.low[k] && n >= 6) {
+        pool.low[k] = false;
+        const line = backLine(k);
+        if (say('back-' + k, [line], 120)) return true;
+      }
+    }
+    const algae = count('algae');
+    if (algae >= 34 && !pool.bloom) {
+      pool.bloom = true;
+      if (say('bloom', [
+        ['Die Algen blühen auf. Der Grund wird grün.', 'The algae are blooming. The bottom turns green.'],
+        ['Ein grüner Teppich breitet sich über den Grund aus.', 'A green carpet spreads across the bottom.']
+      ], 220)) return true;
+    }
+    if (pool.bloom && algae < 16) {
+      pool.bloom = false;
+      if (say('crash', [
+        ['Die Algen gehen zurück. Der Teppich wird lückig.', 'The algae fall back. The carpet grows patchy.'],
+        ['Die Algenblüte fällt in sich zusammen.', 'The algal bloom collapses.']
+      ], 180)) return true;
+    }
+    const shellMax = maxTrait('snail', 'shell');
+    if (shellMax > (pool.records.shell || 0) + 0.08 && count('snail') >= 3) {
+      if (say('recshell', [
+        ['Eine Schnecke trägt die dickste Schale, die dieser Tümpel bisher gesehen hat.', 'A snail carries the thickest shell this pool has seen so far.'],
+        ['Noch nie war hier eine Schale so dick.', 'Never before was a shell here this thick.']
+      ], 240)) { pool.records.shell = shellMax; return true; }
+    }
+    const clawMax = maxTrait('crab', 'claw');
+    if (clawMax > (pool.records.claw || 0) + 0.045 && count('crab') >= 2) {
+      if (say('recclaw', [
+        ['Eine Krabbe hat die grösste Schere, die hier bisher war.', 'A crab has the largest claw here so far.'],
+        ['Die grösste Schere im Tümpel ist noch grösser geworden.', 'The largest claw in the pool has grown larger still.']
+      ], 240)) { pool.records.claw = clawMax; return true; }
+    }
+    return false;
+  }
+  function tellTraits() {
+    const snails = count('snail');
+    const crabs = count('crab');
+    const sh = snails ? mean('snail', 'shell') : pool.base.shell;
+    const cl = crabs ? mean('crab', 'claw') : pool.base.claw;
+    const gr = count('algae') ? mean('algae', 'growth') : pool.base.growth;
+    if (crabs >= 2 && cl - pool.base.claw > 0.02) {
+      if (say('claw', [
+        ['Die Scheren der Krabben sind kräftiger geworden.', "The crabs' claws have grown stronger."],
+        ['Die Krabben haben stärkere Scheren als noch vor einer Weile.', 'The crabs have stronger claws than a while ago.'],
+        ['Unter den Krabben setzen sich die kräftigen Scheren durch.', 'Among the crabs, the strong claws are taking over.']
+      ], 160)) { pool.base.claw = cl; return true; }
+    }
+    if (crabs >= 2 && pool.base.claw - cl > 0.03) {
+      if (say('clawdown', [
+        ['Die Scheren der Krabben sind schwächer geworden.', "The crabs' claws have grown weaker."],
+        ['Die Krabben kommen inzwischen mit kleineren Scheren aus.', 'The crabs are getting by with smaller claws now.'],
+        ['Die kräftigen Scheren sind unter den Krabben seltener geworden.', 'Strong claws have become rarer among the crabs.']
+      ], 160)) { pool.base.claw = cl; return true; }
+    }
+    if (snails >= 4 && sh - pool.base.shell > 0.035 && crabs >= 1) {
+      if (say('shell', [
+        ['Die Schalen der Schnecken sind dicker geworden, seit die Krabben da sind.', "The snails' shells have grown thicker since the crabs arrived."],
+        ['Die Schnecken tragen dickere Schalen als zuvor.', 'The snails carry thicker shells than before.'],
+        ['Unter den Schnecken setzen sich die dicken Schalen durch.', 'Among the snails, the thick shells are taking over.']
+      ], 170)) { pool.base.shell = sh; return true; }
+    }
+    if (snails >= 4 && pool.base.shell - sh > 0.035 && crabs <= 2) {
+      if (say('shellthin', [
+        ['Die Schalen der Schnecken werden wieder dünner, seit weniger Krabben da sind.', "The snails' shells are growing thin again, now that fewer crabs are here."],
+        ['Ohne den Druck der Krabben werden die Schalen dünner.', 'Without the pressure of the crabs, the shells grow thinner.'],
+        ['Die dünneren Schalen nehmen unter den Schnecken wieder zu.', 'Thinner shells are spreading among the snails again.']
+      ], 170)) { pool.base.shell = sh; return true; }
+    }
+    if (count('algae') >= 8 && gr - pool.base.growth > 0.05) {
+      if (say('growth', [
+        ['Die Algen wachsen schneller als zuvor.', 'The algae grow faster than before.'],
+        ['Das Wachstum der Algen hat zugenommen.', 'The growth of the algae has picked up.']
+      ], 180)) { pool.base.growth = gr; return true; }
+    }
+    if (count('algae') >= 8 && pool.base.growth - gr > 0.05) {
+      if (say('growthdown', [
+        ['Die Algen wachsen langsamer als zuvor.', 'The algae grow more slowly than before.'],
+        ['Das Wachstum der Algen hat nachgelassen.', 'The growth of the algae has eased off.']
+      ], 180)) { pool.base.growth = gr; return true; }
+    }
+    return false;
+  }
+  function tellName() {
+    if (pool.t < (pool.cd.name || 0)) return false;
+    const named = pool.beings.filter(b => b.name);
+    if (named.length >= 4) return false;
+    for (let i = 0; i < named.length; i++) {
+      const b = named[i];
+      if (b.kind === 'anemone' && b.age > 300 && !b.oldTold) {
+        b.oldTold = true;
+        return note(b.name + ' ist alt geworden und sitzt noch immer am selben Fleck.', b.name + ' has grown old and still sits in the same spot.', b.id);
+      }
+    }
+    if (!pool.usedNames) pool.usedNames = {};
+    named.forEach(b => { pool.usedNames[b.name] = 1; });
+    let name = '';
+    for (let i = 0; i < NAMES.length; i++) if (!pool.usedNames[NAMES[i]]) { name = NAMES[i]; break; }
+    if (!name) return false;
+    let pick = null;
+    let why = pool.lastNameKind === 'crab' ? 'anemone' : pool.lastNameKind === 'anemone' ? 'snail' : 'crab';
+    if (why === 'crab') {
+      let best = -1;
+      pool.beings.forEach(b => { if (b.kind === 'crab' && !b.name && b.traits.size > best) { best = b.traits.size; pick = b; } });
+    } else if (why === 'anemone') {
+      let age = 50;
+      pool.beings.forEach(b => { if (b.kind === 'anemone' && !b.name && b.age > age) { age = b.age; pick = b; } });
+    } else {
+      let best = 0.45;
+      pool.beings.forEach(b => { if (b.kind === 'snail' && !b.name && b.traits.shell > best) { best = b.traits.shell; pick = b; } });
+    }
+    if (!pick) return false;
+    pick.name = name;
+    pool.usedNames[name] = 1;
+    pool.lastNameKind = why;
+    pool.cd.name = pool.t + 200;
+    const again = pool.beings.some(b => b !== pick && b.name && b.kind === pick.kind);
+    if (why === 'crab') {
+      return again
+        ? note('Eine weitere Krabbe heisst ' + name + '.', 'Another crab is called ' + name + '.', pick.id)
+        : note('Die grösste Krabbe heisst ' + name + '.', 'The largest crab is called ' + name + '.', pick.id);
+    }
+    if (why === 'anemone') {
+      return again
+        ? note('Eine weitere Seeanemone heisst ' + name + '.', 'Another anemone is called ' + name + '.', pick.id)
+        : note('Die älteste Seeanemone heisst ' + name + '.', 'The oldest anemone is called ' + name + '.', pick.id);
+    }
+    return again
+      ? note('Eine weitere Schnecke heisst ' + name + '.', 'Another snail is called ' + name + '.', pick.id)
+      : note('Die dickste Schnecke heisst ' + name + '.', 'The thickest snail is called ' + name + '.', pick.id);
+  }
+  function tellTideQueued() {
+    return false;
+  }
+
   function step(dt) {
     const rng = pool.rng;
     const lv = tide(pool.t);
@@ -229,14 +560,14 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
           });
         }
       } else if (b.kind === 'crab') {
-        const prey = nearest(list, 'snail', b.x, b.y, 22);
+        let snailsLeft = 0;
+        for (const o of pool.beings) if (o.kind === 'snail' && !dead.has(o.id)) snailsLeft++;
+        const prey = snailsLeft > 5 ? nearest(list, 'snail', b.x, b.y, 22) : null;
         const spec = nearest(list, 'plankton', b.x, b.y, 6);
         if (!outside && prey) steer(prey.b.x - b.x, prey.b.y - b.y, 1.15 + b.traits.speed * 1.05);
         else if (!outside && spec) steer(spec.b.x - b.x, spec.b.y - b.y, 0.9);
         else if (!outside) steer(rng() - 0.5, rng() - 0.5, 0.5);
-        let snailsLeft = 0;
-        for (const o of pool.beings) if (o.kind === 'snail' && !dead.has(o.id)) snailsLeft++;
-        if (prey && snailsLeft > 5 && prey.d < 2.3 && b.cool <= 0 && !dead.has(prey.b.id)) {
+        if (prey && prey.d < 2.3 && b.cool <= 0 && !dead.has(prey.b.id)) {
           let p = (0.62 - prey.b.traits.shell) * 0.95 + (b.traits.claw - 0.45) * 0.25 + (b.traits.speed - prey.b.traits.speed) * 0.08;
           p = clamp(p, 0, 0.7);
           if (nearStone(prey.b.x, prey.b.y)) p *= 0.32;
@@ -251,7 +582,9 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
         cost *= 1 + 0.12 * (1 - lv);
         if (o2 < 0.34) cost += (0.34 - o2) * 0.015;
         b.energy -= cost * dt;
-        if (b.energy > 1.75 && rng() < 0.006 * (1 - count('crab') / CAP.crab) * dt) {
+        const clawBias = 0.55 + b.traits.claw * 1.1;
+        const room = 1 - count('crab') / CAP.crab;
+        if (b.energy > 1.72 && rng() < 0.006 * clawBias * (room > 0.05 ? room : 0.4) * dt) {
           birth(b, {
             claw: mut(rng, b.traits.claw, 0.1, 1, 0.07),
             speed: mut(rng, b.traits.speed, 0.15, 1.55, 0.06),
@@ -288,12 +621,19 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
           });
         }
       }
+      if (pool.heatUntil && pool.t < pool.heatUntil) b.energy -= (b.kind === 'algae' ? 0.001 : 0.0025) * dt;
       if (b.energy <= 0) dead.add(b.id);
       if (b.energy > 2.1) b.energy = 2.1;
       const dd = Math.hypot(b.x - 50, b.y - 50);
       if (dd > 48) { b.x = 50 + (b.x - 50) / dd * 48; b.y = 50 + (b.y - 50) / dd * 48; }
     }
-    if (dead.size) pool.beings = pool.beings.filter(b => !dead.has(b.id));
+    if (dead.size) {
+      pool.beings.forEach(b => {
+        if (dead.has(b.id) && b.name) pool.pending.push({ kind: 'death', name: b.name, who: b.kind, age: b.age, id: b.id });
+      });
+      if (pool.focus && dead.has(pool.focus)) pool.focus = 0;
+      pool.beings = pool.beings.filter(b => !dead.has(b.id));
+    }
     if (count('algae') < 6 && rng() < 0.08 * dt) {
       const ang = rng() * Math.PI * 2, rr = rng() * rad * 0.7;
       pushBeing('algae', 50 + Math.cos(ang) * rr, 50 + Math.sin(ang) * rr, 0.7, { growth: 0.7 + rng() * 0.5, shade: rng(), hue: 90 + rng() * 30 });
@@ -303,31 +643,10 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       pushBeing('plankton', 50 + Math.cos(ang) * (rad - 2), 50 + Math.sin(ang) * (rad - 2), 0.6, { size: 0.4 + rng() * 0.5, drift: 0.4 + rng() * 0.6, hue: 185 + rng() * 25 });
     }
     pool.t += dt;
-    if (lv < 0.2 && !pool.seen.low) {
-      pool.seen.low = true;
-      note(
-        'Bei Ebbe wird das Wasser wärmer, und der Sauerstoff nimmt ab.',
-        'At low tide the water warms, and the oxygen drops.'
-      );
-    }
     const sh = mean('snail', 'shell');
-    if (!pool.seen.shell && pool.t > 90 && sh - pool.shell0 > 0.06 && count('crab') >= 1 && count('snail') >= 4) {
-      pool.seen.shell = true;
-      note(
-        'Die Schalen der Schnecken sind dicker geworden, seit die Krabben da sind.',
-        "The snails' shells have grown thicker since the crabs arrived."
-      );
-    }
     const cl = mean('crab', 'claw');
-    if (!pool.seen.claw && pool.t > 120 && cl - pool.claw0 > 0.06 && count('crab') >= 2) {
-      pool.seen.claw = true;
-      note('Die Scheren der Krabben sind kräftiger geworden.', "The crabs' claws have grown stronger.");
-    }
     const gr = mean('algae', 'growth');
-    if (!pool.seen.growth && pool.t > 120 && gr - pool.growth0 > 0.08 && count('algae') >= 8) {
-      pool.seen.growth = true;
-      note('Die Algen wachsen schneller als zu Beginn.', 'The algae grow faster than they did at the start.');
-    }
+    chronicle();
     if (pool.t >= pool.nextSample) {
       pool.nextSample += 30;
       pool.samples.push({ t: pool.t, shell: sh, claw: cl, growth: gr });
@@ -342,13 +661,19 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       next: pool.next,
       beings: pool.beings.map(b => ({
         k: b.kind, x: +b.x.toFixed(2), y: +b.y.toFixed(2), e: +b.energy.toFixed(3),
-        a: +b.age.toFixed(1), c: +b.cool.toFixed(2), tr: traitsOf(b)
+        a: +b.age.toFixed(1), c: +b.cool.toFixed(2), tr: traitsOf(b),
+        g: b.gen || 0, n: b.name || '', ot: !!b.oldTold
       })),
       stones: pool.stones.map(s => ({ x: +s.x.toFixed(2), y: +s.y.toFixed(2), r: s.r, p: !!s.pebble })),
-      log: pool.log.slice(-14),
+      log: pool.log.slice(-80),
       samples: pool.samples.slice(-90),
       seen: pool.seen,
       shell0: pool.shell0, claw0: pool.claw0, growth0: pool.growth0,
+      cd: pool.cd, base: pool.base, genMark: pool.genMark, peak: pool.peak, low: pool.low,
+      nextWeather: pool.nextWeather, nextTalk: pool.nextTalk, heatUntil: pool.heatUntil,
+      focus: pool.focus, lastNameKind: pool.lastNameKind, records: pool.records,
+      usedNames: pool.usedNames || {},
+      phase: pool.phase, bloom: !!pool.bloom,
       savedAt: Date.now()
     };
   }
@@ -374,20 +699,35 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     if (n < 2.3) return ['zweimal', 'twice'];
     return ['mehrere Male', 'several times'];
   }
-  function awayNote(beforeShell, tides) {
+  function awayNote(before, tides) {
     const w = tideWord(tides);
-    const grew = mean('snail', 'shell') - beforeShell > 0.04 && count('snail') >= 4;
-    if (grew) {
-      note(
-        'Während du weg warst, ist die Flut ' + w[0] + ' gekommen. Die Schalen der Schnecken sind dicker geworden.',
-        'While you were gone, the tide came in ' + w[1] + '. The snails\' shells have grown thicker.'
-      );
-    } else {
-      note(
-        'Während du weg warst, ist die Flut ' + w[0] + ' gekommen. Der Tümpel hat sich gehalten.',
-        'While you were gone, the tide came in ' + w[1] + '. The pool held on.'
-      );
+    const bitsDe = [];
+    const bitsEn = [];
+    const sh = mean('snail', 'shell');
+    const cl = mean('crab', 'claw');
+    if (count('snail') >= 4 && sh - before.shell > 0.03) {
+      bitsDe.push('Die Schalen der Schnecken sind dicker geworden.');
+      bitsEn.push("The snails' shells have grown thicker.");
+    } else if (count('snail') >= 4 && before.shell - sh > 0.03) {
+      bitsDe.push('Die Schalen der Schnecken sind dünner geworden.');
+      bitsEn.push("The snails' shells have grown thinner.");
     }
+    if (count('crab') >= 2 && cl - before.claw > 0.025) {
+      bitsDe.push('Die Scheren der Krabben sind kräftiger geworden.');
+      bitsEn.push("The crabs' claws have grown stronger.");
+    } else if (count('crab') >= 2 && before.claw - cl > 0.025) {
+      bitsDe.push('Die Scheren der Krabben sind schwächer geworden.');
+      bitsEn.push("The crabs' claws have grown weaker.");
+    }
+    if (!bitsDe.length) {
+      bitsDe.push('Der Tümpel hat sich gehalten.');
+      bitsEn.push('The pool held on.');
+    }
+    note(
+      'Während du weg warst, ist die Flut ' + w[0] + ' gekommen. ' + bitsDe[0],
+      'While you were gone, the tide came in ' + w[1] + '. ' + bitsEn[0]
+    );
+    if (bitsDe[1]) note(bitsDe[1], bitsEn[1]);
   }
   function validBeing(b) {
     if (!b || typeof b !== 'object') return false;
@@ -405,13 +745,29 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       next: data.next | 0,
       beings: [],
       stones: [],
-      log: Array.isArray(data.log) ? data.log.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(-14) : [],
+      log: Array.isArray(data.log) ? data.log.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(-80).map(x => ({ t: +x.t || 0, de: x.de, en: x.en, id: +x.id || 0 })) : [],
       seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
       samples: Array.isArray(data.samples) ? data.samples.filter(s => s && isFinite(s.t)).slice(-90) : [],
       nextSample: data.t + 30,
       shell0: +data.shell0 || 0,
       claw0: +data.claw0 || 0,
-      growth0: +data.growth0 || 0
+      growth0: +data.growth0 || 0,
+      cd: data.cd && typeof data.cd === 'object' ? data.cd : {},
+      varI: {},
+      base: data.base && typeof data.base === 'object' ? data.base : null,
+      genMark: data.genMark && typeof data.genMark === 'object' ? data.genMark : {},
+      pending: [],
+      peak: data.peak && typeof data.peak === 'object' ? data.peak : {},
+      low: data.low && typeof data.low === 'object' ? data.low : {},
+      nextWeather: isFinite(data.nextWeather) ? data.nextWeather : data.t + 180,
+      nextTalk: isFinite(data.nextTalk) ? data.nextTalk : data.t + 20,
+      heatUntil: +data.heatUntil || 0,
+      focus: +data.focus || 0,
+      lastNameKind: typeof data.lastNameKind === 'string' ? data.lastNameKind : '',
+      records: data.records && typeof data.records === 'object' ? data.records : null,
+      usedNames: data.usedNames && typeof data.usedNames === 'object' ? data.usedNames : {},
+      phase: typeof data.phase === 'string' ? data.phase : '',
+      bloom: !!data.bloom
     };
     data.beings.forEach(b => {
       if (!validBeing(b)) return;
@@ -419,7 +775,8 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       pool.beings.push({
         id: pool.next++, kind: b.k, x: b.x, y: b.y,
         energy: clamp(+b.e || 0.5, 0.05, 2.1),
-        age: +b.a || 0, cool: +b.c || 0, traits: traitsBack(b.k, b.tr)
+        age: +b.a || 0, cool: +b.c || 0, traits: traitsBack(b.k, b.tr),
+        gen: b.g | 0, name: typeof b.n === 'string' ? b.n.slice(0, 16) : '', oldTold: !!b.ot
       });
     });
     if (Array.isArray(data.stones)) {
@@ -440,15 +797,20 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       return;
     }
     adopt(data);
+    if (!pool.base) pool.base = { shell: mean('snail', 'shell'), claw: mean('crab', 'claw'), growth: mean('algae', 'growth') };
+    if (!pool.records) pool.records = { shell: maxTrait('snail', 'shell'), claw: maxTrait('crab', 'claw') };
+    ['algae', 'snail', 'crab', 'anemone', 'plankton'].forEach(k => { if (!isFinite(pool.peak[k])) pool.peak[k] = count(k); });
     if (pool.beings.length < 8) { make(data.seed >>> 0 || 1); return; }
     const gap = (Date.now() - (+data.savedAt || Date.now())) / 1000;
-    if (gap > 45) {
-      const before = mean('snail', 'shell');
-      const sim = Math.min(gap, 40 * 60);
-      const steps = Math.round(sim);
-      for (let i = 0; i < steps; i++) step(1);
-      awayNote(before, sim / TIDE);
-    }
+    if (gap > 45) catchUp(gap);
+  }
+  function catchUp(gap) {
+    const before = { shell: mean('snail', 'shell'), claw: mean('crab', 'claw') };
+    const sim = Math.min(gap, 40 * 60);
+    const steps = Math.round(sim);
+    for (let i = 0; i < steps; i++) step(1);
+    awayNote(before, sim / TIDE);
+    pool.wall = Date.now();
   }
   function scale() {
     const r = canvas.getBoundingClientRect();
@@ -556,6 +918,17 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       ctx.ellipse(p.x, p.y, rr, rr * 0.82, 0.4, 0, 7);
       ctx.fill();
     });
+    if (pool.focus) {
+      const b = pool.beings.filter(x => x.id === pool.focus)[0];
+      if (b) {
+        const p = screen(b.x, b.y);
+        ctx.strokeStyle = '#f0d48a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 16, 0, 7);
+        ctx.stroke();
+      }
+    }
     drawChart();
   }
   function drawChart() {
@@ -599,9 +972,15 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     const el = $('book');
     const en = lang() === 'en';
     el.replaceChildren();
-    for (let i = pool.log.length - 1; i >= 0; i--) {
+    const start = Math.max(0, pool.log.length - 10);
+    for (let i = pool.log.length - 1; i >= start; i--) {
+      const row = pool.log[i];
       const p = document.createElement('p');
-      p.textContent = en ? pool.log[i].en : pool.log[i].de;
+      p.textContent = en ? row.en : row.de;
+      if (row.id) {
+        p.dataset.id = String(row.id);
+        if (row.id === pool.focus) p.className = 'on';
+      }
       el.appendChild(p);
     }
   }
@@ -656,13 +1035,10 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       if (pool.stones.filter(s => s.pebble).length >= 4) return;
       if (Math.hypot(w.x - 50, w.y - 50) > radius(pool.t) - 2) return;
       pool.stones.push({ x: w.x, y: w.y, r: 3.3, pebble: true });
-      if (!pool.seen.pebble) {
-        pool.seen.pebble = true;
-        note(
-          'Ein Kiesel liegt im Wasser. Darunter ist Schatten, und die Schnecken können sich verstecken.',
-          'A pebble sits in the water. It makes shade, and the snails can hide under it.'
-        );
-      }
+      say('pebble', [
+        ['Ein Kiesel liegt im Wasser. Darunter ist Schatten, und die Schnecken können sich verstecken.', 'A pebble sits in the water. It makes shade, and the snails can hide under it.'],
+        ['Noch ein Kiesel. Darunter finden die Schnecken Schatten.', 'Another pebble. The snails find shade under it.']
+      ], 70);
       mode = '';
     } else if (mode === 'lift') {
       let best = null, bd = 8;
@@ -674,13 +1050,10 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
       const s = pool.stones[best];
       pool.stones.splice(best, 1);
       scatter(s.x, s.y);
-      if (!pool.seen.lift) {
-        pool.seen.lift = true;
-        note(
-          'Ein Stein wurde gehoben. Die Tiere in der Nähe sind auseinandergestoben.',
-          'A stone was lifted. The animals nearby scattered.'
-        );
-      }
+      say('lift', [
+        ['Ein Stein wurde gehoben. Die Tiere in der Nähe sind auseinandergestoben.', 'A stone was lifted. The animals nearby scattered.'],
+        ['Wieder ein Stein weniger. Wer nah war, ist auseinandergestoben.', 'One stone fewer. Whoever was close has scattered.']
+      ], 70);
       mode = '';
     }
     paint();
@@ -691,6 +1064,7 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     scale();
     paint();
     save();
+    pool.wall = Date.now();
     saveAt = performance.now();
     requestAnimationFrame(frame);
   }
@@ -701,8 +1075,11 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
     let guard = 0;
     while (acc >= 0.25 && guard < 4) { step(0.25); acc -= 0.25; guard++; }
     draw();
-    if (ts - saveAt > 8000) { saveAt = ts; paint(); save(); }
-    else if (guard) paintStatus();
+    if (pool.dirty || ts - saveAt > 8000) {
+      pool.dirty = false;
+      if (ts - saveAt > 8000) { saveAt = ts; save(); }
+      paint();
+    } else if (guard) paintStatus();
     requestAnimationFrame(frame);
   }
   $('bPebble').addEventListener('click', () => { mode = mode === 'pebble' ? '' : 'pebble'; paintTools(); });
@@ -711,7 +1088,19 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
   canvas.addEventListener('pointerdown', onPointer);
   window.addEventListener('resize', scale);
   window.addEventListener('pblangchange', paint);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!pool) return;
+    if (document.hidden) { save(); pool.wall = Date.now(); return; }
+    const gap = (Date.now() - (pool.wall || Date.now())) / 1000;
+    if (gap > 45) { catchUp(gap); paint(); save(); }
+  });
+  $('book').addEventListener('click', ev => {
+    const p = ev.target.closest('[data-id]');
+    if (!p || !pool) return;
+    const id = +p.dataset.id;
+    pool.focus = pool.focus === id ? 0 : id;
+    paintBook();
+  });
   boot();
 
   window.__tuempel = {
@@ -727,7 +1116,8 @@ button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
         shell0: pool.shell0,
         claw: mean('crab', 'claw'),
         growth: mean('algae', 'growth'),
-        log: pool.log.map(l => ({ de: l.de, en: l.en })),
+        log: pool.log.map(l => ({ t: l.t, de: l.de, en: l.en, id: l.id || 0 })),
+        maxGen: pool.beings.reduce((m, b) => Math.max(m, b.gen || 0), 0),
         stones: pool.stones.length,
         samples: pool.samples.length
       };

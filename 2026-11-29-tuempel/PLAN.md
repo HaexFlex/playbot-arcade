@@ -9,6 +9,7 @@ One self-contained `index.html`. Swiss German on the page, English through `play
 - A pebble, a lifted stone, and a wait for the next tide
 - A notebook in plain sentences, and a small chart of shell, claw, and growth
 - Time away simulated on return, with a short note, capped at forty minutes
+- The notebook keeps talking: trends both ways, generations, names you can follow, and rare weather
 
 ## Next
 
