@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Almanach</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23efe6d4' width='32' height='32'/%3E%3Cpath d='M6 6h20v20H6z' fill='none' stroke='%2324180f' stroke-width='2'/%3E%3Cpath d='M16 6v20M8 12h6M18 12h6M8 18h6M18 18h6' stroke='%2324180f' stroke-width='1'/%3E%3C/svg%3E">
+<meta name="description" content="Der Almanach: eine kleine Tageszeitung der gemeinsamen Welt.">
+<meta name="theme-color" content="#efe6d4">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#efe6d4;color:#24180f;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
+#sheet{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding:14px 16px max(18px,env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.mast{text-align:center;border-top:3px solid #24180f;border-bottom:1px solid #24180f;padding:10px 86px 8px;margin:0 0 12px}
+.kicker{margin:0;font:600 11px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.22em;text-transform:uppercase}
+h1{margin:2px 0 0;font-size:clamp(32px,7vw,58px);font-weight:700;letter-spacing:.03em;line-height:.95}
+#date{margin:6px 0 0;font:600 15px/1.3 Georgia,serif}
+.tag{margin:4px 0 0;font:italic 14px/1.35 Georgia,serif}
+#paper{column-count:3;column-gap:22px;column-rule:1px solid rgba(36,24,15,.35)}
+article{break-inside:avoid;margin:0 0 16px;padding-bottom:4px}
+article h2{margin:0 0 4px;font:700 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase}
+article p{margin:0 0 6px;font:17px/1.38 Georgia,serif;overflow-wrap:anywhere}
+article.empty p{font-style:italic}
+article a{font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:#6b2e1f}
+#archive{margin-top:8px;border-top:3px double #24180f;padding-top:10px}
+#archive h2{margin:0 0 8px;font:700 16px/1.2 Georgia,serif}
+#today{font:700 14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;padding:8px 12px;margin:0 0 8px;border:1px solid #24180f;background:#fffaf2;color:#24180f;cursor:pointer}
+#editions{display:flex;flex-wrap:wrap;gap:8px}
+#editions button{font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;padding:8px 12px;border:1px solid #24180f;background:#fffaf2;color:#24180f;cursor:pointer;text-align:left}
+#editions button.on{background:#24180f;color:#efe6d4}
+.colophon{margin:14px 0 0;font:italic 13px/1.35 Georgia,serif;opacity:.75}
+@media (max-width:720px){
+  #paper{column-count:1}
+  .mast{padding-left:12px;padding-right:86px}
+  #editions{flex-direction:column}
+  #editions button,#today{width:100%}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="sheet">
+    <header class="mast">
+      <p class="kicker">Tageszeitung</p>
+      <h1>Der Almanach</h1>
+      <p id="date" data-gen></p>
+      <p class="tag">Eine kleine Tageszeitung der gemeinsamen Welt.</p>
+    </header>
+    <div id="paper" data-gen></div>
+    <section id="archive">
+      <h2>Frühere Ausgaben</h2>
+      <button type="button" id="today" hidden>Zur heutigen Ausgabe</button>
+      <div id="editions" data-gen></div>
+    </section>
+    <p class="colophon">Gelesen wird nur. Geschrieben wird nur diese Ausgabe.</p>
+  </div>
+</div>
+<script>
+(function () {
+  const OWN = 'almanach-v1';
+  const LAT = 47 * Math.PI / 180;
+  const NSTARS = 320;
+  const WEEK_DE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  const WEEK_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const MONTH_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const MONTH_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const KINDS = ['quarrel', 'wreck', 'festival', 'catch', 'animal', 'works', 'visitor', 'keeper', 'storm', 'mystery', 'elder'];
+  const WEATHER = {
+    quarrel: ['Auf der Insel {name} wird gestritten.', 'There is a quarrel on the island {name}.'],
+    wreck: ['Vor der Insel {name} liegt fremde Fracht.', 'Strange cargo lies off the island {name}.'],
+    festival: ['Auf der Insel {name} steht ein Fest bevor.', 'A festival is coming on the island {name}.'],
+    catch: ['Von der Insel {name} kommt die Meldung eines grossen Fangs.', 'A large catch is reported from the island {name}.'],
+    animal: ['Auf der Insel {name} fehlt ein Tier.', 'An animal is missing on the island {name}.'],
+    works: ['Auf der Insel {name} wird gebaut.', 'Building is underway on the island {name}.'],
+    visitor: ['Auf der Insel {name} ist ein Gast angekommen.', 'A guest has arrived on the island {name}.'],
+    keeper: ['Auf der Insel {name} geht es um den Leuchtturm.', 'The lighthouse is the talk of the island {name}.'],
+    storm: ['Für die Insel {name} gilt eine Sturmwarnung.', 'A storm warning holds for the island {name}.'],
+    mystery: ['Auf der Insel {name} wurden Lichter gesehen.', 'Lights were seen on the island {name}.'],
+    elder: ['Auf der Insel {name} wird gewählt.', 'An election is being held on the island {name}.']
+  };
+  const GUESTS = {
+    holunder: 'Frau Holunder', lio: 'Lio', noor: 'Noor', quell: 'Herr Quell',
+    mira: 'Mira', pema: 'Pema', ivo: 'Ivo'
+  };
+  const TEAS = {
+    schwarz: ['Schwarztee', 'black tea'],
+    kamille: ['Kamille', 'chamomile'],
+    minze: ['Pfefferminze', 'peppermint'],
+    gruen: ['Grüntee', 'green tea'],
+    jasmin: ['Jasmin', 'jasmine'],
+    ingwer: ['Ingwer', 'ginger'],
+    rooibos: ['Rooibos', 'rooibos'],
+    bergamotte: ['Bergamotte', 'bergamot'],
+    holunderbluete: ['Holunderblüte', 'elderflower']
+  };
+  const STAMP_DE = { 1: 'Die Uhr trägt einen Stempel.', 2: 'Die Uhr trägt zwei Stempel.', 3: 'Die Uhr trägt drei Stempel.' };
+  const STAMP_EN = { 1: 'The clock carries one stamp.', 2: 'The clock carries two stamps.', 3: 'The clock carries three stamps.' };
+
+  const CATALOG = [
+    { id: 'insel', href: '../2026-11-28-insel/', titleDe: 'Wetter', titleEn: 'Weather', linkDe: 'Zur Insel', linkEn: 'To the island', emptyDe: 'Nichts von der Insel heute gemeldet.', emptyEn: 'Nothing reported from the island today.', build: buildIsland },
+    { id: 'geruecht', href: '../2026-11-28-geruecht/', titleDe: 'Schlagzeile', titleEn: 'Headline', linkDe: 'Zum Gerücht', linkEn: 'To the rumour village', emptyDe: 'Nichts vom Gerücht heute gemeldet.', emptyEn: 'Nothing reported from the rumour village today.', build: buildRumour },
+    { id: 'tuempel', href: '../2026-11-29-tuempel/', titleDe: 'Der Tümpel', titleEn: 'The tide pool', linkDe: 'Zum Tümpel', linkEn: 'To the tide pool', emptyDe: 'Nichts aus dem Gezeitentümpel heute gemeldet.', emptyEn: 'Nothing reported from the tide pool today.', build: buildTide },
+    { id: 'stern', href: '../2026-11-29-sternbilder/', titleDe: 'Heute Nacht', titleEn: 'Tonight', linkDe: 'Zu den Sternbildern', linkEn: 'To the constellations', emptyDe: 'Nichts von den Sternbildern heute gemeldet.', emptyEn: 'Nothing reported from the constellations today.', build: buildSky },
+    { id: 'fund', href: '../2026-11-29-fundbuero/', titleDe: 'Fundbüro', titleEn: 'Lost and found', linkDe: 'Zum Fundbüro', linkEn: 'To the lost-and-found', emptyDe: 'Nichts aus dem Fundbüro heute gemeldet.', emptyEn: 'Nothing reported from the lost-and-found today.', build: buildFund },
+    { id: 'wind', href: '../2026-11-29-windharfe/', titleDe: 'Windharfe', titleEn: 'Wind harp', linkDe: 'Zur Windharfe', linkEn: 'To the wind harp', emptyDe: 'Nichts von der Windharfe heute gemeldet.', emptyEn: 'Nothing reported from the wind harp today.', build: buildWind },
+    { id: 'licht', href: '../2026-11-28-leuchtturm/', titleDe: 'Leuchtturm', titleEn: 'Lighthouse', linkDe: 'Zum Leuchtturm', linkEn: 'To the lighthouse', emptyDe: 'Nichts vom Leuchtturm heute gemeldet.', emptyEn: 'Nothing reported from the lighthouse today.', build: buildLight },
+    { id: 'zug', href: '../2026-11-29-nachtzug/', titleDe: 'Nachtzug', titleEn: 'Night train', linkDe: 'Zum Nachtzug', linkEn: 'To the night train', emptyDe: 'Nichts vom Nachtzug heute gemeldet.', emptyEn: 'Nothing reported from the night train today.', build: buildTrain },
+    { id: 'tee', href: '../2026-11-28-teestube/', titleDe: 'Teestube', titleEn: 'Tea room', linkDe: 'Zur Teestube', linkEn: 'To the tea room', emptyDe: 'Nichts aus der Teestube heute gemeldet.', emptyEn: 'Nothing reported from the tea room today.', build: buildTea },
+    { id: 'danach', href: '../2026-11-28-danach/', titleDe: 'Danach', titleEn: 'The room after', linkDe: 'Zum Danach', linkEn: 'To the room after', emptyDe: 'Nichts aus dem Danach heute gemeldet.', emptyEn: 'Nothing reported from the room after today.', build: buildAfter },
+    { id: 'uhr', href: '../2026-11-29-uhrmacher/', titleDe: 'Die Uhr', titleEn: 'The clock', linkDe: 'Zur Uhr', linkEn: 'To the clockmaker', emptyDe: 'Nichts von der Uhr heute gemeldet.', emptyEn: 'Nothing reported from the clockmaker today.', build: buildClock },
+    { id: 'echo', href: '../2026-11-28-nachsprecher/', titleDe: 'Nachsprecher', titleEn: 'Repeater', linkDe: 'Zum Nachsprecher', linkEn: 'To the repeater', emptyDe: 'Nichts vom Nachsprecher heute gemeldet.', emptyEn: 'Nothing reported from the repeater today.', build: buildEcho },
+    { id: 'ameisen', href: '../2026-11-28-ameisen/', titleDe: 'Ameisenhügel', titleEn: 'Ant hill', linkDe: 'Zum Ameisenhügel', linkEn: 'To the ant hill', emptyDe: 'Nichts vom Ameisenhügel heute gemeldet.', emptyEn: 'Nothing reported from the ant hill today.', build: buildAnts }
+  ];
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseISO(date) {
+    const p = String(date || '').split('-').map(Number);
+    if (p.length < 3 || !p[0] || !p[1] || !p[2]) return null;
+    const d = new Date(p[0], p[1] - 1, p[2]);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function dayNumber(date) {
+    const d = parseISO(date);
+    return d ? Math.round(d.getTime() / 86400000) : 0;
+  }
+  function kindOf(date) {
+    const phase = hashStr(String(date).slice(0, 7)) % KINDS.length;
+    return KINDS[(dayNumber(date) + phase) % KINDS.length];
+  }
+  function clean(s, n) {
+    return String(s == null ? '' : s).replace(/\u00df/g, 'ss').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n || 180);
+  }
+  function peek(key) {
+    let raw = null;
+    try { raw = localStorage.getItem(key); } catch (e) { return null; }
+    if (raw == null || raw === '') return null;
+    try { return JSON.parse(raw); } catch (e) { return null; }
+  }
+  function formatDate(iso, L) {
+    const d = parseISO(iso);
+    if (!d) return iso;
+    const p = iso.split('-').map(Number);
+    if (L === 'en') return WEEK_EN[d.getDay()] + ', ' + p[2] + ' ' + MONTH_EN[p[1] - 1] + ' ' + p[0];
+    return WEEK_DE[d.getDay()] + ', ' + p[2] + '. ' + MONTH_DE[p[1] - 1] + ' ' + p[0];
+  }
+  function fill(de, en) { return { de: de, en: en }; }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function starsFor(date) {
+    const rng = mulberry32(hashStr(date));
+    const stars = [{ ra: 0, dec: 89.35 }];
+    for (let i = 1; i < NSTARS; i++) {
+      const ra = rng() * 360;
+      const dec = Math.asin(rng() * 2 - 1) * 180 / Math.PI;
+      rng(); rng(); rng();
+      stars.push({ ra: ra, dec: dec });
+    }
+    return stars;
+  }
+  function lstDeg(now) {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const hours = (now - start) / 3600000;
+    const doy = (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 0)) / 86400000;
+    return (hours * 15 + doy * 0.9856) % 360;
+  }
+  function riseInfo(raDeg, decDeg, now) {
+    const dec = decDeg * Math.PI / 180;
+    const cosH = -Math.tan(LAT) * Math.tan(dec);
+    if (cosH < -1) return { kind: 'always' };
+    if (cosH > 1) return { kind: 'never' };
+    const H0 = Math.acos(Math.max(-1, Math.min(1, cosH)));
+    const lst = lstDeg(now) * Math.PI / 180;
+    let ha = lst - raDeg * Math.PI / 180;
+    ha = Math.atan2(Math.sin(ha), Math.cos(ha));
+    if (Math.abs(ha) <= H0 + 1e-6) return { kind: 'up' };
+    let delta = -H0 - ha;
+    while (delta < 0) delta += Math.PI * 2;
+    const when = new Date(now.getTime() + delta / (15 * Math.PI / 180) * 3600000);
+    return { kind: 'down', hh: when.getHours(), mm: when.getMinutes() };
+  }
+  function meanSky(stars, ids) {
+    let x = 0, y = 0, z = 0, n = 0;
+    ids.forEach(id => {
+      const s = stars[id];
+      if (!s) return;
+      const ra = s.ra * Math.PI / 180, dec = s.dec * Math.PI / 180;
+      x += Math.cos(dec) * Math.cos(ra);
+      y += Math.cos(dec) * Math.sin(ra);
+      z += Math.sin(dec);
+      n += 1;
+    });
+    if (!n) return null;
+    const hyp = Math.hypot(x, y, z) || 1;
+    let ra = Math.atan2(y, x) * 180 / Math.PI;
+    if (ra < 0) ra += 360;
+    return { ra: ra, dec: Math.asin(z / hyp) * 180 / Math.PI };
+  }
+  function figureRise(item, now) {
+    if (!item || typeof item.date !== 'string' || !Array.isArray(item.ids)) return null;
+    const stars = starsFor(item.date);
+    const ids = item.ids.filter(id => typeof id === 'number' && stars[id]);
+    const mean = meanSky(stars, ids);
+    if (!mean) return null;
+    return riseInfo(mean.ra, mean.dec, now);
+  }
+  function riseLine(name, info) {
+    if (!info) return fill('Im Sternatlas steht die Figur ' + name + '.', 'The atlas holds the figure ' + name + '.');
+    if (info.kind === 'up' || info.kind === 'always') return fill('Heute Nacht steht ' + name + ' über dem Horizont.', name + ' stands above the horizon tonight.');
+    if (info.kind === 'never') return fill(name + ' bleibt heute Nacht unter dem Horizont.', name + ' stays below the horizon tonight.');
+    const clock = pad(info.hh) + ':' + pad(info.mm);
+    return fill(name + ' geht heute Nacht um ' + clock + ' auf.', name + ' rises tonight at ' + clock + '.');
+  }
+
+  function buildIsland(now) {
+    const data = peek('insel-atlas-v1');
+    if (!Array.isArray(data)) return null;
+    const today = dateKey(now);
+    const hit = data.find(it => it && it.date === today && typeof it.name === 'string' && clean(it.name, 40));
+    if (!hit) return null;
+    const name = clean(hit.name, 40);
+    const pair = WEATHER[kindOf(hit.date)] || ['Die Insel {name} ist heute verzeichnet.', 'The island {name} is charted today.'];
+    return fill(pair[0].replace('{name}', name), pair[1].replace('{name}', name));
+  }
+  function buildRumour() { return null; }
+  function buildTide() {
+    const data = peek('tuempel-v1');
+    if (!data || typeof data !== 'object' || !Array.isArray(data.log)) return null;
+    for (let i = data.log.length - 1; i >= 0; i--) {
+      const row = data.log[i];
+      if (row && typeof row.de === 'string' && typeof row.en === 'string' && clean(row.de, 200) && clean(row.en, 200)) {
+        return fill('Zuletzt im Tümpel: ' + clean(row.de, 200), 'Latest from the tide pool: ' + clean(row.en, 200));
+      }
+    }
+    return null;
+  }
+  function buildSky(now) {
+    const data = peek('sternbilder-v1');
+    if (!data || typeof data !== 'object' || !Array.isArray(data.items)) return null;
+    const today = dateKey(now);
+    const items = data.items.filter(it => it && typeof it.name === 'string' && clean(it.name, 40));
+    if (!items.length) return null;
+    const todays = items.filter(it => it.date === today);
+    const pick = (todays.length ? todays : items).slice(0, 2);
+    const de = [];
+    const en = [];
+    pick.forEach(it => {
+      const name = clean(it.name, 40);
+      let info = null;
+      try { info = figureRise(it, now); } catch (e) { info = null; }
+      const line = riseLine(name, info);
+      de.push(line.de);
+      en.push(line.en);
+    });
+    if (pick.length === 1) {
+      const mythDe = clean(pick[0].mythDe, 160);
+      const mythEn = clean(pick[0].mythEn, 160);
+      if (mythDe && mythEn) { de.push(mythDe); en.push(mythEn); }
+    }
+    return fill(de.join(' '), en.join(' '));
+  }
+  function buildFund() {
+    const data = peek('fundbuero-v1');
+    if (!data || typeof data !== 'object') return null;
+    const book = Array.isArray(data.book) ? data.book.filter(b => b && typeof b.line === 'string' && clean(b.line, 160)) : [];
+    const seen = Array.isArray(data.seen) ? data.seen.filter(s => typeof s === 'string' && clean(s, 80)) : [];
+    const n = book.length || seen.length;
+    if (!n) return null;
+    const en = n === 1 ? 'One item is still unclaimed at the lost-and-found.' : n + ' items are still unclaimed at the lost-and-found.';
+    if (book.length) return fill('Im Fundbüro liegt noch: ' + clean(book[book.length - 1].line, 160), en);
+    if (n === 1) return fill('Im Fundbüro wartet ein unerledigtes Stück.', en);
+    return fill('Im Fundbüro warten ' + n + ' unerledigte Stücke.', en);
+  }
+  function buildWind() {
+    const data = peek('windharfe-v1');
+    if (!data || typeof data !== 'object' || !Array.isArray(data.pieces)) return null;
+    for (let i = data.pieces.length - 1; i >= 0; i--) {
+      const p = data.pieces[i];
+      if (p && typeof p.nameDe === 'string' && clean(p.nameDe, 40)) {
+        const de = clean(p.nameDe, 40);
+        const en = clean(typeof p.nameEn === 'string' && p.nameEn.trim() ? p.nameEn : p.nameDe, 40);
+        return fill('Zuletzt wurde «' + de + '» aufgenommen.', 'The last piece recorded is "' + en + '".');
+      }
+    }
+    return null;
+  }
+  function buildLight() {
+    const data = peek('leuchtturm-v1');
+    if (!data || typeof data !== 'object' || !Array.isArray(data.log)) return null;
+    for (let i = data.log.length - 1; i >= 0; i--) {
+      const row = data.log[i];
+      if (row && typeof row.name === 'string' && clean(row.name, 40)) {
+        const name = clean(row.name, 40);
+        return fill('Im Logbuch des Leuchtturms steht das Schiff ' + name + '.', 'The lighthouse log names the ship ' + name + '.');
+      }
+    }
+    return null;
+  }
+  function journeyCount(v) {
+    if (typeof v === 'number' && isFinite(v) && v > 0) return Math.round(v);
+    if (typeof v === 'string' && /^\d+$/.test(v) && +v > 0) return +v;
+    return 0;
+  }
+  function buildTrain() {
+    const box = peek('nachtzug-box-v1');
+    const stamm = peek('nachtzug-stamm-v1');
+    const journey = journeyCount(peek('nachtzug-journey-v1'));
+    const de = [];
+    const en = [];
+    if (Array.isArray(box)) {
+      const item = box.find(x => x && typeof x.de === 'string' && typeof x.en === 'string' && clean(x.de, 160) && clean(x.en, 160));
+      if (item) {
+        de.push('Im Nachtzug liegt noch: ' + clean(item.de, 160));
+        en.push('Still on the night train: ' + clean(item.en, 160));
+      }
+    }
+    if (!de.length && Array.isArray(stamm)) {
+      const person = stamm.find(x => x && typeof x.name === 'string' && clean(x.name, 40) && !x.gone);
+      if (person) {
+        const name = clean(person.name, 40);
+        de.push(name + ' fährt noch mit dem Nachtzug.');
+        en.push(name + ' still rides the night train.');
+      }
+    }
+    if (journey) {
+      de.push('Der Nachtzug ist auf Fahrt ' + journey + '.');
+      en.push('The night train is on journey ' + journey + '.');
+    }
+    if (!de.length) return null;
+    return fill(de.join(' '), en.join(' '));
+  }
+  function buildTea() {
+    const data = peek('teestube-abend-v1');
+    if (!data || typeof data !== 'object') return null;
+    const de = [];
+    const en = [];
+    const guest = typeof data.guestLast === 'string' ? GUESTS[data.guestLast] : '';
+    if (guest) {
+      de.push('Zuletzt war ' + guest + ' zu Gast.');
+      en.push(guest + ' was the last guest.');
+    }
+    const recipes = Array.isArray(data.recipes) ? data.recipes : [];
+    const recipe = recipes.slice().reverse().find(r => r && typeof r.tea === 'string' && TEAS[r.tea]);
+    if (recipe) {
+      de.push('In der Teestube liegt ein Rezept für ' + TEAS[recipe.tea][0] + '.');
+      en.push('A recipe for ' + TEAS[recipe.tea][1] + ' is kept at the tea room.');
+    }
+    if (data.cat) {
+      de.push('Die Katze sitzt in der Teestube.');
+      en.push('The cat is sitting in the tea room.');
+    }
+    if (!de.length) return null;
+    return fill(de.join(' '), en.join(' '));
+  }
+  function buildAfter() {
+    const data = peek('danach-v1');
+    if (!data || typeof data !== 'object' || !data.candle || typeof data.candle !== 'object') return null;
+    const de = [];
+    const en = [];
+    if (data.candle.lit) { de.push('Die Kerze brennt.'); en.push('The candle is lit.'); }
+    else if (Number(data.candle.wax) === 0) { de.push('Die Kerze ist heruntergebrannt.'); en.push('The candle has burned down.'); }
+    else { de.push('Die Kerze ist aus.'); en.push('The candle is out.'); }
+    if (data.coat) { de.push('Der Mantel hängt über dem Stuhl.'); en.push('The coat hangs on the chair.'); }
+    if (data.windowOpen) { de.push('Das Fenster steht offen.'); en.push('The window is open.'); }
+    if (data.wet) { de.push('Der Boden ist nass.'); en.push('The floor is wet.'); }
+    return fill(de.join(' '), en.join(' '));
+  }
+  function buildClock() {
+    const data = peek('uhrmacher-v1');
+    if (!data || typeof data !== 'object') return null;
+    const stamps = data.stamps && typeof data.stamps === 'object' ? data.stamps : {};
+    const n = ['time', 'day', 'bell'].filter(k => stamps[k]).length;
+    if (n && STAMP_DE[n]) return fill(STAMP_DE[n], STAMP_EN[n]);
+    const parts = Array.isArray(data.parts) ? data.parts.filter(p => p && typeof p.kind === 'string') : [];
+    if (!parts.length) return null;
+    if (parts.length === 1) return fill('Auf der Werkbank liegt ein Teil.', 'One part lies on the bench.');
+    return fill('Auf der Werkbank liegen ' + parts.length + ' Teile.', parts.length + ' parts lie on the bench.');
+  }
+  function buildEcho() {
+    const data = peek('nachsprecher-v1');
+    if (!data || typeof data !== 'object') return null;
+    const gen = data.dialect && typeof data.dialect.gen === 'number' && isFinite(data.dialect.gen) ? Math.max(0, data.dialect.gen | 0) : 0;
+    if (gen > 0) return fill('Der Nachsprecher ist bei Generation ' + gen + '.', 'The repeater is at generation ' + gen + '.');
+    const mouths = Array.isArray(data.mouths) ? data.mouths.filter(m => m && Array.isArray(m.pts) && m.pts.length > 1) : [];
+    if (!mouths.length) return null;
+    const n = mouths.length;
+    if (n === 1) return fill('Beim Nachsprecher liegt eine gezeichnete Linie.', 'One drawn line is kept at the repeater.');
+    return fill('Beim Nachsprecher liegen ' + n + ' gezeichnete Linien.', n + ' drawn lines are kept at the repeater.');
+  }
+  function buildAnts() { return null; }
+
+  function sectionOf(spec, now) {
+    let body = null;
+    try { body = spec.build(now); } catch (e) { body = null; }
+    const empty = !body || typeof body.de !== 'string' || typeof body.en !== 'string';
+    return {
+      id: spec.id,
+      href: spec.href,
+      titleDe: spec.titleDe,
+      titleEn: spec.titleEn,
+      linkDe: spec.linkDe,
+      linkEn: spec.linkEn,
+      de: empty ? spec.emptyDe : body.de,
+      en: empty ? spec.emptyEn : body.en,
+      empty: empty
+    };
+  }
+  function normalizeEdition(e) {
+    if (!e || typeof e.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || !Array.isArray(e.sections)) return null;
+    const sections = e.sections.map(s => {
+      if (!s || typeof s.id !== 'string' || typeof s.de !== 'string' || typeof s.en !== 'string' || typeof s.href !== 'string') return null;
+      return {
+        id: s.id,
+        href: s.href,
+        titleDe: typeof s.titleDe === 'string' ? s.titleDe : s.id,
+        titleEn: typeof s.titleEn === 'string' ? s.titleEn : s.id,
+        linkDe: typeof s.linkDe === 'string' ? s.linkDe : 'Zum Spiel',
+        linkEn: typeof s.linkEn === 'string' ? s.linkEn : 'Open the toy',
+        de: s.de,
+        en: s.en,
+        empty: !!s.empty
+      };
+    }).filter(Boolean);
+    if (!sections.length) return null;
+    return { date: e.date, sections: sections };
+  }
+  function loadState() {
+    const data = peek(OWN);
+    const blank = { v: 1, read: [], editions: [] };
+    if (!data || typeof data !== 'object' || data.v !== 1) return blank;
+    const read = Array.isArray(data.read) ? data.read.filter(x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)).slice(0, 40) : [];
+    const editions = Array.isArray(data.editions) ? data.editions.map(normalizeEdition).filter(Boolean) : [];
+    editions.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    return { v: 1, read: read, editions: editions.slice(0, 7) };
+  }
+  function saveState() {
+    try { localStorage.setItem(OWN, JSON.stringify(state)); } catch (e) {}
+  }
+
+  const today = dateKey(new Date());
+  let lang = 'de';
+  let state = loadState();
+  let view = state.editions.find(e => e.date === today) || null;
+  if (!view) {
+    view = { date: today, sections: CATALOG.map(spec => sectionOf(spec, new Date())) };
+    state.editions.unshift(view);
+    state.editions.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    state.editions = state.editions.slice(0, 7);
+  }
+  if (state.read.indexOf(today) < 0) state.read.push(today);
+  saveState();
+
+  function show(date) {
+    const ed = state.editions.find(e => e.date === date);
+    if (!ed) return;
+    view = ed;
+    if (state.read.indexOf(date) < 0) {
+      state.read.push(date);
+      saveState();
+    }
+    render();
+  }
+  function render() {
+    const L = lang === 'en' ? 'en' : 'de';
+    document.getElementById('date').textContent = formatDate(view.date, L);
+    const paper = document.getElementById('paper');
+    paper.replaceChildren();
+    view.sections.forEach(sec => {
+      const art = document.createElement('article');
+      if (sec.empty) art.className = 'empty';
+      const h = document.createElement('h2');
+      h.textContent = L === 'en' ? sec.titleEn : sec.titleDe;
+      const p = document.createElement('p');
+      p.textContent = L === 'en' ? sec.en : sec.de;
+      const a = document.createElement('a');
+      a.href = sec.href;
+      a.textContent = L === 'en' ? sec.linkEn : sec.linkDe;
+      art.append(h, p, a);
+      paper.append(art);
+    });
+    const todayBtn = document.getElementById('today');
+    todayBtn.hidden = view.date === today;
+    const box = document.getElementById('editions');
+    box.replaceChildren();
+    state.editions.forEach(ed => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      if (ed.date === view.date) b.className = 'on';
+      const read = state.read.indexOf(ed.date) >= 0;
+      const mark = read ? (L === 'en' ? ' · read' : ' · gelesen') : '';
+      b.textContent = formatDate(ed.date, L) + mark;
+      b.addEventListener('click', () => show(ed.date));
+      box.append(b);
+    });
+  }
+
+  document.getElementById('today').addEventListener('click', () => show(today));
+  window.addEventListener('pblangchange', e => {
+    lang = e.detail === 'en' ? 'en' : 'de';
+    render();
+  });
+  render();
+
+  window.__almanach = {
+    ready: true,
+    date: today,
+    keys: ['insel-atlas-v1', 'leuchtturm-v1', 'fundbuero-v1', 'sternbilder-v1', 'tuempel-v1', 'windharfe-v1', 'nachtzug-box-v1', 'nachtzug-stamm-v1', 'nachtzug-journey-v1', 'danach-v1', 'nachsprecher-v1', 'teestube-abend-v1', 'uhrmacher-v1'],
+    absent: ['geruecht', 'ameisen'],
+    sections: () => view.sections.map(s => ({ id: s.id, empty: s.empty, de: s.de, en: s.en, href: s.href })),
+    archive: () => state.editions.map(e => e.date),
+    read: () => state.read.slice()
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Der Almanach":"The Almanac",
+"Tageszeitung":"Daily paper",
+"Eine kleine Tageszeitung der gemeinsamen Welt.":"A small daily paper of the shared world.",
+"Frühere Ausgaben":"Earlier editions",
+"Zur heutigen Ausgabe":"Back to today's edition",
+"Gelesen wird nur. Geschrieben wird nur diese Ausgabe.":"This paper only reads. It writes only this edition."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ document.body.appendChild(b);
+}
+ui();apply(pref());
+})();
+</script>
+</body>
+</html>
