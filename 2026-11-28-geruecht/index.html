@@ -14,7 +14,13 @@ html,body{margin:0;height:100%;background:#f3e2c4;color:#3a2a22;font-family:Geor
 header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
 h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.02em;line-height:1.05}
 #hint{margin:3px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.62}
-#bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a48;background:#fffaf2;color:#3a2a22;cursor:pointer;touch-action:manipulation}
+#headBtns{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#bSound,#bNew{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a48;background:#fffaf2;color:#3a2a22;cursor:pointer;touch-action:manipulation}
+#ask{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+#ask[hidden]{display:none}
+#ask p{margin:0;font:600 13px/1.3 system-ui,sans-serif}
+#bYes,#bNo{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 10px;border-radius:999px;border:1px solid #c4a888;background:#fffaf2;color:#3a2a22;cursor:pointer;touch-action:manipulation}
+#bYes{background:#a6523c;color:#fffaf2;border-color:#7a3828}
 #bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#1d3a30}
 #body{flex:1;min-height:0;display:flex}
 #stage{flex:1;min-width:0;min-height:140px;position:relative}
@@ -67,7 +73,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       <p id="hint">Such dir jemanden und flüster ein paar Worte.</p>
       <p id="phase">Morgen</p>
     </div>
-    <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+    <div id="headBtns">
+      <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
+      <button type="button" id="bNew">Neues Dorf</button>
+    </div>
   </header>
   <div id="body">
     <div id="stage"><canvas id="c" aria-label="Ein Dorf von oben"></canvas></div>
@@ -91,6 +100,11 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       <p id="line"></p>
       <button type="button" id="whisper">Flüstern</button>
       <button type="button" id="counter">Dagegen</button>
+    </div>
+    <div id="ask" hidden>
+      <p>Das Dorf vergessen und neu beginnen?</p>
+      <button type="button" id="bYes">Ja, neu</button>
+      <button type="button" id="bNo">Doch nicht</button>
     </div>
   </footer>
 </div>
@@ -214,7 +228,10 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   let seenPhase = 'morning';
   let mindChanges = 0;
   let forgotCount = 0;
+  let nights = 0;
   let prevSnap = null;
+  const STORE = 'geruecht-v1';
+  const NIGHT_MS = 8 * 60 * 60 * 1000;
   const usedLines = new Set();
   const rumours = [];
   const villagers = [];
@@ -494,6 +511,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     }
     renderTree();
     click();
+    save();
   }
   function hear(i, words, counter) {
     const v = villagers[i];
@@ -737,6 +755,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   function syncPhase() {
     const p = clock();
     if (p !== seenPhase) {
+      if (p === 'night') nights++;
       seenPhase = p;
       villagers.forEach(v => setDest(v));
     }
@@ -1090,6 +1109,184 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   });
   window.addEventListener('resize', fit);
 
+  function wordsOk(w) {
+    const limits = [SUBJ.length, VERB.length, OBJ.length, PLACE.length];
+    return Array.isArray(w) && w.length === 4 && w.every((n, i) => typeof n === 'number' && n >= -1 && n < limits[i]);
+  }
+  function pack() {
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      time: time,
+      noted: noted,
+      nights: nights,
+      mindChanges: mindChanges,
+      forgotCount: forgotCount,
+      focusId: focusId,
+      seenPhase: seenPhase,
+      prevSnap: prevSnap,
+      used: [...usedLines],
+      chronicle: chronicle.slice(0, 12),
+      rumours: rumours.map(r => ({
+        id: r.id, parent: r.parent, by: r.by, words: r.words.slice(),
+        counter: !!r.counter, against: r.against, t: r.t, lastTold: r.lastTold,
+        hops: (r.hops || []).slice(-16)
+      })),
+      villagers: villagers.map(v => ({
+        i: v.i, first: v.first, sure: v.sure, belief: v.belief,
+        x: +v.x.toFixed(4), y: +v.y.toFixed(4), dest: v.dest,
+        tx: +v.tx.toFixed(4), ty: +v.ty.toFixed(4),
+        cool: v.cool || 0, wait: v.wait || 0
+      }))
+    };
+  }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(pack())); } catch (e) {}
+  }
+  function awayLine(n) {
+    if (n <= 1) return 'Während du weg warst, verging eine Nacht.';
+    return 'Während du weg warst, vergingen ' + n + ' Nächte.';
+  }
+  function crossNights(maxN) {
+    let crossed = 0;
+    let guard = 0;
+    while (crossed < maxN && guard < 4000) {
+      const before = clock();
+      time += 0.2;
+      step(0.2);
+      if (before !== 'night' && clock() === 'night') crossed++;
+      guard++;
+    }
+    return crossed;
+  }
+  function applyVillage(src) {
+    const by = new Map();
+    src.forEach(row => { if (row && typeof row.i === 'number') by.set(row.i, row); });
+    villagers.forEach(v => {
+      const row = by.get(v.i);
+      if (!row) return;
+      v.first = typeof row.first === 'number' ? row.first : -1;
+      v.sure = typeof row.sure === 'number' ? row.sure : 0;
+      v.belief = typeof row.belief === 'number' ? row.belief : -1;
+      v.x = Math.max(0, Math.min(1, Number(row.x) || v.x));
+      v.y = Math.max(0, Math.min(1, Number(row.y) || v.y));
+      v.dest = typeof row.dest === 'number' ? row.dest : v.dest;
+      v.tx = typeof row.tx === 'number' ? row.tx : v.tx;
+      v.ty = typeof row.ty === 'number' ? row.ty : v.ty;
+      v.cool = typeof row.cool === 'number' ? row.cool : 0;
+      v.wait = typeof row.wait === 'number' ? row.wait : 0;
+      v.say = null;
+      v.sayUntil = 0;
+    });
+  }
+  function load() {
+    let raw = null;
+    try { raw = localStorage.getItem(STORE); } catch (e) { return false; }
+    if (raw == null) return false;
+    let d = null;
+    try { d = JSON.parse(raw); } catch (e) { return false; }
+    if (!d || d.v !== 1 || !Array.isArray(d.villagers) || d.villagers.length < NAMES.length) return false;
+    if (!Array.isArray(d.rumours) || !Array.isArray(d.chronicle)) return false;
+    if (!d.rumours.every(r => r && wordsOk(r.words) && typeof r.id === 'number')) return false;
+    rumours.length = 0;
+    d.rumours.slice(0, 48).forEach(r => {
+      const words = r.words.map(n => n | 0);
+      const counter = !!r.counter;
+      const against = typeof r.against === 'number' ? r.against : -1;
+      rumours.push({
+        id: r.id | 0,
+        k: keyOf(words, counter, against),
+        parent: typeof r.parent === 'number' ? r.parent : null,
+        by: typeof r.by === 'number' ? r.by : 0,
+        words: words,
+        counter: counter,
+        against: against,
+        t: typeof r.t === 'number' ? r.t : 0,
+        lastTold: typeof r.lastTold === 'number' ? r.lastTold : 0,
+        hops: Array.isArray(r.hops) ? r.hops.filter(h => h && typeof h.a === 'number').slice(-16) : []
+      });
+    });
+    applyVillage(d.villagers);
+    villagers.forEach(v => {
+      if (v.belief >= 0 && !rumours.some(r => r.id === v.belief)) v.belief = -1;
+    });
+    chronicle.length = 0;
+    d.chronicle.filter(line => typeof line === 'string' && line).slice(-12).forEach(line => chronicle.push(line));
+    usedLines.clear();
+    if (Array.isArray(d.used)) d.used.forEach(line => { if (typeof line === 'string') usedLines.add(line); });
+    chronicle.forEach(line => usedLines.add(line));
+    time = typeof d.time === 'number' && d.time >= 0 ? d.time : 0;
+    noted = typeof d.noted === 'number' && d.noted >= 1 ? d.noted | 0 : Math.max(1, dayIndex());
+    nights = typeof d.nights === 'number' && d.nights >= 0 ? d.nights | 0 : 0;
+    mindChanges = typeof d.mindChanges === 'number' ? d.mindChanges | 0 : 0;
+    forgotCount = typeof d.forgotCount === 'number' ? d.forgotCount | 0 : 0;
+    focusId = typeof d.focusId === 'number' ? d.focusId : -1;
+    seenPhase = d.seenPhase === 'night' || d.seenPhase === 'day' || d.seenPhase === 'morning' ? d.seenPhase : clock();
+    prevSnap = d.prevSnap && typeof d.prevSnap === 'object' ? d.prevSnap : null;
+    const gap = typeof d.savedAt === 'number' ? Date.now() - d.savedAt : 0;
+    const want = gap >= NIGHT_MS ? Math.min(3, Math.floor(gap / NIGHT_MS)) : 0;
+    if (want > 0) {
+      const crossed = crossNights(want);
+      const n = crossed > 0 ? crossed : want;
+      chronicle.push(awayLine(Math.min(3, n)));
+      if (chronicle.length > 12) chronicle.splice(0, chronicle.length - 12);
+    }
+    return true;
+  }
+  function freshVillage() {
+    rumours.length = 0;
+    chronicle.length = 0;
+    usedLines.clear();
+    time = 0;
+    noted = 1;
+    nights = 0;
+    mindChanges = 0;
+    forgotCount = 0;
+    prevSnap = null;
+    focusId = -1;
+    picked = -1;
+    choice = [-1, -1, -1, -1];
+    seenPhase = clock();
+    villagers.forEach((v, i) => {
+      v.first = -1;
+      v.sure = 0;
+      v.belief = -1;
+      v.say = null;
+      v.sayUntil = 0;
+      v.cool = 0;
+      v.wait = 0;
+      v.x = 0.12 + (i % 8) * 0.1;
+      v.y = 0.24 + Math.floor(i / 8) * 0.16;
+      setDest(v, (i % 7) / 7);
+    });
+    renderTree();
+    renderChron();
+    renderWho();
+    renderChips();
+    renderLine();
+    paintPhase();
+    save();
+  }
+  function showAsk(on) {
+    $('ask').hidden = !on;
+    $('bNew').hidden = !!on;
+  }
+  $('bNew').addEventListener('click', () => showAsk(true));
+  $('bNo').addEventListener('click', () => showAsk(false));
+  $('bYes').addEventListener('click', () => { showAsk(false); freshVillage(); });
+  if (!load()) freshVillage();
+  else {
+    renderTree();
+    renderChron();
+    renderWho();
+    renderChips();
+    renderLine();
+    paintPhase();
+    save();
+  }
+  window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
+
   window.__geruecht = {
     ready: false,
     snap() {
@@ -1111,6 +1308,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
         who: $('who').textContent,
         phase: clock(),
         day: dayIndex(),
+        nights: nights,
         focus: focusId,
         chronicle: chronicle.slice(),
         tree: $('tree').innerText
@@ -1132,6 +1330,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       renderTree();
       renderChron();
     },
+    fresh: freshVillage,
     starve(id) {
       const r = rumours[id];
       if (r) r.lastTold = time - 100;
@@ -1145,6 +1344,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
     last = ts;
     time += dt;
+    if ((time % 2) < dt) save();
     if (W < 2) fit();
     step(dt);
     syncSound();
@@ -1284,7 +1484,13 @@ var SRC='de',CORNER='tr',D={
 "Am Brunnen redete man von anderem. Die Brücke schwieg weiter.":"At the well people spoke of other things. The bridge stayed silent.",
 "Der Abend kam ohne eine neue Fassung.":"Evening came without a new version.",
 "Man nickte sich zu und liess die Geschichten liegen.":"People nodded to each other and left the stories lying.",
-"Am #. Tag schwieg das Dorf, und der Wind trug kein Wort weiter.":"On day #, the village was silent, and the wind carried no word on."
+"Am #. Tag schwieg das Dorf, und der Wind trug kein Wort weiter.":"On day #, the village was silent, and the wind carried no word on.",
+"Neues Dorf":"New village",
+"Das Dorf vergessen und neu beginnen?":"Forget the village and start again?",
+"Ja, neu":"Yes, start again",
+"Doch nicht":"Not now",
+"Während du weg warst, verging eine Nacht.":"While you were away, one night passed.",
+"Während du weg warst, vergingen # Nächte.":"While you were away, # nights passed."
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}

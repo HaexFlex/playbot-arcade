@@ -1,6 +1,6 @@
 # The Rumour: plan
 
-One self-contained `index.html`. Swiss German on the page, English through `playbot-lang`. Nothing is saved except the language.
+One self-contained `index.html`. Swiss German on the page, English through `playbot-lang`. The village is saved under `geruecht-v1`.
 
 ## Done
 
