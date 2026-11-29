@@ -51,6 +51,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   </div>
   <footer>
     <button type="button" id="bMode">Rätsel</button>
+    <button type="button" id="bHint">Hinweis</button>
     <button type="button" id="bDrop">Murmel</button>
     <button type="button" id="cRed" class="red on">Rot</button>
     <button type="button" id="cBlue" class="blue">Blau</button>
@@ -92,8 +93,13 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   let drag = null;
   let note = '';
   let lang = 'de';
+  let rings = 0;
+  let simming = false;
+  const dayCache = {};
 
-  function blank() { return { v: 1, slot: 0, boards: [null, null, null, null, null] }; }
+  function blank() {
+    return { v: 1, slot: 0, boards: [null, null, null, null, null], streak: 0, lastSolved: '', solved: [] };
+  }
   function $(id) { return document.getElementById(id); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function hash(s) {
@@ -106,6 +112,17 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     const p = n => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
+  function isoDate(d) {
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function prevDate(iso) {
+    const p = iso.split('-').map(Number);
+    const d = new Date(p[0], p[1] - 1, p[2]);
+    d.setDate(d.getDate() - 1);
+    return isoDate(d);
+  }
+  function mix(h, i) { return hash(String(h) + ':' + i); }
   function rotPt(x, y, r) {
     let cx = x - 0.5, cy = y - 0.5;
     for (let i = 0; i < (r & 3); i++) { const nx = -cy; cy = cx; cx = nx; }
@@ -216,43 +233,270 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     tunnels = 0;
     escaped = 0;
     delivered = 0;
+    rings = 0;
     spawnAcc = 0.28;
-    pieces.forEach(p => { p.flips = 0; });
+    pieces.forEach(p => { p.flips = 0; if (p.t === 'see') p.side = 0; });
   }
   function enqueue(color, x) { queue.push({ color: color, x: x }); }
   function dropOne(color, x) { enqueue(color || dropColour, x == null ? hopper + 0.5 : x); }
 
-  function makePuzzle(date) {
-    const h = hash(date || todayKey());
-    const blueRight = (h & 1) === 0;
-    const locked = [];
-    const solution = [];
-    const drops = [];
-    function chute(color, rampX, rot, funnelX) {
-      locked.push({ t: 'ramp', x: rampX, y: 1, rot: rot, lock: true });
-      locked.push({ t: 'bell', x: funnelX, y: 6, rot: 0, lock: true });
-      locked.push({ t: 'cup', x: funnelX, y: 10, rot: 0, color: color, lock: true });
-      solution.push({ t: 'funnel', x: funnelX, y: 3, rot: 0 });
-      drops.push({ color: color, x: rampX + (rot === 0 ? 0.36 : 0.64) });
+  const RIGHT = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]];
+  const LEFT = [[1, 0], [2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6]];
+  const SEES = [
+    { see: 3, right: 4, left: 2, gold: { ramp: 6, rot: 0, funnel: 7 } },
+    { see: 4, right: 5, left: 3, gold: { ramp: 1, rot: 1, funnel: 0 } }
+  ];
+
+  function permute(arr, h) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = mix(h, i) % (i + 1);
+      const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
     }
-    chute('red', 0, 0, 1);
-    if (blueRight) {
-      chute('blue', 3, 0, 4);
-      chute('gold', 6, 1, 5);
-    } else {
-      chute('blue', 4, 1, 3);
-      chute('gold', 7, 1, 6);
-    }
-    return { date: date || todayKey(), locked: locked, solution: solution, drops: drops, n: solution.length, blueRight: blueRight };
+    return a;
   }
-  function enterPuzzle() {
+  function pickChutes(h) {
+    const pool = [];
+    RIGHT.forEach(p => pool.push({ rot: 0, ramp: p[0], funnel: p[1] }));
+    LEFT.forEach(p => pool.push({ rot: 1, ramp: p[0], funnel: p[1] }));
+    const order = pool.map((p, i) => ({ p: p, k: mix(h, 20 + i) }));
+    order.sort((a, b) => a.k - b.k);
+    const chosen = [];
+    const used = {};
+    order.forEach(o => {
+      if (chosen.length >= 3) return;
+      if (used[o.p.ramp] || used[o.p.funnel]) return;
+      used[o.p.ramp] = 1;
+      used[o.p.funnel] = 1;
+      chosen.push(o.p);
+    });
+    return chosen.length === 3 ? chosen : null;
+  }
+  function scatter(locked, usedCols, h) {
+    const free = [];
+    for (let x = 0; x < COLS; x++) if (!usedCols[x]) free.push(x);
+    if (!free.length) return;
+    const bx = free[h % free.length];
+    const by = 5 + (mix(h, 3) % 3);
+    locked.push({ t: 'bump', x: bx, y: by, rot: 0, lock: true });
+    const cells = [];
+    free.forEach(x => {
+      for (let y = 4; y <= 8; y++) {
+        if (x === bx && y === by) continue;
+        cells.push({ x: x, y: y });
+      }
+    });
+    const nBlock = 2 + (mix(h, 4) % 2);
+    for (let i = 0; i < nBlock && cells.length; i++) {
+      const k = mix(h, 30 + i) % cells.length;
+      const c = cells.splice(k, 1)[0];
+      locked.push({ t: 'block', x: c.x, y: c.y, rot: 0, lock: true });
+    }
+  }
+  function chuteLayout(h, kind) {
+    const chutes = pickChutes(h);
+    if (!chutes) return null;
+    const colors = permute(['red', 'blue', 'gold'], h);
+    const locked = [];
+    const slots = [];
+    const drops = [];
+    const used = {};
+    const bell = kind === 4;
+    const n = kind === 2 ? 2 : (kind === 3 ? 4 : 3);
+    const stars = (kind === 3 || kind === 4) ? 2 : 1;
+    chutes.forEach((c, i) => {
+      locked.push({ t: 'ramp', x: c.ramp, y: 1, rot: c.rot, lock: true });
+      locked.push({ t: 'cup', x: c.funnel, y: 10, rot: 0, color: colors[i], lock: true });
+      used[c.ramp] = 1;
+      used[c.funnel] = 1;
+      if (kind === 2 && i === 2) locked.push({ t: 'funnel', x: c.funnel, y: 3, rot: 0, lock: true });
+      else slots.push({ x: c.funnel, y: 3 });
+      if (bell && i === 0) locked.push({ t: 'bell', x: c.funnel, y: 6, rot: 0, lock: true });
+      const x = c.ramp + (c.rot === 0 ? 0.36 : 0.64);
+      drops.push({ color: colors[i], x: x });
+      drops.push({ color: colors[i], x: x });
+    });
+    scatter(locked, used, h);
+    return { locked: locked, slots: slots, drops: drops, n: n, stars: stars, bell: bell, see: false };
+  }
+  function seeLayout(h, withBell) {
+    const g = SEES[h % SEES.length];
+    const colors = permute(['red', 'blue', 'gold'], h);
+    const locked = [
+      { t: 'see', x: g.see, y: 2, rot: 0, lock: true },
+      { t: 'cup', x: g.right, y: 10, rot: 0, color: colors[0], lock: true },
+      { t: 'cup', x: g.left, y: 10, rot: 0, color: colors[1], lock: true },
+      { t: 'ramp', x: g.gold.ramp, y: 1, rot: g.gold.rot, lock: true },
+      { t: 'cup', x: g.gold.funnel, y: 10, rot: 0, color: colors[2], lock: true }
+    ];
+    if (withBell) locked.push({ t: 'bell', x: g.right, y: 6, rot: 0, lock: true });
+    const used = {};
+    [g.see, g.right, g.left, g.gold.ramp, g.gold.funnel].forEach(c => { used[c] = 1; });
+    scatter(locked, used, h);
+    const x = g.see + 0.5;
+    const gx = g.gold.ramp + (g.gold.rot === 0 ? 0.36 : 0.64);
+    const drops = [
+      { color: colors[0], x: x },
+      { color: colors[1], x: x },
+      { color: colors[0], x: x },
+      { color: colors[1], x: x },
+      { color: colors[2], x: gx },
+      { color: colors[2], x: gx }
+    ];
+    return {
+      locked: locked,
+      slots: [{ x: g.right, y: 3 }, { x: g.left, y: 3 }, { x: g.gold.funnel, y: 3 }],
+      drops: drops,
+      n: withBell ? 5 : 4,
+      stars: 3,
+      bell: withBell,
+      see: true
+    };
+  }
+  function knownSpec() {
+    const chutes = [
+      { rot: 0, ramp: 0, funnel: 1, color: 'red' },
+      { rot: 0, ramp: 3, funnel: 4, color: 'blue' },
+      { rot: 1, ramp: 6, funnel: 5, color: 'gold' }
+    ];
+    const locked = [];
+    const slots = [];
+    const drops = [];
+    chutes.forEach(c => {
+      locked.push({ t: 'ramp', x: c.ramp, y: 1, rot: c.rot, lock: true });
+      locked.push({ t: 'cup', x: c.funnel, y: 10, rot: 0, color: c.color, lock: true });
+      slots.push({ x: c.funnel, y: 3 });
+      const x = c.ramp + (c.rot === 0 ? 0.36 : 0.64);
+      drops.push({ color: c.color, x: x });
+      drops.push({ color: c.color, x: x });
+    });
+    locked.push({ t: 'bump', x: 7, y: 8, rot: 0, lock: true });
+    locked.push({ t: 'block', x: 7, y: 5, rot: 0, lock: true });
+    locked.push({ t: 'block', x: 2, y: 7, rot: 0, lock: true });
+    return { locked: locked, slots: slots, drops: drops, n: 3, stars: 1, bell: false, see: false };
+  }
+  function layoutFor(date, salt) {
+    const h = hash(date + '#' + salt);
+    const kind = h % 7;
+    if (kind === 5) return seeLayout(h, false);
+    if (kind === 6) return seeLayout(h, true);
+    return chuteLayout(h, kind);
+  }
+  function goalMet(drops, bell) {
+    const each = ['red', 'blue', 'gold'].every(c => cupCount(c) >= drops.filter(d => d.color === c).length);
+    const flying = marbles.some(m => m.alive) || queue.length;
+    if (flying || !each || escaped > 0) return false;
+    if (bell && rings < 1) return false;
+    return true;
+  }
+  function trial(base, extra, drops, bell) {
+    const snap = {
+      pieces: pieces, marbles: marbles, queue: queue, tunnels: tunnels,
+      escaped: escaped, delivered: delivered, spawnAcc: spawnAcc, rings: rings, note: note
+    };
+    simming = true;
+    pieces = base.map(p => Object.assign({}, p, { side: 0, flips: 0, id: nextId++ }));
+    extra.forEach(e => addPiece(e.t, e.x, e.y, e.rot || 0, {}));
+    clearRun();
+    drops.forEach(d => enqueue(d.color, d.x));
+    for (let i = 0; i < 480; i++) {
+      physics(DT);
+      if (!queue.length && marbles.every(m => !m.alive)) break;
+    }
+    const win = goalMet(drops, bell);
+    simming = false;
+    pieces = snap.pieces;
+    marbles = snap.marbles;
+    queue = snap.queue;
+    tunnels = snap.tunnels;
+    escaped = snap.escaped;
+    delivered = snap.delivered;
+    spawnAcc = snap.spawnAcc;
+    rings = snap.rings;
+    note = snap.note;
+    return win;
+  }
+  function search(spec, t0, counter) {
+    const slots = spec.slots;
+    const at = (t, rot) => slots.map(s => ({ t: t, rot: rot, x: s.x, y: s.y }));
+    const list = [at('ramp', 0), at('funnel', 0), at('funnel', 1), at('funnel', 2)];
+    for (let i = 0; i < list.length; i++) {
+      if (performance.now() - t0 > 1200) return null;
+      if (list[i].length < 1 || list[i].length > spec.n) continue;
+      counter.n++;
+      if (trial(spec.locked, list[i], spec.drops, spec.bell)) return list[i];
+    }
+    return null;
+  }
+  function finishDay(date, spec, solution, t0, tried, zeroSolvable) {
+    return {
+      date: date,
+      locked: spec.locked,
+      slots: spec.slots,
+      drops: spec.drops,
+      solution: solution,
+      n: spec.n,
+      stars: spec.stars,
+      bell: !!spec.bell,
+      see: !!spec.see,
+      found: true,
+      zeroSolvable: zeroSolvable,
+      ms: Math.round(performance.now() - t0),
+      tried: tried
+    };
+  }
+  function buildDay(date) {
+    date = date || todayKey();
+    if (dayCache[date]) return dayCache[date];
+    const t0 = performance.now();
+    const counter = { n: 0 };
+    for (let salt = 0; salt < 6; salt++) {
+      if (performance.now() - t0 > 1100) break;
+      const spec = layoutFor(date, salt);
+      if (!spec) continue;
+      counter.n++;
+      if (trial(spec.locked, [], spec.drops, spec.bell)) continue;
+      const found = search(spec, t0, counter);
+      if (found) {
+        const day = finishDay(date, spec, found, t0, counter.n, false);
+        dayCache[date] = day;
+        return day;
+      }
+    }
+    const spec = knownSpec();
+    counter.n++;
+    const zero = trial(spec.locked, [], spec.drops, spec.bell);
+    const found = search(spec, t0, counter);
+    const day = finishDay(date, spec, found || spec.slots.map(s => ({ t: 'funnel', rot: 0, x: s.x, y: s.y })), t0, counter.n, !!zero);
+    day.found = !!found;
+    dayCache[date] = day;
+    return day;
+  }
+  function enterPuzzle(date) {
     mode = 'puzzle';
-    puzzle = makePuzzle(todayKey());
+    puzzle = buildDay(date || todayKey());
     pieces = [];
     clearRun();
     puzzle.locked.forEach(p => addPiece(p.t, p.x, p.y, p.rot, { color: p.color || 'red', lock: true }));
     note = '';
     paintChrome();
+  }
+  function showHint() {
+    if (mode !== 'puzzle' || !puzzle) return;
+    const used = pieces.filter(p => !p.lock).length;
+    if (used >= puzzle.n) {
+      note = lang === 'en' ? 'Too many pieces.' : 'Zu viele Teile.';
+      paintChrome();
+      return;
+    }
+    for (let i = 0; i < puzzle.solution.length; i++) {
+      const s = puzzle.solution[i];
+      if (occupied(s.x, s.y)) continue;
+      addPiece(s.t, s.x, s.y, s.rot, { hint: true });
+      note = lang === 'en' ? 'One piece of a solution.' : 'Ein Teil einer Lösung.';
+      paintChrome();
+      return;
+    }
   }
   function enterFree() {
     mode = 'free';
@@ -268,6 +512,9 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     paintChrome();
   }
 
+  function writeState() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
   function save() {
     if (mode !== 'free') return;
     state.slot = slot;
@@ -275,7 +522,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       hopper: hopper,
       pieces: pieces.filter(p => !p.lock).map(p => ({ t: p.t, x: p.x, y: p.y, rot: p.rot & 3, side: p.side ? 1 : 0, color: p.color }))
     };
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    writeState();
     paintChrome();
   }
   function loadState() {
@@ -287,8 +534,26 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       if (!d || d.v !== 1 || !Array.isArray(d.boards)) return blank();
       const boards = d.boards.slice(0, 5);
       while (boards.length < 5) boards.push(null);
-      return { v: 1, slot: clamp(d.slot | 0, 0, 4), boards: boards };
+      const solved = Array.isArray(d.solved) ? d.solved.filter(x => typeof x === 'string').slice(-60) : [];
+      return {
+        v: 1,
+        slot: clamp(d.slot | 0, 0, 4),
+        boards: boards,
+        streak: typeof d.streak === 'number' && d.streak >= 0 ? d.streak : 0,
+        lastSolved: typeof d.lastSolved === 'string' ? d.lastSolved : '',
+        solved: solved
+      };
     } catch (e) { return blank(); }
+  }
+  function markSolved() {
+    if (!puzzle) return;
+    const day = puzzle.date;
+    if (state.solved.indexOf(day) >= 0) return;
+    state.streak = state.lastSolved === prevDate(day) ? (state.streak || 0) + 1 : 1;
+    state.lastSolved = day;
+    state.solved.push(day);
+    if (state.solved.length > 60) state.solved = state.solved.slice(-60);
+    writeState();
   }
 
   function ensureAudio() {
@@ -312,12 +577,13 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     o.start(t0); o.stop(t0 + dur + 0.02);
   }
   function clack() {
+    if (simming) return;
     const now = performance.now();
     if (now - lastClack < 45) return;
     lastClack = now;
     blip(160, 0.045, 'square', 0.035);
   }
-  function ding(x) { blip(520 + (x | 0) * 48, 0.35, 'sine', 0.06); }
+  function ding(x) { if (!simming) blip(520 + (x | 0) * 48, 0.35, 'sine', 0.06); }
 
   function attach(m, piece, poly) {
     const accL = pathLen(poly);
@@ -337,7 +603,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     if (m.cool > 0) return;
     let best = null;
     pieces.forEach(p => {
-      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup') return;
+      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup' || p.t === 'block') return;
       if (m.last === p.id) return;
       candidates(p, m).forEach(poly => {
         const accL = pathLen(poly);
@@ -402,8 +668,22 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       } else if (p.t === 'bell') {
         const c = worldPath(p, [[0.5, 0.5]])[0];
         const inside = Math.hypot(m.x - c.x, m.y - c.y) < 0.28;
-        if (inside && m.bell !== p.id) { m.bell = p.id; ding(p.x); }
+        if (inside && m.bell !== p.id) { m.bell = p.id; rings++; ding(p.x); }
         if (!inside && m.bell === p.id) m.bell = 0;
+      } else if (p.t === 'block') {
+        const c = worldPath(p, [[0.5, 0.5]])[0];
+        const d = Math.hypot(m.x - c.x, m.y - c.y);
+        const min = R + 0.42;
+        if (d < min) {
+          const nx = (m.x - c.x) / (d || 1), ny = (m.y - c.y) / (d || 1);
+          m.x = c.x + nx * min; m.y = c.y + ny * min;
+          const vn = m.vx * nx + m.vy * ny;
+          if (vn < 0.4) {
+            m.vx -= 1.2 * vn * nx;
+            m.vy -= 1.2 * vn * ny;
+            clack();
+          }
+        }
       } else if (p.t === 'cup') {
         const left = p.x + 0.16, right = p.x + 0.84, mouth = p.y + 0.28;
         if (m.y > mouth && m.x > p.x && m.x < p.x + 1) {
@@ -428,7 +708,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   function buried(m) {
     let deep = false;
     pieces.forEach(p => {
-      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup') return;
+      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup' || p.t === 'block') return;
       localPaths(p.t).forEach(pts => {
         const poly = worldPath(p, pts);
         const accL = pathLen(poly);
@@ -474,8 +754,10 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       if (buried(m)) tunnels++;
       if (m.y > ROWS + 0.15) { m.alive = false; escaped++; }
     });
-    if (pieces.some(p => p.t === 'see' && p.flips >= 4)) note = lang === 'en' ? 'It tips like a counter.' : 'Das kippt wie ein Zähler.';
-    checkSolved();
+    if (!simming) {
+      if (pieces.some(p => p.t === 'see' && p.flips >= 4) && !note) note = lang === 'en' ? 'It tips like a counter.' : 'Das kippt wie ein Zähler.';
+      checkSolved();
+    }
   }
   function cupCount(color) {
     return marbles.filter(m => m.captured && m.cup === color).length;
@@ -483,18 +765,18 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   function checkSolved() {
     if (mode !== 'puzzle' || !puzzle) return;
     const used = pieces.filter(p => !p.lock).length;
-    const need = puzzle.drops.length;
-    const ok = puzzle.drops.every(d => cupCount(d.color) >= puzzle.drops.filter(x => x.color === d.color).length / Math.max(1, puzzle.drops.filter(x => x.color === d.color).length) && cupCount(d.color) >= 1);
     const each = ['red', 'blue', 'gold'].every(c => cupCount(c) >= puzzle.drops.filter(d => d.color === c).length);
     const flying = marbles.some(m => m.alive) || queue.length;
-    if (!flying && each && escaped === 0 && used <= puzzle.n && used > 0) {
+    const bellOk = !puzzle.bell || rings >= 1;
+    if (!flying && each && escaped === 0 && bellOk && used <= puzzle.n && used > 0) {
+      markSolved();
+      const streak = state.streak || 0;
       note = lang === 'en'
-        ? (used === 1 ? 'Solved in 1 piece.' : 'Solved in ' + used + ' pieces.')
-        : (used === 1 ? 'Gelöst mit 1 Teil.' : 'Gelöst mit ' + used + ' Teilen.');
+        ? 'Solved in ' + used + (used === 1 ? ' piece.' : ' pieces.') + ' Streak: ' + streak + '.'
+        : 'Gelöst mit ' + used + (used === 1 ? ' Teil.' : ' Teilen.') + ' Serie: ' + streak + '.';
     } else if (used > puzzle.n) {
       note = lang === 'en' ? 'Too many pieces.' : 'Zu viele Teile.';
     }
-    void ok; void need;
   }
 
   function paintChrome() {
@@ -510,8 +792,14 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       b.classList.toggle('on', i === slot);
     }
     const L = lang === 'en';
+    $('bHint').style.display = mode === 'puzzle' ? '' : 'none';
     if (mode === 'puzzle' && puzzle) {
-      $('status').textContent = L ? 'At most ' + puzzle.n + ' pieces.' : 'Höchstens ' + puzzle.n + ' Teile.';
+      const stars = '★★★'.slice(0, puzzle.stars) + '☆☆☆'.slice(puzzle.stars);
+      let line = stars + '  ' + (L ? 'At most ' + puzzle.n + ' pieces.' : 'Höchstens ' + puzzle.n + ' Teile.');
+      if (puzzle.see) line += L ? ' The seesaw splits the colours.' : ' Die Wippe teilt die Farben.';
+      if (puzzle.bell) line += L ? ' Ring the bell.' : ' Die Glocke soll klingen.';
+      line += L ? ' Streak: ' + (state.streak || 0) + '.' : ' Serie: ' + (state.streak || 0) + '.';
+      $('status').textContent = line;
     } else {
       $('status').textContent = L ? 'In the cup: ' + delivered : 'Im Becher: ' + delivered;
     }
@@ -583,12 +871,21 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       ctx.beginPath();
       ctx.arc(cell * 0.5, cell * 0.5, cell * 0.2, 0, 7);
       ctx.fill(); ctx.stroke();
+    } else if (p.t === 'block') {
+      ctx.fillStyle = '#6b4423';
+      round(cell * 0.14, cell * 0.14, cell * 0.72, cell * 0.72, 4);
+      ctx.fill();
     } else if (p.t === 'cup') {
       ctx.fillStyle = COLOURS[p.color] || COLOURS.red;
       round(cell * 0.16, cell * 0.28, cell * 0.68, cell * 0.6, 6);
       ctx.fill();
     }
     ctx.restore();
+    if (p.hint) {
+      ctx.strokeStyle = '#e0a030';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(o.x + 2, o.y + 2, cell - 4, cell - 4);
+    }
   }
   function draw() {
     ctx.clearRect(0, 0, W, H);
@@ -720,12 +1017,14 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   window.addEventListener('resize', fit);
 
   $('bMode').addEventListener('click', () => { ensureAudio(); if (mode === 'free') enterPuzzle(); else enterFree(); });
+  $('bHint').addEventListener('click', () => { showHint(); });
   $('bDrop').addEventListener('pointerup', (e) => {
     if (e.button) return;
     ensureAudio();
     if (mode === 'puzzle' && puzzle) {
       clearRun();
-      puzzle.drops.forEach(d => { enqueue(d.color, d.x); enqueue(d.color, d.x); });
+      note = '';
+      puzzle.drops.forEach(d => enqueue(d.color, d.x));
     } else dropOne(dropColour, hopper + 0.5);
     paintChrome();
   });
@@ -770,11 +1069,30 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     dropPuzzle: function () {
       if (!puzzle) enterPuzzle();
       clearRun();
-      puzzle.drops.forEach(d => { enqueue(d.color, d.x); enqueue(d.color, d.x); });
+      note = '';
+      puzzle.drops.forEach(d => enqueue(d.color, d.x));
+    },
+    generate: function (date) {
+      const day = buildDay(date || todayKey());
+      return {
+        date: day.date,
+        n: day.n,
+        stars: day.stars,
+        bell: !!day.bell,
+        see: !!day.see,
+        found: !!day.found,
+        ms: day.ms,
+        tried: day.tried,
+        zeroSolvable: !!day.zeroSolvable,
+        pieces: day.solution.length,
+        sol: day.solution.map(s => s.t + s.rot).join('/'),
+        cups: day.locked.filter(p => p.t === 'cup').map(p => p.color + '@' + p.x).join(',')
+      };
     },
     step: function (n) { for (let i = 0; i < n; i++) physics(DT); },
     clearRun: clearRun,
     mode: function (m) { if (m === 'puzzle') enterPuzzle(); else enterFree(); },
+    open: function (date) { enterPuzzle(date || todayKey()); return { n: puzzle.n, stars: puzzle.stars, see: !!puzzle.see, bell: !!puzzle.bell }; },
     puzzle: function () { if (!puzzle) enterPuzzle(); return puzzle; },
     save: save,
     snap: function () {
@@ -789,6 +1107,8 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
         hopper: hopper,
         mode: mode,
         note: note,
+        streak: state.streak || 0,
+        rings: rings,
         marbles: marbles.map(m => ({ x: +m.x.toFixed(3), y: +m.y.toFixed(3), alive: m.alive, captured: !!m.captured, cup: m.cup || '', color: m.color }))
       };
     }
@@ -818,7 +1138,8 @@ var SRC='de',CORNER='tr',D={
 "Murmel":"Marble",
 "Ton aus":"Sound off",
 "Ton an":"Sound on",
-"Merken":"Save"
+"Merken":"Save",
+"Hinweis":"Hint"
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
