@@ -52,6 +52,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   </div>
   <footer>
     <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+    <button type="button" id="bWatch">Wache beenden</button>
     <p id="stats" data-gen></p>
     <p id="note" data-gen></p>
   </footer>
@@ -109,7 +110,11 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   let hasPool = false;
   let crates = 0;
   let state = { log: [], guided: 0, nights: 1, night: '' };
-  let kept = {};
+  let raw = null;
+  let answer = null;
+  let sessionGuided = 0;
+  let closed = false;
+  let dawn = 0;
   let audioOn = false, muted = false, ac = null, master = null, seaOn = false, lastHorn = -100;
   let last = 0;
   let logDirty = true;
@@ -253,25 +258,62 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
     return out;
   }
 
+  function validSignals(log) {
+    if (!Array.isArray(log)) return [];
+    const out = [];
+    log.forEach(function (e) {
+      if (!e || typeof e.p !== 'string' || !/^[sl]{1,16}$/.test(e.p)) return;
+      out.push({ name: typeof e.name === 'string' ? e.name.slice(0, 40) : '', p: e.p });
+    });
+    return out;
+  }
+  function marksOf(p) {
+    return p.split('').map(function (c) { return c === 'l' ? '—' : '•'; }).join(' ');
+  }
+  function chooseAnswer(day) {
+    answer = null;
+    const list = validSignals(raw && raw.log);
+    if (!list.length || !roster.length) return;
+    const h = hash(day + ':signal');
+    const sig = list[h % list.length];
+    answer = { name: sig.name, p: sig.p, marks: marksOf(sig.p) };
+    const slot = h % Math.min(6, roster.length);
+    const quoted = (answer.name ? answer.name + ': ' : '') + answer.marks;
+    roster[slot].remarkDe = 'Antwortete auf dein Signal «' + quoted + '».';
+    roster[slot].remarkEn = 'Answered your signal «' + quoted + '».';
+    roster[slot].answer = true;
+    roster[slot].signal = { name: answer.name, p: answer.p, marks: answer.marks };
+  }
+  function blinkOn(ship) {
+    if (!ship || !ship.signal || typeof ship.signal.p !== 'string') return false;
+    const p = ship.signal.p;
+    let cycle = 0;
+    const bits = [];
+    for (let i = 0; i < p.length; i++) {
+      const on = p[i] === 'l' ? 0.38 : 0.14;
+      bits.push({ start: cycle, end: cycle + on });
+      cycle += on + 0.18;
+    }
+    if (!cycle) return false;
+    const u = simT % cycle;
+    for (let i = 0; i < bits.length; i++) {
+      if (u >= bits[i].start && u < bits[i].end) return true;
+    }
+    return false;
+  }
   function load() {
     const day = today();
     state = { log: [], guided: 0, nights: 0, night: '' };
-    kept = {};
-    let data = null;
-    try { data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { data = null; }
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      if (typeof data.phase === 'number') kept.phase = data.phase;
-      if (typeof data.phaseAt === 'number') kept.phaseAt = data.phaseAt;
-      if (Array.isArray(data.known)) kept.known = data.known;
-      if (typeof data.invertSeen === 'number') kept.invertSeen = data.invertSeen;
-      if (data.answers && typeof data.answers === 'object') kept.answers = data.answers;
-      const oldLog = Array.isArray(data.log) ? data.log.filter(function (e) { return e && e.p && e.id && e.name; }) : [];
-      if (oldLog.length) kept.signals = oldLog.slice(0, 24);
-      else if (Array.isArray(data.signals)) kept.signals = data.signals.slice(0, 24);
-      if (typeof data.guided === 'number' && data.guided >= 0 && isFinite(data.guided)) state.guided = Math.round(data.guided);
-      if (typeof data.nights === 'number' && data.nights >= 0 && isFinite(data.nights)) state.nights = Math.round(data.nights);
-      if (typeof data.night === 'string') state.night = data.night;
-      const book = Array.isArray(data.book) ? data.book : (Array.isArray(data.log) ? data.log : []);
+    raw = null;
+    try {
+      const data = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (data && typeof data === 'object' && !Array.isArray(data)) raw = data;
+    } catch (e) { raw = null; }
+    if (raw) {
+      if (typeof raw.guided === 'number' && raw.guided >= 0 && isFinite(raw.guided)) state.guided = Math.round(raw.guided);
+      if (typeof raw.nights === 'number' && raw.nights >= 0 && isFinite(raw.nights)) state.nights = Math.round(raw.nights);
+      if (typeof raw.night === 'string') state.night = raw.night;
+      const book = Array.isArray(raw.book) ? raw.book : [];
       state.log = book.filter(function (e) {
         return e && typeof e.name === 'string' && typeof e.de === 'string' && typeof e.en === 'string' && !e.p;
       }).slice(-40);
@@ -280,24 +322,21 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       state.nights += 1;
       state.night = day;
     }
+    chooseAnswer(day);
     persist();
   }
   function persist() {
-    const out = {
-      v: 1,
-      guided: state.guided,
-      nights: state.nights,
-      night: state.night,
-      book: state.log.slice(-40),
-      log: kept.signals || []
-    };
-    if (kept.phase != null) out.phase = kept.phase;
-    if (kept.phaseAt != null) out.phaseAt = kept.phaseAt;
-    if (kept.known) out.known = kept.known;
-    if (kept.invertSeen != null) out.invertSeen = kept.invertSeen;
-    if (kept.answers) out.answers = kept.answers;
-    if (kept.signals) out.signals = kept.signals;
+    const out = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      Object.keys(raw).forEach(function (k) { out[k] = raw[k]; });
+    }
+    out.book = state.log.slice(-40);
+    out.guided = state.guided;
+    out.nights = state.nights;
+    out.night = state.night;
+    if (raw && Object.prototype.hasOwnProperty.call(raw, 'log')) out.log = raw.log;
     try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (e) {}
+    try { raw = JSON.parse(JSON.stringify(out)); } catch (e2) {}
   }
 
   function launch(spec) {
@@ -312,7 +351,9 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       bob: 0,
       nameDe: spec.nameDe, nameEn: spec.nameEn,
       cargoDe: spec.cargoDe, cargoEn: spec.cargoEn,
-      remarkDe: spec.remarkDe, remarkEn: spec.remarkEn
+      remarkDe: spec.remarkDe, remarkEn: spec.remarkEn,
+      answer: !!spec.answer,
+      signal: spec.signal || null
     });
   }
   function inBeam(ship) {
@@ -324,23 +365,53 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   function danger(ship) {
     return ship.y > 78 && ship.x > 16 && ship.x < 72;
   }
+  function summaryLine() {
+    const fog = fogNight || fogAmt() > 0.35;
+    const c = sessionGuided;
+    const n = state.nights;
+    const shipDe = c === 1 ? '1 Schiff' : c + ' Schiffe';
+    const shipEn = c === 1 ? '1 ship' : c + ' ships';
+    const placeDe = portRaw ? ('Hafen ' + portRaw) : 'an der Felsenküste';
+    const placeEn = portRaw ? ('port ' + portRaw) : 'on the rocky coast';
+    return {
+      de: 'Nacht ' + n + ': ' + shipDe + ', ' + (fog ? 'Nebel' : 'klar') + ', ' + placeDe + '.',
+      en: 'Night ' + n + ': ' + shipEn + ', ' + (fog ? 'fog' : 'clear') + ', ' + placeEn + '.'
+    };
+  }
+  function closeWatch() {
+    if (closed) return;
+    closed = true;
+    const line = summaryLine();
+    state.log.push({ name: 'Nacht', de: line.de, en: line.en, t: Date.now(), watch: true });
+    if (state.log.length > 40) state.log = state.log.slice(-40);
+    logDirty = true;
+    persist();
+  }
   function dock(ship) {
+    if (closed) return;
     const row = {
       name: ship.nameDe,
       de: ship.nameDe + ', ' + ship.cargoDe + '. ' + ship.remarkDe,
       en: ship.nameEn + ', ' + ship.cargoEn + '. ' + ship.remarkEn,
       t: Date.now()
     };
+    if (ship.signal) row.signal = { name: ship.signal.name, p: ship.signal.p, marks: ship.signal.marks };
     state.log.push(row);
     if (state.log.length > 40) state.log = state.log.slice(-40);
     state.guided += 1;
+    sessionGuided += 1;
     logDirty = true;
     persist();
     bell();
+    if (sessionGuided >= 12) closeWatch();
   }
   function sim(dt) {
     dt = Math.max(0, Math.min(0.05, dt));
     simT += dt;
+    if (closed) {
+      dawn = Math.min(1, dawn + dt / 3.5);
+      return;
+    }
     spawnIn -= dt;
     if (spawnIn <= 0 && nextShip < roster.length && ships.length < 3) {
       launch(roster[nextShip]);
@@ -481,9 +552,26 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       ctx.fillStyle = ship.lit > 0.4 ? '#fff1c4' : '#f0d48a';
       ctx.fillRect(-2, -Math.max(8, H * 0.02), 2, Math.max(8, H * 0.02));
       ctx.restore();
+      if (ship.answer && blinkOn(ship)) {
+        ctx.fillStyle = 'rgba(255,248,220,.95)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - Math.max(16, H * 0.035), Math.max(4, W * 0.008), 0, 7);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,236,170,.28)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(18, W * 0.03), 0, 7);
+        ctx.fill();
+      }
     });
     if (fog > 0.05) {
       ctx.fillStyle = 'rgba(186,196,206,' + (fog * 0.38) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (dawn > 0) {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, 'rgba(244,196,150,' + (dawn * 0.78) + ')');
+      g.addColorStop(1, 'rgba(120,150,170,' + (dawn * 0.45) + ')');
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
     }
   }
@@ -494,9 +582,13 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       ? 'Ships guided: ' + state.guided + ' · Nights kept: ' + state.nights
       : 'Geleitete Schiffe: ' + state.guided + ' · Nächte: ' + state.nights;
     const fog = fogAmt();
-    $('note').textContent = fog > 0.35
-      ? (L ? 'Fog on the water. The beam reaches less far.' : 'Nebel über dem Wasser. Der Strahl reicht weniger weit.')
-      : (L ? 'A clear night.' : 'Eine klare Nacht.');
+    const watch = state.log.filter(function (e) { return e.watch; }).slice(-1)[0];
+    $('note').textContent = closed && watch
+      ? (L ? watch.en : watch.de)
+      : (fog > 0.35
+        ? (L ? 'Fog on the water. The beam reaches less far.' : 'Nebel über dem Wasser. Der Strahl reicht weniger weit.')
+        : (L ? 'A clear night.' : 'Eine klare Nacht.'));
+    $('bWatch').disabled = closed;
     $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
     $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
     $('empty').hidden = state.log.length > 0;
@@ -609,6 +701,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { beam += 0.07; e.preventDefault(); }
     else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { beam -= 0.07; e.preventDefault(); }
   });
+  $('bWatch').addEventListener('click', function () { ensure(); closeWatch(); paint(); });
   $('bMute').addEventListener('click', function () {
     muted = !muted;
     if (!muted) ensure();
@@ -651,6 +744,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       paint();
     },
     beam: function (a) { if (typeof a === 'number') beam = a; return beam; },
+    endWatch: function () { closeWatch(); paint(); },
     aimAt: function (id) {
       const ship = ships.find(function (s) { return s.id === id; });
       if (!ship) return;
@@ -668,12 +762,16 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
         pool: hasPool,
         crates: crates,
         beam: beam,
-        log: state.log.map(function (e) { return { name: e.name, de: e.de, en: e.en }; }),
-        roster: roster.slice(0, 8).map(function (s) { return { de: s.cargoDe, en: s.cargoEn }; }),
+        log: state.log.map(function (e) { return { name: e.name, de: e.de, en: e.en, signal: e.signal || null, watch: !!e.watch }; }),
+        roster: roster.slice(0, 8).map(function (s) { return { de: s.cargoDe, en: s.cargoEn, answer: !!s.answer }; }),
         ships: ships.map(function (s) {
-          return { id: s.id, x: +s.x.toFixed(2), y: +s.y.toFixed(2), state: s.state, lit: +s.lit.toFixed(2), cargo: s.cargoEn };
+          return { id: s.id, x: +s.x.toFixed(2), y: +s.y.toFixed(2), state: s.state, lit: +s.lit.toFixed(2), cargo: s.cargoEn, answer: !!s.answer, blink: blinkOn(s) };
         }),
-        keptPhase: kept.phase
+        answer: answer,
+        closed: closed,
+        dawn: +dawn.toFixed(3),
+        session: sessionGuided,
+        blink: ships.filter(function (s) { return s.answer; }).map(function (s) { return blinkOn(s); })
       };
     }
   };
@@ -690,7 +788,8 @@ var SRC='de',CORNER='tr',D={
 "Logbuch":"Logbook",
 "Noch kein Schiff im Logbuch.":"No ship in the logbook yet.",
 "Ton aus":"Sound off",
-"Ton an":"Sound on"
+"Ton an":"Sound on",
+"Wache beenden":"End the watch"
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
