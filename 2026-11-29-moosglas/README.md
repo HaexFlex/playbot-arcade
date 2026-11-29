@@ -8,7 +8,7 @@ Over the days, if the jar has been looked after, a snail may move in, a fern may
 
 Rain in the window follows the Wind Harp. That harp reads `insel-atlas-v1` (the first fourteen islands, read only) and names the day's kind from the date alone: the month hash plus the day number, over the same eleven kinds. When today's island is in that list and the kind is storm, the jar shows rain and dries more slowly on that calendar day. There is no separate rain kind. A missing or garbled atlas, or any other kind, leaves the glass ordinary. The tide pool is not read.
 
-Come back after a day, or open `?days=1`, and one quiet line says what changed. A week of growth usually reads: the moss crept over the left stone.
+Come back after a day, or open `?days=1`, and one quiet line says what actually changed: a new surprise, moss that dried out, glass that fogged or cleared, or coverage that grew. The wording varies with that change; it is not always the moss creeping over the left stone.
 
 Add `?days=7` to the address to treat this visit as seven days later. Growth and drying from a single visit stop at seven days, so `?days=14` does not pile on more than a week. The notebook keeps the day each surprise first appeared.
 
