@@ -1,0 +1,767 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Das Moosglas</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23d5e4d4' width='32' height='32'/%3E%3Crect x='10' y='6' width='12' height='3' rx='1' fill='%23c5d5c8'/%3E%3Cpath d='M9 10 H23 V24 Q16 28 9 24 Z' fill='%23e7f2ea' stroke='%236f8f78'/%3E%3Cpath d='M11 20 Q16 16 21 20 V23 H11 Z' fill='%236f8f4a'/%3E%3C/svg%3E">
+<meta name="description" content="Das Moosglas: ein Glas mit Moos, das auch ohne dich wächst.">
+<meta name="theme-color" content="#d5e4d4">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#d7e6d4;color:#243028;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+body.night{background:#1a2430;color:#e4eee4}
+body.night #hint{color:#c9d7b8}
+body.night button{background:#243044;color:#e6eef8;border-color:#8aa0b8}
+body.night #book{background:#15202c;color:#e4eee4;border-color:#2c3c4e}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+#back{display:inline-block;margin:0 0 2px;color:#3d5a34;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+body.night #back{color:#d5e4b8}
+h1{margin:0;font-size:clamp(20px,2.8vw,30px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.8}
+#hint{margin:2px 0 0;font:600 13.5px/1.35 system-ui,sans-serif;color:#3d5a34;min-height:1.3em;overflow-wrap:anywhere}
+#stage{flex:1;min-height:120px;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#book{flex:0 1 auto;max-height:22vh;overflow:auto;padding:6px 14px 4px;border-top:1px solid rgba(61,90,52,.18)}
+#book h2{margin:0 0 4px;font-size:16px}
+#empty{margin:0;font:500 13px/1.35 system-ui,sans-serif;opacity:.7}
+#notes{list-style:none;margin:0;padding:0}
+#notes li{margin:0;padding:3px 0;border-top:1px solid rgba(36,48,40,.1);font:600 13.5px/1.35 Georgia,serif;overflow-wrap:anywhere}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #6d5a3a;background:#f4efe4;color:#243028;cursor:pointer;touch-action:manipulation}
+button.on{background:#3d5a34;color:#f4efe4;border-color:#3d5a34}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <a id="back" href="../">Zurück</a>
+    <h1>Das Moosglas</h1>
+    <p id="sub">Ein Glas mit Moos. Es wächst, auch wenn du weg bist.</p>
+    <p id="hint" data-gen>Tippe auf das Glas, oder nimm den Nebel.</p>
+  </header>
+  <div id="stage"><canvas id="jar" aria-label="Ein Glas mit Moos"></canvas></div>
+  <section id="book" aria-label="Heft">
+    <h2>Heft</h2>
+    <p id="empty">Noch nichts im Heft.</p>
+    <ul id="notes" data-gen></ul>
+  </section>
+  <footer>
+    <button type="button" id="bMist">Nebel</button>
+    <button type="button" id="bLid">Deckel</button>
+    <button type="button" id="bPebble">Kiesel</button>
+    <button type="button" id="bBark">Rinde</button>
+    <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'moosglas-v1';
+  const DAY = 86400000;
+  const WEEK = 7 * DAY;
+  const $ = function (id) { return document.getElementById(id); };
+  const canvas = $('jar');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1;
+  let jar = { x: 20, y: 20, w: 80, h: 120 };
+  let lang = 'de';
+  let muted = false;
+  let audio = null;
+  let audioFailed = false;
+  let simT = 0;
+  let lastFrame = 0;
+  let drag = null;
+  let tap = null;
+  let drops = [];
+  let lidUntil = 0;
+  let state = null;
+
+  function hash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+  function L() { return lang === 'en'; }
+  function debugDays() {
+    const raw = new URLSearchParams(location.search).get('days');
+    const n = parseFloat(raw);
+    if (!isFinite(n) || n <= 0) return 0;
+    return Math.min(60, n);
+  }
+  function isNight(at) {
+    const h = new Date(at || Date.now()).getHours();
+    return h >= 20 || h < 6;
+  }
+  function rainOutside() {
+    try {
+      const raw = localStorage.getItem('tuempel-v1');
+      if (raw) JSON.parse(raw);
+    } catch (e) {}
+    return false;
+  }
+  function freshMoss(seed) {
+    const rng = mulberry32(seed >>> 0);
+    const cells = [];
+    for (let i = 0; i < 22; i++) {
+      cells.push({
+        x: +(0.3 + rng() * 0.4).toFixed(3),
+        y: +(0.62 + rng() * 0.16).toFixed(3),
+        h: +(0.08 + rng() * 0.08).toFixed(3)
+      });
+    }
+    return cells;
+  }
+  function coverage() {
+    let s = 0;
+    state.moss.forEach(function (c) { s += c.h; });
+    return state.moss.length ? s / state.moss.length : 0;
+  }
+  function mode() {
+    if (state.moisture < 0.28) return 'dry';
+    if (state.moisture > 0.82) return 'wet';
+    return 'damp';
+  }
+  function dayNumber(at) {
+    return 1 + Math.floor(Math.max(0, at - state.born) / DAY);
+  }
+  function minDay(kind, base) {
+    return base + (hash(String(state.born) + ':' + kind) % 3);
+  }
+  function hasBark() {
+    return state.pieces.some(function (p) { return p.k === 'bark'; });
+  }
+
+  function load() {
+    const now = Date.now();
+    let prev = null;
+    try { prev = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { prev = null; }
+    const born = prev && typeof prev.born === 'number' && isFinite(prev.born) ? prev.born : now;
+    state = {
+      born: born,
+      last: now,
+      moisture: 0.6,
+      moss: freshMoss(hash(String(born) + ':moos')),
+      pieces: [],
+      surprises: { snail: false, fern: false, fungus: false, springtail: false },
+      notebook: [],
+      rain: false
+    };
+    if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
+      if (typeof prev.moisture === 'number' && isFinite(prev.moisture)) state.moisture = clamp(prev.moisture, 0, 1);
+      if (typeof prev.last === 'number' && isFinite(prev.last)) state.last = prev.last;
+      if (Array.isArray(prev.moss)) {
+        const cells = [];
+        prev.moss.forEach(function (c) {
+          if (!c || !isFinite(c.x) || !isFinite(c.y) || !isFinite(c.h)) return;
+          cells.push({ x: clamp(+c.x, 0, 1), y: clamp(+c.y, 0, 1), h: clamp(+c.h, 0, 1) });
+        });
+        if (cells.length >= 8) state.moss = cells.slice(0, 40);
+      }
+      if (Array.isArray(prev.pieces)) {
+        prev.pieces.forEach(function (p) {
+          if (!p || (p.k !== 'pebble' && p.k !== 'bark') || !isFinite(p.x) || !isFinite(p.y)) return;
+          if (state.pieces.length >= 8) return;
+          state.pieces.push({ k: p.k, x: clamp(+p.x, 0.28, 0.72), y: clamp(+p.y, 0.4, 0.8) });
+        });
+      }
+      if (prev.surprises && typeof prev.surprises === 'object') {
+        ['snail', 'fern', 'fungus', 'springtail'].forEach(function (k) { state.surprises[k] = !!prev.surprises[k]; });
+      }
+      if (Array.isArray(prev.notebook)) {
+        prev.notebook.forEach(function (row) {
+          if (!row || typeof row.de !== 'string' || typeof row.en !== 'string' || typeof row.id !== 'string') return;
+          state.notebook.push({
+            day: typeof row.day === 'number' && isFinite(row.day) ? Math.max(1, Math.round(row.day)) : 1,
+            de: row.de.slice(0, 160),
+            en: row.en.slice(0, 160),
+            id: row.id.slice(0, 24)
+          });
+        });
+        state.notebook = state.notebook.slice(-12);
+      }
+    }
+    state.rain = rainOutside();
+    const extra = debugDays() * DAY;
+    const gap = Math.min(WEEK, Math.max(0, now - state.last) + extra);
+    const endAt = state.last + gap;
+    advance(gap, endAt);
+    state.asOf = endAt;
+    state.last = now;
+    save();
+  }
+  function save() {
+    let prev = {};
+    try {
+      const data = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (data && typeof data === 'object' && !Array.isArray(data)) prev = data;
+    } catch (e) { prev = {}; }
+    prev.v = 1;
+    prev.born = state.born;
+    prev.last = state.last;
+    prev.moisture = +state.moisture.toFixed(4);
+    prev.moss = state.moss.map(function (c) { return { x: +c.x.toFixed(3), y: +c.y.toFixed(3), h: +c.h.toFixed(4) }; });
+    prev.pieces = state.pieces.map(function (p) { return { k: p.k, x: +p.x.toFixed(3), y: +p.y.toFixed(3) }; });
+    prev.surprises = {
+      snail: !!state.surprises.snail,
+      fern: !!state.surprises.fern,
+      fungus: !!state.surprises.fungus,
+      springtail: !!state.surprises.springtail
+    };
+    prev.notebook = state.notebook.slice(-12);
+    try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
+  }
+  function grow(dayFrac) {
+    const k = 0.09 * dayFrac;
+    state.moss.forEach(function (c) {
+      c.h = clamp(c.h + (1 - c.h) * k, 0, 1);
+    });
+  }
+  function advance(ms, endAt) {
+    if (ms < 1000) return;
+    const steps = Math.max(1, Math.round(ms / 3600000));
+    const chunk = ms / steps;
+    const startAt = endAt - ms;
+    const dry = state.rain ? 0.04 : 0.12;
+    for (let i = 1; i <= steps; i++) {
+      const at = startAt + chunk * i;
+      const dayFrac = chunk / DAY;
+      state.moisture = clamp(state.moisture - dry * dayFrac, 0, 1);
+      if (state.moisture >= 0.28) grow(dayFrac);
+      unlock(dayNumber(at));
+    }
+  }
+  function unlock(day) {
+    const cov = coverage();
+    const m = state.moisture;
+    const rows = [
+      ['snail', minDay('snail', 2), cov >= 0.16 && m >= 0.3, 'Eine Schnecke ist eingezogen.', 'a snail moved in.'],
+      ['springtail', minDay('springtail', 2), m >= 0.4, 'Springschwänze sammeln sich.', 'springtails gather.'],
+      ['fern', minDay('fern', 3), cov >= 0.22 && m >= 0.32, 'Ein Farnkeim zeigt sich.', 'a fern sprout shows.'],
+      ['fungus', minDay('fungus', 4), m >= 0.34 && (hasBark() || cov >= 0.2), 'Ein Pilz leuchtet leise.', 'a fungus glows faintly.']
+    ];
+    rows.forEach(function (row) {
+      if (state.surprises[row[0]] || day < row[1] || !row[2]) return;
+      state.surprises[row[0]] = true;
+      state.notebook.push({
+        day: day,
+        id: row[0],
+        de: 'Tag ' + day + ': ' + row[3],
+        en: 'Day ' + day + ': ' + row[4]
+      });
+    });
+    if (state.notebook.length > 12) state.notebook = state.notebook.slice(-12);
+  }
+
+  function ensureAudio() {
+    if (audio || audioFailed) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { audioFailed = true; return; }
+    try {
+      const actx = new AC();
+      const master = actx.createGain();
+      master.gain.value = muted ? 0 : 0.45;
+      const comp = actx.createDynamicsCompressor();
+      comp.threshold.value = -24;
+      comp.knee.value = 8;
+      comp.ratio.value = 10;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.16;
+      const limiter = actx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.08;
+      master.connect(comp);
+      comp.connect(limiter);
+      limiter.connect(actx.destination);
+      audio = { ctx: actx, master: master };
+      actx.resume().catch(function () {});
+    } catch (e) { audioFailed = true; }
+  }
+  function noise(dur, freq, gain) {
+    if (!audio || muted) return;
+    const actx = audio.ctx;
+    const buf = actx.createBuffer(1, Math.max(1, Math.floor(actx.sampleRate * dur)), actx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.4);
+    const src = actx.createBufferSource();
+    src.buffer = buf;
+    const bp = actx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = freq;
+    bp.Q.value = 0.7;
+    const g = actx.createGain();
+    const t0 = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(audio.master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+  function hiss() { noise(0.28, 1800, 0.12); }
+  function tick() { noise(0.05, 2400, 0.05); }
+  function pop() {
+    if (!audio || muted) return;
+    const actx = audio.ctx;
+    const osc = actx.createOscillator();
+    const g = actx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, actx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(90, actx.currentTime + 0.12);
+    g.gain.setValueAtTime(0.0001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.12, actx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.14);
+    osc.connect(g);
+    g.connect(audio.master);
+    osc.start();
+    osc.stop(actx.currentTime + 0.16);
+    noise(0.08, 600, 0.06);
+  }
+
+  function mist() {
+    ensureAudio();
+    hiss();
+    state.moisture = clamp(state.moisture + 0.18, 0, 1);
+    for (let i = 0; i < 7; i++) {
+      drops.push({
+        x: 0.3 + Math.random() * 0.4,
+        y: 0.16 + Math.random() * 0.12,
+        v: 0.05 + Math.random() * 0.04,
+        life: 1,
+        hit: false
+      });
+    }
+    unlock(dayNumber(Date.now()));
+    save();
+    paint();
+  }
+  function air() {
+    ensureAudio();
+    pop();
+    state.moisture = clamp(state.moisture - 0.14, 0, 1);
+    lidUntil = performance.now() + 3400;
+    save();
+    paint();
+  }
+  function addPiece(kind) {
+    ensureAudio();
+    if (state.pieces.length >= 8) return;
+    const n = state.pieces.length;
+    state.pieces.push({
+      k: kind,
+      x: clamp(0.38 + (n % 4) * 0.08, 0.28, 0.72),
+      y: clamp(0.72 - (n % 3) * 0.05, 0.4, 0.8)
+    });
+    unlock(dayNumber(Date.now()));
+    save();
+    paint();
+  }
+  function nudge(dx, dy) {
+    const p = state.pieces[state.pieces.length - 1];
+    if (!p) return;
+    p.x = clamp(p.x + dx, 0.28, 0.72);
+    p.y = clamp(p.y + dy, 0.4, 0.8);
+    save();
+  }
+
+  function fit() {
+    const rect = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, rect.width);
+    H = Math.max(2, rect.height);
+    canvas.width = Math.max(2, Math.round(W * dpr));
+    canvas.height = Math.max(2, Math.round(H * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const jw = Math.min(W * 0.5, H * 0.62);
+    const jh = Math.min(H * 0.86, jw * 1.35);
+    jar = { x: (W - jw) / 2, y: Math.max(8, (H - jh) / 2), w: jw, h: jh };
+  }
+  function jx(u) { return jar.x + u * jar.w; }
+  function jy(v) { return jar.y + v * jar.h; }
+  function toJar(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = (e.clientX - rect.left) * (W / rect.width);
+    const y = (e.clientY - rect.top) * (H / rect.height);
+    const u = (x - jar.x) / jar.w;
+    const v = (y - jar.y) / jar.h;
+    if (u < 0.16 || u > 0.84 || v < 0.08 || v > 0.92) return null;
+    return { u: u, v: v };
+  }
+  function hitPiece(uv) {
+    let best = -1;
+    let bestD = 0.07;
+    state.pieces.forEach(function (p, i) {
+      const d = Math.hypot(p.x - uv.u, p.y - uv.v);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return best;
+  }
+  function roundRect(x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+  function mossColor() {
+    return state.moisture < 0.28 ? '#6e6240' : '#6f8f4a';
+  }
+  function draw() {
+    if (W < 40 || H < 40) return;
+    const night = isNight();
+    ctx.fillStyle = night ? '#1a2430' : '#d7e6d4';
+    ctx.fillRect(0, 0, W, H);
+    const winX = Math.max(8, jar.x - jar.w * 0.55);
+    const winW = Math.min(jar.x - 16, jar.w * 0.42);
+    if (winW > 24) {
+      ctx.fillStyle = night ? '#24344a' : '#c5dff0';
+      roundRect(winX, jar.y + jar.h * 0.08, winW, jar.h * 0.42, 8);
+      ctx.fill();
+      ctx.fillStyle = night ? '#2c4034' : '#7ea36a';
+      ctx.fillRect(winX, jar.y + jar.h * 0.32, winW, jar.h * 0.18);
+      if (state.rain) {
+        ctx.strokeStyle = night ? 'rgba(190,210,230,.45)' : 'rgba(70,100,130,.4)';
+        for (let i = 0; i < 8; i++) {
+          const x = winX + 8 + ((i * 17 + simT * 30) % (winW - 10));
+          const y = jar.y + jar.h * 0.12 + ((i * 23 + simT * 40) % (jar.h * 0.32));
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - 2, y + 10);
+          ctx.stroke();
+        }
+      }
+    }
+    const lift = lidUntil > performance.now() ? Math.sin(((lidUntil - performance.now()) / 3400) * Math.PI) : 0;
+    ctx.fillStyle = night ? '#8d9a90' : '#d5e0d4';
+    roundRect(jx(0.28), jy(0.05) - lift * 18, jar.w * 0.44, jar.h * 0.06, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(120,150,130,.7)';
+    ctx.lineWidth = Math.max(6, jar.w * 0.035);
+    roundRect(jx(0.22), jy(0.12), jar.w * 0.56, jar.h * 0.78, jar.w * 0.12);
+    ctx.stroke();
+    ctx.fillStyle = night ? 'rgba(190,210,200,.08)' : 'rgba(255,255,255,.28)';
+    ctx.fill();
+    ctx.save();
+    roundRect(jx(0.24), jy(0.14), jar.w * 0.52, jar.h * 0.74, jar.w * 0.1);
+    ctx.clip();
+    ctx.fillStyle = night ? '#3a2a22' : '#6a4630';
+    ctx.beginPath();
+    ctx.ellipse(jx(0.5), jy(0.78), jar.w * 0.22, jar.h * 0.1, 0, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = '#7d8490';
+    [[0.38, 0.76, 0.035], [0.58, 0.77, 0.028], [0.48, 0.8, 0.02]].forEach(function (s) {
+      ctx.beginPath();
+      ctx.ellipse(jx(s[0]), jy(s[1]), jar.w * s[2], jar.h * s[2] * 0.7, 0, 0, 7);
+      ctx.fill();
+    });
+    ctx.strokeStyle = '#8a6244';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(jx(0.42), jy(0.74));
+    ctx.quadraticCurveTo(jx(0.5), jy(0.5), jx(0.62), jy(0.7));
+    ctx.stroke();
+    state.moss.forEach(function (c) {
+      const rad = (4 + c.h * 16) * (jar.w / 280);
+      ctx.fillStyle = mossColor();
+      ctx.globalAlpha = 0.45 + c.h * 0.55;
+      ctx.beginPath();
+      ctx.ellipse(jx(c.x), jy(c.y), rad * 1.4, rad, 0, 0, 7);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+    if (state.surprises.fern) {
+      ctx.strokeStyle = '#3f6a32';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(jx(0.62), jy(0.74));
+      ctx.quadraticCurveTo(jx(0.66), jy(0.6), jx(0.6), jy(0.52));
+      ctx.stroke();
+      ctx.fillStyle = '#4e7a3c';
+      ctx.beginPath();
+      ctx.ellipse(jx(0.6), jy(0.52), 7, 4, -0.4, 0, 7);
+      ctx.fill();
+    }
+    if (state.surprises.fungus) {
+      const fx = hasBark() ? state.pieces.filter(function (p) { return p.k === 'bark'; })[0].x : 0.5;
+      const fy = hasBark() ? state.pieces.filter(function (p) { return p.k === 'bark'; })[0].y - 0.04 : 0.58;
+      if (isNight()) {
+        ctx.fillStyle = 'rgba(170,220,140,.35)';
+        ctx.beginPath();
+        ctx.arc(jx(fx), jy(fy), 16, 0, 7);
+        ctx.fill();
+      }
+      ctx.fillStyle = isNight() ? '#d7f0c4' : '#c7b48a';
+      ctx.beginPath();
+      ctx.ellipse(jx(fx), jy(fy), 8, 4, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillRect(jx(fx) - 1.5, jy(fy), 3, 8);
+    }
+    state.pieces.forEach(function (p) {
+      if (p.k === 'bark') {
+        ctx.fillStyle = '#6b432c';
+        ctx.fillRect(jx(p.x) - 12, jy(p.y) - 4, 24, 8);
+      } else {
+        ctx.fillStyle = '#b7b1a6';
+        ctx.beginPath();
+        ctx.ellipse(jx(p.x), jy(p.y), 9, 6, 0.2, 0, 7);
+        ctx.fill();
+      }
+    });
+    if (state.surprises.snail) {
+      const sx = 0.34 + 0.28 * (0.5 + 0.5 * Math.sin(simT * 0.12));
+      ctx.fillStyle = '#c4b49a';
+      ctx.beginPath();
+      ctx.arc(jx(sx), jy(0.75), 5, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = '#8a7356';
+      ctx.fillRect(jx(sx) - 7, jy(0.75), 8, 3);
+    }
+    if (state.surprises.springtail) {
+      ctx.fillStyle = '#f2f0e6';
+      for (let i = 0; i < 6; i++) {
+        const ox = Math.sin(simT * 2 + i) * 0.012;
+        ctx.fillRect(jx(0.4 + i * 0.03 + ox), jy(0.77), 2, 2);
+      }
+    }
+    drops.forEach(function (d) {
+      ctx.fillStyle = 'rgba(210,230,235,' + (0.35 + d.life * 0.5) + ')';
+      ctx.beginPath();
+      ctx.ellipse(jx(d.x), jy(d.y), 2.2, 3.4, 0, 0, 7);
+      ctx.fill();
+    });
+    const fog = state.moisture > 0.82 ? clamp((state.moisture - 0.82) / 0.18, 0, 1) * (1 - lift) : 0;
+    if (fog > 0.02) {
+      ctx.fillStyle = 'rgba(232,238,236,' + (fog * 0.72) + ')';
+      ctx.fillRect(jx(0.24), jy(0.14), jar.w * 0.52, jar.h * 0.74);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(jx(0.3), jy(0.28));
+    ctx.lineTo(jx(0.3), jy(0.62));
+    ctx.stroke();
+  }
+
+  function paint() {
+    const night = isNight();
+    document.body.classList.toggle('night', night);
+    const day = dayNumber(state.asOf || Date.now());
+    let hint = L() ? 'Day ' + day + '. ' : 'Tag ' + day + '. ';
+    if (state.pieces.length >= 8) hint += L() ? 'Eight pieces are enough. ' : 'Acht Stück sind genug. ';
+    if (mode() === 'dry') hint += L() ? 'Too dry. The moss is waiting.' : 'Zu trocken. Das Moos wartet.';
+    else if (mode() === 'wet') hint += L() ? 'The glass is fogged. Air it for a moment.' : 'Das Glas ist beschlagen. Lüfte kurz.';
+    else hint += L() ? 'Pleasantly damp.' : 'Angenehm feucht.';
+    if (state.rain) hint += L() ? ' It is raining outside.' : ' Draussen regnet es.';
+    $('hint').textContent = hint;
+    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    $('empty').hidden = state.notebook.length > 0;
+    const ul = $('notes');
+    ul.replaceChildren();
+    state.notebook.forEach(function (row) {
+      const li = document.createElement('li');
+      li.textContent = L() ? row.en : row.de;
+      ul.appendChild(li);
+    });
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    ensureAudio();
+    const uv = toJar(e);
+    if (!uv) return;
+    const idx = hitPiece(uv);
+    if (idx >= 0) {
+      drag = { idx: idx, id: e.pointerId };
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    } else tap = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const uv = toJar(e);
+    if (!uv) return;
+    const p = state.pieces[drag.idx];
+    p.x = clamp(uv.u, 0.28, 0.72);
+    p.y = clamp(uv.v, 0.4, 0.8);
+  });
+  canvas.addEventListener('pointerup', function (e) {
+    if (drag && e.pointerId === drag.id) { drag = null; save(); return; }
+    if (!tap || e.pointerId !== tap.id) return;
+    const dist = Math.hypot(e.clientX - tap.x, e.clientY - tap.y);
+    tap = null;
+    if (dist < 12 && toJar(e)) mist();
+  });
+  canvas.addEventListener('pointercancel', function () { drag = null; tap = null; });
+  $('bMist').addEventListener('click', mist);
+  $('bLid').addEventListener('click', air);
+  $('bPebble').addEventListener('click', function () { addPiece('pebble'); });
+  $('bBark').addEventListener('click', function () { addPiece('bark'); });
+  $('bMute').addEventListener('click', function () {
+    ensureAudio();
+    muted = !muted;
+    if (audio) audio.master.gain.value = muted ? 0 : 0.45;
+    paint();
+  });
+  window.addEventListener('keydown', function (e) {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.code === 'Space' || e.key === 'm' || e.key === 'M') { e.preventDefault(); mist(); }
+    else if (e.key === 'l' || e.key === 'L') air();
+    else if (e.key === 'p' || e.key === 'P') addPiece('pebble');
+    else if (e.key === 'b' || e.key === 'B') addPiece('bark');
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); nudge(-0.03, 0); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); nudge(0.03, 0); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); nudge(0, -0.03); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); nudge(0, 0.03); }
+  });
+  window.addEventListener('resize', function () { fit(); paint(); });
+  window.addEventListener('pblangchange', function (e) {
+    lang = e.detail === 'en' ? 'en' : 'de';
+    paint();
+  });
+  window.addEventListener('pagehide', save);
+
+  try {
+    const stored = localStorage.getItem('playbot-lang');
+    if (stored === 'en' || stored === 'de') lang = stored;
+  } catch (e) {}
+  load();
+  fit();
+  paint();
+
+  function frame(t) {
+    const dt = Math.min(0.05, lastFrame ? (t - lastFrame) / 1000 : 0.016);
+    lastFrame = t;
+    simT += dt;
+    if (W < 8) fit();
+    drops.forEach(function (d) {
+      d.y += d.v * dt;
+      d.life -= dt * 0.18;
+      if (!d.hit && d.y > 0.76) { d.hit = true; tick(); }
+    });
+    drops = drops.filter(function (d) { return d.life > 0 && d.y < 0.9; });
+    const gap = Date.now() - state.last;
+    if (gap > 8000) {
+      const ms = Math.min(WEEK, gap);
+      advance(ms, state.last + ms);
+      state.asOf = state.last + ms;
+      state.last = Date.now();
+      save();
+      paint();
+    }
+    draw();
+    window.__moosglas.ready = W > 40 && H > 40;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__moosglas = {
+    ready: false,
+    mist: mist,
+    air: air,
+    add: addPiece,
+    nudge: nudge,
+    snap: function () {
+      return {
+        moisture: +state.moisture.toFixed(3),
+        coverage: +coverage().toFixed(3),
+        mode: mode(),
+        day: dayNumber(state.asOf || Date.now()),
+        pieces: state.pieces.map(function (p) { return { k: p.k, x: +p.x.toFixed(3), y: +p.y.toFixed(3) }; }),
+        surprises: Object.assign({}, state.surprises),
+        notebook: state.notebook.map(function (r) { return { day: r.day, id: r.id, de: r.de, en: r.en }; }),
+        drops: drops.length,
+        rain: state.rain,
+        night: isNight(),
+        audio: !!audio,
+        muted: muted,
+        lid: lidUntil > performance.now()
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Das Moosglas":"The Moss Jar",
+"Das Moosglas: ein Glas mit Moos, das auch ohne dich wächst.":"The Moss Jar: a jar of moss that grows without you.",
+"Zurück":"Back",
+"Ein Glas mit Moos. Es wächst, auch wenn du weg bist.":"A jar of moss. It grows while you are away.",
+"Tippe auf das Glas, oder nimm den Nebel.":"Tap the glass, or use the mist.",
+"Ein Glas mit Moos":"A jar of moss",
+"Heft":"Notebook",
+"Noch nichts im Heft.":"Nothing in the notebook yet.",
+"Nebel":"Mist",
+"Deckel":"Lid",
+"Kiesel":"Pebble",
+"Rinde":"Bark",
+"Ton aus":"Sound off",
+"Ton an":"Sound on"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ document.body.appendChild(b);
+}
+ui();apply(pref());
+})();
+</script>
+</body>
+</html>
