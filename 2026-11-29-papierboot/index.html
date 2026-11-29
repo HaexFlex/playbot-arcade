@@ -1,0 +1,1011 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Papierschiffchen</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23e7d7be' width='32' height='32'/%3E%3Cpath d='M4 20 L16 8 L28 20 L22 20 L16 14 L10 20 Z' fill='%23f4efe4' stroke='%236b5438' stroke-width='1'/%3E%3C/svg%3E">
+<meta name="description" content="Papierschiffchen: falten, einen Zettel schreiben, und den Bach hinunterlassen.">
+<meta name="theme-color" content="#e7d7be">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#e7d7be;color:#2c2418;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden;position:relative}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+#back{display:inline-block;margin:0 0 2px;color:#6b5438;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+h1{margin:0;font-size:clamp(20px,2.8vw,30px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.8}
+#hint{margin:2px 0 0;font:600 13.5px/1.35 system-ui,sans-serif;color:#6b5438;min-height:1.3em;overflow-wrap:anywhere}
+#stage{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:none;background:#e7d7be}
+#write{position:absolute;left:0;right:0;bottom:0;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px 10px;background:rgba(255,250,242,.94)}
+#write[hidden]{display:none}
+#write:not([hidden]){display:flex}
+#write label{display:flex;flex:1 1 180px;min-width:0;align-items:center;gap:6px;font:700 13px/1 system-ui,sans-serif}
+#note{flex:1;min-width:0;width:100%;font:16px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;padding:8px 10px;border-radius:10px;border:1px solid #c8b89a;background:#fffdf8;color:#2c2418}
+#swatches{display:flex;flex-wrap:wrap;gap:6px}
+#swatches button{min-height:36px;border-color:#b7a484}
+#swatches button[aria-pressed="true"]{outline:2px solid #6b5438}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#f7f1e6;color:#2c2418;cursor:pointer;touch-action:manipulation}
+button.on{background:#6b5438;color:#f7f1e6}
+button[hidden]{display:none}
+#line{flex:1 0 100%;margin:0;font:600 14px/1.35 Georgia,serif;overflow-wrap:anywhere}
+#fleet{position:absolute;left:0;right:0;bottom:0;max-height:min(48vh,420px);overflow:auto;background:#f7f1e6;color:#2c2418;padding:10px 14px max(12px,env(safe-area-inset-bottom));border-top:1px solid #d9cbb3;z-index:4}
+#fleet[hidden]{display:none}
+#fleet h2{margin:0 0 6px;font-size:18px}
+#fleet ul{list-style:none;margin:0;padding:0}
+#fleet li{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid rgba(44,36,24,.12);overflow-wrap:anywhere}
+#fleet .sw{flex:0 0 auto;width:14px;height:14px;margin-top:3px;border-radius:50%;border:1px solid rgba(44,36,24,.3)}
+#fleet p{margin:0}
+#empty{margin:0;font:500 14px/1.4 system-ui,sans-serif;opacity:.75}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <a id="back" href="../">Zurück</a>
+    <h1>Papierschiffchen</h1>
+    <p id="sub">Falte ein Schiffchen und lass es den Bach hinunter.</p>
+    <p id="hint" data-gen>Ziehe die markierte Stelle zum Licht.</p>
+  </header>
+  <div id="stage">
+    <canvas id="table" aria-label="Tisch mit einem Blatt Papier"></canvas>
+    <form id="write" hidden>
+      <label>Zettel <input id="note" maxlength="60" autocomplete="off" placeholder="Ein kurzer Zettel"></label>
+      <div id="swatches" data-gen role="radiogroup" aria-label="Papierfarbe"></div>
+      <button type="submit" id="bLaunch">Ins Wasser</button>
+    </form>
+  </div>
+  <footer>
+    <button type="button" id="bBlow" hidden>Pusten</button>
+    <button type="button" id="bFleet" aria-expanded="false">Flotte</button>
+    <button type="button" id="bAgain" hidden>Noch eines</button>
+    <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+    <p id="line" data-gen></p>
+  </footer>
+  <aside id="fleet" hidden>
+    <h2>Flotte</h2>
+    <p id="empty">Noch kein Schiff in der Flotte.</p>
+    <ul id="fleetList" data-gen></ul>
+  </aside>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'papierboot-v1';
+  const COLOURS = [
+    { id: 'creme', de: 'Creme', en: 'cream', paper: '#f6efe0', hull: '#efe2c6' },
+    { id: 'himmel', de: 'Himmel', en: 'sky', paper: '#d5e7f6', hull: '#c5d9ee' },
+    { id: 'rose', de: 'Rosa', en: 'rose', paper: '#f6d5d8', hull: '#eec4c8' },
+    { id: 'blatt', de: 'Blatt', en: 'leaf', paper: '#d7e6c8', hull: '#c6d7b4' },
+    { id: 'sonne', de: 'Sonne', en: 'sun', paper: '#f8e7b0', hull: '#f0d98a' }
+  ];
+  const FOLDS = [
+    { hx: 0.5, hy: 1, tx: 0.5, ty: 0, kind: 'up', de: 'Untere Kante nach oben falten', en: 'Fold the bottom edge up' },
+    { hx: 1, hy: 0.5, tx: 0, ty: 0.5, kind: 'left', de: 'Rechte Kante nach links falten', en: 'Fold the right edge across' },
+    { hx: 1, hy: 0, tx: 0.5, ty: 0.5, kind: 'cornerA', de: 'Obere Ecke zur Mitte', en: 'Top corner to the middle' },
+    { hx: 0, hy: 1, tx: 0.5, ty: 0.5, kind: 'cornerB', de: 'Untere Ecke zur Mitte', en: 'Bottom corner to the middle' },
+    { hx: 0, hy: 0.5, tx: 0.5, ty: 0.5, kind: 'right', de: 'Linke Kante zur Mitte', en: 'Left edge to the middle' },
+    { hx: 0.5, hy: 0, tx: 0.5, ty: 0.42, kind: 'down', de: 'Obere Kante ein Stück hinunter', en: 'Top edge down a little' }
+  ];
+  const PLACES = [
+    { de: 'einer stillen Bucht', en: 'a quiet bay' },
+    { de: 'einem Kieselstrand', en: 'a pebble beach' },
+    { de: 'einem hölzernen Steg', en: 'a wooden jetty' },
+    { de: 'einer Salzwiese', en: 'a salt meadow' },
+    { de: 'einer Hafenmauer', en: 'a harbour wall' },
+    { de: 'einem Schilfgürtel', en: 'a belt of reeds' },
+    { de: 'einer flachen Sandbank', en: 'a low sandbank' }
+  ];
+
+  const $ = function (id) { return document.getElementById(id); };
+  const canvas = $('table');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1;
+  let lang = 'de';
+  let phase = 'fold';
+  let foldIndex = 0;
+  let foldTotal = 6;
+  let crooked = 0;
+  let colour = 'creme';
+  let anim = null;
+  let drag = null;
+  let blowing = false;
+  let muted = false;
+  let rain = false;
+  let breeze = 0.34;
+  let breezeFromHarp = false;
+  let eddies = [];
+  let frogSide = 1;
+  let simT = 0;
+  let boat = null;
+  let voyage = null;
+  let boats = [];
+  let swatchKey = '';
+  let audio = null;
+  let audioFailed = false;
+  let water = null;
+  let last = 0;
+
+  function hash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+  function colourBy(id) {
+    for (let i = 0; i < COLOURS.length; i++) if (COLOURS[i].id === id) return COLOURS[i];
+    return COLOURS[0];
+  }
+  function cleanNote(s) {
+    return String(s == null ? '' : s).replace(/\u00df/g, 'ss').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  }
+  function L() { return lang === 'en'; }
+
+  function readJson(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw == null || raw === '') return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+  function islandNames() {
+    const data = readJson('insel-atlas-v1');
+    if (!Array.isArray(data)) return [];
+    const out = [];
+    data.forEach(function (item) {
+      if (!item || typeof item.name !== 'string') return;
+      const name = item.name.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (name) out.push(name);
+    });
+    return out;
+  }
+  function readBreeze() {
+    const data = readJson('windharfe-v1');
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.pieces)) return null;
+    for (let i = data.pieces.length - 1; i >= 0; i--) {
+      const ev = data.pieces[i] && data.pieces[i].events;
+      if (!Array.isArray(ev)) continue;
+      for (let j = ev.length - 1; j >= 0; j--) {
+        if (ev[j] && typeof ev[j].speed === 'number' && isFinite(ev[j].speed)) return clamp(ev[j].speed, 0, 1);
+      }
+    }
+    return null;
+  }
+  function washLine(note, colourId) {
+    const islands = islandNames();
+    const h = hash(today() + '|' + note + '|' + colourId);
+    if (islands.length && h % 3 === 0) {
+      const name = islands[h % islands.length];
+      return {
+        de: 'Es könnte auf ' + name + ' ankommen.',
+        en: 'It might wash up on ' + name + '.',
+        island: name
+      };
+    }
+    const place = PLACES[h % PLACES.length];
+    return {
+      de: 'Es könnte bei ' + place.de + ' ankommen.',
+      en: 'It might wash up at ' + place.en + '.',
+      island: ''
+    };
+  }
+  function buildCourse() {
+    const day = today();
+    const h = hash(day + ':bach');
+    rain = h % 3 === 0;
+    frogSide = h % 2 === 0 ? 1 : -1;
+    foldTotal = 5 + (hash(day + ':falten') % 2);
+    eddies = [];
+    for (let i = 0; i < 4; i++) {
+      const slot = hash(day + ':wirbel' + i);
+      eddies.push({ x: 0.16 + (slot % 70) / 100, dir: i % 2 === 0 ? 1 : -1, power: 1.6 });
+    }
+    const found = readBreeze();
+    breezeFromHarp = found != null;
+    breeze = found == null ? 0.34 : found;
+  }
+
+  function loadFleet() {
+    boats = [];
+    const data = readJson(KEY);
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.boats)) return;
+    data.boats.forEach(function (b) {
+      if (!b || typeof b.colour !== 'string' || !colourBy(b.colour) || colourBy(b.colour).id !== b.colour) return;
+      boats.push({
+        colour: b.colour,
+        note: typeof b.note === 'string' ? cleanNote(b.note) : '',
+        date: typeof b.date === 'string' ? b.date.slice(0, 10) : '',
+        crooked: typeof b.crooked === 'number' && isFinite(b.crooked) ? clamp(b.crooked, 0, 1) : 0,
+        de: typeof b.de === 'string' ? b.de.slice(0, 180) : '',
+        en: typeof b.en === 'string' ? b.en.slice(0, 180) : ''
+      });
+    });
+    boats = boats.slice(-30);
+  }
+  function persist() {
+    let prev = {};
+    try {
+      const data = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (data && typeof data === 'object' && !Array.isArray(data)) prev = data;
+    } catch (e) { prev = {}; }
+    prev.v = 1;
+    prev.boats = boats.slice(-30);
+    try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
+  }
+
+  function ensureAudio() {
+    if (audio || audioFailed) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { audioFailed = true; return; }
+    try {
+      const actx = new AC();
+      const master = actx.createGain();
+      master.gain.value = muted ? 0 : 0.5;
+      const comp = actx.createDynamicsCompressor();
+      comp.threshold.value = -24;
+      comp.knee.value = 10;
+      comp.ratio.value = 10;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.18;
+      const limiter = actx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.08;
+      master.connect(comp);
+      comp.connect(limiter);
+      limiter.connect(actx.destination);
+      audio = { ctx: actx, master: master };
+      actx.resume().catch(function () {});
+    } catch (e) { audioFailed = true; }
+  }
+  function paperSound() {
+    if (!audio || muted) return;
+    const actx = audio.ctx;
+    const dur = 0.2;
+    const buf = actx.createBuffer(1, Math.floor(actx.sampleRate * dur), actx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const env = Math.pow(1 - i / data.length, 1.6);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = actx.createBufferSource();
+    src.buffer = buf;
+    const bp = actx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 780 + Math.random() * 640;
+    bp.Q.value = 0.8;
+    const g = actx.createGain();
+    const t0 = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(audio.master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+  function ensureWater() {
+    if (!audio || water || muted) return;
+    const actx = audio.ctx;
+    const dur = 1.2;
+    const buf = actx.createBuffer(1, Math.floor(actx.sampleRate * dur), actx.sampleRate);
+    const data = buf.getChannelData(0);
+    let brown = 0;
+    for (let i = 0; i < data.length; i++) {
+      brown = brown * 0.98 + (Math.random() * 2 - 1) * 0.02;
+      data[i] = brown;
+    }
+    const src = actx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const lp = actx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 420;
+    const g = actx.createGain();
+    g.gain.value = 0.08;
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(audio.master);
+    src.start();
+    water = { src: src, gain: g };
+  }
+  function whoosh() {
+    if (!audio || muted) return;
+    const actx = audio.ctx;
+    const osc = actx.createOscillator();
+    const g = actx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 180 + breeze * 40;
+    const t0 = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.04, t0 + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+    osc.connect(g);
+    g.connect(audio.master);
+    osc.start(t0);
+    osc.stop(t0 + 0.4);
+  }
+
+  function paperRect() {
+    const s = Math.min(W * 0.72, H * (phase === 'write' ? 0.46 : 0.62));
+    const y = phase === 'write' ? Math.max(8, H * 0.04) : (H - s) / 2;
+    return { x: (W - s) / 2, y: y, s: Math.max(40, s) };
+  }
+  function paperPoint(u, v) {
+    const r = paperRect();
+    return { x: r.x + u * r.s, y: r.y + v * r.s };
+  }
+  function toPaper(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = (e.clientX - rect.left) * (W / rect.width);
+    const y = (e.clientY - rect.top) * (H / rect.height);
+    const r = paperRect();
+    return { u: (x - r.x) / r.s, v: (y - r.y) / r.s };
+  }
+  function currentFold() {
+    return foldIndex < foldTotal ? FOLDS[foldIndex] : null;
+  }
+  function dragProgress() {
+    const fold = currentFold();
+    if (!fold || !drag) return 0;
+    const dx = fold.tx - fold.hx;
+    const dy = fold.ty - fold.hy;
+    const len = dx * dx + dy * dy || 1;
+    const t = ((drag.u - fold.hx) * dx + (drag.v - fold.hy) * dy) / len;
+    return clamp(t, 0, 1);
+  }
+  function flapProgress() {
+    if (anim) return clamp(anim.p, 0, 1);
+    if (drag) return dragProgress();
+    return 0;
+  }
+  function doFold(perfect) {
+    if (phase !== 'fold' || anim || foldIndex >= foldTotal) return;
+    const fold = FOLDS[foldIndex];
+    let start = 0;
+    if (!perfect && drag) {
+      const dist = Math.hypot(drag.u - fold.tx, drag.v - fold.ty);
+      const miss = Math.max(0, dist - 0.11);
+      crooked = clamp(crooked + miss * 0.55, 0, 1);
+      start = dragProgress();
+    }
+    drag = null;
+    anim = { p: start };
+    paperSound();
+  }
+  function launch() {
+    if (phase !== 'write') return;
+    const note = cleanNote($('note').value);
+    const wash = washLine(note, colour);
+    voyage = { note: note, colour: colour, wash: wash, saved: false };
+    boats.push({
+      colour: colour,
+      note: note,
+      date: today(),
+      crooked: +crooked.toFixed(3),
+      de: wash.de,
+      en: wash.en
+    });
+    if (boats.length > 30) boats = boats.slice(-30);
+    voyage.saved = true;
+    persist();
+    boat = { x: -0.04, y: 0.62, rot: crooked * 0.25, spin: 0 };
+    phase = 'sail';
+    blowing = false;
+    ensureWater();
+    paintFleet();
+    paint();
+  }
+  function arrive() {
+    if (phase !== 'sail') return;
+    phase = 'done';
+    blowing = false;
+    paint();
+  }
+  function again() {
+    phase = 'fold';
+    foldIndex = 0;
+    crooked = 0;
+    anim = null;
+    drag = null;
+    boat = null;
+    voyage = null;
+    blowing = false;
+    $('note').value = '';
+    paint();
+  }
+
+  function sim(dt) {
+    dt = Math.max(0, Math.min(0.05, dt));
+    simT += dt;
+    if (anim && phase === 'fold') {
+      anim.p += dt / 0.42;
+      if (anim.p >= 1) {
+        anim = null;
+        foldIndex += 1;
+        if (foldIndex >= foldTotal) phase = 'write';
+        paint();
+      }
+    }
+    if ((phase === 'sail' || phase === 'done') && boat) {
+      const push = phase === 'sail' && blowing ? 0.09 : 0;
+      const drift = phase === 'done' ? 0.035 : 0.07 + breeze * 0.05;
+      boat.x += (drift + push) * dt;
+      eddies.forEach(function (eddy) {
+        const d = Math.abs(boat.x - eddy.x);
+        if (d < 0.05) boat.spin += eddy.dir * eddy.power * dt * (1 - d / 0.05);
+      });
+      boat.spin = clamp(boat.spin, -2.4, 2.4) * Math.exp(-dt * 0.35);
+      boat.rot += boat.spin * dt;
+      const wave = Math.sin(boat.x * 16 + simT * 1.4) * 0.012;
+      boat.y = 0.62 + wave;
+      if (phase === 'sail' && boat.x > 0.98) arrive();
+      if (boat.x > 1.28) boat.x = 1.28;
+    }
+  }
+
+  function poly(points, r) {
+    ctx.beginPath();
+    points.forEach(function (pt, i) {
+      const p = paperPoint(pt[0], pt[1]);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.closePath();
+  }
+  function flapPoints(fold, p) {
+    const u = fold.hx + (fold.tx - fold.hx) * p;
+    const v = fold.hy + (fold.ty - fold.hy) * p;
+    if (fold.kind === 'up') return [[0.04, 0.5], [0.96, 0.5], [0.96, v], [0.04, v]];
+    if (fold.kind === 'left') return [[0.5, 0.04], [0.5, 0.96], [u, 0.96], [u, 0.04]];
+    if (fold.kind === 'right') return [[0.5, 0.04], [0.5, 0.96], [u, 0.96], [u, 0.04]];
+    if (fold.kind === 'down') return [[0.04, 0.42], [0.96, 0.42], [0.96, v], [0.04, v]];
+    if (fold.kind === 'cornerA') return [[0.55, 0.02], [u, v], [0.98, 0.42]];
+    return [[0.02, 0.58], [u, v], [0.45, 0.98]];
+  }
+  function drawSheet() {
+    const r = paperRect();
+    ctx.fillStyle = '#c4a57a';
+    roundRect(18, 18, W - 36, H - 36, 18);
+    ctx.fill();
+    ctx.fillStyle = '#ddc7a4';
+    roundRect(28, 28, W - 56, H - 56, 14);
+    ctx.fill();
+    const ink = colourBy(colour);
+    ctx.fillStyle = '#00000014';
+    ctx.fillRect(r.x + 8, r.y + 10, r.s, r.s);
+    ctx.fillStyle = ink.paper;
+    ctx.fillRect(r.x, r.y, r.s, r.s);
+    ctx.strokeStyle = 'rgba(90,70,40,.35)';
+    ctx.strokeRect(r.x, r.y, r.s, r.s);
+    ctx.strokeStyle = 'rgba(90,70,40,.18)';
+    ctx.beginPath();
+    for (let i = 0; i < foldIndex; i++) {
+      const f = FOLDS[i];
+      const a = paperPoint(f.hx, f.hy);
+      const b = paperPoint(f.tx, f.ty);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    const fold = currentFold();
+    if (!fold) return;
+    const p = flapProgress();
+    if (p > 0.02) {
+      poly(flapPoints(fold, p));
+      ctx.fillStyle = ink.hull;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(70,50,30,.45)';
+      ctx.stroke();
+    }
+    if (!anim) {
+      const target = paperPoint(fold.tx, fold.ty);
+      const pulse = 0.45 + Math.sin(simT * 4) * 0.15;
+      ctx.fillStyle = 'rgba(240,196,90,' + pulse + ')';
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 16, 0, 7);
+      ctx.fill();
+      const handle = paperPoint(fold.hx, fold.hy);
+      ctx.strokeStyle = '#f0c45a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, 12, 0, 7);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
+  function roundRect(x, y, w, h, rad) {
+    const r = Math.min(rad, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawBoatAt(x, y, s, rot) {
+    const ink = colourBy(colour);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = 'rgba(40,70,80,.18)';
+    ctx.beginPath();
+    ctx.ellipse(0, s * 0.42, s * 0.85, s * 0.16, 0, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = ink.hull;
+    ctx.beginPath();
+    ctx.moveTo(-s, s * 0.12);
+    ctx.lineTo(-s * (0.7 + crooked * 0.15), s * 0.42);
+    ctx.lineTo(s * (0.78 + crooked * 0.1), s * 0.42);
+    ctx.lineTo(s * (1 + crooked * 0.08), s * 0.08);
+    ctx.lineTo(s * 0.12, -s * 0.02);
+    ctx.lineTo(-s * 0.16, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(60,42,24,.4)';
+    ctx.stroke();
+    ctx.fillStyle = ink.paper;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.08, s * 0.05);
+    ctx.lineTo(s * (0.02 + crooked * 0.08), -s * 0.55);
+    ctx.lineTo(s * 0.32, s * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawBoatOnTable() {
+    const r = paperRect();
+    drawBoatAt(r.x + r.s * 0.5, r.y + r.s * 0.58, r.s * 0.28, crooked * 0.4);
+  }
+  function sceneX(u) { return u * W; }
+  function sceneY(v) { return v * H; }
+  function drawReeds(x) {
+    ctx.strokeStyle = '#3f6b3a';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      const px = x + i * 7 - 21;
+      ctx.beginPath();
+      ctx.moveTo(px, sceneY(0.78));
+      ctx.quadraticCurveTo(px + 4, sceneY(0.7), px - 2, sceneY(0.6));
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+  }
+  function drawFrog(x) {
+    const hop = Math.abs(Math.sin(simT * 3)) * 10;
+    const y = sceneY(0.5) - hop;
+    ctx.fillStyle = '#6ea34a';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 14, 9, 0, 0, 7);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x + frogSide * 8, y - 6, 5, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = '#243018';
+    ctx.beginPath();
+    ctx.arc(x + frogSide * 10, y - 7, 1.4, 0, 7);
+    ctx.fill();
+  }
+  function drawBridge(x) {
+    const deck = sceneY(0.56);
+    ctx.strokeStyle = '#6b5438';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(x - 46, deck);
+    ctx.quadraticCurveTo(x, deck - 34, x + 46, deck);
+    ctx.stroke();
+    ctx.fillStyle = '#6b5438';
+    ctx.fillRect(x - 48, deck, 8, 20);
+    ctx.fillRect(x + 40, deck, 8, 20);
+    ctx.lineWidth = 1;
+  }
+  function drawMill(x) {
+    const y = sceneY(0.4);
+    ctx.fillStyle = '#8a7352';
+    ctx.fillRect(x - 14, y, 28, 48);
+    ctx.fillStyle = '#f4efe4';
+    ctx.beginPath();
+    ctx.arc(x, y, 16, 0, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#6b5438';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(simT * (0.6 + breeze));
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -22);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawStream() {
+    const sky = rain ? '#b7c9d4' : '#d5ebf6';
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#8eaf6e';
+    ctx.fillRect(0, sceneY(0.34), W, sceneY(0.2));
+    ctx.fillStyle = '#6f9658';
+    ctx.fillRect(0, sceneY(0.72), W, H);
+    const sea = sceneX(0.9);
+    const water = ctx.createLinearGradient(0, 0, W, 0);
+    water.addColorStop(0, '#7ebfd2');
+    water.addColorStop(0.82, '#6eafc8');
+    water.addColorStop(1, '#3d7ea6');
+    ctx.fillStyle = water;
+    ctx.fillRect(0, sceneY(0.52), W, sceneY(0.22));
+    ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath();
+    for (let x = 0; x < W; x += 28) {
+      const y = sceneY(0.6) + Math.sin(x * 0.05 + simT) * 3;
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + 10, y - 3, x + 20, y);
+    }
+    ctx.stroke();
+    drawReeds(sceneX(0.12));
+    drawFrog(sceneX(0.3));
+    drawBridge(sceneX(0.48));
+    drawMill(sceneX(0.7));
+    eddies.forEach(function (eddy) {
+      const x = sceneX(eddy.x);
+      ctx.fillStyle = '#5d6d72';
+      ctx.beginPath();
+      ctx.ellipse(x, sceneY(0.66), 10, 6, 0, 0, 7);
+      ctx.fill();
+    });
+    if (rain) {
+      ctx.strokeStyle = 'rgba(70,90,110,.45)';
+      for (let i = 0; i < 40; i++) {
+        const x = (i * 97 + simT * 80) % W;
+        const y = (i * 53 + simT * 140) % H;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 3, y + 10);
+        ctx.stroke();
+      }
+    }
+    if (boat) {
+      const fade = boat.x > 0.96 ? clamp(1 - (boat.x - 0.96) / 0.28, 0.15, 1) : 1;
+      ctx.globalAlpha = fade;
+      drawBoatAt(sceneX(clamp(boat.x, -0.05, 1.2)), sceneY(boat.y), Math.max(36, Math.min(72, H * 0.11)), boat.rot);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = 'rgba(61,126,166,.0)';
+    ctx.fillRect(sea, 0, 0, 0);
+  }
+  function draw() {
+    if (W < 40 || H < 40) return;
+    ctx.clearRect(0, 0, W, H);
+    if (phase === 'sail' || phase === 'done') drawStream();
+    else {
+      drawSheet();
+      if (phase === 'write') drawBoatOnTable();
+    }
+  }
+
+  function paintSwatches() {
+    const box = $('swatches');
+    box.replaceChildren();
+    COLOURS.forEach(function (c) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = L() ? c.en : c.de;
+      b.style.background = c.paper;
+      b.setAttribute('aria-pressed', c.id === colour ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        colour = c.id;
+        swatchKey = '';
+        paint();
+      });
+      box.appendChild(b);
+    });
+  }
+  function paintFleet() {
+    const list = $('fleetList');
+    const empty = $('empty');
+    list.replaceChildren();
+    empty.hidden = boats.length > 0;
+    boats.slice().reverse().forEach(function (b) {
+      const li = document.createElement('li');
+      const sw = document.createElement('span');
+      sw.className = 'sw';
+      sw.style.background = colourBy(b.colour).paper;
+      const text = document.createElement('p');
+      const note = b.note ? b.note : (L() ? 'No note' : 'Ohne Zettel');
+      const where = L() ? (b.en || '') : (b.de || '');
+      const lean = b.crooked > 0.12 ? (L() ? ' Crooked.' : ' Schief.') : '';
+      text.textContent = note + ' · ' + (b.date || '') + '. ' + where + lean;
+      li.append(sw, text);
+      list.appendChild(li);
+    });
+  }
+  function paint() {
+    const fold = currentFold();
+    let hint = '';
+    if (phase === 'fold' && fold) {
+      const name = L() ? fold.en : fold.de;
+      hint = (L() ? 'Fold ' : 'Falte ') + (foldIndex + 1) + (L() ? ' of ' : ' von ') + foldTotal + '. ' + name + '.';
+    } else if (phase === 'write') {
+      hint = crooked > 0.12
+        ? (L() ? 'The little boat is ready. A little crooked is fine too.' : 'Das Schiffchen ist fertig. Ein wenig schief ist auch schön.')
+        : (L() ? 'The little boat is ready.' : 'Das Schiffchen ist fertig.');
+    } else if (phase === 'sail') {
+      hint = L() ? 'Blow, and it drifts a little faster. It does not sink.' : 'Puste, dann treibt es etwas schneller. Es geht nicht unter.';
+    } else {
+      hint = L() ? 'It has reached the sea.' : 'Es ist auf dem Meer.';
+    }
+    $('hint').textContent = hint;
+    $('write').hidden = phase !== 'write';
+    $('bBlow').hidden = phase !== 'sail';
+    $('bAgain').hidden = phase !== 'done';
+    $('bBlow').classList.toggle('on', blowing);
+    $('bBlow').setAttribute('aria-pressed', blowing ? 'true' : 'false');
+    const line = phase === 'done' && voyage ? (L() ? voyage.wash.en : voyage.wash.de) : '';
+    $('line').textContent = line;
+    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const key = colour + ':' + lang;
+    if (swatchKey !== key) {
+      swatchKey = key;
+      paintSwatches();
+    }
+    if (!$('fleet').hidden) paintFleet();
+  }
+
+  function fit() {
+    const rect = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, rect.width);
+    H = Math.max(2, rect.height);
+    canvas.width = Math.max(2, Math.round(W * dpr));
+    canvas.height = Math.max(2, Math.round(H * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function onDown(e) {
+    ensureAudio();
+    if (phase !== 'fold' || anim) return;
+    const uv = toPaper(e);
+    const fold = currentFold();
+    if (!uv || !fold) return;
+    if (Math.hypot(uv.u - fold.hx, uv.v - fold.hy) > 0.2) return;
+    drag = { u: uv.u, v: uv.v, id: e.pointerId };
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }
+  function onMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const uv = toPaper(e);
+    if (!uv) return;
+    drag.u = uv.u;
+    drag.v = uv.v;
+  }
+  function onUp(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const uv = toPaper(e);
+    if (uv) { drag.u = uv.u; drag.v = uv.v; }
+    doFold(false);
+  }
+  function typing() {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA';
+  }
+
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  $('write').addEventListener('submit', function (e) {
+    e.preventDefault();
+    ensureAudio();
+    launch();
+  });
+  function setBlow(on) {
+    if (phase !== 'sail') { blowing = false; return; }
+    const next = !!on;
+    if (next && !blowing) whoosh();
+    blowing = next;
+    paint();
+  }
+  $('bBlow').addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    ensureAudio();
+    setBlow(true);
+  });
+  $('bBlow').addEventListener('pointerup', function () { setBlow(false); });
+  $('bBlow').addEventListener('pointerleave', function () { setBlow(false); });
+  $('bBlow').addEventListener('pointercancel', function () { setBlow(false); });
+  $('bFleet').addEventListener('click', function () {
+    ensureAudio();
+    const box = $('fleet');
+    box.hidden = !box.hidden;
+    $('bFleet').setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
+    paintFleet();
+  });
+  $('bAgain').addEventListener('click', function () { ensureAudio(); again(); });
+  $('bMute').addEventListener('click', function () {
+    ensureAudio();
+    muted = !muted;
+    if (audio) audio.master.gain.value = muted ? 0 : 0.5;
+    if (!muted && (phase === 'sail' || phase === 'done')) ensureWater();
+    if (water) water.gain.gain.value = muted ? 0 : 0.08;
+    paint();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.code !== 'Space' && e.code !== 'Enter') return;
+    if (typing()) return;
+    if (phase === 'fold' && !e.repeat) {
+      e.preventDefault();
+      ensureAudio();
+      doFold(true);
+      return;
+    }
+    if (e.code === 'Space' && phase === 'sail') {
+      e.preventDefault();
+      ensureAudio();
+      setBlow(true);
+    }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.code === 'Space') setBlow(false);
+  });
+  window.addEventListener('resize', fit);
+  window.addEventListener('pblangchange', function (e) {
+    lang = e.detail === 'en' ? 'en' : 'de';
+    swatchKey = '';
+    paintFleet();
+    paint();
+  });
+  window.addEventListener('pagehide', persist);
+
+  try {
+    const stored = localStorage.getItem('playbot-lang');
+    if (stored === 'en' || stored === 'de') lang = stored;
+  } catch (e) {}
+  buildCourse();
+  loadFleet();
+  fit();
+  paint();
+  paintFleet();
+
+  function frame(t) {
+    const dt = Math.min(0.05, last ? (t - last) / 1000 : 0.016);
+    last = t;
+    if (W < 8) fit();
+    sim(dt);
+    draw();
+    window.__papierboot.ready = W > 40 && H > 40;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__papierboot = {
+    ready: false,
+    step: function (sec) {
+      const n = Math.max(1, Math.round(sec / 0.05));
+      for (let i = 0; i < n; i++) sim(0.05);
+      draw();
+      paint();
+    },
+    fold: function () { ensureAudio(); doFold(true); },
+    launch: launch,
+    blow: setBlow,
+    again: again,
+    setNote: function (s) { $('note').value = String(s == null ? '' : s); },
+    setColour: function (id) { if (colourBy(id).id === id) { colour = id; swatchKey = ''; paint(); } },
+    preview: function (note) { return washLine(cleanNote(note), colour); },
+    handle: function () {
+      const fold = currentFold();
+      if (!fold) return null;
+      const rect = canvas.getBoundingClientRect();
+      const a = paperPoint(fold.hx, fold.hy);
+      const b = paperPoint(fold.tx, fold.ty);
+      return { x: rect.left + a.x * (rect.width / W), y: rect.top + a.y * (rect.height / H), tx: rect.left + b.x * (rect.width / W), ty: rect.top + b.y * (rect.height / H) };
+    },
+    snap: function () {
+      return {
+        phase: phase,
+        foldIndex: foldIndex,
+        foldTotal: foldTotal,
+        crooked: +crooked.toFixed(3),
+        colour: colour,
+        rain: rain,
+        breeze: +breeze.toFixed(3),
+        breezeFromHarp: breezeFromHarp,
+        blowing: blowing,
+        muted: muted,
+        audio: !!audio,
+        boat: boat ? { x: +boat.x.toFixed(3), y: +boat.y.toFixed(3), rot: +boat.rot.toFixed(3) } : null,
+        wash: voyage ? voyage.wash : null,
+        fleet: boats.length,
+        scenes: ['reeds', 'frog', 'bridge', 'mill'].concat(rain ? ['rain'] : []),
+        lang: lang
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Papierschiffchen":"Paper boats",
+"Papierschiffchen: falten, einen Zettel schreiben, und den Bach hinunterlassen.":"Paper boats: fold one, write a note, and set it on the stream.",
+"Zurück":"Back",
+"Falte ein Schiffchen und lass es den Bach hinunter.":"Fold a little boat and let it go down the stream.",
+"Ziehe die markierte Stelle zum Licht.":"Drag the marked spot to the light.",
+"Tisch mit einem Blatt Papier":"A table with a sheet of paper",
+"Zettel":"Note",
+"Ein kurzer Zettel":"A short note",
+"Papierfarbe":"Paper colour",
+"Ins Wasser":"Launch",
+"Pusten":"Blow",
+"Flotte":"Fleet",
+"Noch eines":"Another boat",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Noch kein Schiff in der Flotte.":"No boat in the fleet yet."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ document.body.appendChild(b);
+}
+ui();apply(pref());
+})();
+</script>
+</body>
+</html>
