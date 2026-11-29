@@ -6,6 +6,8 @@ The stick holds four lines of 22 sorts. Letters on the stick are mirrored and up
 
 **Forme zu** locks the stick. Drag across the forme, or hold **R**, to roll ink. A short pass leaves pale patches. **Presse**, or pull the lever, prints the sheet: the ink spreads a little, one letter sits faintly off, and the paper has a tooth. Choose the ink (black, vermilion, ultramarine, green) and the paper (cream, grey, kraft) before the pull.
 
+A link may arrive as `?text=`. The words are cut down to the sorts the case holds (capitals, Ä Ö Ü, digits, punctuation; an eszett becomes SS; anything else is dropped), wrapped to four lines of 22, and offered above the stick. **Setzen** puts that offer into the stick. Leaving it alone does nothing, and the press never runs by itself.
+
 **Heute** offers three broadsides. It reads, and does not write:
 
 - the latest line in `leuchtturm-v1`, field `book` (each entry's `de` and `en`)
