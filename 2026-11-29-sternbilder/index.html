@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dein eigener Himmel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23070b18' width='32' height='32'/%3E%3Ccircle cx='16' cy='16' r='1.4' fill='%23fff6d0'/%3E%3Ccircle cx='8' cy='10' r='.8' fill='%23d0e4ff'/%3E%3Ccircle cx='22' cy='8' r='.7' fill='%23ffe0b0'/%3E%3C/svg%3E">
+<meta name="description" content="Dein eigener Himmel: Sterne verbinden und eine kleine Sage bekommen.">
+<meta name="theme-color" content="#070b18">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#070b18;color:#e7eefc;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
+#when{margin:1px 0 0;font:600 12px/1.2 system-ui,sans-serif;color:#f0d48a}
+#stage{flex:1;min-height:0;position:relative}
+canvas#sky{width:100%;height:100%;display:block;touch-action:none;background:#120e0c}
+#help{flex:0 0 auto;margin:0;padding:4px 14px;font:600 12.5px/1.35 system-ui,sans-serif;opacity:.8}
+#list{flex:0 0 auto;max-height:22vh;margin:0;padding:0 12px 4px;overflow:auto;list-style:none}
+#list li{font:600 13px/1.35 system-ui,sans-serif;padding:3px 0;border-top:1px solid rgba(240,212,138,.18)}
+#list b{font-family:Georgia,serif;font-weight:650}
+footer{flex:0 0 auto;display:flex;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom));background:#0c101c}
+button,input{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px}
+button{padding:8px 14px;border:1px solid #8a7344;background:#1c2438;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
+input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8;min-width:0;flex:1;border-radius:10px}
+#namer{position:absolute;left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:rgba(8,12,24,.92);border:1px solid #e2b15a;border-radius:12px}
+#namer input{flex:1 1 140px}
+#namer[hidden]{display:none}
+#atlas{position:absolute;inset:0;background:#0b1020;overflow:auto;padding:12px 12px 20px}
+#atlas[hidden]{display:none}
+#atlas h2{margin:0 0 8px;font-size:22px}
+.card{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid rgba(240,212,138,.2)}
+.card canvas{flex:0 0 auto;width:120px;height:72px;background:#12182c;border-radius:8px}
+.card p{margin:4px 0 0;font:500 13.5px/1.4 Georgia,serif}
+#back{margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Dein eigener Himmel</h1>
+    <p id="sub">Derselbe Himmel für alle, an diesem Datum.</p>
+    <p id="when" data-gen></p>
+  </header>
+  <div id="stage">
+    <canvas id="sky" aria-label="Nachthimmel mit Sternen"></canvas>
+    <form id="namer" hidden>
+      <input id="name" maxlength="32" autocomplete="off" aria-label="Name der Figur" placeholder="Name der Figur">
+      <button type="submit" id="saveName">Benennen</button>
+      <button type="button" id="cancelName">Abbrechen</button>
+    </form>
+    <div id="atlas" hidden>
+      <button type="button" id="back">Zurück</button>
+      <h2>Sternatlas</h2>
+      <div id="cards"></div>
+    </div>
+  </div>
+  <p id="help">Tippe einen Stern an, dann noch einen. Ein Tipp in den leeren Himmel beendet die Figur. Tippe den ersten Stern noch einmal, wenn die Figur geschlossen sein soll.</p>
+  <ul id="list"></ul>
+  <footer>
+    <button type="button" id="bAtlas">Sternatlas</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'sternbilder-v1';
+  const LAT = 47 * Math.PI / 180;
+  const NSTARS = 320;
+  const COLOURS = ['#f7f4ea', '#ffe1a8', '#c9dcff', '#ffc7b0', '#f3f6ff'];
+  const COLOUR_DE = ['weiss', 'golden', 'bläulich', 'rötlich', 'silbern'];
+  const COLOUR_EN = ['white', 'golden', 'bluish', 'reddish', 'silver'];
+  const STAR_NAMES = ['Mira', 'Alba', 'Nima', 'Sela', 'Taro', 'Vira', 'Luno', 'Kea', 'Pavo', 'Orin', 'Sura', 'Nela'];
+  const DIR_DE = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'];
+  const DIR_EN = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  const COUNT_DE = [null, 'einem', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'];
+  const NOUNS = {
+    closedCompact: [
+      { g: 'm', de: 'Ring', en: 'ring', gen: 'des Ringes' },
+      { g: 'f', de: 'Krone', en: 'crown', gen: 'der Krone' },
+      { g: 'n', de: 'Nest', en: 'nest', gen: 'des Nestes' }
+    ],
+    closedLong: [
+      { g: 'm', de: 'Bogen', en: 'bow', gen: 'des Bogens' },
+      { g: 'f', de: 'Pforte', en: 'gate', gen: 'der Pforte' },
+      { g: 'n', de: 'Boot', en: 'boat', gen: 'des Bootes' }
+    ],
+    openLong: [
+      { g: 'm', de: 'Speer', en: 'spear', gen: 'des Speeres' },
+      { g: 'f', de: 'Bahn', en: 'path', gen: 'der Bahn' },
+      { g: 'n', de: 'Band', en: 'ribbon', gen: 'des Bandes' }
+    ],
+    openCompact: [
+      { g: 'm', de: 'Haufen', en: 'cluster', gen: 'des Haufens' },
+      { g: 'f', de: 'Schar', en: 'flock', gen: 'der Schar' },
+      { g: 'n', de: 'Bündel', en: 'bundle', gen: 'des Bündels' }
+    ]
+  };
+  const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const $ = id => document.getElementById(id);
+  const canvas = $('sky');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1, cx = 1, cy = 1, R = 1;
+  let stars = [];
+  let skyDate = '';
+  let cometOn = false, showerOn = false;
+  let items = [];
+  let chain = [];
+  let pending = null;
+  let shots = [];
+  let meteors = [];
+  let listStamp = '';
+  let atlasOpen = false;
+  let lastPtr = 0, lastX = -999, lastY = -999;
+
+  function lang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function hash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function lstDeg(now) {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const hours = (now - start) / 3600000;
+    const doy = (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 0)) / 86400000;
+    return (hours * 15 + doy * 0.9856) % 360;
+  }
+  function horiz(raDeg, decDeg, lst) {
+    const dec = decDeg * Math.PI / 180;
+    let ha = (lst - raDeg) * Math.PI / 180;
+    const sinAlt = Math.sin(LAT) * Math.sin(dec) + Math.cos(LAT) * Math.cos(dec) * Math.cos(ha);
+    const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+    const cosAz = (Math.sin(dec) - Math.sin(alt) * Math.sin(LAT)) / (Math.cos(alt) * Math.cos(LAT) || 1e-6);
+    let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
+    if (Math.sin(ha) > 0) az = Math.PI * 2 - az;
+    return { alt: alt, az: az };
+  }
+  function project(alt, az) {
+    const r = (Math.PI / 2 - alt) / (Math.PI / 2) * R;
+    return { x: cx + Math.sin(az) * r, y: cy - Math.cos(az) * r, up: alt > 0 };
+  }
+  function buildSky(now) {
+    skyDate = dateKey(now);
+    const rng = mulberry32(hash(skyDate));
+    const h = hash(skyDate);
+    cometOn = h % 19 === 0;
+    showerOn = h % 23 === 1;
+    stars = [];
+    stars.push({ ra: 0, dec: 89.35, bri: 1, color: 0, name: 0, pole: true });
+    for (let i = 1; i < NSTARS; i++) {
+      const ra = rng() * 360;
+      const dec = Math.asin(rng() * 2 - 1) * 180 / Math.PI;
+      stars.push({
+        ra: ra,
+        dec: dec,
+        bri: 0.15 + Math.pow(rng(), 2.2) * 0.85,
+        color: (rng() * COLOURS.length) | 0,
+        name: (rng() * STAR_NAMES.length) | 0,
+        pole: false
+      });
+    }
+    placeStars(now);
+  }
+  function placeStars(now) {
+    const lst = lstDeg(now);
+    stars.forEach(s => {
+      const hv = horiz(s.ra, s.dec, lst);
+      const p = project(hv.alt, hv.az);
+      s.alt = hv.alt;
+      s.az = hv.az;
+      s.x = p.x;
+      s.y = p.y;
+      s.up = p.up && p.x > -20 && p.y > -20 && p.x < W + 20 && p.y < H + 20;
+    });
+  }
+  function riseInfo(raDeg, decDeg, now) {
+    const dec = decDeg * Math.PI / 180;
+    const cosH = -Math.tan(LAT) * Math.tan(dec);
+    if (cosH < -1) return { kind: 'always' };
+    if (cosH > 1) return { kind: 'never' };
+    const H0 = Math.acos(Math.max(-1, Math.min(1, cosH)));
+    const lst = lstDeg(now) * Math.PI / 180;
+    let ha = lst - raDeg * Math.PI / 180;
+    ha = Math.atan2(Math.sin(ha), Math.cos(ha));
+    if (Math.abs(ha) <= H0 + 1e-6) return { kind: 'up' };
+    let delta = -H0 - ha;
+    while (delta < 0) delta += Math.PI * 2;
+    const when = new Date(now.getTime() + delta / (15 * Math.PI / 180) * 3600000);
+    return { kind: 'down', hh: when.getHours(), mm: when.getMinutes() };
+  }
+  function meanSky(ids) {
+    let x = 0, y = 0, z = 0;
+    ids.forEach(id => {
+      const s = stars[id];
+      const ra = s.ra * Math.PI / 180, dec = s.dec * Math.PI / 180;
+      x += Math.cos(dec) * Math.cos(ra);
+      y += Math.cos(dec) * Math.sin(ra);
+      z += Math.sin(dec);
+    });
+    const hyp = Math.hypot(x, y, z) || 1;
+    return { ra: Math.atan2(y, x) * 180 / Math.PI, dec: Math.asin(z / hyp) * 180 / Math.PI };
+  }
+  function analyze(ids, closed) {
+    let x = 0, y = 0, z = 0;
+    const pts = ids.map(id => stars[id]);
+    pts.forEach(p => {
+      const ra = p.ra * Math.PI / 180, dec = p.dec * Math.PI / 180;
+      x += Math.cos(dec) * Math.cos(ra);
+      y += Math.cos(dec) * Math.sin(ra);
+      z += Math.sin(dec);
+    });
+    const hyp = Math.hypot(x, y, z) || 1;
+    x /= hyp; y /= hyp; z /= hyp;
+    const dec0 = Math.asin(Math.max(-1, Math.min(1, z)));
+    const ra0 = Math.atan2(y, x);
+    const locs = pts.map(p => {
+      const ra = p.ra * Math.PI / 180, dec = p.dec * Math.PI / 180;
+      const dRa = Math.atan2(Math.sin(ra - ra0), Math.cos(ra - ra0));
+      return { east: dRa * Math.cos(dec), north: dec - dec0, p: p };
+    });
+    let bright = locs[0];
+    locs.forEach(l => { if (l.p.bri > bright.p.bri) bright = l; });
+    const ang = Math.atan2(bright.east, bright.north);
+    let bin = Math.round(ang / (Math.PI / 4));
+    bin = ((bin % 8) + 8) % 8;
+    let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9;
+    locs.forEach(l => {
+      minE = Math.min(minE, l.east); maxE = Math.max(maxE, l.east);
+      minN = Math.min(minN, l.north); maxN = Math.max(maxN, l.north);
+    });
+    const we = maxE - minE, ns = maxN - minN;
+    const long = Math.max(we, ns) > Math.max(1e-4, Math.min(we, ns) * 2.15);
+    const saved = locs.map(l => ({ east: l.east, north: l.north }));
+    return { n: ids.length, closed: closed, long: long, dir: bin, color: bright.p.color, star: STAR_NAMES[bright.p.name], pts: saved };
+  }
+  function indef(g, stem) {
+    if (g === 'm') return 'ein ' + stem + 'er';
+    if (g === 'f') return 'eine ' + stem + 'e';
+    return 'ein ' + stem + 'es';
+  }
+  function defAkk(g) { return g === 'm' ? 'den' : g === 'f' ? 'die' : 'das'; }
+  function myth(name, shape) {
+    const klass = (shape.closed ? 'closed' : 'open') + (shape.long ? 'Long' : 'Compact');
+    const group = NOUNS[klass];
+    const noun = group[hash(name + klass) % group.length];
+    const stem = shape.closed ? 'geschlossen' : 'offen';
+    const count = shape.n >= 2 && shape.n <= 12 ? COUNT_DE[shape.n] : String(shape.n);
+    const form = shape.long ? 'langen' : 'gedrungenen';
+    const formEn = shape.long ? 'long' : 'compact';
+    const de = name + ' ist ' + indef(noun.g, stem) + ' ' + noun.de + ' aus ' + count + ' Sternen. Man erkennt ' + defAkk(noun.g) + ' ' + noun.de + ' an der ' + form + ' Form. Die Spitze ' + noun.gen + ' weist nach ' + DIR_DE[shape.dir] + ', und der hellste Stern ist ' + COLOUR_DE[shape.color] + ' und heisst ' + shape.star + '.';
+    const oc = shape.closed ? 'closed' : 'open';
+    const en = name + ' is ' + (oc === 'open' ? 'an' : 'a') + ' ' + oc + ' ' + noun.en + ' of ' + shape.n + ' stars. You can tell the ' + noun.en + ' by its ' + formEn + ' form. The tip of the ' + noun.en + ' points ' + DIR_EN[shape.dir] + ', and the brightest star is ' + COLOUR_EN[shape.color] + ' and is called ' + shape.star + '.';
+    return { de: de, en: en };
+  }
+  function statusLine(info, L) {
+    if (info.kind === 'up' || info.kind === 'always') return L === 'de' ? 'über dem Horizont' : 'above the horizon';
+    if (info.kind === 'never') return L === 'de' ? 'unter dem Horizont, geht hier nicht auf' : 'below the horizon, does not rise here';
+    const clock = '~' + pad(info.hh) + ':' + pad(info.mm);
+    return L === 'de' ? 'unter dem Horizont, geht um ' + clock + ' auf' : 'below the horizon, rises at ' + clock;
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (!d || !Array.isArray(d.items)) return;
+      items = d.items.filter(it => it && typeof it.name === 'string' && Array.isArray(it.ids)).slice(0, 80);
+    } catch (e) {}
+  }
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        items: items.map(it => ({
+          id: it.id, name: it.name, date: it.date, ids: it.ids, closed: !!it.closed,
+          mythDe: it.mythDe, mythEn: it.mythEn, pts: it.pts
+        }))
+      }));
+    } catch (e) {}
+  }
+  function paintList(now) {
+    const L = lang();
+    const today = dateKey(now);
+    const months = L === 'de' ? MONTHS : MONTHS_EN;
+    $('when').textContent = L === 'de'
+      ? now.getDate() + '. ' + months[now.getMonth()] + ' ' + now.getFullYear() + ', ' + pad(now.getHours()) + ':' + pad(now.getMinutes())
+      : months[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear() + ', ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+    const mine = items.filter(it => it.date === today);
+    const lines = mine.map(it => {
+      const mean = meanSky(it.ids);
+      const info = riseInfo(mean.ra, mean.dec, now);
+      return '<li><b>' + esc(it.name) + '</b> <span>' + esc(statusLine(info, L)) + '</span></li>';
+    }).join('');
+    const stamp = L + '|' + lines;
+    if (stamp !== listStamp) {
+      listStamp = stamp;
+      $('list').innerHTML = lines;
+    }
+    if (atlasOpen) paintAtlas();
+  }
+  function paintAtlas() {
+    const L = lang();
+    const box = $('cards');
+    const stamp = L + ':' + items.map(it => it.id).join(',');
+    if (box.dataset.stamp === stamp) return;
+    box.dataset.stamp = stamp;
+    box.replaceChildren();
+    if (!items.length) {
+      const p = document.createElement('p');
+      p.dataset.gen = '';
+      p.textContent = L === 'de' ? 'Noch keine Figur.' : 'No figure yet.';
+      box.appendChild(p);
+      return;
+    }
+    items.forEach(it => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const cv = document.createElement('canvas');
+      cv.width = 120;
+      cv.height = 72;
+      drawMini(cv, it);
+      const div = document.createElement('div');
+      const b = document.createElement('b');
+      b.dataset.gen = '';
+      b.textContent = it.name;
+      const p = document.createElement('p');
+      p.dataset.gen = '';
+      p.textContent = L === 'de' ? it.mythDe : it.mythEn;
+      div.append(b, p);
+      card.append(cv, div);
+      box.appendChild(card);
+    });
+  }
+  function drawMini(cv, it) {
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, 120, 72);
+    const pts = it.pts || [];
+    if (pts.length < 2) return;
+    let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9;
+    pts.forEach(p => {
+      minE = Math.min(minE, p.east); maxE = Math.max(maxE, p.east);
+      minN = Math.min(minN, p.north); maxN = Math.max(maxN, p.north);
+    });
+    const sx = (maxE - minE) || 1e-4, sy = (maxN - minN) || 1e-4;
+    const map = p => ({
+      x: 10 + (p.east - minE) / sx * 100,
+      y: 62 - (p.north - minN) / sy * 52
+    });
+    g.strokeStyle = '#f0d48a';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const q = map(p);
+      if (i === 0) g.moveTo(q.x, q.y);
+      else g.lineTo(q.x, q.y);
+    });
+    if (it.closed) {
+      const q = map(pts[0]);
+      g.lineTo(q.x, q.y);
+    }
+    g.stroke();
+    g.fillStyle = '#f7f4ea';
+    pts.forEach(p => {
+      const q = map(p);
+      g.beginPath();
+      g.arc(q.x, q.y, 2.1, 0, Math.PI * 2);
+      g.fill();
+    });
+  }
+  function drawSky(now) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#1a140e';
+    ctx.fillRect(0, 0, W, H);
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b1224';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    const lst = lstDeg(now);
+    ctx.fillStyle = 'rgba(186, 196, 230, 0.045)';
+    for (let i = 0; i < 140; i++) {
+      const ra = i / 140 * 360;
+      const dec = 18 * Math.sin((ra + 35) * Math.PI / 180) - 8;
+      const hv = horiz(ra, dec, lst);
+      if (hv.alt <= 0) continue;
+      const p = project(hv.alt, hv.az);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const t = now.getTime() / 1000;
+    stars.forEach((s, i) => {
+      if (!s.up) return;
+      const tw = 0.72 + 0.28 * s.bri + 0.06 * Math.sin(t * 1.7 + i);
+      ctx.globalAlpha = Math.max(0.25, Math.min(1, tw));
+      ctx.fillStyle = COLOURS[s.color];
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 0.6 + s.bri * 2.15, 0, Math.PI * 2);
+      ctx.fill();
+      if (s.pole) {
+        ctx.globalAlpha = 0.7;
+        ctx.strokeStyle = '#f0d48a';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
+    ctx.globalAlpha = 1;
+    if (cometOn) {
+      const ra = (80 + t * 0.35) % 360;
+      const dec = 12;
+      ctx.strokeStyle = 'rgba(255, 244, 220, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const hv = horiz((ra - k * 1.4 + 360) % 360, dec - k * 0.15, lst);
+        if (hv.alt <= 0) continue;
+        const p = project(hv.alt, hv.az);
+        if (k === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+    meteors.forEach(m => {
+      ctx.strokeStyle = 'rgba(255,255,255,' + m.life.toFixed(2) + ')';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(m.x - m.vx * 0.08, m.y - m.vy * 0.08);
+      ctx.stroke();
+    });
+    ctx.strokeStyle = 'rgba(240, 212, 138, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.lineJoin = 'round';
+    function strokeIds(ids, closed) {
+      ctx.beginPath();
+      for (let i = 0; i < ids.length - 1; i++) {
+        const a = stars[ids[i]], b = stars[ids[i + 1]];
+        if (!a || !b || !a.up || !b.up) continue;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      if (closed && ids.length > 2) {
+        const a = stars[ids[ids.length - 1]], b = stars[ids[0]];
+        if (a && b && a.up && b.up) { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+      }
+      ctx.stroke();
+    }
+    const today = dateKey(now);
+    items.forEach(it => { if (it.date === today) strokeIds(it.ids, it.closed); });
+    if (chain.length) strokeIds(chain, false);
+    chain.forEach(id => {
+      const s = stars[id];
+      if (!s || !s.up) return;
+      ctx.strokeStyle = '#f0d48a';
+      ctx.strokeRect(s.x - 6, s.y - 6, 12, 12);
+    });
+    shots.forEach(sh => {
+      ctx.globalAlpha = Math.max(0, sh.life);
+      ctx.strokeStyle = '#fff6d8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sh.x, sh.y);
+      ctx.lineTo(sh.x - sh.vx * 0.12, sh.y - sh.vy * 0.12);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(240, 212, 138, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    cx = W * 0.5;
+    cy = H * 0.48;
+    R = Math.min(W, H) * 0.46;
+  }
+  function hitStar(x, y) {
+    let best = -1, bestD = 22;
+    stars.forEach((s, i) => {
+      if (!s.up) return;
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bestD) { best = i; bestD = d; }
+    });
+    return best;
+  }
+  function localPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function openNamer(closed) {
+    const shape = analyze(chain.slice(), closed);
+    pending = { ids: chain.slice(), closed: closed, shape: shape };
+    chain = [];
+    $('name').value = '';
+    $('namer').hidden = false;
+  }
+  function pointerDown(e) {
+    if (e.button && e.button !== 0) return;
+    const pt = localPoint(e);
+    const tptr = performance.now();
+    if (tptr - lastPtr < 45 && Math.hypot(pt.x - lastX, pt.y - lastY) < 4) return;
+    lastPtr = tptr;
+    lastX = pt.x;
+    lastY = pt.y;
+    if (atlasOpen || !$('namer').hidden) return;
+    placeStars(new Date());
+    const id = hitStar(pt.x, pt.y);
+    if (id < 0) {
+      if (chain.length >= 2) openNamer(false);
+      else chain = [];
+      return;
+    }
+    if (!chain.length) { chain = [id]; return; }
+    if (id === chain[0] && chain.length >= 2) { openNamer(true); return; }
+    if (chain.indexOf(id) >= 0) return;
+    chain.push(id);
+  }
+  function commitName(ev) {
+    if (ev) ev.preventDefault();
+    if (!pending) return;
+    const name = $('name').value.trim().slice(0, 32);
+    if (!name) return;
+    const said = myth(name, pending.shape);
+    const meanShot = stars[pending.ids[0]];
+    items.push({
+      id: Date.now(),
+      name: name,
+      date: skyDate,
+      ids: pending.ids,
+      closed: pending.closed,
+      mythDe: said.de,
+      mythEn: said.en,
+      pts: pending.shape.pts
+    });
+    if (meanShot && meanShot.up) shots.push({ x: meanShot.x, y: meanShot.y, vx: 220, vy: 80, life: 1 });
+    pending = null;
+    $('namer').hidden = true;
+    listStamp = '';
+    $('cards').dataset.stamp = '';
+    save();
+    paintList(new Date());
+  }
+
+  $('namer').addEventListener('submit', commitName);
+  $('cancelName').addEventListener('click', () => {
+    pending = null;
+    chain = [];
+    $('namer').hidden = true;
+  });
+  $('bAtlas').addEventListener('click', () => {
+    atlasOpen = true;
+    $('atlas').hidden = false;
+    $('cards').dataset.stamp = '';
+    paintAtlas();
+  });
+  $('back').addEventListener('click', () => {
+    atlasOpen = false;
+    $('atlas').hidden = true;
+  });
+  canvas.addEventListener('pointerdown', pointerDown);
+  window.addEventListener('resize', () => { fit(); placeStars(new Date()); });
+  window.addEventListener('pblangchange', () => { listStamp = ''; $('cards').dataset.stamp = ''; paintList(new Date()); });
+
+  load();
+  fit();
+  buildSky(new Date());
+  paintList(new Date());
+
+  let last = performance.now();
+  let lastList = 0;
+  function frame(nowMs) {
+    const now = new Date();
+    const dt = Math.min(0.05, (nowMs - last) / 1000);
+    last = nowMs;
+    if (dateKey(now) !== skyDate) buildSky(now);
+    else placeStars(now);
+    if (showerOn && Math.random() < dt * 0.35) {
+      meteors.push({ x: Math.random() * W, y: cy - R * Math.random(), vx: 180 + Math.random() * 80, vy: 40, life: 1 });
+    }
+    meteors.forEach(m => { m.x += m.vx * dt; m.y += m.vy * dt; m.life -= dt * 1.4; });
+    meteors = meteors.filter(m => m.life > 0);
+    shots.forEach(s => { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 0.8; });
+    shots = shots.filter(s => s.life > 0);
+    drawSky(now);
+    if (nowMs - lastList > 1000) { lastList = nowMs; paintList(now); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__stern = {
+    ready: true,
+    visible() {
+      return stars.map((s, i) => ({ id: i, x: s.x, y: s.y, up: s.up, bri: s.bri })).filter(s => s.up);
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Dein eigener Himmel":"Your Own Sky",
+"Dein eigener Himmel: Sterne verbinden und eine kleine Sage bekommen.":"Your Own Sky: join stars and receive a small myth.",
+"Derselbe Himmel für alle, an diesem Datum.":"The same sky for everyone on this date.",
+"Nachthimmel mit Sternen":"A night sky of stars",
+"Name der Figur":"Name of the figure",
+"Benennen":"Name it",
+"Abbrechen":"Cancel",
+"Sternatlas":"Star atlas",
+"Zurück":"Back",
+"Tippe einen Stern an, dann noch einen. Ein Tipp in den leeren Himmel beendet die Figur. Tippe den ersten Stern noch einmal, wenn die Figur geschlossen sein soll.":"Tap a star, then another. A tap on the empty sky finishes the figure. Tap the first star again if the figure should be closed."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
