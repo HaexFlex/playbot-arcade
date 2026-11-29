@@ -257,8 +257,12 @@ is over (otherwise it is skipped that year). Once a year; the first show of each
 'Es guets Neus!'). Never by day, in the map view or without cottages; about 0.2 ms a frame. Just before the first rocket a few villagers
 step out of their warmly lit doors and stand in front of their cottages, heads tilted up to the sky (one points), lit in
 the colour of each burst, and go back in after the closing volley; every burst also throws a faint coloured flash onto
-the snow and the cottage walls below it. `screenshot-fireworks.png`
-shows the closing volley over a snowy village with its watchers; `tools/fireworks-check.js` checks it on a desktop and a phone.
+the snow and the cottage walls below it. A few moments before the show one impatient villager sends up a lone early
+rocket (a smaller pop, then a pause). Every burst leaves a few soft puffs of smoke that glow in its colour at first,
+light up when later bursts go off nearby, and drift slowly downwind and upward, so after the show a thin haze floats away
+over the village and fades within about 16 seconds. A 🎆 wish, 'New Year's fireworks', counts the shows you have seen
+(German: 'Ein Silvesterfeuerwerk'). `screenshot-fireworks.png`
+shows the closing volley over a snowy village with its watchers and the first smoke; `tools/fireworks-check.js` checks it on a desktop and a phone.
 
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the
