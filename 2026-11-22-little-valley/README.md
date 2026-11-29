@@ -264,6 +264,9 @@ over the village and fades within about 16 seconds. A 🎆 wish, 'New Year's fir
 (German: 'Ein Silvesterfeuerwerk'). A child stands among the watchers waving a crackling sparkler, and the grown-ups
 clap briefly after each big burst and once more when the last one has gone off. `screenshot-fireworks.png`
 shows the closing volley over a snowy village with its watchers and the first smoke; `tools/fireworks-check.js` checks it on a desktop and a phone.
+When the show is over, a faint powder haze lies low over the roofs, drifts off on the wind and is gone after about a minute.
+`screenshot-sparkler.png` is a close-up of the watchers mid-show: the child with the sparkler beside a grown-up in front of the lit cottages
+(`tools/fireworks-closeup.js` renders such close-ups of the watchers, the applause and the haze).
 
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the

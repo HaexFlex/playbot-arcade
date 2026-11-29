@@ -5427,7 +5427,13 @@ function drawStarSingers(t) { // tilt view, after the kite in the tree
 // briefly (two small arms meeting in front of the coat, FW_CLAP s) after each big burst (a willow, a large ball or the
 // closing volley) and once more after the last burst; the child hops instead. Hooks: st.fwSpark (spark pixels drawn),
 // st.fwKidPx ([x, y] feet or null), st.fwClap (figures clapping drawn), FW.claps (clap bouts), FW.kids (children planned).
-const FW = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, launched: 0, burst: 0, waited: 0, force: false, watchers: 0, flashes: 0, puffs: [], smoked: 0, early: 0, seen: 0, claps: 0, kids: 0 };
+const FW = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, launched: 0, burst: 0, waited: 0, force: false, watchers: 0, flashes: 0, puffs: [], smoked: 0, early: 0, seen: 0, claps: 0, kids: 0, haze: [], hazed: 0 };
+// Powder haze: when the smoke of the last burst settles (g.lastB + FW_HZ0 s) the show leaves a faint haze lying low over the
+// roofs: FW_HZN flat soft patches per cottage (all standing cottages, cap FW_HZMAX, fewer on a phone) at roof height, wide
+// and low (the cached smoke sprite drawn squashed, no gradient per frame), drifting slowly downwind (petalWind), swelling a
+// little and fading over FW_HZT s real time (fade in 4 s, gone after about a minute). Kept in FW.haze apart from the show
+// (outlives it; not drawn in the map view; cleared with a new valley). Hooks: st.fwHaze (patches drawn), st.fwHazePx
+// ([x, y, w, alpha] per patch), FW.haze, FW.hazed (patches made).
 // Smoke + early rocket: every burst leaves FW_PUFF soft grey puffs (2 on a phone) at its burst point that swell, drift
 // downwind (petalWind) and a little upward, lit in the burst colour at first and by later bursts nearby, and fade over
 // FW_SMK s real time, so after the show a thin haze drifts off over the village (kept in FW.puffs, apart from the show, cap
@@ -5440,6 +5446,7 @@ const FW = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, launched:
 const FW_SPR = new Map();
 function fwPuffSpr(c) { const k = c.join(','); let v = FW_SPR.get(k); if (v) return v; v = document.createElement('canvas'); v.width = v.height = 48; const x = v.getContext('2d'), g = x.createRadialGradient(24, 24, 0, 24, 24, 24);
   g.addColorStop(0, `rgba(${k},1)`); g.addColorStop(0.45, `rgba(${k},0.7)`); g.addColorStop(1, `rgba(${k},0)`); x.fillStyle = g; x.fillRect(0, 0, 48, 48); FW_SPR.set(k, v); return v; }
+const FW_HZN = 3, FW_HZMAX = isPhone ? 8 : 15, FW_HZT = 60, FW_HZ0 = 1.6, FW_HZC = [200, 196, 204];
 const FW_PUFF = isPhone ? 2 : 3, FW_SMK = 16, FW_PMAX = isPhone ? 24 : 54, FW_PRE = 5.5;
 const FW_WC = 3, FW_OUT = 1.4, FW_WIN = 2.4, FW_FL = 0.9, FW_CLAP = 1.1;
 const FW_COAT = [[120, 52, 48], [58, 84, 120], [84, 104, 64], [128, 96, 60], [92, 60, 100]];
@@ -5448,7 +5455,7 @@ function fwWatchers(S, T) { // [{ c, at: [x, y] grid feet, col, cap, pt (points 
   for (const c of cs) { if (out.length >= max * 2 || out.filter(w => w.k === 0).length >= max) break; const i = LV.cottageCell(S, c), x = i % N, y = (i / N) | 0, n = Math.random() < 0.6 ? 2 : 1, ws = [];
     for (let k = 0; k < n; k++) { const at = [x + 0.6 + (k ? 0.55 : -0.05), y + 1.25 + (k ? 0.1 : 0)]; if (!sgDry(S, at[0], at[1]) || (T && !duckSeen(T, S, at[0] | 0, at[1] | 0))) break; ws.push({ c, at, k, col: FW_COAT[(Math.random() * FW_COAT.length) | 0], cap: Math.random() < 0.6, pt: false, dl: 0.2 + k * 0.45 + Math.random() * 0.2 }); }
     if (ws.length) { if (!out.some(w => w.pt)) ws[0].pt = true; out.push(...ws); } }
-  for (const w of out) { if (w.k !== 0) continue; const at = [w.at[0] + 0.32, w.at[1] + 0.3]; // a child with a sparkler, in front between the grown-ups
+  for (const w of out) { if (w.k !== 0) continue; const at = [w.at[0] - 0.62, w.at[1] + 0.12]; // a child with a sparkler, beside the first grown-up (on its left, so the two do not overlap)
     if (!sgDry(S, at[0], at[1]) || (T && !duckSeen(T, S, at[0] | 0, at[1] | 0))) continue; out.push({ c: w.c, at, k: 2, kid: true, col: FW_COAT[(Math.random() * FW_COAT.length) | 0], cap: true, pt: false, dl: 0.5 + Math.random() * 0.2 }); break; }
   return out;
 }
@@ -5477,9 +5484,12 @@ function fwPlan(S) { // rockets: launch time, cottage, rise, burst kind, colour,
   return rk;
 }
 function drawFireworks(t) { // tilt view, after the star singers
-  void t; const t0 = performance.now(), now = t0 / 1000; st.fwOn = false; st.fwRockets = 0; st.fwBursts = 0; st.fwSparks = 0; st.fwRefl = 0; st.fwHeads = null; st.fwWatch = 0; st.fwWatchPx = null; st.fwWatchPh = ''; st.fwFlash = 0; st.fwSmoke = 0; st.fwSmokePx = null; st.fwEarly = ''; st.fwSpark = 0; st.fwKidPx = null; st.fwClap = 0;
+  void t; const t0 = performance.now(), now = t0 / 1000; st.fwOn = false; st.fwRockets = 0; st.fwBursts = 0; st.fwSparks = 0; st.fwRefl = 0; st.fwHeads = null; st.fwWatch = 0; st.fwWatchPx = null; st.fwWatchPh = ''; st.fwFlash = 0; st.fwSmoke = 0; st.fwSmokePx = null; st.fwEarly = ''; st.fwSpark = 0; st.fwKidPx = null; st.fwClap = 0; st.fwHaze = 0; st.fwHazePx = null;
   const S = st.S, T = tilt; if (!S || !T || st.view === 'top') return;
-  if (FW.S !== S) { FW.S = S; FW.g = null; FW.yr = null; FW.puffs.length = 0; }
+  if (FW.S !== S) { FW.S = S; FW.g = null; FW.yr = null; FW.puffs.length = 0; FW.haze.length = 0; }
+  { const g = FW.g; if (g && !g.hz && now - g.t0 > g.lastB + FW_HZ0) { g.hz = true; FW.haze.length = 0; // the smoke settles: a low powder haze over the roofs
+    for (const c of fwHouses(S).slice().sort(() => Math.random() - 0.5)) { if (FW.haze.length >= FW_HZMAX) break; const i = LV.cottageCell(S, c), x = i % S.N, y = (i / S.N) | 0;
+      for (let q = 0; q < FW_HZN && FW.haze.length < FW_HZMAX; q++) { FW.haze.push({ x: x + 0.5 + (Math.random() - 0.5) * 4, y: y + 0.4 + (Math.random() - 0.5) * 1.2, b: now + Math.random() * 1.5, s: 0.8 + Math.random() * 0.5, v: 0.6 + Math.random() * 0.6, h: 0.75 + Math.random() * 0.4 }); FW.hazed++; } } } }
   if (FW.g && now - FW.g.t0 > FW_DUR + FW_LIFE) FW.g = null;
   if (!FW.g && (FW.force || FW.yr !== fwYear(S))) { const night = fwNight(S);
     if (fwOK(S)) { const pre = !FW.force || FW.pre; FW.force = false; FW.pre = false; FW.yr = fwYear(S); FW.g = { t0: now + (pre ? FW_PRE : 0), rk: fwPlan(S), wt: fwWatchers(S, T), drawn: false, seen: false };
@@ -5488,11 +5498,17 @@ function drawFireworks(t) { // tilt view, after the star singers
       FW.watchers += FW.g.wt.length; FW.kids += FW.g.wt.filter(w => w.kid).length; FW.g.clapT = -9; FW.g.lastB = Math.max(...FW.g.rk.map(r => r.t + r.rise)); FW.n++; }
     else if (night && fwWet(S) && FW.wy !== fwYear(S)) { FW.wy = fwYear(S); FW.waited++; } // postponed: it waits for the rain to pass
     else if (FW.force && !night) FW.force = false; }
-  const g = FW.g; if (!g && !FW.puffs.length) return;
+  const g = FW.g; if (!g && !FW.puffs.length && !FW.haze.length) return;
   const N = S.N, ch = cv.clientHeight || innerHeight, vb = Math.min(ch, (cv.clientWidth || innerWidth) * 1.2), e = g ? now - g.t0 : 0, heads = [];
   const P = (gx, gy) => { const x = Math.max(0, Math.min(N - 1, gx | 0)), yy = Math.max(0, Math.min(N - 1, gy | 0)), sc = persp(gy, N), ox = (gx - N / 2) * T.cp * sc + T.ow / 2, oy = baseY(T, gy, N) - surf[yy * N + x] * T.cp * T.hEx * sc; return [T.sx + ox * T.s, T.sy + oy * T.s, T.cp * sc * T.s]; };
   const BP = r => { const b = P(r.x, r.y), R = vb * (0.065 + 0.03 * r.h) * r.r, H = Math.max(40, Math.min(b[1] - R - 16, ch * (0.13 + 0.12 * r.h))); return [b, R, H, [b[0] + r.dx * H, b[1] - H]]; }; // launch point, burst radius, height, burst point
   const rks = g ? (g.ek ? [g.ek].concat(g.rk) : g.rk) : [];
+  if (FW.haze.length) { const wd = petalWind(), spr = fwPuffSpr(FW_HZC), hp = []; let hn = 0;
+    for (let j = FW.haze.length - 1; j >= 0; j--) { const z = FW.haze[j], age = now - z.b; if (age > FW_HZT) { FW.haze.splice(j, 1); continue; } if (age < 0) continue;
+      const k = age / FW_HZT, a = 0.16 * Math.min(1, age / 4) * Math.pow(1 - k, 1.3); if (a < 0.004) continue;
+      const p = P(z.x, z.y), u = p[2], w = u * 13 * z.s * (1 + 0.4 * k), hh = w * 0.26, x = p[0] + wd * vb * 0.0028 * age * z.v, y = p[1] - u * z.h;
+      cx.globalAlpha = a; cx.drawImage(spr, x - w / 2, y - hh / 2, w, hh); hp.push([x, y, w, a]); hn++; z.px = x; z.py = y; z.al = a; }
+    cx.globalAlpha = 1; st.fwHaze = hn; st.fwHazePx = hp; }
   cx.save(); cx.lineCap = 'round'; // plain painting (not 'lighter'): the colours stay visible where a burst hangs over snow
   // the smoke: soft grey puffs left by the bursts drift downwind and fade (also after the show is over)
   if (FW.puffs.length) { const wd = petalWind(), tops = []; let sn = 0; const spx = [];
@@ -5535,12 +5551,12 @@ function drawFireworks(t) { // tilt view, after the star singers
     if (up) { cx.fillStyle = 'rgb(60,40,40)'; cx.fillRect(hx + kw * 0.08, ht + head * 0.15, Math.max(0.8, kw * 0.14), Math.max(0.8, head * 0.16)); } // an eye looking up
     const cl = clap && up && !w.kid; if (cl) { const o = Math.abs(Math.sin(now * 13 + w.k)) * kw * 0.32, ay = y0 - legs - coat * 0.62; cx.fillStyle = C(w.col); // clapping: two little arms meet in front
       cx.fillRect(x0 + kw * 0.3 - o - kw * 0.12, ay, kw * 0.24, Math.max(0.8, kh * 0.4)); cx.fillRect(x0 + kw * 0.7 + o - kw * 0.12, ay, kw * 0.24, Math.max(0.8, kh * 0.4)); st.fwClap++; }
-    if (w.kid) { const hx2 = x0 + kw * 1.0, hy2 = y0 - legs - coat * 0.85, sl = kh * 2.6, an = -1.15 + 0.4 * Math.sin(now * 4.5), tx = hx2 + Math.cos(an) * sl, ty = hy2 + Math.sin(an) * sl; // the sparkler, waved a little
-      cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.3); cx.beginPath(); cx.moveTo(x0 + kw * 0.75, y0 - legs - coat * 0.7); cx.lineTo(hx2, hy2); cx.stroke(); // the arm
+    if (w.kid) { const hx2 = x0, hy2 = y0 - legs - coat * 0.85, sl = kh * 2.6, an = -1.15 + 0.4 * Math.sin(now * 4.5), tx = hx2 - Math.cos(an) * sl, ty = hy2 + Math.sin(an) * sl; // the sparkler in the outer (left) hand, away from the grown-up, waved a little
+      cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.3); cx.beginPath(); cx.moveTo(x0 + kw * 0.25, y0 - legs - coat * 0.7); cx.lineTo(hx2, hy2); cx.stroke(); // the arm
       cx.strokeStyle = 'rgb(110,104,98)'; cx.lineWidth = Math.max(0.6, kw * 0.12); cx.beginPath(); cx.moveTo(hx2, hy2); cx.lineTo(tx, ty); cx.stroke(); // the wire
-      cx.globalAlpha = Math.min(1, f * 3) * 0.22; cx.fillStyle = 'rgb(255,214,140)'; cx.beginPath(); cx.arc(tx, ty, kh * 1.5, 0, 6.283); cx.fill(); cx.globalAlpha = Math.min(1, f * 3); // a faint halo (plain fill)
-      const ps = Math.max(1, kw * 0.22); cx.fillStyle = 'rgb(255,250,225)'; cx.fillRect(tx - ps, ty - ps, ps * 2, ps * 2); st.fwSpark++;
-      cx.fillStyle = 'rgb(255,226,150)'; for (let q = 0; q < 6; q++) { if (Math.random() < 0.3) continue; const a2 = Math.random() * 6.283, rr = kh * (0.5 + Math.random() * 1.3); cx.fillRect(tx + Math.cos(a2) * rr - ps / 2, ty + Math.sin(a2) * rr - ps / 2, ps, ps); st.fwSpark++; } // flickering sparks
+      cx.globalAlpha = Math.min(1, f * 3) * 0.13; cx.fillStyle = 'rgb(255,206,130)'; cx.beginPath(); cx.arc(tx, ty, kh * 0.95, 0, 6.283); cx.fill(); cx.globalAlpha = Math.min(1, f * 3); // a faint halo (plain fill)
+      const ps = Math.max(0.8, kw * 0.16); cx.fillStyle = 'rgb(255,246,210)'; cx.fillRect(tx - ps * 0.75, ty - ps * 0.75, ps * 1.5, ps * 1.5); st.fwSpark++;
+      cx.fillStyle = 'rgb(255,214,120)'; for (let q = 0; q < 6; q++) { if (Math.random() < 0.3) continue; const a2 = Math.random() * 6.283, rr = kh * (0.6 + Math.random() * 1.4); cx.fillRect(tx + Math.cos(a2) * rr - ps / 2, ty + Math.sin(a2) * rr - ps / 2, ps, ps); st.fwSpark++; } // flickering sparks
       st.fwKidPx = [fx, fy]; }
     if (w.pt && up && e < tIn && !cl) { cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.26); cx.beginPath(); cx.moveTo(x0 + kw * 0.85, y0 - legs - coat * 0.8); cx.lineTo(x0 + kw * 1.35, y0 - legs - coat - head * 1.6); cx.stroke(); } // one points at the sky
     cx.globalAlpha = 1; wpx.push([fx, fy]); st.fwWatch++; }
