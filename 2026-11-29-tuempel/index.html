@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Gezeitentümpel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23261c16' width='32' height='32'/%3E%3Cellipse cx='16' cy='18' rx='10' ry='7' fill='%231e5c68'/%3E%3Ccircle cx='12' cy='16' r='1.3' fill='%237dcea0'/%3E%3C/svg%3E">
+<meta name="description" content="Ein kleiner Tümpel, den man eher beobachtet als spielt.">
+<meta name="theme-color" content="#261c16">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#261c16;color:#f3ead8;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
+h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
+#status{margin:2px 0 0;font:600 12.5px/1.2 system-ui,sans-serif;color:#f0d48a;min-height:1.2em}
+#stage{flex:1;min-height:0;position:relative}
+canvas#pool{width:100%;height:100%;display:block;touch-action:none;background:#3a2c24}
+#lower{flex:0 0 auto;display:flex;gap:8px;padding:6px 12px 0;min-height:0;align-items:stretch}
+#chart{width:38%;height:86px;background:#1c1511;border-radius:10px;flex:0 0 auto}
+#book{flex:1;min-width:0;max-height:86px;overflow:auto;margin:0}
+#book p{margin:0 0 4px;font:500 13px/1.35 Georgia,serif}
+#legend{display:flex;gap:10px;padding:2px 12px 0;font:600 11px/1.2 system-ui,sans-serif;opacity:.8}
+#legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
+button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#3a2a22;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
+button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
+@media (max-width:640px){
+  #lower{flex-direction:column}
+  #chart{width:100%;height:64px}
+  #book{max-height:72px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Der Gezeitentümpel</h1>
+    <p id="sub">Ein kleiner Tümpel, den man eher beobachtet als spielt.</p>
+    <p id="status" data-gen></p>
+  </header>
+  <div id="stage">
+    <canvas id="pool" aria-label="Der Tümpel von oben"></canvas>
+  </div>
+  <div id="lower">
+    <canvas id="chart" aria-label="Verlauf der Merkmale"></canvas>
+    <div id="book" data-gen></div>
+  </div>
+  <div id="legend"><span><i style="background:#f0d48a"></i>Schale</span><span><i style="background:#e07a5f"></i>Schere</span><span><i style="background:#7dcea0"></i>Wachstum</span></div>
+  <footer>
+    <button type="button" id="bPebble">Kiesel legen</button>
+    <button type="button" id="bLift">Stein heben</button>
+    <button type="button" id="bTide">Auf die nächste Flut warten</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'tuempel-v1';
+  const TIDE = 360;
+  const CAP = { algae: 48, snail: 22, crab: 8, anemone: 7, plankton: 28 };
+  const $ = id => document.getElementById(id);
+  const canvas = $('pool');
+  const chart = $('chart');
+  const ctx = canvas.getContext('2d');
+  const cctx = chart.getContext('2d');
+  let W = 2, H = 2, dpr = 1, mode = '', lastPtr = 0, lastX = -999, lastY = -999;
+  let pool = null;
+  let acc = 0, lastTs = 0, saveAt = 0;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function mut(rng, v, lo, hi, mag) {
+    return clamp(v + (rng() + rng() + rng() - 1.5) * mag, lo, hi);
+  }
+  function lang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    if (window.PB_LANG === 'en' || window.PB_LANG === 'de') return window.PB_LANG;
+    return (navigator.language || 'en').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+  }
+  function tide(t) { return 0.5 + 0.5 * Math.sin((t / TIDE) * Math.PI * 2); }
+  function radius(t) { return 18 + 27 * tide(t); }
+  function count(kind) {
+    let n = 0;
+    for (const b of pool.beings) if (b.kind === kind) n++;
+    return n;
+  }
+  function mean(kind, key) {
+    let s = 0, n = 0;
+    for (const b of pool.beings) if (b.kind === kind) { s += b.traits[key]; n++; }
+    return n ? s / n : 0;
+  }
+  function nearest(list, kind, x, y, max) {
+    let best = null, bd = max;
+    for (const b of list) {
+      if (b.kind !== kind) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best ? { b: best, d: bd } : null;
+  }
+  function nearStone(x, y) {
+    for (const s of pool.stones) if (Math.hypot(s.x - x, s.y - y) < s.r + 3.2) return true;
+    return false;
+  }
+  function pushBeing(kind, x, y, energy, traits) {
+    pool.beings.push({ id: pool.next++, kind: kind, x: x, y: y, energy: energy, age: 0, cool: 3, traits: traits });
+  }
+  function birth(parent, traits) {
+    if (count(parent.kind) >= CAP[parent.kind]) return;
+    const ang = pool.rng() * Math.PI * 2;
+    const dist = parent.kind === 'anemone' ? 4.5 : 1.8;
+    pushBeing(parent.kind, parent.x + Math.cos(ang) * dist, parent.y + Math.sin(ang) * dist, 0.62, traits);
+    parent.energy -= 0.4;
+  }
+  function note(de, en) {
+    pool.log.push({ t: pool.t, de: de, en: en });
+    if (pool.log.length > 14) pool.log.shift();
+  }
+  function make(seed) {
+    const rng = mulberry32(seed >>> 0);
+    pool = {
+      seed: seed >>> 0, rng: rng, t: 0, next: 1, beings: [], stones: [], log: [],
+      seen: {}, samples: [], nextSample: 20, shell0: 0, claw0: 0, growth0: 0
+    };
+    for (let i = 0; i < 3; i++) {
+      const ang = rng() * Math.PI * 2, rad = 6 + rng() * 12;
+      pool.stones.push({ x: 50 + Math.cos(ang) * rad, y: 50 + Math.sin(ang) * rad, r: 3.6, pebble: false });
+    }
+    const spawn = (kind, n, traits, e) => {
+      for (let i = 0; i < n; i++) {
+        const ang = rng() * Math.PI * 2, rad = 2 + rng() * 14;
+        pool.beings.push({
+          id: pool.next++, kind: kind,
+          x: 50 + Math.cos(ang) * rad, y: 50 + Math.sin(ang) * rad,
+          energy: e, age: rng() * 30, cool: rng() * 6, traits: traits(rng)
+        });
+      }
+    };
+    spawn('algae', 24, r => ({ growth: 0.65 + r() * 0.7, shade: r(), hue: 75 + r() * 55 }), 0.9);
+    spawn('snail', 9, r => ({ shell: 0.1 + r() * 0.8, speed: 0.35 + r() * 0.85, size: 0.5 + r() * 0.7 }), 1.28);
+    spawn('crab', 2, r => ({ claw: 0.35 + r() * 0.5, speed: 0.45 + r() * 0.7, size: 0.6 + r() * 0.55 }), 1.15);
+    spawn('anemone', 3, r => ({ reach: 3 + r() * 2.5, size: 0.55 + r() * 0.7, hue: 265 + r() * 60 }), 1.1);
+    spawn('plankton', 10, r => ({ size: 0.3 + r() * 0.8, drift: 0.3 + r() * 0.9, hue: 170 + r() * 45 }), 0.8);
+    pool.shell0 = mean('snail', 'shell');
+    pool.claw0 = mean('crab', 'claw');
+    pool.growth0 = mean('algae', 'growth');
+    note(
+      'Der Tümpel ist still. Algen, Schnecken, Krabben, Seeanemonen und Plankton teilen ihn sich.',
+      'The pool is quiet. Algae, snails, crabs, anemones, and plankton share it.'
+    );
+  }
+  function step(dt) {
+    const rng = pool.rng;
+    const lv = tide(pool.t);
+    const rad = radius(pool.t);
+    const light = 0.45 + 0.55 * (1 - lv);
+    const o2 = clamp(0.34 + 0.66 * lv - pool.beings.length * 0.0014, 0.15, 1);
+    const list = pool.beings.slice();
+    const dead = new Set();
+    for (const b of list) {
+      if (dead.has(b.id)) continue;
+      b.age += dt;
+      b.cool = Math.max(0, b.cool - dt);
+      const dx = b.x - 50, dy = b.y - 50, distc = Math.hypot(dx, dy) || 0.001;
+      const outside = distc > rad;
+      const steer = (tx, ty, sp) => {
+        const m = Math.hypot(tx, ty) || 1;
+        b.x += tx / m * sp * dt;
+        b.y += ty / m * sp * dt;
+      };
+      if (outside) {
+        steer(-dx, -dy, 5);
+        b.energy -= 0.05 * dt;
+      }
+      if (b.kind === 'algae') {
+        const shaded = nearStone(b.x, b.y);
+        let L = shaded ? light * (0.25 + 0.75 * b.traits.shade) : light;
+        let close = 0;
+        for (const o of list) if (o.kind === 'algae' && o !== b && Math.hypot(o.x - b.x, o.y - b.y) < 5) close++;
+        if (close >= 3) L *= 0.4;
+        b.energy += b.traits.growth * L * 0.011 * dt;
+        b.energy -= 0.004 * dt;
+        if (!outside) steer(rng() - 0.5, rng() - 0.5, 0.15);
+        const n = count('algae');
+        if (b.energy > 1.2 && rng() < 0.025 * (1 - n / CAP.algae) * dt) {
+          birth(b, {
+            growth: mut(rng, b.traits.growth, 0.3, 1.8, 0.1),
+            shade: mut(rng, b.traits.shade, 0, 1, 0.08),
+            hue: mut(rng, b.traits.hue, 55, 150, 5)
+          });
+        }
+      } else if (b.kind === 'snail') {
+        const food = nearest(list, 'algae', b.x, b.y, 18);
+        const threat = nearest(list, 'crab', b.x, b.y, 4);
+        if (!outside && threat && threat.d < 3.4) steer(b.x - threat.b.x, b.y - threat.b.y, 0.85 + b.traits.speed * 1.15);
+        else if (!outside && food) steer(food.b.x - b.x, food.b.y - b.y, 0.7 + b.traits.speed * 1.15);
+        else if (!outside) steer(rng() - 0.5, rng() - 0.5, 0.45);
+        if (food && food.d < 2.1 && b.cool <= 0 && !dead.has(food.b.id)) {
+          const nA = count('algae');
+          const bite = nA <= 6 ? 0.04 : 0.15;
+          food.b.energy -= bite;
+          b.energy += bite * 0.9;
+          b.cool = nA <= 8 ? 16 : 10;
+          if (nA > 6 && food.b.energy <= 0) dead.add(food.b.id);
+          else if (food.b.energy < 0.3) food.b.energy = 0.3;
+        }
+        let cost = 0.0055 + 0.002 * b.traits.speed;
+        cost *= 1 + 0.5 * (1 - lv);
+        if (o2 < 0.38) cost += (0.38 - o2) * 0.012;
+        b.energy -= cost * dt;
+        if (b.energy > 1.55 && rng() < 0.007 * (1 - count('snail') / CAP.snail) * dt) {
+          birth(b, {
+            shell: mut(rng, b.traits.shell, 0.04, 1, 0.08),
+            speed: mut(rng, b.traits.speed, 0.12, 1.55, 0.07),
+            size: mut(rng, b.traits.size, 0.3, 1.55, 0.06)
+          });
+        }
+      } else if (b.kind === 'crab') {
+        const prey = nearest(list, 'snail', b.x, b.y, 22);
+        const spec = nearest(list, 'plankton', b.x, b.y, 6);
+        if (!outside && prey) steer(prey.b.x - b.x, prey.b.y - b.y, 1.15 + b.traits.speed * 1.05);
+        else if (!outside && spec) steer(spec.b.x - b.x, spec.b.y - b.y, 0.9);
+        else if (!outside) steer(rng() - 0.5, rng() - 0.5, 0.5);
+        let snailsLeft = 0;
+        for (const o of pool.beings) if (o.kind === 'snail' && !dead.has(o.id)) snailsLeft++;
+        if (prey && snailsLeft > 5 && prey.d < 2.3 && b.cool <= 0 && !dead.has(prey.b.id)) {
+          let p = (0.62 - prey.b.traits.shell) * 0.95 + (b.traits.claw - 0.45) * 0.25 + (b.traits.speed - prey.b.traits.speed) * 0.08;
+          p = clamp(p, 0, 0.7);
+          if (nearStone(prey.b.x, prey.b.y)) p *= 0.32;
+          if (rng() < p) { dead.add(prey.b.id); b.energy += 0.48; }
+          b.cool = 18;
+        } else if (spec && spec.d < 1.8 && b.cool <= 0 && !dead.has(spec.b.id)) {
+          if (rng() < 0.45) { dead.add(spec.b.id); b.energy += 0.07; }
+          b.cool = 4;
+        }
+        b.energy += 0.0092 * dt;
+        let cost = 0.0065 + 0.002 * b.traits.speed;
+        cost *= 1 + 0.12 * (1 - lv);
+        if (o2 < 0.34) cost += (0.34 - o2) * 0.015;
+        b.energy -= cost * dt;
+        if (b.energy > 1.75 && rng() < 0.006 * (1 - count('crab') / CAP.crab) * dt) {
+          birth(b, {
+            claw: mut(rng, b.traits.claw, 0.1, 1, 0.07),
+            speed: mut(rng, b.traits.speed, 0.15, 1.55, 0.06),
+            size: mut(rng, b.traits.size, 0.35, 1.6, 0.05)
+          });
+        }
+      } else if (b.kind === 'anemone') {
+        const spec = nearest(list, 'plankton', b.x, b.y, b.traits.reach);
+        if (spec && b.cool <= 0 && !dead.has(spec.b.id)) {
+          dead.add(spec.b.id);
+          b.energy += 0.18;
+          b.cool = 8;
+        }
+        b.energy += 0.0034 * dt;
+        b.energy -= (0.0032 + 0.0022 * (1 - lv)) * dt;
+        if (b.energy > 1.65 && rng() < 0.0016 * dt) {
+          birth(b, {
+            reach: mut(rng, b.traits.reach, 2.2, 7.2, 0.28),
+            size: mut(rng, b.traits.size, 0.3, 1.6, 0.05),
+            hue: mut(rng, b.traits.hue, 240, 345, 7)
+          });
+        }
+      } else {
+        if (!outside) steer(Math.cos(pool.t * 0.17) + rng() - 0.5, Math.sin(pool.t * 0.11) + rng() - 0.5, 0.6 + b.traits.drift * 1.3);
+        b.energy += (0.012 + light * 0.006) * dt;
+        b.energy -= 0.007 * dt;
+        if (b.age > 80) b.energy -= 0.008 * dt;
+        const n = count('plankton');
+        if (b.energy > 1.1 && rng() < 0.03 * (1 - n / CAP.plankton) * dt) {
+          birth(b, {
+            size: mut(rng, b.traits.size, 0.15, 1.4, 0.08),
+            drift: mut(rng, b.traits.drift, 0.1, 1.6, 0.08),
+            hue: mut(rng, b.traits.hue, 155, 230, 6)
+          });
+        }
+      }
+      if (b.energy <= 0) dead.add(b.id);
+      if (b.energy > 2.1) b.energy = 2.1;
+      const dd = Math.hypot(b.x - 50, b.y - 50);
+      if (dd > 48) { b.x = 50 + (b.x - 50) / dd * 48; b.y = 50 + (b.y - 50) / dd * 48; }
+    }
+    if (dead.size) pool.beings = pool.beings.filter(b => !dead.has(b.id));
+    if (count('algae') < 6 && rng() < 0.08 * dt) {
+      const ang = rng() * Math.PI * 2, rr = rng() * rad * 0.7;
+      pushBeing('algae', 50 + Math.cos(ang) * rr, 50 + Math.sin(ang) * rr, 0.7, { growth: 0.7 + rng() * 0.5, shade: rng(), hue: 90 + rng() * 30 });
+    }
+    if (count('plankton') < 1 || (count('plankton') < 8 && rng() < 0.035 * dt)) {
+      const ang = rng() * Math.PI * 2;
+      pushBeing('plankton', 50 + Math.cos(ang) * (rad - 2), 50 + Math.sin(ang) * (rad - 2), 0.6, { size: 0.4 + rng() * 0.5, drift: 0.4 + rng() * 0.6, hue: 185 + rng() * 25 });
+    }
+    pool.t += dt;
+    if (lv < 0.2 && !pool.seen.low) {
+      pool.seen.low = true;
+      note(
+        'Bei Ebbe wird das Wasser wärmer, und der Sauerstoff nimmt ab.',
+        'At low tide the water warms, and the oxygen drops.'
+      );
+    }
+    const sh = mean('snail', 'shell');
+    if (!pool.seen.shell && pool.t > 90 && sh - pool.shell0 > 0.06 && count('crab') >= 1 && count('snail') >= 4) {
+      pool.seen.shell = true;
+      note(
+        'Die Schalen der Schnecken sind dicker geworden, seit die Krabben da sind.',
+        "The snails' shells have grown thicker since the crabs arrived."
+      );
+    }
+    const cl = mean('crab', 'claw');
+    if (!pool.seen.claw && pool.t > 120 && cl - pool.claw0 > 0.06 && count('crab') >= 2) {
+      pool.seen.claw = true;
+      note('Die Scheren der Krabben sind kräftiger geworden.', "The crabs' claws have grown stronger.");
+    }
+    const gr = mean('algae', 'growth');
+    if (!pool.seen.growth && pool.t > 120 && gr - pool.growth0 > 0.08 && count('algae') >= 8) {
+      pool.seen.growth = true;
+      note('Die Algen wachsen schneller als zu Beginn.', 'The algae grow faster than they did at the start.');
+    }
+    if (pool.t >= pool.nextSample) {
+      pool.nextSample += 30;
+      pool.samples.push({ t: pool.t, shell: sh, claw: cl, growth: gr });
+      if (pool.samples.length > 90) pool.samples.shift();
+    }
+  }
+  function pack() {
+    return {
+      v: 1,
+      seed: pool.seed,
+      t: pool.t,
+      next: pool.next,
+      beings: pool.beings.map(b => ({
+        k: b.kind, x: +b.x.toFixed(2), y: +b.y.toFixed(2), e: +b.energy.toFixed(3),
+        a: +b.age.toFixed(1), c: +b.cool.toFixed(2), tr: traitsOf(b)
+      })),
+      stones: pool.stones.map(s => ({ x: +s.x.toFixed(2), y: +s.y.toFixed(2), r: s.r, p: !!s.pebble })),
+      log: pool.log.slice(-14),
+      samples: pool.samples.slice(-90),
+      seen: pool.seen,
+      shell0: pool.shell0, claw0: pool.claw0, growth0: pool.growth0,
+      savedAt: Date.now()
+    };
+  }
+  function traitsOf(b) {
+    if (b.kind === 'algae') return [b.traits.growth, b.traits.shade, b.traits.hue];
+    if (b.kind === 'snail') return [b.traits.shell, b.traits.speed, b.traits.size];
+    if (b.kind === 'crab') return [b.traits.claw, b.traits.speed, b.traits.size];
+    if (b.kind === 'anemone') return [b.traits.reach, b.traits.size, b.traits.hue];
+    return [b.traits.size, b.traits.drift, b.traits.hue];
+  }
+  function traitsBack(kind, tr) {
+    if (kind === 'algae') return { growth: tr[0], shade: tr[1], hue: tr[2] };
+    if (kind === 'snail') return { shell: tr[0], speed: tr[1], size: tr[2] };
+    if (kind === 'crab') return { claw: tr[0], speed: tr[1], size: tr[2] };
+    if (kind === 'anemone') return { reach: tr[0], size: tr[1], hue: tr[2] };
+    return { size: tr[0], drift: tr[1], hue: tr[2] };
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(pack())); } catch (e) {}
+  }
+  function tideWord(n) {
+    if (n < 1.3) return ['einmal', 'once'];
+    if (n < 2.3) return ['zweimal', 'twice'];
+    return ['mehrere Male', 'several times'];
+  }
+  function awayNote(beforeShell, tides) {
+    const w = tideWord(tides);
+    const grew = mean('snail', 'shell') - beforeShell > 0.04 && count('snail') >= 4;
+    if (grew) {
+      note(
+        'Während du weg warst, ist die Flut ' + w[0] + ' gekommen. Die Schalen der Schnecken sind dicker geworden.',
+        'While you were gone, the tide came in ' + w[1] + '. The snails\' shells have grown thicker.'
+      );
+    } else {
+      note(
+        'Während du weg warst, ist die Flut ' + w[0] + ' gekommen. Der Tümpel hat sich gehalten.',
+        'While you were gone, the tide came in ' + w[1] + '. The pool held on.'
+      );
+    }
+  }
+  function validBeing(b) {
+    if (!b || typeof b !== 'object') return false;
+    if (['algae', 'snail', 'crab', 'anemone', 'plankton'].indexOf(b.k) < 0) return false;
+    if (!Array.isArray(b.tr) || b.tr.length < 3) return false;
+    for (let i = 0; i < 3; i++) if (typeof b.tr[i] !== 'number' || !isFinite(b.tr[i])) return false;
+    if (typeof b.x !== 'number' || typeof b.y !== 'number') return false;
+    return true;
+  }
+  function adopt(data) {
+    pool = {
+      seed: data.seed >>> 0,
+      rng: mulberry32((data.seed ^ Math.imul(data.next | 0, 997)) >>> 0),
+      t: data.t,
+      next: data.next | 0,
+      beings: [],
+      stones: [],
+      log: Array.isArray(data.log) ? data.log.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(-14) : [],
+      seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
+      samples: Array.isArray(data.samples) ? data.samples.filter(s => s && isFinite(s.t)).slice(-90) : [],
+      nextSample: data.t + 30,
+      shell0: +data.shell0 || 0,
+      claw0: +data.claw0 || 0,
+      growth0: +data.growth0 || 0
+    };
+    data.beings.forEach(b => {
+      if (!validBeing(b)) return;
+      if (count(b.k) >= CAP[b.k]) return;
+      pool.beings.push({
+        id: pool.next++, kind: b.k, x: b.x, y: b.y,
+        energy: clamp(+b.e || 0.5, 0.05, 2.1),
+        age: +b.a || 0, cool: +b.c || 0, traits: traitsBack(b.k, b.tr)
+      });
+    });
+    if (Array.isArray(data.stones)) {
+      data.stones.forEach(s => {
+        if (!s || !isFinite(s.x) || !isFinite(s.y)) return;
+        pool.stones.push({ x: s.x, y: s.y, r: clamp(+s.r || 3, 2, 6), pebble: !!s.p });
+      });
+    }
+  }
+  function load() {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
+    if (!raw) { make((Math.random() * 1e9) >>> 0); return; }
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || data.v !== 1 || !Array.isArray(data.beings) || typeof data.seed !== 'number') {
+      make((Math.random() * 1e9) >>> 0);
+      return;
+    }
+    adopt(data);
+    if (pool.beings.length < 8) { make(data.seed >>> 0 || 1); return; }
+    const gap = (Date.now() - (+data.savedAt || Date.now())) / 1000;
+    if (gap > 45) {
+      const before = mean('snail', 'shell');
+      const sim = Math.min(gap, 40 * 60);
+      const steps = Math.round(sim);
+      for (let i = 0; i < steps; i++) step(1);
+      awayNote(before, sim / TIDE);
+    }
+  }
+  function scale() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    const cr = chart.getBoundingClientRect();
+    chart.width = Math.round(Math.max(2, cr.width) * dpr);
+    chart.height = Math.round(Math.max(2, cr.height) * dpr);
+  }
+  function screen(x, y) {
+    const s = Math.min(W, H) * 0.9;
+    return { x: W / 2 + (x - 50) / 100 * s, y: H / 2 + (y - 50) / 100 * s * (H < W ? 1 : 1) };
+  }
+  function world(px, py) {
+    const s = Math.min(W, H) * 0.9;
+    return { x: (px - W / 2) / s * 100 + 50, y: (py - H / 2) / s * 100 + 50 };
+  }
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const rng = mulberry32(pool.seed ^ 0x51ed);
+    ctx.fillStyle = '#3a2c24';
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 16; i++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = 34 + rng() * 14;
+      const p = screen(50 + Math.cos(ang) * rad, 50 + Math.sin(ang) * rad);
+      ctx.fillStyle = rng() > 0.5 ? '#4a382c' : '#2c211b';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 18 + rng() * 22, 12 + rng() * 14, rng() * 3, 0, 7);
+      ctx.fill();
+    }
+    const lv = tide(pool.t);
+    const rad = radius(pool.t);
+    const c = screen(50, 50);
+    const edge = screen(50 + rad, 50);
+    const pr = Math.hypot(edge.x - c.x, edge.y - c.y);
+    const warm = 1 - lv;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, pr, pr * 0.96, 0, 0, 7);
+    const g = ctx.createRadialGradient(c.x, c.y, pr * 0.2, c.x, c.y, pr);
+    g.addColorStop(0, 'rgb(' + (24 + warm * 40 | 0) + ',' + (80 + warm * 30 | 0) + ',' + (96 - warm * 20 | 0) + ')');
+    g.addColorStop(1, 'rgb(' + (14 + warm * 24 | 0) + ',' + (50 + warm * 16 | 0) + ',' + (62 - warm * 10 | 0) + ')');
+    ctx.fillStyle = g;
+    ctx.fill();
+    pool.stones.forEach(s => {
+      const p = screen(s.x, s.y);
+      const rr = s.r / 100 * Math.min(W, H) * 0.9;
+        ctx.fillStyle = 'rgba(20,16,12,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, rr * 1.35, rr * 0.9, 0, 0, 7);
+      ctx.fill();
+    });
+    pool.beings.forEach(b => {
+      const p = screen(b.x, b.y);
+      if (b.kind === 'algae') {
+        ctx.fillStyle = 'hsla(' + b.traits.hue + ',45%,42%,0.85)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.2 + b.traits.growth * 3.1, 0, 7);
+        ctx.fill();
+      } else if (b.kind === 'plankton') {
+        ctx.fillStyle = 'hsla(' + b.traits.hue + ',40%,78%,0.8)';
+        ctx.fillRect(p.x, p.y, 2.2, 2.2);
+      } else if (b.kind === 'anemone') {
+        ctx.strokeStyle = 'hsla(' + b.traits.hue + ',40%,62%,0.9)';
+        ctx.lineWidth = 1;
+        for (let k = 0; k < 6; k++) {
+          const a = k / 6 * Math.PI * 2 + pool.t * 0.2;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + Math.cos(a) * (6 + b.traits.reach), p.y + Math.sin(a) * (6 + b.traits.reach) * 0.7);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'hsla(' + b.traits.hue + ',35%,48%,0.95)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4 + b.traits.size * 2.4, 0, 7);
+        ctx.fill();
+      } else if (b.kind === 'snail') {
+        ctx.strokeStyle = 'rgba(240,220,180,' + (0.45 + b.traits.shell * 0.5) + ')';
+        ctx.lineWidth = 1 + b.traits.shell * 2.2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.4 + b.traits.size * 2.6, 0.4, 5.4);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#c4654a';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 4.2 + b.traits.size * 2.4, 3 + b.traits.size, 0, 0, 7);
+        ctx.fill();
+        ctx.fillStyle = '#e7b299';
+        const cw = 1.4 + b.traits.claw * 2.2;
+        ctx.beginPath();
+        ctx.arc(p.x - 4, p.y - 2, cw, 0, 7);
+        ctx.arc(p.x + 4, p.y - 2, cw, 0, 7);
+        ctx.fill();
+      }
+    });
+    pool.stones.forEach(s => {
+      const p = screen(s.x, s.y);
+      const rr = s.r / 100 * Math.min(W, H) * 0.9;
+      ctx.fillStyle = s.pebble ? '#6e6258' : '#5c5148';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, rr, rr * 0.82, 0.4, 0, 7);
+      ctx.fill();
+    });
+    drawChart();
+  }
+  function drawChart() {
+    const w = chart.width, h = chart.height;
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    cctx.clearRect(0, 0, w, h);
+    cctx.fillStyle = '#1c1511';
+    cctx.fillRect(0, 0, w, h);
+    const pts = pool.samples;
+    if (pts.length < 2) return;
+    const line = (key, lo, hi, color) => {
+      cctx.beginPath();
+      pts.forEach((s, i) => {
+        const x = 6 + (w - 12) * (i / (pts.length - 1));
+        const y = h - 6 - (h - 12) * clamp((s[key] - lo) / (hi - lo), 0, 1);
+        if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+      });
+      cctx.strokeStyle = color;
+      cctx.lineWidth = Math.max(1, dpr);
+      cctx.stroke();
+    };
+    line('shell', 0, 1, '#f0d48a');
+    line('claw', 0, 1, '#e07a5f');
+    line('growth', 0.4, 1.6, '#7dcea0');
+  }
+  function paintStatus() {
+    const lv = tide(pool.t);
+    const th = (pool.t / TIDE) * Math.PI * 2;
+    const rising = Math.cos(th) > 0;
+    const temp = Math.round(14 + 12 * (1 - lv));
+    const o2 = clamp(0.34 + 0.66 * lv - pool.beings.length * 0.0014, 0.15, 1);
+    const air = o2 < 0.4 ? ['wenig Sauerstoff', 'little oxygen'] : ['viel Sauerstoff', 'plenty of oxygen'];
+    let phase;
+    if (lv > 0.8) phase = ['Flut', 'High tide'];
+    else if (lv < 0.2) phase = ['Ebbe', 'Low tide'];
+    else phase = rising ? ['steigend', 'Rising'] : ['ablaufend', 'Falling'];
+    const en = lang() === 'en';
+    $('status').textContent = (en ? phase[1] : phase[0]) + ' · ' + temp + '° · ' + (en ? air[1] : air[0]);
+  }
+  function paintBook() {
+    const el = $('book');
+    const en = lang() === 'en';
+    el.replaceChildren();
+    for (let i = pool.log.length - 1; i >= 0; i--) {
+      const p = document.createElement('p');
+      p.textContent = en ? pool.log[i].en : pool.log[i].de;
+      el.appendChild(p);
+    }
+  }
+  function paintTools() {
+    $('bPebble').classList.toggle('on', mode === 'pebble');
+    $('bLift').classList.toggle('on', mode === 'lift');
+  }
+  function paint() {
+    paintStatus();
+    paintBook();
+    paintTools();
+  }
+  function ff(seconds) {
+    const n = Math.max(0, Math.round(seconds * 2));
+    for (let i = 0; i < n; i++) step(0.5);
+    paint();
+    save();
+  }
+  function waitTide() {
+    let guard = 0;
+    const start = tide(pool.t);
+    let leftHigh = start < 0.95;
+    while (guard < 400) {
+      step(0.5);
+      guard++;
+      const lv = tide(pool.t);
+      if (leftHigh && lv < 0.8) leftHigh = false;
+      if (!leftHigh && lv > 0.97) break;
+    }
+    paint();
+    save();
+  }
+  function scatter(x, y) {
+    pool.beings.forEach(b => {
+      if (b.kind === 'anemone') return;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < 16 && d > 0.2) {
+        b.x += (b.x - x) / d * 7;
+        b.y += (b.y - y) / d * 7;
+      }
+    });
+  }
+  function onPointer(ev) {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const now = performance.now();
+    const r = canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    if (now - lastPtr < 45 && Math.hypot(x - lastX, y - lastY) < 4) return;
+    lastPtr = now; lastX = x; lastY = y;
+    const w = world(x, y);
+    if (mode === 'pebble') {
+      if (pool.stones.filter(s => s.pebble).length >= 4) return;
+      if (Math.hypot(w.x - 50, w.y - 50) > radius(pool.t) - 2) return;
+      pool.stones.push({ x: w.x, y: w.y, r: 3.3, pebble: true });
+      if (!pool.seen.pebble) {
+        pool.seen.pebble = true;
+        note(
+          'Ein Kiesel liegt im Wasser. Darunter ist Schatten, und die Schnecken können sich verstecken.',
+          'A pebble sits in the water. It makes shade, and the snails can hide under it.'
+        );
+      }
+      mode = '';
+    } else if (mode === 'lift') {
+      let best = null, bd = 8;
+      pool.stones.forEach((s, i) => {
+        const d = Math.hypot(s.x - w.x, s.y - w.y);
+        if (d < bd) { bd = d; best = i; }
+      });
+      if (best == null) return;
+      const s = pool.stones[best];
+      pool.stones.splice(best, 1);
+      scatter(s.x, s.y);
+      if (!pool.seen.lift) {
+        pool.seen.lift = true;
+        note(
+          'Ein Stein wurde gehoben. Die Tiere in der Nähe sind auseinandergestoben.',
+          'A stone was lifted. The animals nearby scattered.'
+        );
+      }
+      mode = '';
+    }
+    paint();
+    save();
+  }
+  function boot() {
+    load();
+    scale();
+    paint();
+    save();
+    saveAt = performance.now();
+    requestAnimationFrame(frame);
+  }
+  function frame(ts) {
+    const real = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0;
+    lastTs = ts;
+    acc += real;
+    let guard = 0;
+    while (acc >= 0.25 && guard < 4) { step(0.25); acc -= 0.25; guard++; }
+    draw();
+    if (ts - saveAt > 8000) { saveAt = ts; paint(); save(); }
+    else if (guard) paintStatus();
+    requestAnimationFrame(frame);
+  }
+  $('bPebble').addEventListener('click', () => { mode = mode === 'pebble' ? '' : 'pebble'; paintTools(); });
+  $('bLift').addEventListener('click', () => { mode = mode === 'lift' ? '' : 'lift'; paintTools(); });
+  $('bTide').addEventListener('click', () => waitTide());
+  canvas.addEventListener('pointerdown', onPointer);
+  window.addEventListener('resize', scale);
+  window.addEventListener('pblangchange', paint);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  boot();
+
+  window.__tuempel = {
+    ready: true,
+    ff: ff,
+    newPool(seed) { make(seed >>> 0); paint(); save(); },
+    snap() {
+      return {
+        seed: pool.seed,
+        t: pool.t,
+        counts: { algae: count('algae'), snail: count('snail'), crab: count('crab'), anemone: count('anemone'), plankton: count('plankton') },
+        shell: mean('snail', 'shell'),
+        shell0: pool.shell0,
+        claw: mean('crab', 'claw'),
+        growth: mean('algae', 'growth'),
+        log: pool.log.map(l => ({ de: l.de, en: l.en })),
+        stones: pool.stones.length,
+        samples: pool.samples.length
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Der Gezeitentümpel":"Tide Pool",
+"Ein kleiner Tümpel, den man eher beobachtet als spielt.":"A small pool you watch more than you play.",
+"Der Tümpel von oben":"The pool from above",
+"Verlauf der Merkmale":"How the traits change",
+"Schale":"Shell",
+"Schere":"Claw",
+"Wachstum":"Growth",
+"Kiesel legen":"Drop a pebble",
+"Stein heben":"Lift a stone",
+"Auf die nächste Flut warten":"Wait for the next tide"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
