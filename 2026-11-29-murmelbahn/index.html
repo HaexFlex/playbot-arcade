@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Die Murmelbahn</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23c4a574' width='32' height='32'/%3E%3Ccircle cx='16' cy='10' r='4' fill='%23c4483a'/%3E%3Cpath d='M6 16 L26 22' stroke='%236b4423' stroke-width='3'/%3E%3C/svg%3E">
+<meta name="description" content="Die Murmelbahn: ein hölzernes Brett, Teile aus der Leiste, Murmeln von oben.">
+<meta name="theme-color" content="#c4a574">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#e7d3b0;color:#2a1c12;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(6px,env(safe-area-inset-top)) 96px 2px 12px}
+h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
+#stage{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:none;background:#d7b98a}
+#tray{flex:0 0 auto;display:flex;gap:6px;align-items:center;overflow-x:auto;padding:6px 10px 0;touch-action:pan-x}
+#tray button,#bin{flex:0 0 auto}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom))}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 12px;border:1px solid #6b4423;background:#f6efe2;color:#2a1c12;cursor:pointer;touch-action:manipulation}
+button.on{background:#6b4423;color:#f6efe2}
+button.red{background:#c4483a;color:#fffaf2;border-color:#8a2e24}
+button.blue{background:#3a6ea5;color:#fffaf2;border-color:#244868}
+button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
+#bin{border-style:dashed}
+#status,#note{margin:0;font:600 13px/1.3 system-ui,sans-serif;min-height:1.2em}
+#note{flex-basis:100%;font-weight:500;opacity:.8}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Die Murmelbahn</h1>
+    <p id="sub">Lege Teile auf das Brett. Tippen dreht, langes Drücken legt weg.</p>
+  </header>
+  <div id="stage"><canvas id="c" aria-label="Hölzernes Brett"></canvas></div>
+  <div id="tray">
+    <button type="button" data-t="ramp">Rampe</button>
+    <button type="button" data-t="curve">Kurve</button>
+    <button type="button" data-t="funnel">Trichter</button>
+    <button type="button" data-t="see">Wippe</button>
+    <button type="button" data-t="bell">Glocke</button>
+    <button type="button" data-t="bump">Feder</button>
+    <button type="button" data-t="split">Weiche</button>
+    <button type="button" class="red" data-t="cup" data-c="red">Rot</button>
+    <button type="button" class="blue" data-t="cup" data-c="blue">Blau</button>
+    <button type="button" class="gold" data-t="cup" data-c="gold">Gold</button>
+    <button type="button" id="bin">Korb</button>
+  </div>
+  <footer>
+    <button type="button" id="bMode">Rätsel</button>
+    <button type="button" id="bDrop">Murmel</button>
+    <button type="button" id="cRed" class="red on">Rot</button>
+    <button type="button" id="cBlue" class="blue">Blau</button>
+    <button type="button" id="cGold" class="gold">Gold</button>
+    <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+    <button type="button" id="bSave">Merken</button>
+    <button type="button" id="s0">1</button>
+    <button type="button" id="s1">2</button>
+    <button type="button" id="s2">3</button>
+    <button type="button" id="s3">4</button>
+    <button type="button" id="s4">5</button>
+    <p id="status" data-gen></p>
+    <p id="note" data-gen></p>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'murmelbahn-v1';
+  const COLS = 8, ROWS = 12;
+  const G = 16, DT = 1 / 60, R = 0.13, CAPTURE = 0.3, MAXV = 7;
+  const COLOURS = { red: '#c4483a', blue: '#3a6ea5', gold: '#e0a030' };
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, cell = 20, ox = 0, oy = 0;
+  let pieces = [];
+  let marbles = [];
+  let queue = [];
+  let nextId = 1;
+  let hopper = 3;
+  let mode = 'free';
+  let dropColour = 'red';
+  let slot = 0;
+  let state = blank();
+  let tunnels = 0, escaped = 0, delivered = 0;
+  let acc = 0, last = 0, spawnAcc = 0.28;
+  let audioOn = false, muted = false, ac = null, lastClack = 0;
+  let puzzle = null;
+  let drag = null;
+  let note = '';
+  let lang = 'de';
+
+  function blank() { return { v: 1, slot: 0, boards: [null, null, null, null, null] }; }
+  function $(id) { return document.getElementById(id); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function hash(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  function todayKey() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function rotPt(x, y, r) {
+    let cx = x - 0.5, cy = y - 0.5;
+    for (let i = 0; i < (r & 3); i++) { const nx = -cy; cy = cx; cx = nx; }
+    return { x: cx + 0.5, y: cy + 0.5 };
+  }
+  function seg(x0, y0, x1, y1) { return [[x0, y0], [x1, y1]]; }
+
+  function localPaths(t) {
+    if (t === 'ramp') return [seg(0.08, 0.28, 0.92, 0.74)];
+    if (t === 'curve') {
+      const pts = [];
+      for (let i = 0; i <= 8; i++) {
+        const a = -Math.PI * 0.46 + (Math.PI * 0.46) * (i / 8);
+        pts.push([0.5 + Math.cos(a) * 0.42, 0.5 + Math.sin(a) * 0.42]);
+      }
+      return [pts];
+    }
+    if (t === 'funnel') return [seg(0.04, 0.06, 0.44, 0.9), seg(0.96, 0.06, 0.56, 0.9)];
+    if (t === 'see') return [seg(0.08, 0.3, 0.92, 0.72), seg(0.08, 0.72, 0.92, 0.3)];
+    if (t === 'split') return [seg(0.5, 0.12, 0.08, 0.9), seg(0.5, 0.12, 0.92, 0.9)];
+    return [];
+  }
+  function worldPath(piece, pts) {
+    return pts.map(p => {
+      const q = rotPt(p[0], p[1], piece.rot || 0);
+      return { x: piece.x + q.x, y: piece.y + q.y };
+    });
+  }
+  function pathLen(poly) {
+    const accL = [0];
+    for (let i = 1; i < poly.length; i++) accL.push(accL[i - 1] + Math.hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y));
+    return accL;
+  }
+  function pointAt(poly, accL, s) {
+    const L = accL[accL.length - 1] || 0.001;
+    const u = clamp(s, 0, L);
+    for (let i = 1; i < poly.length; i++) {
+      if (accL[i] >= u - 1e-8) {
+        const span = accL[i] - accL[i - 1] || 1e-6;
+        const t = (u - accL[i - 1]) / span;
+        const a = poly[i - 1], b = poly[i];
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, tx: (b.x - a.x) / span, ty: (b.y - a.y) / span };
+      }
+    }
+    const a = poly[poly.length - 2], b = poly[poly.length - 1];
+    const span = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: b.x, y: b.y, tx: (b.x - a.x) / span, ty: (b.y - a.y) / span };
+  }
+  function closest(poly, accL, x, y) {
+    let best = null;
+    for (let i = 1; i < poly.length; i++) {
+      const a = poly[i - 1], b = poly[i];
+      const abx = b.x - a.x, aby = b.y - a.y;
+      const L2 = abx * abx + aby * aby || 1e-8;
+      let t = ((x - a.x) * abx + (y - a.y) * aby) / L2;
+      t = clamp(t, 0, 1);
+      const px = a.x + abx * t, py = a.y + aby * t;
+      const d = Math.hypot(x - px, y - py);
+      const span = Math.hypot(abx, aby) || 1;
+      if (!best || d < best.d) {
+        best = { d: d, x: px, y: py, s: accL[i - 1] + t * span, tx: abx / span, ty: aby / span };
+      }
+    }
+    return best;
+  }
+  function candidates(piece, m) {
+    const all = localPaths(piece.t).map(pts => worldPath(piece, pts));
+    if (piece.t === 'see') return [all[piece.side ? 1 : 0]];
+    if (piece.t === 'split') {
+      const mid = piece.x + rotPt(0.5, 0.5, piece.rot).x;
+      return [all[m && m.x < mid ? 0 : 1]];
+    }
+    return all;
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cell = Math.min(W / COLS, H / ROWS);
+    ox = (W - cell * COLS) / 2;
+    oy = (H - cell * ROWS) / 2;
+  }
+  function toPx(x, y) { return { x: ox + x * cell, y: oy + y * cell }; }
+
+  function occupied(x, y, ignore) {
+    return pieces.some(p => p !== ignore && p.x === x && p.y === y);
+  }
+  function addPiece(t, x, y, rot, extra) {
+    if (x < 0 || y < 1 || x >= COLS || y >= ROWS) return null;
+    if (occupied(x, y)) return null;
+    const p = Object.assign({ id: nextId++, t: t, x: x, y: y, rot: rot || 0, side: 0, color: 'red', lock: false, flips: 0 }, extra || {});
+    pieces.push(p);
+    return p;
+  }
+  function removePiece(p) {
+    if (!p || p.lock) return;
+    pieces = pieces.filter(q => q !== p);
+  }
+
+  function clearRun() {
+    marbles = [];
+    queue = [];
+    tunnels = 0;
+    escaped = 0;
+    delivered = 0;
+    spawnAcc = 0.28;
+    pieces.forEach(p => { p.flips = 0; });
+  }
+  function enqueue(color, x) { queue.push({ color: color, x: x }); }
+  function dropOne(color, x) { enqueue(color || dropColour, x == null ? hopper + 0.5 : x); }
+
+  function makePuzzle(date) {
+    const h = hash(date || todayKey());
+    const blueRight = (h & 1) === 0;
+    const locked = [];
+    const solution = [];
+    const drops = [];
+    function chute(color, rampX, rot, funnelX) {
+      locked.push({ t: 'ramp', x: rampX, y: 1, rot: rot, lock: true });
+      locked.push({ t: 'bell', x: funnelX, y: 6, rot: 0, lock: true });
+      locked.push({ t: 'cup', x: funnelX, y: 10, rot: 0, color: color, lock: true });
+      solution.push({ t: 'funnel', x: funnelX, y: 3, rot: 0 });
+      drops.push({ color: color, x: rampX + (rot === 0 ? 0.36 : 0.64) });
+    }
+    chute('red', 0, 0, 1);
+    if (blueRight) {
+      chute('blue', 3, 0, 4);
+      chute('gold', 6, 1, 5);
+    } else {
+      chute('blue', 4, 1, 3);
+      chute('gold', 7, 1, 6);
+    }
+    return { date: date || todayKey(), locked: locked, solution: solution, drops: drops, n: solution.length, blueRight: blueRight };
+  }
+  function enterPuzzle() {
+    mode = 'puzzle';
+    puzzle = makePuzzle(todayKey());
+    pieces = [];
+    clearRun();
+    puzzle.locked.forEach(p => addPiece(p.t, p.x, p.y, p.rot, { color: p.color || 'red', lock: true }));
+    note = '';
+    paintChrome();
+  }
+  function enterFree() {
+    mode = 'free';
+    puzzle = null;
+    clearRun();
+    const b = state.boards[slot];
+    pieces = [];
+    if (b && Array.isArray(b.pieces)) {
+      hopper = clamp(b.hopper | 0, 0, COLS - 1);
+      b.pieces.forEach(p => addPiece(p.t, p.x, p.y, p.rot, { side: p.side ? 1 : 0, color: p.color || 'red' }));
+    }
+    note = '';
+    paintChrome();
+  }
+
+  function save() {
+    if (mode !== 'free') return;
+    state.slot = slot;
+    state.boards[slot] = {
+      hopper: hopper,
+      pieces: pieces.filter(p => !p.lock).map(p => ({ t: p.t, x: p.x, y: p.y, rot: p.rot & 3, side: p.side ? 1 : 0, color: p.color }))
+    };
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    paintChrome();
+  }
+  function loadState() {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { return blank(); }
+    if (!raw) return blank();
+    try {
+      const d = JSON.parse(raw);
+      if (!d || d.v !== 1 || !Array.isArray(d.boards)) return blank();
+      const boards = d.boards.slice(0, 5);
+      while (boards.length < 5) boards.push(null);
+      return { v: 1, slot: clamp(d.slot | 0, 0, 4), boards: boards };
+    } catch (e) { return blank(); }
+  }
+
+  function ensureAudio() {
+    if (muted) return;
+    try {
+      if (!ac) ac = new AudioContext();
+      if (ac.state === 'suspended') ac.resume();
+      audioOn = true;
+    } catch (e) {}
+  }
+  function blip(freq, dur, type, vol) {
+    if (!audioOn || muted || !ac) return;
+    const t0 = ac.currentTime;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function clack() {
+    const now = performance.now();
+    if (now - lastClack < 45) return;
+    lastClack = now;
+    blip(160, 0.045, 'square', 0.035);
+  }
+  function ding(x) { blip(520 + (x | 0) * 48, 0.35, 'sine', 0.06); }
+
+  function attach(m, piece, poly) {
+    const accL = pathLen(poly);
+    const hit = closest(poly, accL, m.x, m.y);
+    if (!hit || hit.d > CAPTURE) return false;
+    const openY = -Math.abs(hit.ty) - 0.2;
+    const side = (m.x - hit.x) * (-hit.ty) + (m.y - hit.y) * hit.tx;
+    if (side < -R * 0.2 && hit.d > R) return false;
+    const end = poly[poly.length - 1], start = poly[0];
+    const dir = end.y >= start.y ? 1 : -1;
+    m.rail = { id: piece.id, s: hit.s, dir: dir, v: Math.max(0.4, Math.abs(m.vx * hit.tx + m.vy * hit.ty)) };
+    m.x = hit.x; m.y = hit.y;
+    clack();
+    return true;
+  }
+  function tryAttach(m) {
+    if (m.cool > 0) return;
+    let best = null;
+    pieces.forEach(p => {
+      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup') return;
+      if (m.last === p.id) return;
+      candidates(p, m).forEach(poly => {
+        const accL = pathLen(poly);
+        const hit = closest(poly, accL, m.x, m.y);
+        if (!hit || hit.d > CAPTURE) return;
+        if (!best || hit.d < best.hit.d) best = { p: p, poly: poly, hit: hit };
+      });
+    });
+    if (best) attach(m, best.p, best.poly);
+  }
+  function pieceById(id) { return pieces.find(p => p.id === id); }
+  function roll(m, dt) {
+    const piece = pieceById(m.rail.id);
+    if (!piece) { m.rail = null; return; }
+    const polys = candidates(piece, m);
+    const poly = polys[0];
+    if (!poly) { m.rail = null; return; }
+    const accL = pathLen(poly);
+    const L = accL[accL.length - 1] || 0.001;
+    const at = pointAt(poly, accL, m.rail.s);
+    let tx = at.tx, ty = at.ty;
+    if (m.rail.dir < 0) { tx = -tx; ty = -ty; }
+    m.rail.v += G * Math.max(ty, 0.22) * dt;
+    m.rail.v = clamp(m.rail.v, 0.45, MAXV);
+    m.rail.s += m.rail.dir * m.rail.v * dt;
+    if (m.rail.s <= 0 || m.rail.s >= L) {
+      const end = m.rail.s >= L;
+      const pt = pointAt(poly, accL, end ? L : 0);
+      let etx = pt.tx, ety = pt.ty;
+      if (!end) { etx = -etx; ety = -ety; }
+      m.x = pt.x + etx * 0.06;
+      m.y = pt.y + ety * 0.06;
+      if (piece.t === 'funnel') { m.vx = 0; m.vy = Math.max(1.6, m.rail.v); }
+      else { m.vx = etx * m.rail.v; m.vy = Math.max(0.4, ety * m.rail.v); }
+      m.cool = 0.1;
+      m.last = piece.id;
+      m.rail = null;
+      if (piece.t === 'see' && ety > 0.2) { piece.side ^= 1; piece.flips = (piece.flips || 0) + 1; }
+      clack();
+      return;
+    }
+    const now = pointAt(poly, accL, m.rail.s);
+    m.x = now.x; m.y = now.y;
+    m.vx = tx * m.rail.v; m.vy = ty * m.rail.v;
+  }
+  function sensors(m) {
+    pieces.forEach(p => {
+      if (p.t === 'bump') {
+        const c = worldPath(p, [[0.5, 0.5]])[0];
+        const d = Math.hypot(m.x - c.x, m.y - c.y);
+        const min = R + 0.2;
+        if (d < min) {
+          const nx = (m.x - c.x) / (d || 1), ny = (m.y - c.y) / (d || 1);
+          m.x = c.x + nx * min; m.y = c.y + ny * min;
+          const vn = m.vx * nx + m.vy * ny;
+          if (vn < 0.4) {
+            m.vx -= 1.35 * vn * nx;
+            m.vy -= 1.35 * vn * ny;
+            clack();
+          }
+        }
+      } else if (p.t === 'bell') {
+        const c = worldPath(p, [[0.5, 0.5]])[0];
+        const inside = Math.hypot(m.x - c.x, m.y - c.y) < 0.28;
+        if (inside && m.bell !== p.id) { m.bell = p.id; ding(p.x); }
+        if (!inside && m.bell === p.id) m.bell = 0;
+      } else if (p.t === 'cup') {
+        const left = p.x + 0.16, right = p.x + 0.84, mouth = p.y + 0.28;
+        if (m.y > mouth && m.x > p.x && m.x < p.x + 1) {
+          if (m.x < left) { m.x = left; m.vx = Math.abs(m.vx) * 0.4; }
+          if (m.x > right) { m.x = right; m.vx = -Math.abs(m.vx) * 0.4; }
+          if (m.y > p.y + 0.62) capture(m, p);
+        }
+      }
+    });
+  }
+  function capture(m, cup) {
+    if (m.captured) return;
+    m.captured = true;
+    m.alive = false;
+    m.cup = cup.color;
+    m.x = cup.x + 0.5;
+    m.y = cup.y + 0.72;
+    m.vx = 0; m.vy = 0; m.rail = null;
+    delivered++;
+    clack();
+  }
+  function buried(m) {
+    let deep = false;
+    pieces.forEach(p => {
+      if (p.t === 'bell' || p.t === 'bump' || p.t === 'cup') return;
+      localPaths(p.t).forEach(pts => {
+        const poly = worldPath(p, pts);
+        const accL = pathLen(poly);
+        const hit = closest(poly, accL, m.x, m.y);
+        if (!hit) return;
+        let nx = -hit.ty, ny = hit.tx;
+        if (ny > 0) { nx = -nx; ny = -ny; }
+        const side = (m.x - hit.x) * nx + (m.y - hit.y) * ny;
+        if (side < -R * 0.85 && hit.d < R) deep = true;
+      });
+    });
+    return deep;
+  }
+  function fall(m, dt) {
+    m.vy = Math.min(MAXV, m.vy + G * dt);
+    const dist = Math.hypot(m.vx, m.vy) * dt;
+    const n = Math.max(1, Math.ceil(dist / 0.05));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      m.x += m.vx * h;
+      m.y += m.vy * h;
+      if (m.x < 0.16) { m.x = 0.16; m.vx = Math.abs(m.vx) * 0.45; }
+      if (m.x > COLS - 0.16) { m.x = COLS - 0.16; m.vx = -Math.abs(m.vx) * 0.45; }
+      sensors(m);
+      if (!m.alive) return;
+      tryAttach(m);
+      if (m.rail) return;
+    }
+  }
+  function physics(dt) {
+    spawnAcc += dt;
+    if (queue.length && spawnAcc >= 0.28) {
+      spawnAcc = 0;
+      const q = queue.shift();
+      marbles.push({ x: q.x, y: 0.16, vx: 0, vy: 0.2, color: q.color, rail: null, cool: 0, alive: true, captured: false, last: 0, bell: 0 });
+    }
+    marbles.forEach(m => {
+      if (!m.alive) return;
+      m.cool = Math.max(0, m.cool - dt);
+      if (m.rail) roll(m, dt);
+      else fall(m, dt);
+      if (!m.alive) return;
+      if (buried(m)) tunnels++;
+      if (m.y > ROWS + 0.15) { m.alive = false; escaped++; }
+    });
+    if (pieces.some(p => p.t === 'see' && p.flips >= 4)) note = lang === 'en' ? 'It tips like a counter.' : 'Das kippt wie ein Zähler.';
+    checkSolved();
+  }
+  function cupCount(color) {
+    return marbles.filter(m => m.captured && m.cup === color).length;
+  }
+  function checkSolved() {
+    if (mode !== 'puzzle' || !puzzle) return;
+    const used = pieces.filter(p => !p.lock).length;
+    const need = puzzle.drops.length;
+    const ok = puzzle.drops.every(d => cupCount(d.color) >= puzzle.drops.filter(x => x.color === d.color).length / Math.max(1, puzzle.drops.filter(x => x.color === d.color).length) && cupCount(d.color) >= 1);
+    const each = ['red', 'blue', 'gold'].every(c => cupCount(c) >= puzzle.drops.filter(d => d.color === c).length);
+    const flying = marbles.some(m => m.alive) || queue.length;
+    if (!flying && each && escaped === 0 && used <= puzzle.n && used > 0) {
+      note = lang === 'en'
+        ? (used === 1 ? 'Solved in 1 piece.' : 'Solved in ' + used + ' pieces.')
+        : (used === 1 ? 'Gelöst mit 1 Teil.' : 'Gelöst mit ' + used + ' Teilen.');
+    } else if (used > puzzle.n) {
+      note = lang === 'en' ? 'Too many pieces.' : 'Zu viele Teile.';
+    }
+    void ok; void need;
+  }
+
+  function paintChrome() {
+    $('bMode').textContent = mode === 'free' ? 'Rätsel' : 'Frei';
+    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    ['red', 'blue', 'gold'].forEach(c => {
+      const id = 'c' + c.charAt(0).toUpperCase() + c.slice(1);
+      $(id).classList.toggle('on', dropColour === c);
+    });
+    for (let i = 0; i < 5; i++) {
+      const b = $('s' + i);
+      b.classList.toggle('on', i === slot);
+    }
+    const L = lang === 'en';
+    if (mode === 'puzzle' && puzzle) {
+      $('status').textContent = L ? 'At most ' + puzzle.n + ' pieces.' : 'Höchstens ' + puzzle.n + ' Teile.';
+    } else {
+      $('status').textContent = L ? 'In the cup: ' + delivered : 'Im Becher: ' + delivered;
+    }
+    $('note').textContent = note;
+  }
+
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+  function drawPiece(p) {
+    const o = toPx(p.x, p.y);
+    ctx.save();
+    ctx.translate(o.x + cell / 2, o.y + cell / 2);
+    ctx.rotate((p.rot & 3) * Math.PI / 2);
+    ctx.translate(-cell / 2, -cell / 2);
+    ctx.lineWidth = Math.max(2, cell * 0.08);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = p.lock ? '#5a4632' : '#6b4423';
+    ctx.fillStyle = '#e6c99a';
+    if (p.t === 'ramp') {
+      ctx.beginPath();
+      ctx.moveTo(cell * 0.08, cell * 0.28);
+      ctx.lineTo(cell * 0.92, cell * 0.74);
+      ctx.stroke();
+    } else if (p.t === 'curve') {
+      ctx.beginPath();
+      ctx.arc(cell * 0.5, cell * 0.5, cell * 0.42, -Math.PI * 0.46, 0);
+      ctx.stroke();
+    } else if (p.t === 'funnel') {
+      ctx.beginPath();
+      ctx.moveTo(cell * 0.04, cell * 0.06);
+      ctx.lineTo(cell * 0.44, cell * 0.9);
+      ctx.moveTo(cell * 0.96, cell * 0.06);
+      ctx.lineTo(cell * 0.56, cell * 0.9);
+      ctx.stroke();
+    } else if (p.t === 'see') {
+      ctx.beginPath();
+      if (p.side) { ctx.moveTo(cell * 0.08, cell * 0.72); ctx.lineTo(cell * 0.92, cell * 0.3); }
+      else { ctx.moveTo(cell * 0.08, cell * 0.3); ctx.lineTo(cell * 0.92, cell * 0.72); }
+      ctx.stroke();
+      ctx.fillStyle = '#6b4423';
+      ctx.beginPath();
+      ctx.arc(cell * 0.5, cell * 0.5, cell * 0.06, 0, 7);
+      ctx.fill();
+    } else if (p.t === 'split') {
+      ctx.beginPath();
+      ctx.moveTo(cell * 0.5, cell * 0.12);
+      ctx.lineTo(cell * 0.08, cell * 0.9);
+      ctx.moveTo(cell * 0.5, cell * 0.12);
+      ctx.lineTo(cell * 0.92, cell * 0.9);
+      ctx.stroke();
+    } else if (p.t === 'bell') {
+      ctx.fillStyle = '#e6c24a';
+      ctx.beginPath();
+      ctx.arc(cell * 0.5, cell * 0.48, cell * 0.22, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = '#8a6a18';
+      ctx.stroke();
+    } else if (p.t === 'bump') {
+      ctx.fillStyle = '#d8ecf4';
+      ctx.strokeStyle = '#3a6ea5';
+      ctx.beginPath();
+      ctx.arc(cell * 0.5, cell * 0.5, cell * 0.2, 0, 7);
+      ctx.fill(); ctx.stroke();
+    } else if (p.t === 'cup') {
+      ctx.fillStyle = COLOURS[p.color] || COLOURS.red;
+      round(cell * 0.16, cell * 0.28, cell * 0.68, cell * 0.6, 6);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#c9a36e';
+    ctx.fillRect(ox, oy, cell * COLS, cell * ROWS);
+    ctx.strokeStyle = 'rgba(90,60,30,.18)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= COLS; x++) {
+      ctx.beginPath();
+      ctx.moveTo(ox + x * cell, oy);
+      ctx.lineTo(ox + x * cell, oy + ROWS * cell);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= ROWS; y++) {
+      ctx.beginPath();
+      ctx.moveTo(ox, oy + y * cell);
+      ctx.lineTo(ox + COLS * cell, oy + y * cell);
+      ctx.stroke();
+    }
+    if (mode === 'free') {
+      const h = toPx(hopper + 0.5, 0.35);
+      ctx.fillStyle = '#6b4423';
+      ctx.fillRect(h.x - cell * 0.18, oy + 2, cell * 0.36, cell * 0.28);
+    } else if (puzzle) {
+      puzzle.drops.forEach(d => {
+        const h = toPx(d.x, 0.35);
+        ctx.fillStyle = COLOURS[d.color];
+        ctx.beginPath();
+        ctx.arc(h.x, oy + cell * 0.28, cell * 0.1, 0, 7);
+        ctx.fill();
+      });
+    }
+    pieces.forEach(drawPiece);
+    marbles.forEach(m => {
+      const p = toPx(m.x, m.y);
+      ctx.fillStyle = COLOURS[m.color] || COLOURS.red;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, R * cell, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.65)';
+      ctx.beginPath();
+      ctx.arc(p.x - R * cell * 0.3, p.y - R * cell * 0.3, R * cell * 0.28, 0, 7);
+      ctx.fill();
+    });
+    if (drag && drag.ghost) {
+      const g = geom();
+      const c = Math.floor((drag.x - g.r.left - g.ox) / g.cell);
+      const row = Math.floor((drag.y - g.r.top - g.oy) / g.cell);
+      if (c >= 0 && row >= 1 && c < COLS && row < ROWS) {
+        ctx.strokeStyle = 'rgba(42,28,18,.45)';
+        ctx.strokeRect(ox + c * cell + 2, oy + row * cell + 2, cell - 4, cell - 4);
+      }
+    }
+  }
+  function geom() {
+    const r = canvas.getBoundingClientRect();
+    return { r: r, cell: cell, ox: ox, oy: oy };
+  }
+  function cellOf(clientX, clientY) {
+    const g = geom();
+    const x = clientX - g.r.left - ox;
+    const y = clientY - g.r.top - oy;
+    return { c: Math.floor(x / cell), row: Math.floor(y / cell) };
+  }
+  function hitPiece(clientX, clientY) {
+    const c = cellOf(clientX, clientY);
+    return pieces.find(p => p.x === c.c && p.y === c.row) || null;
+  }
+  function overBin(x, y) {
+    const b = $('bin').getBoundingClientRect();
+    return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+  }
+
+  function onTrayDown(e) {
+    const btn = e.target.closest('button');
+    if (!btn || btn.id === 'bin') return;
+    ensureAudio();
+    drag = { from: 'tray', t: btn.dataset.t, color: btn.dataset.c || 'red', x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, moved: false, ghost: true };
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  function onBoardDown(e) {
+    if (e.button) return;
+    ensureAudio();
+    const piece = hitPiece(e.clientX, e.clientY);
+    const cell = cellOf(e.clientX, e.clientY);
+    if (!piece && mode === 'free' && cell.row === 0 && cell.c >= 0 && cell.c < COLS) {
+      hopper = cell.c;
+      paintChrome();
+      return;
+    }
+    if (!piece) return;
+    drag = { from: 'board', piece: piece, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, moved: false, ghost: false, long: false };
+    drag.timer = setTimeout(() => {
+      if (drag && drag.piece && !drag.moved) { drag.long = true; removePiece(drag.piece); drag.piece = null; }
+    }, 560);
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  function onMove(e) {
+    if (!drag) return;
+    if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 8) {
+      drag.moved = true;
+      drag.ghost = true;
+      if (drag.timer) { clearTimeout(drag.timer); drag.timer = 0; }
+    }
+    drag.x = e.clientX; drag.y = e.clientY;
+  }
+  function onUp(e) {
+    if (!drag) return;
+    if (drag.timer) clearTimeout(drag.timer);
+    const cell = cellOf(e.clientX, e.clientY);
+    if (drag.long) { drag = null; return; }
+    if (overBin(e.clientX, e.clientY) && drag.piece) { removePiece(drag.piece); drag = null; return; }
+    if (drag.from === 'tray') {
+      if (cell.c >= 0 && cell.row >= 1 && cell.c < COLS && cell.row < ROWS) addPiece(drag.t, cell.c, cell.row, 0, { color: drag.color });
+    } else if (drag.piece && !drag.piece.lock) {
+      if (!drag.moved) drag.piece.rot = (drag.piece.rot + 1) & 3;
+      else if (cell.c >= 0 && cell.row >= 1 && cell.c < COLS && cell.row < ROWS && !occupied(cell.c, cell.row, drag.piece)) {
+        drag.piece.x = cell.c; drag.piece.y = cell.row;
+      }
+    }
+    drag = null;
+  }
+
+  $('tray').addEventListener('pointerdown', onTrayDown);
+  canvas.addEventListener('pointerdown', onBoardDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', () => { if (drag && drag.timer) clearTimeout(drag.timer); drag = null; });
+  window.addEventListener('resize', fit);
+
+  $('bMode').addEventListener('click', () => { ensureAudio(); if (mode === 'free') enterPuzzle(); else enterFree(); });
+  $('bDrop').addEventListener('pointerup', (e) => {
+    if (e.button) return;
+    ensureAudio();
+    if (mode === 'puzzle' && puzzle) {
+      clearRun();
+      puzzle.drops.forEach(d => { enqueue(d.color, d.x); enqueue(d.color, d.x); });
+    } else dropOne(dropColour, hopper + 0.5);
+    paintChrome();
+  });
+  $('cRed').addEventListener('click', () => { dropColour = 'red'; paintChrome(); });
+  $('cBlue').addEventListener('click', () => { dropColour = 'blue'; paintChrome(); });
+  $('cGold').addEventListener('click', () => { dropColour = 'gold'; paintChrome(); });
+  $('bMute').addEventListener('click', () => { muted = !muted; if (!muted) ensureAudio(); paintChrome(); });
+  $('bSave').addEventListener('click', () => { if (mode === 'free') save(); });
+  for (let i = 0; i < 5; i++) {
+    $('s' + i).addEventListener('click', () => {
+      slot = i;
+      if (mode === 'free') enterFree();
+      else paintChrome();
+    });
+  }
+  window.addEventListener('pblangchange', e => { lang = e.detail === 'en' ? 'en' : 'de'; paintChrome(); });
+
+  function frame(ts) {
+    const frameDt = Math.min(0.05, last ? (ts - last) / 1000 : DT);
+    last = ts;
+    if (W < 4) fit();
+    acc += frameDt;
+    let n = 0;
+    while (acc >= DT && n < 5) { physics(DT); acc -= DT; n++; }
+    draw();
+    paintChrome();
+    window.__murmelbahn.ready = cell > 8;
+    requestAnimationFrame(frame);
+  }
+
+  state = loadState();
+  slot = state.slot;
+  enterFree();
+  fit();
+  requestAnimationFrame(frame);
+
+  window.__murmelbahn = {
+    ready: false,
+    place: function (t, x, y, rot, extra) { return addPiece(t, x, y, rot, extra); },
+    hopper: function (c) { hopper = clamp(c | 0, 0, COLS - 1); },
+    drop: function (color, x) { dropOne(color, x); },
+    dropPuzzle: function () {
+      if (!puzzle) enterPuzzle();
+      clearRun();
+      puzzle.drops.forEach(d => { enqueue(d.color, d.x); enqueue(d.color, d.x); });
+    },
+    step: function (n) { for (let i = 0; i < n; i++) physics(DT); },
+    clearRun: clearRun,
+    mode: function (m) { if (m === 'puzzle') enterPuzzle(); else enterFree(); },
+    puzzle: function () { if (!puzzle) enterPuzzle(); return puzzle; },
+    save: save,
+    snap: function () {
+      return {
+        delivered: delivered,
+        escaped: escaped,
+        tunnels: tunnels,
+        active: marbles.filter(m => m.alive).length,
+        queued: queue.length,
+        cups: { red: cupCount('red'), blue: cupCount('blue'), gold: cupCount('gold') },
+        pieces: pieces.map(p => ({ t: p.t, x: p.x, y: p.y, rot: p.rot, lock: !!p.lock, color: p.color, flips: p.flips || 0 })),
+        hopper: hopper,
+        mode: mode,
+        note: note,
+        marbles: marbles.map(m => ({ x: +m.x.toFixed(3), y: +m.y.toFixed(3), alive: m.alive, captured: !!m.captured, cup: m.cup || '', color: m.color }))
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Die Murmelbahn":"Marble Run",
+"Die Murmelbahn: ein hölzernes Brett, Teile aus der Leiste, Murmeln von oben.":"Marble Run: a wooden board, pieces from the tray, marbles from above.",
+"Lege Teile auf das Brett. Tippen dreht, langes Drücken legt weg.":"Place pieces on the board. Tap to rotate, long-press to put away.",
+"Hölzernes Brett":"Wooden board",
+"Rampe":"Ramp",
+"Kurve":"Curve",
+"Trichter":"Funnel",
+"Wippe":"Seesaw",
+"Glocke":"Bell",
+"Feder":"Bumper",
+"Weiche":"Splitter",
+"Rot":"Red",
+"Blau":"Blue",
+"Gold":"Gold",
+"Korb":"Bin",
+"Rätsel":"Puzzle",
+"Frei":"Free build",
+"Murmel":"Marble",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Merken":"Save"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ document.body.appendChild(b);
+}
+ui();apply(pref());
+})();
+</script>
+</body>
+</html>
