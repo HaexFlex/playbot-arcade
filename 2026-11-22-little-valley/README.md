@@ -261,7 +261,8 @@ the snow and the cottage walls below it. A few moments before the show one impat
 rocket (a smaller pop, then a pause). Every burst leaves a few soft puffs of smoke that glow in its colour at first,
 light up when later bursts go off nearby, and drift slowly downwind and upward, so after the show a thin haze floats away
 over the village and fades within about 16 seconds. A 🎆 wish, 'New Year's fireworks', counts the shows you have seen
-(German: 'Ein Silvesterfeuerwerk'). `screenshot-fireworks.png`
+(German: 'Ein Silvesterfeuerwerk'). A child stands among the watchers waving a crackling sparkler, and the grown-ups
+clap briefly after each big burst and once more when the last one has gone off. `screenshot-fireworks.png`
 shows the closing volley over a snowy village with its watchers and the first smoke; `tools/fireworks-check.js` checks it on a desktop and a phone.
 
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about

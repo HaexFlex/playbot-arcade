@@ -5421,7 +5421,13 @@ function drawStarSingers(t) { // tilt view, after the kite in the tree
 // glow in its colour on the ground and cottage walls below it (source-over, fades over FW_FL s). Hooks: st.fwWatch
 // (figures drawn), st.fwWatchPx ([[x, y]] feet), st.fwWatchPh ('out' | 'watch' | 'in'), st.fwFlash (ground flashes
 // drawn), FW.watchers (figures planned), FW.flashes (total), __lv.fwWatchers.
-const FW = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, launched: 0, burst: 0, waited: 0, force: false, watchers: 0, flashes: 0, puffs: [], smoked: 0, early: 0, seen: 0 };
+// Sparkler + clapping: at the first cottage with a dry, visible spot in front a child (a smaller figure, kid: true)
+// steps out between the grown-ups and waves a sparkler (Wunderkerze): a thin stick whose tip sways, a bright tip and a
+// few flickering spark pixels (plain fillRects, no gradients), lighting the child's face warm. The grown-ups clap
+// briefly (two small arms meeting in front of the coat, FW_CLAP s) after each big burst (a willow, a large ball or the
+// closing volley) and once more after the last burst; the child hops instead. Hooks: st.fwSpark (spark pixels drawn),
+// st.fwKidPx ([x, y] feet or null), st.fwClap (figures clapping drawn), FW.claps (clap bouts), FW.kids (children planned).
+const FW = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, launched: 0, burst: 0, waited: 0, force: false, watchers: 0, flashes: 0, puffs: [], smoked: 0, early: 0, seen: 0, claps: 0, kids: 0 };
 // Smoke + early rocket: every burst leaves FW_PUFF soft grey puffs (2 on a phone) at its burst point that swell, drift
 // downwind (petalWind) and a little upward, lit in the burst colour at first and by later bursts nearby, and fade over
 // FW_SMK s real time, so after the show a thin haze drifts off over the village (kept in FW.puffs, apart from the show, cap
@@ -5435,13 +5441,15 @@ const FW_SPR = new Map();
 function fwPuffSpr(c) { const k = c.join(','); let v = FW_SPR.get(k); if (v) return v; v = document.createElement('canvas'); v.width = v.height = 48; const x = v.getContext('2d'), g = x.createRadialGradient(24, 24, 0, 24, 24, 24);
   g.addColorStop(0, `rgba(${k},1)`); g.addColorStop(0.45, `rgba(${k},0.7)`); g.addColorStop(1, `rgba(${k},0)`); x.fillStyle = g; x.fillRect(0, 0, 48, 48); FW_SPR.set(k, v); return v; }
 const FW_PUFF = isPhone ? 2 : 3, FW_SMK = 16, FW_PMAX = isPhone ? 24 : 54, FW_PRE = 5.5;
-const FW_WC = 3, FW_OUT = 1.4, FW_WIN = 2.4, FW_FL = 0.9;
+const FW_WC = 3, FW_OUT = 1.4, FW_WIN = 2.4, FW_FL = 0.9, FW_CLAP = 1.1;
 const FW_COAT = [[120, 52, 48], [58, 84, 120], [84, 104, 64], [128, 96, 60], [92, 60, 100]];
 function fwWatchers(S, T) { // [{ c, at: [x, y] grid feet, col, cap, pt (points up), dl (delay) }] in front of a few standing cottages in view
   const N = S.N, out = [], cs = fwHouses(S).slice().sort(() => Math.random() - 0.5), max = isPhone ? 2 : FW_WC;
   for (const c of cs) { if (out.length >= max * 2 || out.filter(w => w.k === 0).length >= max) break; const i = LV.cottageCell(S, c), x = i % N, y = (i / N) | 0, n = Math.random() < 0.6 ? 2 : 1, ws = [];
     for (let k = 0; k < n; k++) { const at = [x + 0.6 + (k ? 0.55 : -0.05), y + 1.25 + (k ? 0.1 : 0)]; if (!sgDry(S, at[0], at[1]) || (T && !duckSeen(T, S, at[0] | 0, at[1] | 0))) break; ws.push({ c, at, k, col: FW_COAT[(Math.random() * FW_COAT.length) | 0], cap: Math.random() < 0.6, pt: false, dl: 0.2 + k * 0.45 + Math.random() * 0.2 }); }
     if (ws.length) { if (!out.some(w => w.pt)) ws[0].pt = true; out.push(...ws); } }
+  for (const w of out) { if (w.k !== 0) continue; const at = [w.at[0] + 0.32, w.at[1] + 0.3]; // a child with a sparkler, in front between the grown-ups
+    if (!sgDry(S, at[0], at[1]) || (T && !duckSeen(T, S, at[0] | 0, at[1] | 0))) continue; out.push({ c: w.c, at, k: 2, kid: true, col: FW_COAT[(Math.random() * FW_COAT.length) | 0], cap: true, pt: false, dl: 0.5 + Math.random() * 0.2 }); break; }
   return out;
 }
 const FW_H0 = 23.75, FW_H1 = 0.75, FW_DUR = 26, FW_LIFE = 2.2;
@@ -5465,11 +5473,11 @@ function fwPlan(S) { // rockets: launch time, cottage, rise, burst kind, colour,
     let rf = null, bd = 1e9; for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) { const xx = x + dx, yy = y + dy + 3; if (xx < 1 || yy < 1 || xx >= N - 1 || yy >= N - 1) continue; const q = yy * N + xx; if ((S.d[q] > 0.12 || (S.ice && S.ice[q] > 0.5)) && dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; rf = [xx + 0.5, yy + 0.5]; } } // water in front of (below) the launch spot
     const kind = Math.random() < 0.2 ? 'willow' : Math.random() < 0.25 ? 'ring' : 'ball', col = kind === 'willow' ? [255, 196, 96] : FW_COL[(Math.random() * FW_COL.length) | 0];
     const S2 = []; for (let q = 0; q < sp; q++) { const a = (q + Math.random() * 0.6) / sp * 6.283; S2.push([Math.cos(a), Math.sin(a), kind === 'ring' ? 1 : 0.55 + Math.random() * 0.45]); }
-    rk.push({ x: x + 0.5, y: y + 0.5, rf, t: fin ? FW_DUR - 4.2 + (j - n + 3) * 0.35 : 1.3 + (FW_DUR - 6.6) * j / (n - 3) + Math.random() * 1.1, rise: 1.1 + Math.random() * 0.5, h: 0.62 + Math.random() * 0.38, dx: (Math.random() - 0.5) * 0.7, kind, col, sp: S2, r: kind === 'willow' ? 1.15 : 0.85 + Math.random() * 0.3, up: false, boom: false }); }
+    rk.push({ x: x + 0.5, y: y + 0.5, rf, t: fin ? FW_DUR - 4.2 + (j - n + 3) * 0.35 : 1.3 + (FW_DUR - 6.6) * j / (n - 3) + Math.random() * 1.1, rise: 1.1 + Math.random() * 0.5, h: 0.62 + Math.random() * 0.38, dx: (Math.random() - 0.5) * 0.7, kind, col, sp: S2, r: kind === 'willow' ? 1.15 : 0.85 + Math.random() * 0.3, fin, up: false, boom: false }); }
   return rk;
 }
 function drawFireworks(t) { // tilt view, after the star singers
-  void t; const t0 = performance.now(), now = t0 / 1000; st.fwOn = false; st.fwRockets = 0; st.fwBursts = 0; st.fwSparks = 0; st.fwRefl = 0; st.fwHeads = null; st.fwWatch = 0; st.fwWatchPx = null; st.fwWatchPh = ''; st.fwFlash = 0; st.fwSmoke = 0; st.fwSmokePx = null; st.fwEarly = '';
+  void t; const t0 = performance.now(), now = t0 / 1000; st.fwOn = false; st.fwRockets = 0; st.fwBursts = 0; st.fwSparks = 0; st.fwRefl = 0; st.fwHeads = null; st.fwWatch = 0; st.fwWatchPx = null; st.fwWatchPh = ''; st.fwFlash = 0; st.fwSmoke = 0; st.fwSmokePx = null; st.fwEarly = ''; st.fwSpark = 0; st.fwKidPx = null; st.fwClap = 0;
   const S = st.S, T = tilt; if (!S || !T || st.view === 'top') return;
   if (FW.S !== S) { FW.S = S; FW.g = null; FW.yr = null; FW.puffs.length = 0; }
   if (FW.g && now - FW.g.t0 > FW_DUR + FW_LIFE) FW.g = null;
@@ -5477,7 +5485,7 @@ function drawFireworks(t) { // tilt view, after the star singers
     if (fwOK(S)) { const pre = !FW.force || FW.pre; FW.force = false; FW.pre = false; FW.yr = fwYear(S); FW.g = { t0: now + (pre ? FW_PRE : 0), rk: fwPlan(S), wt: fwWatchers(S, T), drawn: false, seen: false };
       if (pre) { const hs = fwHouses(S), c = hs[(Math.random() * hs.length) | 0], i = LV.cottageCell(S, c), sp = [], ns = isPhone ? 12 : 18; for (let q = 0; q < ns; q++) { const a = (q + Math.random() * 0.6) / ns * 6.283; sp.push([Math.cos(a), Math.sin(a), 0.6 + Math.random() * 0.4]); }
         FW.g.ek = { x: i % S.N + 0.5, y: ((i / S.N) | 0) + 0.5, rf: null, t: -FW_PRE + 0.4, rise: 1.5, h: 0.45, dx: (Math.random() - 0.5) * 0.4, kind: 'ball', col: FW_COL[(Math.random() * FW_COL.length) | 0], sp, r: 0.6, up: false, boom: false, early: true }; }
-      FW.watchers += FW.g.wt.length; FW.n++; }
+      FW.watchers += FW.g.wt.length; FW.kids += FW.g.wt.filter(w => w.kid).length; FW.g.clapT = -9; FW.g.lastB = Math.max(...FW.g.rk.map(r => r.t + r.rise)); FW.n++; }
     else if (night && fwWet(S) && FW.wy !== fwYear(S)) { FW.wy = fwYear(S); FW.waited++; } // postponed: it waits for the rain to pass
     else if (FW.force && !night) FW.force = false; }
   const g = FW.g; if (!g && !FW.puffs.length) return;
@@ -5509,12 +5517,14 @@ function drawFireworks(t) { // tilt view, after the star singers
   // the watchers: out of the door, heads up, back in after the closing volley
   const W = st.wins, dim = 0.62, wpx = [], tIn = FW_DUR + FW_LIFE - FW_WIN, sm = f => { f = Math.max(0, Math.min(1, f)); return f * f * (3 - 2 * f); };
   const wl = (g.wt || []).slice().sort((a, b) => a.at[1] - b.at[1]), doorsOpen = new Map();
+  const clap = (now - g.clapT < FW_CLAP || (e > g.lastB + 0.5 && e < g.lastB + 0.5 + FW_CLAP * 1.6)) && e < tIn; // after a big burst / the last one
+  if (clap && !g.clapOn) FW.claps++; g.clapOn = clap;
   for (const w of wl) { const d = SG.doors.get(w.c); if (!d || d[5] !== W || w.c.ruin) continue;
     const fo = sm((e - w.dl) / FW_OUT), fi = sm((e - tIn - (0.9 - w.dl) * 0.6) / FW_OUT), f = Math.min(fo, 1 - fi); if (f <= 0.001) continue;
     const dx0 = T.sx + (d[0] + d[2] / 2) * T.s, dy0 = T.sy + (d[1] + d[3]) * T.s, p = P(w.at[0], w.at[1]), u = p[2], fx = dx0 + (p[0] - dx0) * f, fy = dy0 + (p[1] - dy0) * f;
     const op = f < 0.98 ? 1 : 0; doorsOpen.set(w.c, [d, Math.max(op, (doorsOpen.get(w.c) || [0, 0])[1])]);
-    const kh = Math.max(1.8, u * 0.5), kw = Math.max(2, Math.round(kh * 1.25)), walk = f < 0.98, bob = walk ? Math.floor(now * 6 + w.k) % 2 : 0, legs = kh * 0.6, coat = kh * 2.1, head = kh * 1.05, x0 = fx - kw / 2, y0 = fy - bob * kh * 0.3;
-    let lr = 0, lg = 0, lb = 0; for (const L of lit) { const q = Math.max(0, 1 - Math.hypot(fx - L[0], (fy - L[1]) * 1.8) / (L[2] * 1.4)) * L[6] * 0.35; lr += L[3] * q; lg += L[4] * q; lb += L[5] * q; }
+    const kh = w.kid ? Math.max(1.3, u * 0.34) : Math.max(1.8, u * 0.5), kw = Math.max(2, Math.round(kh * 1.25)), walk = f < 0.98, bob = walk ? Math.floor(now * 6 + w.k) % 2 : w.kid && clap ? Math.floor(now * 7) % 2 : 0, legs = kh * 0.6, coat = kh * 2.1, head = kh * 1.05, x0 = fx - kw / 2, y0 = fy - bob * kh * 0.3;
+    let lr = w.kid ? 34 : 0, lg = w.kid ? 26 : 0, lb = w.kid ? 10 : 0; for (const L of lit) { const q = Math.max(0, 1 - Math.hypot(fx - L[0], (fy - L[1]) * 1.8) / (L[2] * 1.4)) * L[6] * 0.35; lr += L[3] * q; lg += L[4] * q; lb += L[5] * q; }
     const C = c => `rgb(${Math.min(255, c[0] * dim + lr) | 0},${Math.min(255, c[1] * dim + lg) | 0},${Math.min(255, c[2] * dim + lb) | 0})`;
     cx.globalAlpha = Math.min(1, f * 3);
     cx.fillStyle = C([48, 42, 50]); cx.fillRect(x0 + kw * 0.12, y0 - legs, kw * 0.3, legs); cx.fillRect(x0 + kw * 0.58, y0 - legs, kw * 0.3, legs);
@@ -5523,7 +5533,16 @@ function drawFireworks(t) { // tilt view, after the star singers
     cx.fillStyle = C([236, 200, 170]); cx.fillRect(hx, ht, kw * 0.76, head); // the face, turned up
     cx.fillStyle = C(w.cap ? w.col.map(v => v * 0.6 + 60) : [70, 50, 40]); cx.fillRect(hx + kw * 0.3 * up, ht - head * 0.3, kw * (0.76 - 0.3 * up), head * (0.45 + 0.35 * up)); // cap / hair at the back of the tilted head
     if (up) { cx.fillStyle = 'rgb(60,40,40)'; cx.fillRect(hx + kw * 0.08, ht + head * 0.15, Math.max(0.8, kw * 0.14), Math.max(0.8, head * 0.16)); } // an eye looking up
-    if (w.pt && up && e < tIn) { cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.26); cx.beginPath(); cx.moveTo(x0 + kw * 0.85, y0 - legs - coat * 0.8); cx.lineTo(x0 + kw * 1.35, y0 - legs - coat - head * 1.6); cx.stroke(); } // one points at the sky
+    const cl = clap && up && !w.kid; if (cl) { const o = Math.abs(Math.sin(now * 13 + w.k)) * kw * 0.32, ay = y0 - legs - coat * 0.62; cx.fillStyle = C(w.col); // clapping: two little arms meet in front
+      cx.fillRect(x0 + kw * 0.3 - o - kw * 0.12, ay, kw * 0.24, Math.max(0.8, kh * 0.4)); cx.fillRect(x0 + kw * 0.7 + o - kw * 0.12, ay, kw * 0.24, Math.max(0.8, kh * 0.4)); st.fwClap++; }
+    if (w.kid) { const hx2 = x0 + kw * 1.0, hy2 = y0 - legs - coat * 0.85, sl = kh * 2.6, an = -1.15 + 0.4 * Math.sin(now * 4.5), tx = hx2 + Math.cos(an) * sl, ty = hy2 + Math.sin(an) * sl; // the sparkler, waved a little
+      cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.3); cx.beginPath(); cx.moveTo(x0 + kw * 0.75, y0 - legs - coat * 0.7); cx.lineTo(hx2, hy2); cx.stroke(); // the arm
+      cx.strokeStyle = 'rgb(110,104,98)'; cx.lineWidth = Math.max(0.6, kw * 0.12); cx.beginPath(); cx.moveTo(hx2, hy2); cx.lineTo(tx, ty); cx.stroke(); // the wire
+      cx.globalAlpha = Math.min(1, f * 3) * 0.22; cx.fillStyle = 'rgb(255,214,140)'; cx.beginPath(); cx.arc(tx, ty, kh * 1.5, 0, 6.283); cx.fill(); cx.globalAlpha = Math.min(1, f * 3); // a faint halo (plain fill)
+      const ps = Math.max(1, kw * 0.22); cx.fillStyle = 'rgb(255,250,225)'; cx.fillRect(tx - ps, ty - ps, ps * 2, ps * 2); st.fwSpark++;
+      cx.fillStyle = 'rgb(255,226,150)'; for (let q = 0; q < 6; q++) { if (Math.random() < 0.3) continue; const a2 = Math.random() * 6.283, rr = kh * (0.5 + Math.random() * 1.3); cx.fillRect(tx + Math.cos(a2) * rr - ps / 2, ty + Math.sin(a2) * rr - ps / 2, ps, ps); st.fwSpark++; } // flickering sparks
+      st.fwKidPx = [fx, fy]; }
+    if (w.pt && up && e < tIn && !cl) { cx.strokeStyle = C(w.col); cx.lineWidth = Math.max(0.8, kw * 0.26); cx.beginPath(); cx.moveTo(x0 + kw * 0.85, y0 - legs - coat * 0.8); cx.lineTo(x0 + kw * 1.35, y0 - legs - coat - head * 1.6); cx.stroke(); } // one points at the sky
     cx.globalAlpha = 1; wpx.push([fx, fy]); st.fwWatch++; }
   for (const [d, op] of doorsOpen.values()) { if (op <= 0.01) continue; cx.fillStyle = `rgba(255,222,140,${0.85 * op})`; cx.fillRect(T.sx + d[0] * T.s, T.sy + d[1] * T.s, Math.max(1.5, d[2] * T.s), Math.max(3, d[3] * T.s)); } // an open door glows warm
   st.fwWatchPx = wpx; st.fwWatchPh = e < tIn ? (wl.length && e < Math.max(...wl.map(w => w.dl)) + FW_OUT ? 'out' : 'watch') : 'in';
@@ -5535,7 +5554,7 @@ function drawFireworks(t) { // tilt view, after the star singers
       const hx = b[0] + (top[0] - b[0]) * ff, hy = b[1] + (top[1] - b[1]) * ff, tx = b[0] + (top[0] - b[0]) * ff2, ty = b[1] + (top[1] - b[1]) * ff2;
       cx.strokeStyle = 'rgba(255,200,140,0.45)'; cx.lineWidth = Math.max(0.8, u * 0.18); cx.beginPath(); cx.moveTo(tx, ty); cx.lineTo(hx, hy); cx.stroke();
       cx.fillStyle = 'rgba(255,240,200,0.95)'; cx.beginPath(); cx.arc(hx, hy, Math.max(1, u * 0.22), 0, 6.283); cx.fill(); heads.push([hx, hy]); st.fwRockets++; continue; }
-    if (!r.boom) { r.boom = true; FW.burst++; sndFirework(top[0], (0.6 + 0.4 * r.h) * (r.early ? 0.8 : 1));
+    if (!r.boom) { r.boom = true; FW.burst++; if (!r.early && (r.fin || r.kind === 'willow' || r.r > 1.05)) g.clapT = now; sndFirework(top[0], (0.6 + 0.4 * r.h) * (r.early ? 0.8 : 1));
       for (let q = 0, n = r.early ? 1 : FW_PUFF; q < n; q++) { if (FW.puffs.length >= FW_PMAX) FW.puffs.shift(); FW.puffs.push({ r, b: now + 0.35 + q * 0.25, ox: (Math.random() - 0.5) * 0.9, oy: (Math.random() - 0.3) * 0.6, s: 0.8 + Math.random() * 0.45, v: 0.75 + Math.random() * 0.5, dr: -0.0012 - Math.random() * 0.0016, c: r.col }); FW.smoked++; } // smoke left behind
       if (!r.early && !g.seen && top[0] > 0 && top[0] < (cv.clientWidth || innerWidth) && top[1] > 0) { g.seen = true; FW.seen++; st.fwSeen = FW.seen; } } // a show seen (the 🎆 wish)
     const tb = a - r.rise, fade = Math.pow(Math.max(0, 1 - tb / FW_LIFE), 1.4), [cr, cg, cb] = r.col;
