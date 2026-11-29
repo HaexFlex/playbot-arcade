@@ -14,3 +14,4 @@ Soft hill, moving grass, strings that only sing when the wind crosses them. Noth
 - Sound is synthesized, starts after a gesture, and can be muted
 - A pentatonic snap, a listening log in English and German
 - The layout stays in `windharfe-v1`
+- Night after 20:00, a light cue from today's island, and up to five recorded wind pieces
