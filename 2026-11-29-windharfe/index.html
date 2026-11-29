@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Die Windharfe</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%238fb6d4' width='32' height='32'/%3E%3Cpath d='M4 22 Q16 14 28 22 L28 32 L4 32Z' fill='%236d8f4a'/%3E%3Cline x1='10' y1='22' x2='22' y2='16' stroke='%23f2e2c4' stroke-width='1'/%3E%3C/svg%3E">
+<meta name="description" content="Eine Aeolsharfe auf dem Hügel. Der Wind spielt die Saiten.">
+<meta name="theme-color" content="#8fb6d4">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#d7ebf6;color:#243028;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
+h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.78}
+#status{margin:2px 0 0;font:600 12.5px/1.2 system-ui,sans-serif;color:#3d5a34;min-height:1.2em}
+#stage{flex:1;min-height:0;position:relative}
+canvas#hill{width:100%;height:100%;display:block;touch-action:none;background:#9ec6e0}
+#log{flex:0 0 auto;max-height:78px;overflow:auto;margin:0;padding:4px 14px 0}
+#log p{margin:0 0 3px;font:500 13px/1.35 Georgia,serif}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
+label.vol{display:flex;align-items:center;gap:6px;font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif}
+input[type=range]{width:110px;accent-color:#3d5a34;touch-action:manipulation}
+button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #6d5a3a;background:#f4efe4;color:#243028;cursor:pointer;touch-action:manipulation}
+button.on{background:#3d5a34;color:#f4efe4;border-color:#3d5a34}
+button#bMute.on{background:#8a3a32;border-color:#8a3a32}
+@media (max-width:640px){
+  #log{max-height:64px}
+  input[type=range]{width:84px}
+  header{padding-right:88px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Die Windharfe</h1>
+    <p id="sub">Eine Aeolsharfe auf dem Hügel. Der Wind spielt die Saiten.</p>
+    <p id="status" data-gen>Tippe auf den Hügel für einen Pfosten.</p>
+  </header>
+  <div id="stage">
+    <canvas id="hill" aria-label="Der Hügel"></canvas>
+  </div>
+  <div id="log" data-gen></div>
+  <footer>
+    <label class="vol">Lautstärke <input id="vol" type="range" min="0" max="100" value="40" aria-label="Lautstärke"></label>
+    <button type="button" id="bMute">Stumm</button>
+    <button type="button" id="bScale">Tonleiter</button>
+    <button type="button" id="bRemove">Pfosten weg</button>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'windharfe-v1';
+  const $ = id => document.getElementById(id);
+  const canvas = $('hill');
+  const ctx2 = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1;
+  let posts = [];
+  let strings = [];
+  let nextId = 1;
+  let log = [];
+  let scaleOn = false;
+  let volume = 0.4;
+  let muted = false;
+  let removeMode = false;
+  let drag = null;
+  let audio = null;
+  const voices = new Map();
+  const wind = { from: 3.1, speed: 0.42, target: 0.55, next: 4, calmFor: 0, gustFor: 0, gustNoted: false, calmNoted: false, sector: '', t: 0 };
+  const grass = [];
+  const clouds = [];
+  let saveTimer = 0;
+
+  function lang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return 'de';
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const rnd = mulberry32(20261129);
+  for (let i = 0; i < 70; i++) grass.push({ x: rnd(), y: 0.42 + rnd() * 0.56, h: 10 + rnd() * 16, p: rnd() * 6 });
+  for (let i = 0; i < 5; i++) clouds.push({ x: rnd(), y: 0.06 + rnd() * 0.22, s: 0.6 + rnd() * 0.8, p: rnd() * 8 });
+
+  const DIRS = [
+    ['Osten', 'the east'],
+    ['Südosten', 'the southeast'],
+    ['Süden', 'the south'],
+    ['Südwesten', 'the southwest'],
+    ['Westen', 'the west'],
+    ['Nordwesten', 'the northwest'],
+    ['Norden', 'the north'],
+    ['Nordosten', 'the northeast']
+  ];
+  function sectorName(from) {
+    let a = from % (Math.PI * 2);
+    if (a < 0) a += Math.PI * 2;
+    const i = Math.round(a / (Math.PI / 4)) % 8;
+    return { de: DIRS[i][0], en: DIRS[i][1], i: i };
+  }
+  function speedWord(sp, en) {
+    if (sp < 0.08) return en ? 'still' : 'Windstille';
+    if (sp < 0.35) return en ? 'a lull' : 'eine Flaute';
+    if (sp < 0.62) return en ? 'a breeze' : 'eine Brise';
+    return en ? 'a gust' : 'ein Windstoss';
+  }
+
+  function nx(px) { return px / W; }
+  function ny(py) { return py / H; }
+  function px(n) { return n * W; }
+  function py(n) { return n * H; }
+  function local(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  function postById(id) {
+    for (let i = 0; i < posts.length; i++) if (posts[i].id === id) return posts[i];
+    return null;
+  }
+  function stringEnds(s) {
+    const a = postById(s.a), b = postById(s.b);
+    if (!a || !b) return null;
+    return { x1: px(a.x), y1: py(a.y), x2: px(b.x), y2: py(b.y) };
+  }
+  function pegAt(s) {
+    const e = stringEnds(s);
+    if (!e) return null;
+    const mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2;
+    const dx = e.x2 - e.x1, dy = e.y2 - e.y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const dist = 12 + s.tension * 26;
+    return { x: mx + (-dy / len) * dist, y: my + (dx / len) * dist, len: len };
+  }
+  function hitPost(p) {
+    let best = null, bd = 22;
+    posts.forEach(post => {
+      const d = Math.hypot(px(post.x) - p.x, py(post.y) - p.y);
+      if (d < bd) { bd = d; best = post; }
+    });
+    return best;
+  }
+  function hitPeg(p) {
+    let best = null, bd = 18;
+    strings.forEach(s => {
+      const g = pegAt(s);
+      if (!g) return;
+      const d = Math.hypot(g.x - p.x, g.y - p.y);
+      if (d < bd) { bd = d; best = s; }
+    });
+    return best;
+  }
+  function rawFreq(s) {
+    const a = postById(s.a), b = postById(s.b);
+    if (!a || !b) return 220;
+    const len = Math.hypot(a.x - b.x, (a.y - b.y) * (H / Math.max(W, 1)));
+    const tension = 0.22 + s.tension * 0.78;
+    return clamp(164 * (0.38 / Math.max(0.1, len)) * Math.sqrt(tension / 0.5), 110, 880);
+  }
+  function snapFreq(f) {
+    const midi = 69 + 12 * Math.log2(f / 440);
+    const oct = Math.floor(midi / 12);
+    const steps = [0, 2, 4, 7, 9];
+    let best = 60, bd = 99;
+    for (let o = oct - 1; o <= oct + 1; o++) {
+      for (let i = 0; i < steps.length; i++) {
+        const m = o * 12 + steps[i];
+        const d = Math.abs(m - midi);
+        if (d < bd) { bd = d; best = m; }
+      }
+    }
+    return 440 * Math.pow(2, (best - 69) / 12);
+  }
+  function freqOf(s) {
+    const f = rawFreq(s);
+    return scaleOn ? snapFreq(f) : f;
+  }
+  function alignOf(s) {
+    const e = stringEnds(s);
+    if (!e) return 0;
+    const sang = Math.atan2(e.y2 - e.y1, e.x2 - e.x1);
+    const blow = wind.from + Math.PI;
+    return Math.abs(Math.sin(sang - blow));
+  }
+
+  function note(de, en) {
+    if (log.length && log[0].de === de) return;
+    log.unshift({ de: de, en: en });
+    if (log.length > 8) log.pop();
+    paintLog();
+    scheduleSave();
+  }
+  function paintLog() {
+    const en = lang() === 'en';
+    const el = $('log');
+    el.replaceChildren();
+    if (!log.length) {
+      const p = document.createElement('p');
+      p.textContent = en
+        ? 'Tap the hill for a post. Drag from post to post for a string. The peg sets the tension.'
+        : 'Tippe auf den Hügel für einen Pfosten. Ziehe von Pfosten zu Pfosten für eine Saite. Der Pflock stellt die Spannung.';
+      el.appendChild(p);
+      return;
+    }
+    log.forEach(row => {
+      const p = document.createElement('p');
+      p.textContent = en ? row.en : row.de;
+      el.appendChild(p);
+    });
+  }
+  function paintStatus() {
+    const en = lang() === 'en';
+    const dir = sectorName(wind.from);
+    const word = speedWord(wind.speed, en);
+    $('status').textContent = en
+      ? 'Wind from ' + dir.en + ' · ' + word
+      : 'Wind aus dem ' + dir.de + ' · ' + word;
+  }
+  function paintTools() {
+    $('bMute').classList.toggle('on', muted);
+    $('bScale').classList.toggle('on', scaleOn);
+    $('bRemove').classList.toggle('on', removeMode);
+    $('vol').value = String(Math.round(volume * 100));
+  }
+
+  function addPost(p) {
+    if (posts.length >= 6) {
+      note('Sechs Pfosten sind genug.', 'Six posts are enough.');
+      return;
+    }
+    const x = nx(p.x), y = ny(p.y);
+    if (y < 0.38 || y > 0.96 || x < 0.04 || x > 0.96) return;
+    for (let i = 0; i < posts.length; i++) {
+      if (Math.hypot(px(posts[i].x) - p.x, py(posts[i].y) - p.y) < 28) return;
+    }
+    posts.push({ id: nextId++, x: x, y: y });
+  }
+  function movePost(id, p) {
+    const post = postById(id);
+    if (!post) return;
+    post.x = clamp(nx(p.x), 0.05, 0.95);
+    post.y = clamp(ny(p.y), 0.4, 0.94);
+  }
+  function removePost(id) {
+    posts = posts.filter(p => p.id !== id);
+    strings = strings.filter(s => s.a !== id && s.b !== id);
+    syncVoices();
+  }
+  function addString(a, b) {
+    if (a === b) return;
+    if (strings.length >= 8) return;
+    if (strings.some(s => (s.a === a && s.b === b) || (s.a === b && s.b === a))) return;
+    strings.push({ id: nextId++, a: a, b: b, tension: 0.45, amp: 0, align: 0, freq: 220, woke: false });
+    syncVoices();
+  }
+  function tune(id, p) {
+    const s = strings.filter(x => x.id === id)[0];
+    const e = s && stringEnds(s);
+    if (!e) return;
+    const mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2;
+    const dx = e.x2 - e.x1, dy = e.y2 - e.y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const ox = -dy / len, oy = dx / len;
+    const along = (p.x - mx) * ox + (p.y - my) * oy;
+    s.tension = clamp((Math.abs(along) - 12) / 26, 0, 1);
+  }
+
+  function evolveWind(dt) {
+    wind.t += dt;
+    wind.from += dt * 0.045;
+    if (wind.t >= wind.next) {
+      wind.next = wind.t + 3.5 + Math.random() * 5;
+      if (Math.random() < 0.2) wind.target = 0.02 + Math.random() * 0.04;
+      else wind.target = 0.22 + Math.random() * 0.72;
+    }
+    wind.speed += (wind.target - wind.speed) * (1 - Math.exp(-dt / 1.4));
+    if (wind.speed < 0.08) {
+      wind.calmFor += dt;
+      wind.gustFor = 0;
+      wind.gustNoted = false;
+      if (wind.calmFor > 3.2 && !wind.calmNoted && strings.length) {
+        wind.calmNoted = true;
+        note('Der Wind ist still. Die Saiten ruhen.', 'The wind is still. The strings rest.');
+      }
+    } else {
+      wind.calmFor = 0;
+      wind.calmNoted = false;
+    }
+    if (wind.speed > 0.62) wind.gustFor += dt;
+    else { wind.gustFor = 0; wind.gustNoted = false; }
+    const sec = sectorName(wind.from);
+    if (wind.sector && wind.sector !== sec.de && strings.length) {
+      note(
+        'Der Wind hat sich gedreht. Er kommt jetzt aus dem ' + sec.de + '.',
+        'The wind has turned. It now comes from ' + sec.en + '.'
+      );
+    }
+    wind.sector = sec.de;
+  }
+  function updateStrings(dt) {
+    let loud = null;
+    strings.forEach(s => {
+      const align = alignOf(s);
+      const target = wind.speed * align;
+      const k = 1 - Math.exp(-dt / 0.12);
+      s.amp += (target - s.amp) * k;
+      s.align = align;
+      s.freq = freqOf(s);
+      if (!loud || s.amp > loud.amp) loud = s;
+    });
+    if (wind.gustFor > 4 && !wind.gustNoted && loud && loud.amp > 0.28) {
+      wind.gustNoted = true;
+      const dir = sectorName(wind.from);
+      const freqs = strings.map(s => s.freq);
+      const lo = Math.min.apply(null, freqs);
+      const hi = Math.max.apply(null, freqs);
+      let whichDe = 'eine Saite';
+      let whichEn = 'a string';
+      if (Math.abs(loud.freq - lo) < 1.5) { whichDe = 'die tiefste Saite'; whichEn = 'the lowest string'; }
+      else if (Math.abs(loud.freq - hi) < 1.5) { whichDe = 'die höchste Saite'; whichEn = 'the highest string'; }
+      note(
+        'Ein langer Windstoss aus dem ' + dir.de + ' hat ' + whichDe + ' geweckt.',
+        'A long gust from ' + dir.en + ' woke ' + whichEn + '.'
+      );
+    }
+    applyVoices();
+  }
+
+  function arm() {
+    if (!audio) buildAudio();
+    if (audio && audio.ctx.state === 'suspended') {
+      const p = audio.ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    }
+  }
+  function buildAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    let actx;
+    try { actx = new AC(); } catch (e) { return; }
+    const master = actx.createGain();
+    master.gain.value = muted ? 0 : volume;
+    const comp = actx.createDynamicsCompressor();
+    comp.threshold.value = -20;
+    comp.knee.value = 16;
+    comp.ratio.value = 2.2;
+    comp.attack.value = 0.02;
+    comp.release.value = 0.3;
+    master.connect(comp);
+    comp.connect(actx.destination);
+    const len = Math.max(1, (actx.sampleRate || 44100) * 2);
+    const buf = actx.createBuffer(1, len, actx.sampleRate || 44100);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const noise = actx.createBufferSource();
+    noise.buffer = buf;
+    noise.loop = true;
+    const hush = actx.createGain();
+    hush.gain.value = 0.35;
+    noise.connect(hush);
+    try { noise.start(); } catch (e) {}
+    audio = { ctx: actx, master: master, hush: hush, noise: buf };
+    syncVoices();
+  }
+  function dropVoice(id) {
+    const v = voices.get(id);
+    if (!v) return;
+    try { v.g.disconnect(); v.f1.disconnect(); v.f2.disconnect(); v.f3.disconnect(); } catch (e) {}
+    voices.delete(id);
+  }
+  function makeVoice(s) {
+    if (!audio) return;
+    const c = audio.ctx;
+    const f1 = c.createBiquadFilter();
+    const f2 = c.createBiquadFilter();
+    const f3 = c.createBiquadFilter();
+    f1.type = 'bandpass'; f2.type = 'bandpass'; f3.type = 'bandpass';
+    f1.Q.value = 14; f2.Q.value = 10; f3.Q.value = 8;
+    const h2 = c.createGain();
+    const h3 = c.createGain();
+    h2.gain.value = 0.28;
+    h3.gain.value = 0.1;
+    const g = c.createGain();
+    g.gain.value = 0;
+    audio.hush.connect(f1); audio.hush.connect(f2); audio.hush.connect(f3);
+    f1.connect(g); f2.connect(h2); h2.connect(g); f3.connect(h3); h3.connect(g);
+    g.connect(audio.master);
+    voices.set(s.id, { f1: f1, f2: f2, f3: f3, h2: h2, h3: h3, g: g, plucked: 0 });
+  }
+  function syncVoices() {
+    if (!audio) return;
+    const live = {};
+    strings.forEach(s => { live[s.id] = 1; if (!voices.has(s.id)) makeVoice(s); });
+    Array.from(voices.keys()).forEach(id => { if (!live[id]) dropVoice(id); });
+  }
+  function applyVoices() {
+    if (!audio || audio.ctx.state === 'closed') return;
+    const now = audio.ctx.currentTime;
+    try { audio.master.gain.setTargetAtTime(muted ? 0 : volume, now, 0.03); } catch (e) {}
+    strings.forEach(s => {
+      const v = voices.get(s.id);
+      if (!v) return;
+      const gust = clamp((wind.speed - 0.35) / 0.5, 0, 1);
+      try {
+        v.f1.frequency.setTargetAtTime(s.freq, now, 0.05);
+        v.f2.frequency.setTargetAtTime(s.freq * 2, now, 0.05);
+        v.f3.frequency.setTargetAtTime(Math.min(3600, s.freq * 3), now, 0.05);
+        v.h2.gain.setTargetAtTime(0.18 + gust * 0.45, now, 0.15);
+        v.h3.gain.setTargetAtTime(0.05 + gust * 0.28, now, 0.15);
+        v.g.gain.setTargetAtTime(s.amp * 0.16, now, 0.08);
+      } catch (e) {}
+      if (s.amp > 0.55 && wind.t - v.plucked > 2.4) {
+        v.plucked = wind.t;
+        pluck(s);
+      }
+    });
+  }
+  function pluck(s) {
+    if (!audio || audio.ctx.state === 'closed') return;
+    const c = audio.ctx;
+    try {
+      const len = Math.floor(c.sampleRate * 0.25);
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = s.freq;
+      bp.Q.value = 8;
+      const g = c.createGain();
+      const now = c.currentTime;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+      src.connect(bp); bp.connect(g); g.connect(audio.master);
+      src.start(now);
+      src.stop(now + 0.75);
+    } catch (e) {}
+  }
+
+  function scale() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function draw() {
+    ctx2.clearRect(0, 0, W, H);
+    const sky = ctx2.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#d5ecf8');
+    sky.addColorStop(0.55, '#b7d4c4');
+    sky.addColorStop(1, '#6d8f4a');
+    ctx2.fillStyle = sky;
+    ctx2.fillRect(0, 0, W, H);
+    const blow = wind.from + Math.PI;
+    const wx = Math.cos(blow), wy = Math.sin(blow);
+    clouds.forEach(c => {
+      const x = ((c.x + wind.t * 0.012 * (0.4 + c.s) * (wx >= 0 ? 1 : -1)) % 1.3 + 1.3) % 1.3 - 0.15;
+      const y = c.y * H;
+      ctx2.fillStyle = 'rgba(255,255,255,.72)';
+      ctx2.beginPath();
+      ctx2.ellipse(x * W, y, 46 * c.s, 18 * c.s, 0, 0, 7);
+      ctx2.ellipse(x * W + 28 * c.s, y + 4, 30 * c.s, 14 * c.s, 0, 0, 7);
+      ctx2.fill();
+    });
+    ctx2.fillStyle = '#7ea25a';
+    ctx2.beginPath();
+    ctx2.moveTo(0, H * 0.5);
+    ctx2.quadraticCurveTo(W * 0.5, H * 0.34, W, H * 0.48);
+    ctx2.lineTo(W, H);
+    ctx2.lineTo(0, H);
+    ctx2.fill();
+    ctx2.strokeStyle = '#3f6a32';
+    ctx2.lineWidth = 1.2;
+    grass.forEach(g => {
+      const x = g.x * W, y = g.y * H;
+      const lean = (wx * 0.85 + Math.sin(wind.t * 2.2 + g.p) * 0.15) * (8 + wind.speed * 16);
+      ctx2.beginPath();
+      ctx2.moveTo(x, y);
+      ctx2.quadraticCurveTo(x + lean * 0.4, y - g.h * 0.6, x + lean, y - g.h);
+      ctx2.stroke();
+    });
+    strings.forEach(s => {
+      const e = stringEnds(s);
+      if (!e) return;
+      const dx = e.x2 - e.x1, dy = e.y2 - e.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const ox = -dy / len, oy = dx / len;
+      ctx2.beginPath();
+      const n = 16;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const env = Math.sin(t * Math.PI);
+        const wave = Math.sin(t * Math.PI * 2 + wind.t * (3 + s.freq / 80)) * s.amp * 10 * env * (1.15 - s.tension * 0.4);
+        const x = e.x1 + dx * t + ox * wave;
+        const y = e.y1 + dy * t + oy * wave;
+        if (i === 0) ctx2.moveTo(x, y); else ctx2.lineTo(x, y);
+      }
+      ctx2.strokeStyle = 'rgba(90,58,32,' + (0.45 + s.amp * 0.5) + ')';
+      ctx2.lineWidth = 1.2 + (1 - s.tension) * 0.6;
+      ctx2.stroke();
+      const peg = pegAt(s);
+      if (peg) {
+        ctx2.fillStyle = '#c4553a';
+        ctx2.beginPath();
+        ctx2.arc(peg.x, peg.y, 6, 0, 7);
+        ctx2.fill();
+      }
+    });
+    if (drag && drag.type === 'post' && drag.moved) {
+      const post = postById(drag.id);
+      if (post) {
+        ctx2.strokeStyle = 'rgba(90,58,32,.45)';
+        ctx2.setLineDash([4, 4]);
+        ctx2.beginPath();
+        ctx2.moveTo(px(post.x), py(post.y));
+        ctx2.lineTo(drag.cx, drag.cy);
+        ctx2.stroke();
+        ctx2.setLineDash([]);
+      }
+    }
+    posts.forEach(post => {
+      const x = px(post.x), y = py(post.y);
+      ctx2.fillStyle = '#6b4a2c';
+      ctx2.fillRect(x - 4, y - 26, 8, 32);
+      ctx2.fillStyle = '#8a6240';
+      ctx2.fillRect(x - 7, y - 30, 14, 6);
+    });
+    const vx = W - 54, vy = 46;
+    ctx2.strokeStyle = 'rgba(36,48,40,.35)';
+    ctx2.lineWidth = 1;
+    ctx2.beginPath();
+    ctx2.arc(vx, vy, 18, 0, 7);
+    ctx2.stroke();
+    ctx2.strokeStyle = '#243028';
+    ctx2.lineWidth = 2;
+    ctx2.beginPath();
+    ctx2.moveTo(vx, vy);
+    ctx2.lineTo(vx + Math.cos(blow) * 16, vy + Math.sin(blow) * 16);
+    ctx2.stroke();
+  }
+
+  function pack() {
+    return {
+      v: 1,
+      posts: posts.map(p => ({ id: p.id, x: +p.x.toFixed(4), y: +p.y.toFixed(4) })),
+      strings: strings.map(s => ({ id: s.id, a: s.a, b: s.b, tension: +s.tension.toFixed(3) })),
+      next: nextId,
+      scale: scaleOn,
+      volume: +volume.toFixed(3),
+      mute: muted,
+      log: log.slice(0, 8)
+    };
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(pack())); } catch (e) {}
+  }
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 200);
+  }
+  function load() {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
+    if (!raw) return;
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || data.v !== 1) return;
+    posts = [];
+    strings = [];
+    if (Array.isArray(data.posts)) {
+      data.posts.forEach(p => {
+        if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+        posts.push({ id: p.id | 0, x: clamp(+p.x, 0, 1), y: clamp(+p.y, 0, 1) });
+      });
+    }
+    const ids = {};
+    posts.forEach(p => { ids[p.id] = 1; });
+    if (Array.isArray(data.strings)) {
+      data.strings.forEach(s => {
+        if (!s || !ids[s.a] || !ids[s.b] || s.a === s.b) return;
+        strings.push({ id: s.id | 0, a: s.a | 0, b: s.b | 0, tension: clamp(+s.tension || 0.4, 0, 1), amp: 0, align: 0, freq: 220 });
+      });
+    }
+    nextId = Math.max(1, data.next | 0, ...posts.map(p => p.id + 1), ...strings.map(s => s.id + 1));
+    scaleOn = !!data.scale;
+    if (isFinite(data.volume)) volume = clamp(+data.volume, 0, 1);
+    muted = !!data.mute;
+    log = Array.isArray(data.log) ? data.log.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(0, 8) : [];
+  }
+
+  function onDown(ev) {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    arm();
+    const p = local(ev);
+    const peg = hitPeg(p);
+    if (peg && !removeMode) {
+      drag = { type: 'peg', id: peg.id };
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      return;
+    }
+    const post = hitPost(p);
+    if (post) {
+      if (removeMode) { removePost(post.id); save(); return; }
+      drag = { type: 'post', id: post.id, x: p.x, y: p.y, cx: p.x, cy: p.y, moved: false };
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      return;
+    }
+    drag = { type: 'place', x: p.x, y: p.y };
+  }
+  function onMove(ev) {
+    if (!drag) return;
+    const p = local(ev);
+    if (drag.type === 'peg') { tune(drag.id, p); scheduleSave(); }
+    else if (drag.type === 'post') {
+      if (Math.hypot(p.x - drag.x, p.y - drag.y) > 6) drag.moved = true;
+      drag.cx = p.x; drag.cy = p.y;
+    }
+  }
+  function onUp(ev) {
+    if (!drag) return;
+    const p = local(ev);
+    if (drag.type === 'place') {
+      if (Math.hypot(p.x - drag.x, p.y - drag.y) < 8) addPost(p);
+    } else if (drag.type === 'post') {
+      const other = hitPost(p);
+      if (other && other.id !== drag.id && drag.moved) addString(drag.id, other.id);
+      else if (drag.moved && !hitPeg(p)) movePost(drag.id, p);
+    }
+    drag = null;
+    save();
+  }
+
+  let last = 0;
+  function frame(ts) {
+    const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0;
+    last = ts;
+    if (dt) step(dt);
+    else draw();
+    requestAnimationFrame(frame);
+  }
+  function step(dt) {
+    evolveWind(dt);
+    updateStrings(dt);
+    paintStatus();
+    draw();
+  }
+
+  $('bMute').addEventListener('click', () => { arm(); muted = !muted; paintTools(); save(); });
+  $('bScale').addEventListener('click', () => { scaleOn = !scaleOn; paintTools(); save(); });
+  $('bRemove').addEventListener('click', () => { removeMode = !removeMode; paintTools(); });
+  $('vol').addEventListener('input', () => {
+    volume = clamp(+$('vol').value / 100, 0, 1);
+    if (audio) {
+      try { audio.master.gain.setTargetAtTime(muted ? 0 : volume, audio.ctx.currentTime, 0.03); } catch (e) {}
+    }
+    scheduleSave();
+  });
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  window.addEventListener('resize', scale);
+  window.addEventListener('pblangchange', () => { paintStatus(); paintLog(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+  load();
+  scale();
+  paintTools();
+  paintLog();
+  paintStatus();
+  requestAnimationFrame(frame);
+
+  window.__windharfe = {
+    ready: true,
+    arm: arm,
+    context: function () { return audio ? audio.ctx : null; },
+    setWind: function (from, speed) {
+      wind.from = from;
+      wind.speed = speed;
+      wind.target = speed;
+      wind.sector = sectorName(from).de;
+    },
+    tick: function (dt) {
+      const stepDt = dt || 0.05;
+      updateStrings(stepDt);
+      wind.t += stepDt;
+      paintStatus();
+      draw();
+    },
+    gains: function () {
+      return strings.map(s => ({
+        id: s.id,
+        align: +s.align.toFixed(3),
+        amp: +s.amp.toFixed(3),
+        freq: +s.freq.toFixed(2),
+        raw: +rawFreq(s).toFixed(2)
+      }));
+    },
+    layout: function () {
+      return {
+        posts: posts.map(p => ({ id: p.id, x: p.x, y: p.y })),
+        strings: strings.map(s => ({ a: s.a, b: s.b, tension: s.tension })),
+        scale: scaleOn,
+        volume: volume,
+        mute: muted
+      };
+    },
+    setScale: function (on) { scaleOn = !!on; save(); },
+    setTension: function (i, t) {
+      if (strings[i]) strings[i].tension = clamp(t, 0, 1);
+      updateStrings(0.01);
+    },
+    clear: function () {
+      posts = [];
+      strings = [];
+      voices.forEach((v, id) => dropVoice(id));
+      log = [];
+      save();
+      paintLog();
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Die Windharfe":"Wind Harp",
+"Eine Aeolsharfe auf dem Hügel. Der Wind spielt die Saiten.":"An aeolian harp on the hill. The wind plays the strings.",
+"Der Hügel":"The hill",
+"Lautstärke":"Volume",
+"Stumm":"Mute",
+"Tonleiter":"Scale",
+"Pfosten weg":"Remove a post",
+"Tippe auf den Hügel für einen Pfosten.":"Tap the hill for a post."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
