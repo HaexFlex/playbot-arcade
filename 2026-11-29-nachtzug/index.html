@@ -76,6 +76,9 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
   const JKEY = 'nachtzug-journey-v1';
   const ISLANDS = 'insel-atlas-v1';
   const LIGHT = 'leuchtturm-v1';
+  const SKYKEY = 'sternbilder-v1';
+  const SKY_N = 320;
+  const SKY_LAT = 47 * Math.PI / 180;
   const $ = id => document.getElementById(id);
   const canvas = $('view');
   const ctx = canvas.getContext('2d');
@@ -402,6 +405,200 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     return pairs[(a.length + b.length) % pairs.length];
   }
 
+  function skyHash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  function skyRand(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function skyDateKey(d) {
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function seedSternbilder(now) {
+    const rng = skyRand(skyHash(skyDateKey(now)));
+    const stars = [{ ra: 0, dec: 89.35, bri: 1 }];
+    for (let i = 1; i < SKY_N; i++) {
+      const ra = rng() * 360;
+      const dec = Math.asin(rng() * 2 - 1) * 180 / Math.PI;
+      const bri = 0.15 + Math.pow(rng(), 2.2) * 0.85;
+      rng();
+      rng();
+      stars.push({ ra: ra, dec: dec, bri: bri });
+    }
+    return stars;
+  }
+  function skyLst(now) {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const hours = (now - start) / 3600000;
+    const doy = (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 0)) / 86400000;
+    return (hours * 15 + doy * 0.9856) % 360;
+  }
+  function skyAlt(raDeg, decDeg, lst) {
+    const dec = decDeg * Math.PI / 180;
+    const ha = (lst - raDeg) * Math.PI / 180;
+    const sinAlt = Math.sin(SKY_LAT) * Math.sin(dec) + Math.cos(SKY_LAT) * Math.cos(dec) * Math.cos(ha);
+    return Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+  }
+  function skyAz(raDeg, decDeg, lst, alt) {
+    const dec = decDeg * Math.PI / 180;
+    const ha = (lst - raDeg) * Math.PI / 180;
+    const cosAz = (Math.sin(dec) - Math.sin(alt) * Math.sin(SKY_LAT)) / (Math.cos(alt) * Math.cos(SKY_LAT) || 1e-6);
+    let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
+    if (Math.sin(ha) > 0) az = Math.PI * 2 - az;
+    return az;
+  }
+  function skyUp(raDeg, decDeg, now) {
+    const dec = decDeg * Math.PI / 180;
+    const cosH = -Math.tan(SKY_LAT) * Math.tan(dec);
+    if (cosH < -1) return true;
+    if (cosH > 1) return false;
+    const H0 = Math.acos(Math.max(-1, Math.min(1, cosH)));
+    let ha = skyLst(now) * Math.PI / 180 - raDeg * Math.PI / 180;
+    ha = Math.atan2(Math.sin(ha), Math.cos(ha));
+    return Math.abs(ha) <= H0 + 1e-6;
+  }
+  function meanOf(ids, catalog) {
+    let x = 0, y = 0, z = 0, n = 0;
+    ids.forEach(id => {
+      const s = catalog[id];
+      if (!s) return;
+      const ra = s.ra * Math.PI / 180, dec = s.dec * Math.PI / 180;
+      x += Math.cos(dec) * Math.cos(ra);
+      y += Math.cos(dec) * Math.sin(ra);
+      z += Math.sin(dec);
+      n++;
+    });
+    if (!n) return null;
+    const hyp = Math.hypot(x, y, z) || 1;
+    return { ra: Math.atan2(y, x) * 180 / Math.PI, dec: Math.asin(z / hyp) * 180 / Math.PI };
+  }
+  function readSkyFigures() {
+    let raw = null;
+    try { raw = localStorage.getItem(SKYKEY); } catch (e) { return []; }
+    if (!raw) return [];
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { return []; }
+    if (!data || typeof data !== 'object' || !Array.isArray(data.items)) return [];
+    const out = [];
+    for (let i = 0; i < data.items.length && out.length < 40; i++) {
+      const it = data.items[i];
+      if (!it || typeof it !== 'object') continue;
+      if (typeof it.name !== 'string') continue;
+      const name = it.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
+      if (!name) continue;
+      if (typeof it.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(it.date)) continue;
+      if (!Array.isArray(it.ids) || it.ids.length < 2) continue;
+      const ids = [];
+      let bad = false;
+      for (let k = 0; k < it.ids.length; k++) {
+        const n = it.ids[k];
+        if (typeof n !== 'number' || !isFinite(n) || (n | 0) !== n || n < 0 || n >= SKY_N) { bad = true; break; }
+        ids.push(n);
+        if (ids.length > 24) break;
+      }
+      if (bad || ids.length < 2) continue;
+      out.push({ name: name, date: it.date, ids: ids, closed: !!it.closed });
+    }
+    return out;
+  }
+  function figuresAbove(figs, catalog, now) {
+    const today = skyDateKey(now);
+    const up = [];
+    figs.forEach(f => {
+      if (f.date !== today) return;
+      const mean = meanOf(f.ids, catalog);
+      if (!mean) return;
+      if (skyUp(mean.ra, mean.dec, now)) up.push(f);
+    });
+    return up;
+  }
+  function skyRemark(name) {
+    const m = /^(Der|Die|Das)\s+([A-Za-zÄÖÜäöü][A-Za-zÄÖÜäöü]*)$/.exec(name);
+    if (m) {
+      const art = m[1].toLowerCase();
+      const noun = m[2];
+      return {
+        de: 'Schau, ' + art + ' ' + noun + ' ist heute Nacht aufgegangen.',
+        en: 'Look, the ' + noun + ' is up tonight.'
+      };
+    }
+    return {
+      de: 'Das Sternbild «' + name + '» steht schon am Himmel.',
+      en: 'The constellation «' + name + '» is already in the sky.'
+    };
+  }
+  function attachSky(people) {
+    const now = new Date();
+    const catalog = seedSternbilder(now);
+    let figs = [];
+    try { figs = figuresAbove(readSkyFigures(), catalog, now); } catch (e) { figs = []; }
+    if (figs.length && people[0]) {
+      const row = skyRemark(figs[0].name);
+      const p = people[0];
+      const t = p.boardT + 22;
+      if (t < p.alightT - 1) p.lines.push({ t: t, de: row.de, en: row.en, exchange: 0 });
+    }
+    return { catalog: catalog, figs: figs };
+  }
+  function drawSharedSky(win, moonA) {
+    const catalog = journey.catalog;
+    if (!catalog) {
+      ctx.fillStyle = '#f4ecd4';
+      journey.stars.forEach(s => {
+        ctx.globalAlpha = s.a * moonA;
+        ctx.fillRect(win.x + s.x * win.w, win.y + s.y * win.h, 1.5, 1.5);
+      });
+      return;
+    }
+    const now = new Date();
+    const lst = skyLst(now);
+    const placed = catalog.map(s => {
+      const alt = skyAlt(s.ra, s.dec, lst);
+      const az = skyAz(s.ra, s.dec, lst, alt);
+      return { alt: alt, az: az, bri: s.bri };
+    });
+    const spot = p => ({
+      x: win.x + (p.az / (Math.PI * 2)) * win.w,
+      y: win.y + win.h * 0.4 * (1 - p.alt / (Math.PI / 2))
+    });
+    ctx.fillStyle = '#f4ecd4';
+    placed.forEach(s => {
+      if (s.alt <= 0.02) return;
+      const q = spot(s);
+      ctx.globalAlpha = Math.min(0.9, 0.22 + s.bri * 0.6) * Math.max(0.35, moonA);
+      const z = s.bri > 0.82 ? 2 : 1.4;
+      ctx.fillRect(q.x, q.y, z, z);
+    });
+    ctx.globalAlpha = Math.min(0.55, 0.4 * Math.max(0.35, moonA));
+    ctx.strokeStyle = 'rgba(240, 212, 138, 0.7)';
+    ctx.lineWidth = 1;
+    (journey.skyFigs || []).forEach(fig => {
+      ctx.beginPath();
+      const ids = fig.ids;
+      const seg = (i, j) => {
+        const a = placed[i], b = placed[j];
+        if (!a || !b || a.alt <= 0 || b.alt <= 0) return;
+        let d = Math.abs(a.az - b.az);
+        if (d > Math.PI) return;
+        const pa = spot(a), pb = spot(b);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+      };
+      for (let i = 0; i < ids.length - 1; i++) seg(ids[i], ids[i + 1]);
+      if (fig.closed && ids.length > 2) seg(ids[ids.length - 1], ids[0]);
+      ctx.stroke();
+    });
+  }
+
   function build(no) {
     const rnd = mulberry32(hashStr('nachtzug|' + no));
     const used = {};
@@ -513,6 +710,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
         speaker.lines.push({ t: stations[2].arrive + 6, de: row[0], en: row[1], exchange: 0 });
       }
     }
+    const sky = attachSky(people);
     const link = [people[1].name, people[2].name];
     const events = [];
     stations.forEach((s, i) => {
@@ -532,6 +730,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     return {
       no: no, stations: stations, people: people, events: events, end: end,
       stars: stars, link: link, seed: hashStr('nachtzug|' + no),
+      catalog: sky.catalog, skyFigs: sky.figs,
       light: light, lightX: coastX(no)
     };
   }
@@ -826,11 +1025,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = '#f4ecd4';
-    journey.stars.forEach(s => {
-      ctx.globalAlpha = s.a * moonA;
-      ctx.fillRect(win.x + s.x * win.w, win.y + s.y * win.h, 1.5, 1.5);
-    });
+    drawSharedSky(win, moonA);
     ctx.globalAlpha = 1;
     hillLayer(win, 0.18, win.h * 0.46, 58, 0.0016, 0.28, 'rgba(46,68,104,.96)');
     hillLayer(win, 0.28, win.h * 0.58, 42, 0.0028, 0.5, 'rgba(24,48,62,.97)');
@@ -1346,6 +1541,8 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
         lightOn: journey.light ? lampOn(st.t, journey.light) : false,
         regulars: loadRegs().map(r => ({ name: r.name, rides: r.rides | 0, chapter: r.chapter | 0, gone: !!r.gone, chocolate: !!r.chocolate })),
         heard: st.heard.map(h => ({ who: h.who, de: h.de, en: h.en, exchange: h.exchange || 0 })),
+        skyRa: journey.catalog && journey.catalog[1] ? journey.catalog[1].ra : null,
+        skyDec: journey.catalog && journey.catalog[1] ? journey.catalog[1].dec : null,
         link: journey.link.slice(),
         aboard: journey.people.filter(p => p.on).map(p => {
           const hit = hits.find(h => journey.people[h.i] === p);
