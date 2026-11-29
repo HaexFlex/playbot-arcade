@@ -6,6 +6,8 @@ A few passengers come back on later nights. They sit closer. If you gave them ch
 
 If this browser already has islands from Today's Island, the train sometimes stops at a harbour named after one of them, and a passenger mentions that island's paper. If the lighthouse logbook has a learned pattern, a lighthouse on the coast blinks it. With neither, the night is unchanged.
 
+The stars outside the window are the same date-seeded sky as Your Own Sky. If you have named a figure there, and it is above the horizon, it may show faintly in the glass. Once in a journey someone may say its name. The train only reads that sky. It never writes it.
+
 You can open the window, switch the reading lamp, or offer someone a piece of chocolate. If you do, they may leave something in a little box when they get off: a ticket, a pressed flower, a note. The box and the regulars stay in this browser.
 
 The night has a shape. Dusk, deep night, a long quiet stretch, the first grey, then a sunrise station. After that, another night can begin.
