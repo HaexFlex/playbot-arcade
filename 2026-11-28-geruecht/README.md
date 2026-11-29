@@ -8,7 +8,7 @@ The family tree keeps every version as a sentence, who first held it, and how ma
 
 Mornings gather the village at the well, and talk is slower. Nights gather them in the tavern, and talk is quicker and changes more. The chronicle under the tree writes one new line each day about what changed: a version taking over, belief rising or fading, someone changing their mind, the bakery standing empty, the children staying in. A quiet day gets a quiet line, and no line is repeated. If nobody retells a version, belief fades and that line goes grey in the tree. A wolf sends the children home. If enough people think the baker stole something, the bakery goes quiet. Someone who believes a wild thing is in a place stops going there. Three people convinced a wolf is under the bridge leave a dark shape on the boards.
 
-There is nothing you are supposed to win. The page is written in Swiss German (de-CH): umlauts are fine, the eszett is not used. The EN/DE switch follows `playbot-lang`. Nothing else is saved.
+There is nothing you are supposed to win. The page is written in Swiss German (de-CH): umlauts are fine, the eszett is not used. The EN/DE switch follows `playbot-lang`. The village, its rumours, the night count and the chronicle stay in this browser under `geruecht-v1`. Come back after a while and a few nights play forward, at most three, with a short line about the time you were away. **Neues Dorf** asks first, then starts the village over.
 
 ## Play
 

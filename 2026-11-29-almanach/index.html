@@ -219,11 +219,38 @@ article a{font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:
     return riseInfo(mean.ra, mean.dec, now);
   }
   function riseLine(name, info) {
+    if (/^(Der|Die|Das)\b/.test(name)) {
+      const q = '«' + name + '»';
+      if (!info) return fill('Im Sternatlas steht das Sternbild ' + q + '.', 'The atlas holds the figure ' + q + '.');
+      if (info.kind === 'up' || info.kind === 'always') return fill('Heute Nacht steht das Sternbild ' + q + ' über dem Horizont.', 'Tonight ' + q + ' stands above the horizon.');
+      if (info.kind === 'never') return fill('Das Sternbild ' + q + ' bleibt heute Nacht unter dem Horizont.', 'Tonight ' + q + ' stays below the horizon.');
+      const clock = pad(info.hh) + ':' + pad(info.mm);
+      return fill('Das Sternbild ' + q + ' geht heute Nacht um ' + clock + ' auf.', 'Tonight ' + q + ' rises at ' + clock + '.');
+    }
     if (!info) return fill('Im Sternatlas steht die Figur ' + name + '.', 'The atlas holds the figure ' + name + '.');
     if (info.kind === 'up' || info.kind === 'always') return fill('Heute Nacht steht ' + name + ' über dem Horizont.', name + ' stands above the horizon tonight.');
     if (info.kind === 'never') return fill(name + ' bleibt heute Nacht unter dem Horizont.', name + ' stays below the horizon tonight.');
     const clock = pad(info.hh) + ':' + pad(info.mm);
     return fill(name + ' geht heute Nacht um ' + clock + ' auf.', name + ' rises tonight at ' + clock + '.');
+  }
+  const RUMOUR_SUBJ = [['der Bäcker', 'the baker'], ['die Müllerin', 'the miller'], ['der Bürgermeister', 'the mayor'], ['die Katze', 'the cat'], ['das Kind', 'the child'], ['die Fremde', 'the stranger'], ['der Pfarrer', 'the priest'], ['die Fischerin', 'the fisher']];
+  const RUMOUR_VERB = [['versteckte', 'hid'], ['stahl', 'stole'], ['sah', 'saw'], ['küsste', 'kissed'], ['vergrub', 'buried'], ['jagte', 'chased']];
+  const RUMOUR_OBJ = [['eine Gans', 'a goose'], ['drei Gänse', 'three geese'], ['einen Wolf', 'a wolf'], ['eine Münze', 'a coin'], ['einen Beutel', 'a purse'], ['einen Schatz', 'a treasure'], ['einen Brief', 'a letter'], ['ein Geheimnis', 'a secret'], ['einen Fluch', 'a curse'], ['einen Schlüssel', 'a key'], ['einen Bund', 'a bunch'], ['die Tür', 'the door'], ['einen Hut', 'a hat'], ['eine Krone', 'a crown'], ['den alten Thron', 'the old throne'], ['eine Glocke', 'a bell'], ['das Geläut', 'the peal'], ['den wilden Sturm', 'the wild storm']];
+  const RUMOUR_PLACE = [['unter der Brücke', 'under the bridge'], ['im Brunnen', 'in the well'], ['auf dem Markt', 'at the market'], ['im Wirtshaus', 'in the tavern'], ['in der Mühle', 'in the mill'], ['am Tor', 'at the gate']];
+  function rumourSentence(words) {
+    const lists = [RUMOUR_SUBJ, RUMOUR_VERB, RUMOUR_OBJ, RUMOUR_PLACE];
+    if (!Array.isArray(words) || words.length < 4) return null;
+    const de = [];
+    const en = [];
+    for (let i = 0; i < 4; i++) {
+      const n = words[i];
+      const list = lists[i];
+      if (typeof n !== 'number' || n < 0 || n >= list.length) return null;
+      de.push(list[n][0]);
+      en.push(list[n][1]);
+    }
+    const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+    return fill(cap(de.join(' ')) + '.', cap(en.join(' ')) + '.');
   }
 
   function buildIsland(now) {
@@ -236,7 +263,28 @@ article a{font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:
     const pair = WEATHER[kindOf(hit.date)] || ['Die Insel {name} ist heute verzeichnet.', 'The island {name} is charted today.'];
     return fill(pair[0].replace('{name}', name), pair[1].replace('{name}', name));
   }
-  function buildRumour() { return null; }
+  function buildRumour() {
+    const data = peek('geruecht-v1');
+    if (!data || typeof data !== 'object' || data.v !== 1) return null;
+    if (Array.isArray(data.rumours)) {
+      const rows = data.rumours.filter(r => r && Array.isArray(r.words));
+      rows.sort((a, b) => (Number(b.t) || 0) - (Number(a.t) || 0));
+      for (let i = 0; i < rows.length; i++) {
+        const line = rumourSentence(rows[i].words);
+        if (line) return line;
+      }
+    }
+    if (!Array.isArray(data.chronicle) || !data.chronicle.length) return null;
+    const last = data.chronicle[data.chronicle.length - 1];
+    const de = clean(typeof last === 'string' ? last : (last && last.de), 180);
+    if (!de) return null;
+    const enField = last && typeof last.en === 'string' ? clean(last.en, 180) : '';
+    if (enField) return fill(de, enField);
+    if (/^Während du weg warst, verging eine Nacht\.?$/.test(de)) return fill(de, 'While you were away, one night passed.');
+    const many = de.match(/^Während du weg warst, vergingen (\d+) Nächte\.?$/);
+    if (many) return fill(de, 'While you were away, ' + many[1] + ' nights passed.');
+    return fill(de, 'The village chronicle still keeps a line.');
+  }
   function buildTide() {
     const data = peek('tuempel-v1');
     if (!data || typeof data !== 'object' || !Array.isArray(data.log)) return null;
@@ -518,8 +566,8 @@ article a{font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:
   window.__almanach = {
     ready: true,
     date: today,
-    keys: ['insel-atlas-v1', 'leuchtturm-v1', 'fundbuero-v1', 'sternbilder-v1', 'tuempel-v1', 'windharfe-v1', 'nachtzug-box-v1', 'nachtzug-stamm-v1', 'nachtzug-journey-v1', 'danach-v1', 'nachsprecher-v1', 'teestube-abend-v1', 'uhrmacher-v1'],
-    absent: ['geruecht', 'ameisen'],
+    keys: ['insel-atlas-v1', 'leuchtturm-v1', 'fundbuero-v1', 'sternbilder-v1', 'tuempel-v1', 'windharfe-v1', 'nachtzug-box-v1', 'nachtzug-stamm-v1', 'nachtzug-journey-v1', 'danach-v1', 'nachsprecher-v1', 'teestube-abend-v1', 'uhrmacher-v1', 'geruecht-v1'],
+    absent: ['ameisen'],
     sections: () => view.sections.map(s => ({ id: s.id, empty: s.empty, de: s.de, en: s.en, href: s.href })),
     archive: () => state.editions.map(e => e.date),
     read: () => state.read.slice()
