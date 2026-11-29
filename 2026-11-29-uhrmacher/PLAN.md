@@ -4,6 +4,11 @@ One self-contained `index.html`. Swiss German on the page, English through `play
 
 ## Done
 
+- A tray tool places a part. Schieben, or a press that moves, is what drags. Large wheels are taken by the rim or the hub
+- A ghost sits at the mesh distance and shows the tooth ratio
+- In portrait the tray wraps. In a short landscape the length and teeth sit in a slide-up sheet
+- Rückgängig, and a clear that asks first
+- A small hint the first time you open an empty bench
 - Gears with tooth counts, a weight or a spring, a pendulum, an escapement, hands, a dancer, and a bell
 - Meshing when wheels touch, with ratio = driver teeth / driven teeth
 - Pendulum T = 2π√(L/g), one escape tooth each half-swing
