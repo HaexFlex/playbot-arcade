@@ -9,7 +9,7 @@ A square of paper, a short note, and a stream that reaches the sea.
 - A date-seeded stream with reeds, a frog, a bridge, a mill wheel, and sometimes rain
 - Blowing nudges the boat; rocks and eddies spin it; it never sinks
 - The sea names a place it might wash up, sometimes a named island from the atlas
-- Recorded wind strength, when the harp has saved one, changes the breeze
+- A recorded harp piece, when one has a wind event speed, changes the breeze
 - The last 30 boats stay in `papierboot-v1`, and the fleet drawer lists them
 - Sound starts after the first gesture, with a mute button
 - The page stays inside the screen, in English and German, and the eszett is not used
