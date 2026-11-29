@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Der Leuchtturm</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%230c1428' width='32' height='32'/%3E%3Cpath d='M8 26 L14 8 H18 L24 26 Z' fill='%23d9d3c7'/%3E%3Ccircle cx='16' cy='8' r='3' fill='%23f0d48a'/%3E%3C/svg%3E">
+<meta name="description" content="Der Leuchtturm: Schiffe durch die Nacht zum Hafen leiten.">
+<meta name="theme-color" content="#0c1428">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0c1428;color:#e7eefc;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
+#app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
+header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
+#back{display:inline-block;margin:0 0 2px;color:#f0d48a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+h1{margin:0;font-size:clamp(20px,2.8vw,30px);font-weight:650;line-height:1.05}
+#sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.78}
+#port{margin:2px 0 0;font:600 13px/1.3 system-ui,sans-serif;color:#f0d48a}
+#mid{flex:1;min-height:0;display:flex;flex-direction:column}
+#stage{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:none;background:#0c1428}
+#book{flex:0 1 auto;max-height:32vh;overflow:auto;padding:6px 14px 4px;border-top:1px solid rgba(240,212,138,.2)}
+#book h2{margin:0 0 4px;font-size:16px;font-weight:650}
+#empty{margin:0;font:500 13px/1.35 system-ui,sans-serif;opacity:.7}
+#log{list-style:none;margin:0;padding:0}
+#log li{margin:0;padding:4px 0;border-top:1px solid rgba(231,238,252,.08);font:600 13.5px/1.35 Georgia,serif;overflow-wrap:anywhere}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#1c2438;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
+#stats,#note{margin:0;font:600 13px/1.35 system-ui,sans-serif}
+#note{flex-basis:100%;font-weight:500;opacity:.8}
+@media (min-width:880px){
+  #mid{flex-direction:row}
+  #book{max-height:none;width:min(340px,36vw);flex:0 0 auto;border-top:0;border-left:1px solid rgba(240,212,138,.2)}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <a id="back" href="../">Zurück</a>
+    <h1>Der Leuchtturm</h1>
+    <p id="sub">Ziehe den Strahl auf ein Schiff. Pfeiltasten drehen ihn.</p>
+    <p id="port" data-gen></p>
+  </header>
+  <div id="mid">
+    <div id="stage"><canvas id="c" aria-label="Nachtmeer vor dem Leuchtturm"></canvas></div>
+    <section id="book" aria-label="Logbuch">
+      <h2>Logbuch</h2>
+      <p id="empty">Noch kein Schiff im Logbuch.</p>
+      <ul id="log"></ul>
+    </section>
+  </div>
+  <footer>
+    <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+    <p id="stats" data-gen></p>
+    <p id="note" data-gen></p>
+  </footer>
+</div>
+<script>
+'use strict';
+(function () {
+  const KEY = 'leuchtturm-v1';
+  const LX = 24, LY = 56, DOCKX = 12, DOCKY = 74;
+  const NAMES = [
+    ['Möwe', 'Gull'], ['Silberkante', 'Silver Edge'], ['Abendrot', 'Afterglow'],
+    ['Nordlicht', 'North Light'], ['Kleine Bucht', 'Little Bay'], ['Laterne', 'Lantern'],
+    ['Treibholz', 'Driftwood'], ['Sanduhr', 'Hourglass'], ['Wolke', 'Cloud'],
+    ['Kiesel', 'Pebble'], ['Muschel', 'Shell'], ['Fernblick', 'Far View'],
+    ['Stillwasser', 'Still Water'], ['Nachtwind', 'Night Wind'], ['Bernstein', 'Amber'],
+    ['Koralle', 'Coral'], ['Libelle', 'Dragonfly'], ['Funke', 'Spark'],
+    ['Ebbe', 'Ebb'], ['Düne', 'Dune']
+  ];
+  const CARGO = [
+    ['Tee', 'tea'], ['Wolle', 'wool'], ['Salz', 'salt'], ['Briefe', 'letters'],
+    ['Äpfel', 'apples'], ['Honig', 'honey'], ['Leinen', 'linen'], ['Kohle', 'coal'],
+    ['Glas', 'glass'], ['Saat', 'seed'], ['Fisch', 'fish'], ['Bücher', 'books'],
+    ['Kerzen', 'candles'], ['Seile', 'rope'], ['Mehl', 'flour']
+  ];
+  const REMARKS = [
+    ['Hält Kurs auf den Hafen.', 'Holds for the harbour.'],
+    ['Dankt mit einem langen Licht.', 'Thanks with a long light.'],
+    ['Gleitet leise vorbei.', 'Glides past quietly.'],
+    ['Hat die Felsen rechtzeitig gesehen.', 'Saw the rocks in time.'],
+    ['Lässt die Glocke einmal klingen.', 'Rings the bell once.'],
+    ['Nimmt die Einfahrt langsam.', 'Takes the entrance slowly.']
+  ];
+  const COLOURS = ['#f7f4ea', '#ffe1a8', '#c9dcff', '#ffc7b0', '#f3f6ff'];
+  const LAT = 47 * Math.PI / 180;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = 2, H = 2, dpr = 1;
+  let lang = 'de';
+  let beam = 0.9;
+  let aiming = false;
+  let simT = 0;
+  let fogNight = false;
+  let ships = [];
+  let roster = [];
+  let gaps = [];
+  let nextShip = 0;
+  let spawnIn = 2.2;
+  let shipSeq = 1;
+  let stars = [];
+  let moon = { x: 72, y: 12 };
+  let portDe = 'Hafen an der Felsenküste.';
+  let portEn = 'A harbour on the rocky coast.';
+  let portRaw = '';
+  let hasPool = false;
+  let crates = 0;
+  let state = { log: [], guided: 0, nights: 1, night: '' };
+  let kept = {};
+  let audioOn = false, muted = false, ac = null, master = null, seaOn = false, lastHorn = -100;
+  let last = 0;
+  let logDirty = true;
+
+  function $(id) { return document.getElementById(id); }
+  function hash(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function today() { return dateKey(new Date()); }
+  function peek(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+  function angDiff(a, b) {
+    let d = a - b;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+  function fogAmt() {
+    if (fogNight) return 0.82;
+    const u = simT % 90;
+    if (u > 28 && u < 48) return Math.sin(((u - 28) / 20) * Math.PI) * 0.72;
+    return 0;
+  }
+  function reach() { return 76 - fogAmt() * 42; }
+
+  function readWorld() {
+    portRaw = '';
+    portDe = 'Hafen an der Felsenküste.';
+    portEn = 'A harbour on the rocky coast.';
+    const atlas = peek('insel-atlas-v1');
+    if (Array.isArray(atlas)) {
+      let best = null;
+      atlas.forEach(function (x) {
+        if (!x || typeof x.name !== 'string' || !x.name.trim()) return;
+        const date = typeof x.date === 'string' ? x.date : '';
+        if (!best || date >= best.date) best = { date: date, name: x.name.trim().slice(0, 40) };
+      });
+      if (best) {
+        portRaw = best.name;
+        portDe = 'Hafen: ' + best.name;
+        portEn = 'Port: ' + best.name;
+      }
+    }
+    const pool = peek('tuempel-v1');
+    hasPool = !!(pool && typeof pool === 'object' && !Array.isArray(pool));
+    crates = 0;
+    const marbles = peek('murmelbahn-v1');
+    if (marbles && typeof marbles === 'object' && !Array.isArray(marbles) && typeof marbles.streak === 'number' && marbles.streak > 0 && isFinite(marbles.streak)) {
+      crates = Math.min(99, Math.round(marbles.streak));
+    }
+  }
+  function buildRoster(day) {
+    const rng = mulberry32(hash(day + ':schiffe'));
+    const used = {};
+    roster = [];
+    gaps = [];
+    const marbleAt = crates > 0 ? 0 : -1;
+    for (let i = 0; i < 36; i++) {
+      let ni = (rng() * NAMES.length) | 0;
+      let guard = 0;
+      while (used[ni] && guard < NAMES.length) { ni = (ni + 1) % NAMES.length; guard++; }
+      used[ni] = 1;
+      const cargo = CARGO[(rng() * CARGO.length) | 0];
+      const remark = REMARKS[(rng() * REMARKS.length) | 0];
+      const ship = {
+        nameDe: NAMES[ni][0], nameEn: NAMES[ni][1],
+        cargoDe: cargo[0], cargoEn: cargo[1],
+        remarkDe: remark[0], remarkEn: remark[1],
+        y0: 48 + rng() * 10
+      };
+      if (i === marbleAt) {
+        ship.cargoDe = 'Murmeln, ' + crates + ' Kisten';
+        ship.cargoEn = 'marbles, ' + crates + ' crates';
+      } else if (hasPool && i % 6 === 4) {
+        ship.cargoDe = 'Tiere für den Gezeitentümpel';
+        ship.cargoEn = 'creatures for the tide pool';
+      }
+      if (portRaw && i % 5 === 2) {
+        ship.remarkDe = 'Hält Kurs auf ' + portRaw + '.';
+        ship.remarkEn = 'Holds for ' + portRaw + '.';
+      }
+      roster.push(ship);
+      gaps.push(13 + rng() * 6);
+    }
+    fogNight = hash(day + ':wetter') % 4 === 1;
+  }
+  function buildSky(day) {
+    const rng = mulberry32(hash(day));
+    stars = [{ ra: 0, dec: 89.35, bri: 1, color: 0 }];
+    for (let i = 1; i < 80; i++) {
+      stars.push({
+        ra: rng() * 360,
+        dec: Math.asin(rng() * 2 - 1) * 180 / Math.PI,
+        bri: 0.15 + Math.pow(rng(), 2.2) * 0.85,
+        color: (rng() * COLOURS.length) | 0
+      });
+    }
+    const h = hash(day);
+    moon = { x: 18 + (h % 64), y: 8 + ((h >>> 8) % 16) };
+  }
+  function starDots(now) {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const hours = (now - start) / 3600000;
+    const doy = (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 0)) / 86400000;
+    const lst = (hours * 15 + doy * 0.9856) % 360;
+    const out = [];
+    stars.forEach(function (s) {
+      const dec = s.dec * Math.PI / 180;
+      const ha = (lst - s.ra) * Math.PI / 180;
+      const sinAlt = Math.sin(LAT) * Math.sin(dec) + Math.cos(LAT) * Math.cos(dec) * Math.cos(ha);
+      const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+      if (alt < 0.08) return;
+      const cosAz = (Math.sin(dec) - Math.sin(alt) * Math.sin(LAT)) / (Math.cos(alt) * Math.cos(LAT) || 1e-6);
+      let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
+      if (Math.sin(ha) > 0) az = Math.PI * 2 - az;
+      out.push({
+        x: (az / (Math.PI * 2)) * 100,
+        y: (1 - alt / (Math.PI / 2)) * 42,
+        bri: s.bri,
+        color: COLOURS[s.color] || COLOURS[0]
+      });
+    });
+    return out;
+  }
+
+  function load() {
+    const day = today();
+    state = { log: [], guided: 0, nights: 0, night: '' };
+    kept = {};
+    let data = null;
+    try { data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { data = null; }
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      if (typeof data.phase === 'number') kept.phase = data.phase;
+      if (typeof data.phaseAt === 'number') kept.phaseAt = data.phaseAt;
+      if (Array.isArray(data.known)) kept.known = data.known;
+      if (typeof data.invertSeen === 'number') kept.invertSeen = data.invertSeen;
+      if (data.answers && typeof data.answers === 'object') kept.answers = data.answers;
+      const oldLog = Array.isArray(data.log) ? data.log.filter(function (e) { return e && e.p && e.id && e.name; }) : [];
+      if (oldLog.length) kept.signals = oldLog.slice(0, 24);
+      else if (Array.isArray(data.signals)) kept.signals = data.signals.slice(0, 24);
+      if (typeof data.guided === 'number' && data.guided >= 0 && isFinite(data.guided)) state.guided = Math.round(data.guided);
+      if (typeof data.nights === 'number' && data.nights >= 0 && isFinite(data.nights)) state.nights = Math.round(data.nights);
+      if (typeof data.night === 'string') state.night = data.night;
+      const book = Array.isArray(data.book) ? data.book : (Array.isArray(data.log) ? data.log : []);
+      state.log = book.filter(function (e) {
+        return e && typeof e.name === 'string' && typeof e.de === 'string' && typeof e.en === 'string' && !e.p;
+      }).slice(-40);
+    }
+    if (state.night !== day) {
+      state.nights += 1;
+      state.night = day;
+    }
+    persist();
+  }
+  function persist() {
+    const out = {
+      v: 1,
+      guided: state.guided,
+      nights: state.nights,
+      night: state.night,
+      book: state.log.slice(-40),
+      log: kept.signals || []
+    };
+    if (kept.phase != null) out.phase = kept.phase;
+    if (kept.phaseAt != null) out.phaseAt = kept.phaseAt;
+    if (kept.known) out.known = kept.known;
+    if (kept.invertSeen != null) out.invertSeen = kept.invertSeen;
+    if (kept.answers) out.answers = kept.answers;
+    if (kept.signals) out.signals = kept.signals;
+    try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (e) {}
+  }
+
+  function launch(spec) {
+    ships.push({
+      id: shipSeq++,
+      x: 96,
+      y: spec.y0,
+      vx: -6.2,
+      vy: 1.05,
+      state: 'sail',
+      lit: 0,
+      bob: 0,
+      nameDe: spec.nameDe, nameEn: spec.nameEn,
+      cargoDe: spec.cargoDe, cargoEn: spec.cargoEn,
+      remarkDe: spec.remarkDe, remarkEn: spec.remarkEn
+    });
+  }
+  function inBeam(ship) {
+    const dx = ship.x - LX, dy = ship.y - LY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 7 || dist > reach()) return false;
+    return Math.abs(angDiff(Math.atan2(dy, dx), beam)) < 0.22;
+  }
+  function danger(ship) {
+    return ship.y > 78 && ship.x > 16 && ship.x < 72;
+  }
+  function dock(ship) {
+    const row = {
+      name: ship.nameDe,
+      de: ship.nameDe + ', ' + ship.cargoDe + '. ' + ship.remarkDe,
+      en: ship.nameEn + ', ' + ship.cargoEn + '. ' + ship.remarkEn,
+      t: Date.now()
+    };
+    state.log.push(row);
+    if (state.log.length > 40) state.log = state.log.slice(-40);
+    state.guided += 1;
+    logDirty = true;
+    persist();
+    bell();
+  }
+  function sim(dt) {
+    dt = Math.max(0, Math.min(0.05, dt));
+    simT += dt;
+    spawnIn -= dt;
+    if (spawnIn <= 0 && nextShip < roster.length && ships.length < 3) {
+      launch(roster[nextShip]);
+      nextShip += 1;
+      spawnIn = gaps[nextShip] || 16;
+    }
+    if (fogNight && audioOn && !muted && simT - lastHorn > 22) {
+      lastHorn = simT;
+      horn();
+    }
+    ships.forEach(function (ship) {
+      ship.bob += dt;
+      if (ship.state === 'sail') {
+        ship.x += ship.vx * dt;
+        ship.y += ship.vy * dt;
+        if (inBeam(ship)) ship.lit = Math.min(2.4, ship.lit + dt);
+        else ship.lit = Math.max(0, ship.lit - dt * 2);
+        if (ship.lit >= 1.5) ship.state = 'home';
+        else if (danger(ship) || ship.x < 8) { ship.state = 'away'; ship.vx = 8; ship.vy = -1.3; }
+      } else if (ship.state === 'home') {
+        const dx = DOCKX - ship.x, dy = DOCKY - ship.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        ship.x += dx / dist * 13 * dt;
+        ship.y += dy / dist * 13 * dt;
+        if (dist < 3.2) ship.state = 'dock';
+      } else if (ship.state === 'away') {
+        ship.x += ship.vx * dt;
+        ship.y += ship.vy * dt;
+      }
+    });
+    const before = ships.length;
+    ships = ships.filter(function (ship) {
+      if (ship.state === 'dock') { dock(ship); return false; }
+      if (ship.state === 'away' && (ship.x > 118 || ship.y < 30)) return false;
+      return ship.x > -20 && ship.y < 120;
+    });
+    if (ships.length !== before) logDirty = true;
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width);
+    H = Math.max(2, r.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function P(nx, ny) { return { x: nx / 100 * W, y: ny / 100 * H }; }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+    sky.addColorStop(0, '#070b16');
+    sky.addColorStop(1, '#1a3148');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H * 0.5);
+    const sea = ctx.createLinearGradient(0, H * 0.46, 0, H);
+    sea.addColorStop(0, '#14344a');
+    sea.addColorStop(1, '#0b1c2c');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, H * 0.46, W, H * 0.54);
+    const fog = fogAmt();
+    starDots(new Date()).forEach(function (s) {
+      const p = P(s.x, s.y);
+      ctx.globalAlpha = s.bri * (1 - fog * 0.65);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.6, s.bri * 1.7), 0, 7);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 0.9 * (1 - fog * 0.4);
+    const m = P(moon.x, moon.y);
+    ctx.fillStyle = '#f4ecd4';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, Math.max(6, W * 0.018), 0, 7);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(180,210,220,.25)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      const y0 = H * (0.55 + i * 0.08);
+      for (let x = 0; x <= W; x += 8) {
+        const y = y0 + Math.sin(x * 0.02 + simT * 0.8 + i) * (3 + i);
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    const lamp = P(LX, LY);
+    const len = reach() / 100 * Math.hypot(W, H) * 0.72;
+    const spread = 0.22;
+    const grd = ctx.createRadialGradient(lamp.x, lamp.y, 8, lamp.x, lamp.y, len);
+    grd.addColorStop(0, 'rgba(240,220,150,.55)');
+    grd.addColorStop(1, 'rgba(240,220,150,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.moveTo(lamp.x, lamp.y);
+    ctx.arc(lamp.x, lamp.y, len, beam - spread, beam + spread);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#241c16';
+    ctx.beginPath();
+    ctx.moveTo(W * 0.02, H * 0.92);
+    ctx.lineTo(W * 0.18, H * 0.62);
+    ctx.lineTo(W * 0.34, H * 0.78);
+    ctx.lineTo(W * 0.46, H * 0.7);
+    ctx.lineTo(W * 0.62, H * 0.96);
+    ctx.lineTo(W * 0.02, H);
+    ctx.fill();
+    const base = P(LX, LY + 16);
+    ctx.fillStyle = '#cfc6b6';
+    ctx.fillRect(lamp.x - W * 0.012, lamp.y, W * 0.024, base.y - lamp.y);
+    ctx.fillStyle = '#f0d48a';
+    ctx.beginPath();
+    ctx.arc(lamp.x, lamp.y, Math.max(4, W * 0.012), 0, 7);
+    ctx.fill();
+    const dock = P(DOCKX, DOCKY);
+    ctx.strokeStyle = '#8a7352';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(dock.x, dock.y);
+    ctx.lineTo(dock.x + W * 0.06, dock.y + H * 0.04);
+    ctx.stroke();
+    ctx.fillStyle = '#ffb45a';
+    ctx.beginPath();
+    ctx.arc(dock.x, dock.y, 3.5, 0, 7);
+    ctx.fill();
+    ships.forEach(function (ship) {
+      const p = P(ship.x, ship.y + Math.sin(ship.bob * 2) * 0.4);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const ang = ship.state === 'away' ? 2.6 : (ship.state === 'home' ? Math.atan2(DOCKY - ship.y, DOCKX - ship.x) : Math.PI);
+      ctx.rotate(ang);
+      ctx.fillStyle = ship.lit > 0.2 ? '#e6d3a4' : '#b7a488';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(10, W * 0.018), Math.max(4, H * 0.012), 0, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = ship.lit > 0.4 ? '#fff1c4' : '#f0d48a';
+      ctx.fillRect(-2, -Math.max(8, H * 0.02), 2, Math.max(8, H * 0.02));
+      ctx.restore();
+    });
+    if (fog > 0.05) {
+      ctx.fillStyle = 'rgba(186,196,206,' + (fog * 0.38) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+  function paint() {
+    const L = lang === 'en';
+    $('port').textContent = L ? portEn : portDe;
+    $('stats').textContent = L
+      ? 'Ships guided: ' + state.guided + ' · Nights kept: ' + state.nights
+      : 'Geleitete Schiffe: ' + state.guided + ' · Nächte: ' + state.nights;
+    const fog = fogAmt();
+    $('note').textContent = fog > 0.35
+      ? (L ? 'Fog on the water. The beam reaches less far.' : 'Nebel über dem Wasser. Der Strahl reicht weniger weit.')
+      : (L ? 'A clear night.' : 'Eine klare Nacht.');
+    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    $('empty').hidden = state.log.length > 0;
+    if (!logDirty) return;
+    const ul = $('log');
+    ul.replaceChildren();
+    state.log.slice().reverse().forEach(function (e) {
+      const li = document.createElement('li');
+      li.setAttribute('data-gen', '');
+      li.textContent = L ? e.en : e.de;
+      ul.append(li);
+    });
+    logDirty = false;
+  }
+
+  function ensure() {
+    if (muted) return;
+    try {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      if (!ac) {
+        ac = new C();
+        master = ac.createGain();
+        master.gain.value = 0.4;
+        const comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.knee.value = 6;
+        comp.ratio.value = 12;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.2;
+        master.connect(comp);
+        comp.connect(ac.destination);
+      }
+      if (ac.state === 'suspended') ac.resume();
+      audioOn = true;
+      if (!seaOn) startSea();
+    } catch (e) {}
+  }
+  function startSea() {
+    if (!ac || seaOn) return;
+    const len = ac.sampleRate * 2;
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    let brown = 0;
+    for (let i = 0; i < len; i++) {
+      brown = (brown + (Math.random() * 2 - 1) * 0.04) * 0.98;
+      data[i] = brown;
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ac.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    const g = ac.createGain();
+    g.gain.value = 0.05;
+    src.connect(filter); filter.connect(g); g.connect(master);
+    src.start();
+    seaOn = true;
+  }
+  function tone(freq, dur, vol, type) {
+    if (!audioOn || muted || !ac) return;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = type || 'sine';
+    o.frequency.value = freq;
+    const t0 = ac.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function bell() {
+    tone(784, 0.35, 0.05, 'sine');
+    setTimeout(function () { tone(1046, 0.45, 0.04, 'sine'); }, 160);
+  }
+  function horn() {
+    if (!audioOn || muted || !ac) return;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'sine';
+    const t0 = ac.currentTime;
+    o.frequency.setValueAtTime(130, t0);
+    o.frequency.exponentialRampToValueAtTime(72, t0 + 1.3);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.06, t0 + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.5);
+    o.connect(g); g.connect(master);
+    o.start(t0); o.stop(t0 + 1.6);
+  }
+  function aimEvent(e) {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * 100;
+    const y = (e.clientY - r.top) / r.height * 100;
+    beam = Math.atan2(y - LY, x - LX);
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    ensure();
+    aiming = true;
+    aimEvent(e);
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  canvas.addEventListener('pointermove', function (e) { if (aiming) aimEvent(e); });
+  window.addEventListener('pointerup', function () { aiming = false; });
+  window.addEventListener('pointercancel', function () { aiming = false; });
+  window.addEventListener('keydown', function (e) {
+    ensure();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { beam += 0.07; e.preventDefault(); }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { beam -= 0.07; e.preventDefault(); }
+  });
+  $('bMute').addEventListener('click', function () {
+    muted = !muted;
+    if (!muted) ensure();
+    if (master) master.gain.value = muted ? 0 : 0.4;
+    paint();
+  });
+  window.addEventListener('resize', fit);
+  window.addEventListener('pblangchange', function (e) {
+    lang = e.detail === 'en' ? 'en' : 'de';
+    logDirty = true;
+    paint();
+  });
+  window.addEventListener('pagehide', persist);
+
+  readWorld();
+  const day = today();
+  buildRoster(day);
+  buildSky(day);
+  load();
+  fit();
+  paint();
+
+  function frame(t) {
+    const dt = Math.min(0.05, last ? (t - last) / 1000 : 0.016);
+    last = t;
+    if (W < 8) fit();
+    sim(dt);
+    draw();
+    paint();
+    window.__leuchtturm.ready = W > 40 && H > 40;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__leuchtturm = {
+    ready: false,
+    step: function (sec) {
+      const n = Math.max(1, Math.round(sec / 0.05));
+      for (let i = 0; i < n; i++) sim(0.05);
+      paint();
+    },
+    beam: function (a) { if (typeof a === 'number') beam = a; return beam; },
+    aimAt: function (id) {
+      const ship = ships.find(function (s) { return s.id === id; });
+      if (!ship) return;
+      beam = Math.atan2(ship.y - LY, ship.x - LX);
+    },
+    snap: function () {
+      return {
+        fogNight: fogNight,
+        fog: +fogAmt().toFixed(3),
+        reach: +reach().toFixed(1),
+        guided: state.guided,
+        nights: state.nights,
+        night: state.night,
+        port: portRaw,
+        pool: hasPool,
+        crates: crates,
+        beam: beam,
+        log: state.log.map(function (e) { return { name: e.name, de: e.de, en: e.en }; }),
+        roster: roster.slice(0, 8).map(function (s) { return { de: s.cargoDe, en: s.cargoEn }; }),
+        ships: ships.map(function (s) {
+          return { id: s.id, x: +s.x.toFixed(2), y: +s.y.toFixed(2), state: s.state, lit: +s.lit.toFixed(2), cargo: s.cargoEn };
+        }),
+        keptPhase: kept.phase
+      };
+    }
+  };
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Der Leuchtturm":"The Lighthouse",
+"Der Leuchtturm: Schiffe durch die Nacht zum Hafen leiten.":"The Lighthouse: guide ships through the night to harbour.",
+"Zurück":"Back",
+"Ziehe den Strahl auf ein Schiff. Pfeiltasten drehen ihn.":"Drag the beam onto a ship. Arrow keys turn it.",
+"Nachtmeer vor dem Leuchtturm":"Night sea below the lighthouse",
+"Logbuch":"Logbook",
+"Noch kein Schiff im Logbuch.":"No ship in the logbook yet.",
+"Ton aus":"Sound off",
+"Ton an":"Sound on"
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ document.body.appendChild(b);
+}
+ui();apply(pref());
+})();
+</script>
+</body>
+</html>
