@@ -10,11 +10,11 @@ The stick holds four lines of 22 sorts. Letters on the stick are mirrored and up
 
 - the latest line in `leuchtturm-v1`, field `book` (each entry's `de` and `en`)
 - the newest non-empty `note` in `papierboot-v1`, field `boats`
-- the first `name` in `insel-atlas-v1` (the atlas keeps the newest island at the front)
+- the newest `name` in `insel-atlas-v1` (the island with the latest date, not the first row)
 
 A missing or garbled save is skipped. The gap is filled with a seasonal line written for this shop. Anything set into the stick is turned into the sorts the case actually holds.
 
-Finished sheets hang on the drying line, up to 24, in `setzkasten-v1` (`lines`, `ink`, `paper`, `date`, `seed`, and the ink coverage). A tap on a sheet downloads a PNG in the browser. Nothing is fetched from the network.
+Finished sheets hang on the drying line, up to 24, in `setzkasten-v1` (`lines`, `ink`, `paper`, `date`, `seed`, and the ink coverage). A tap on a sheet opens it larger; **Herunterladen** saves a PNG in the browser. Nothing is fetched from the network.
 
 Sound is made in the browser after the first tap or key: a clack, the roller, the thunk of the press. **Ton aus** mutes it.
 
