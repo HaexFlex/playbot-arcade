@@ -10,5 +10,5 @@ A glass jar you visit now and then. The moss keeps growing while the page is clo
 - Too dry pauses the moss and turns it olive-brown; too wet fogs the glass until it is aired; nothing is lost for good
 - A snail, a fern sprout, a glowing fungus at night, and springtails can appear, and the notebook records the first time
 - `?days=N` moves this visit forward, capped at seven days of change
-- Rain is read only if the tide pool save actually says so; otherwise the jar skips it
+- A day away leaves the moss damp; it dries only after about two or three days. The tide pool has no daily rain to copy, so the jar does not invent one
 - Sound waits for a gesture, and the page stays inside the screen in English and German

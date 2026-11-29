@@ -6,7 +6,7 @@ A glass jar seen from the side: soil, a few stones, a twig, and moss that keeps 
 
 Over the days, if the jar has been looked after, a snail may move in, a fern may sprout, springtails may gather, and a small fungus may glow when the room is dark. The notebook writes the first time each one appears. After eight in the evening, and before six, the room is night.
 
-The tide pool does not store a rain flag. If its save has a `weather` or `rain` field that says rain, the window shows rain and the jar dries more slowly. Any other shape, or a missing save, is left alone.
+The tide pool is left unread for weather. Its rare weather is a storm tide, a warm afternoon, or a gull, timed on the pool's own clock and written into the chronicle. It does not store a daily rain flag, and it does not seed today's weather from the date, so the jar does not invent rain from that save.
 
 Add `?days=7` to the address to treat this visit as seven days later. Growth and drying from a single visit stop at seven days, so `?days=14` does not pile on more than a week. The notebook keeps the day each surprise first appeared.
 
