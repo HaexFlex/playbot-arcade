@@ -247,6 +247,16 @@ for a coin, a soft tock for a cookie). In fresh snow the three leave a trail of 
 a frame. `screenshot-starsingers.png` shows them singing at a lit door on a snowy evening (small at this size);
 `tools/starsingers-check.js` checks it on a desktop and a phone.
 
+**New Year's fireworks**: on the night the year turns (the midnight nearest to the turn of the year, from about 23:45 to
+00:45, with seasons on), if the valley has a village, the villagers set off a small fireworks show: over about 26 seconds
+a handful of rockets (14, or 8 on a phone) rise from the cottages on thin glowing trails and burst into a ball, a ring or
+a drooping golden willow of coloured sparks that drift, sag and fade, ending in a little volley of three. Where water or
+ice lies just below the launch spot, each burst glows softly on it. With sound on, every burst is a soft, distant pop
+with a faint crackle. In a storm or heavy rain the show waits and goes up if the weather clears before the midnight hour
+is over (otherwise it is skipped that year). Once a year; the first show of each year gives a hint (English and German:
+'Es guets Neus!'). Never by day, in the map view or without cottages; about 0.2 ms a frame. `screenshot-fireworks.png`
+shows the closing volley over a snowy village; `tools/fireworks-check.js` checks it on a desktop and a phone.
+
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the
 planks go down one by one from the near bank over about 8 seconds, then it stands with posts and two hand rails, a faint
