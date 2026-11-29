@@ -8,7 +8,7 @@ The tick stays off until the first tap. The page is Swiss German, with an EN/DE 
 
 ## Play
 
-Open `index.html`. One file, no libraries, no network.
+Open `index.html`. One file, no libraries, no network. The lit tray tool is what a tap places. Schieben drags a wheel by its rim or its hub. A ghost marks the mesh and the tooth ratio. Rückgängig steps back, and clearing the bench asks first.
 
 ![The Clockmaker's Bench](screenshot.png)
 
