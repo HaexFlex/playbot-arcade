@@ -156,6 +156,13 @@ a soft, quick wooden "trrrrr", panned to the bird. Rain or a storm sends it off,
 None in summer, autumn or winter, at night or in the map view. (`screenshot-woodpecker.png`: a woodpecker
 drumming on a trunk at the edge of a blossoming wood, wood chips flying.)
 
+**A red squirrel buries hazelnuts in autumn**: on dry autumn days a red squirrel now and then runs head-first down a
+trunk at a wood's edge, bounds out a few hops with a hazelnut in its mouth, digs a little hole (earth flicking out
+behind it), pats the nut in, sits up with its tail curled over its back, then bounds back and runs up into the crown;
+a dark fleck of earth marks the spot for a while. Rain sends it straight back up its tree. None in spring, summer or
+winter, at night or in the map view. (`screenshot-squirrel.png`: the squirrel digging at the edge of a wood,
+`tools/squirrel-check.js`, desktop + phone.)
+
 **Falling leaves**: in autumn, while the leafy trees are orange, red and gold, their leaves let go and tumble
 down, swinging to and fro as a real leaf falls and drifting the way the wind blows (the same wind as the spring
 petals, harder under rain and in a storm). They come to rest on the ground under and beside the tree, lie there a
