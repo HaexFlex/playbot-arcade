@@ -2960,7 +2960,7 @@ function sheetDraw(put, S, c, i, x, bx, by, u, cell, hpx) { // the blown sheet o
 // A summer breeze (2026-11-30): on summer days with washing out, now and then (about once every GUST_EVERY real seconds,
 // st.gustForce: now, st.gustOff: never) a short gust of GUST_DUR s runs over the valley: the white sheets on the lines
 // billow out downwind like little sails (they swing out, belly out on the downwind side and their hems lift), the other
-// pieces swing harder. First gust in a valley: a hint. Look only, not saved. Hooks: st.gustOn, st.gustG (0..1), st.gustN,
+// pieces swing harder. First gust in a valley: a hint. Sound on: a soft whoosh with a few cloth flaps (sndBreeze). Look only, not saved. Hooks: st.gustOn, st.gustG (0..1), st.gustN,
 // st.washBillow (sheets billowing now), st.billowMax (px), __lv.GUST.
 const GUST = { t0: -1, dir: 1, last: -1, n: 0, hinted: null }, GUST_DUR = 3.2, GUST_EVERY = 24;
 function gustStep(S) { // once a frame, before the cottages are drawn
@@ -2968,7 +2968,8 @@ function gustStep(S) { // once a frame, before the cottages are drawn
   const summer = !S.P.seasons || LV.season(S) === 'summer', out = st.washDayN != null && LT.h > 8.5 && LT.h < 17.5;
   if (GUST.t0 >= 0 && now - GUST.t0 > GUST_DUR) GUST.t0 = -1;
   if (GUST.t0 < 0 && !st.gustOff && summer && out && (st.gustForce || Math.random() < dt / GUST_EVERY)) {
-    st.gustForce = false; GUST.t0 = now; GUST.n++; const w = petalWind(); GUST.dir = w < 0 ? -1 : 1; }
+    st.gustForce = false; GUST.t0 = now; GUST.n++; const w = petalWind(); GUST.dir = w < 0 ? -1 : 1;
+    if (AU.on && (st.washSheets || 0) > 0) sndBreeze(GUST.dir * 0.3); } // a soft summer whoosh, only when sheets were on screen last frame (st.washSheets is reset after this)
   const f = GUST.t0 < 0 ? -1 : (now - GUST.t0) / GUST_DUR;
   st.gustG = f < 0 ? 0 : Math.pow(Math.sin(Math.PI * Math.min(1, f)), 0.8); st.gustOn = st.gustG > 0.02; st.gustN = GUST.n; st.washBillow = 0; st.billowMax = 0; st.billowAt = null;
 }
@@ -7649,7 +7650,7 @@ function adapt(dt) {
 // and thunder after lightning, wind (stronger in winter and storms), birds by day in the forest, crickets on
 // summer evenings, an owl at night, the creak and clack of turning mill wheels, cowbells near the village.
 // window.LV_AUDIO holds the levels (0..1) and gains so tests can check them without listening.
-const AU = { want: false, on: false, started: false, state: 'none', nodes: 0, live: 0, L: {}, G: {}, ev: { chirp: 0, cricket: 0, owl: 0, clack: 0, creak: 0, bell: 0, thunder: 0, plop: 0, slurp: 0, splash: 0, knock: 0, well: 0, rustle: 0, rumble: 0, drip: 0, squeak: 0, thump: 0, crunch: 0, skate: 0, icicle: 0, puddle: 0, peep: 0, twit: 0, bat: 0, pipe: 0, whirr: 0, honk: 0, crane: 0, frank: 0, tsee: 0, zit: 0, murmur: 0, spade: 0, sow: 0, canoe: 0, deerstep: 0, lap: 0, bark: 0, snuffle: 0, screech: 0, croak: 0, drum: 0, gust: 0, pile: 0, sled: 0, sb: 0, planks: 0, stick: 0, skip: 0, plunk: 0, quack: 0, shake: 0, sing: 0, firework: 0 }, flow: 0, riverPan: 0, veg: 0, ticks: 0, vol: 1, snowCover: 0, rainMuffle: 0, rainCut: 9000, masterT: 0, melt: 0, meltPan: 0 };
+const AU = { want: false, on: false, started: false, state: 'none', nodes: 0, live: 0, L: {}, G: {}, ev: { breeze: 0, chirp: 0, cricket: 0, owl: 0, clack: 0, creak: 0, bell: 0, thunder: 0, plop: 0, slurp: 0, splash: 0, knock: 0, well: 0, rustle: 0, rumble: 0, drip: 0, squeak: 0, thump: 0, crunch: 0, skate: 0, icicle: 0, puddle: 0, peep: 0, twit: 0, bat: 0, pipe: 0, whirr: 0, honk: 0, crane: 0, frank: 0, tsee: 0, zit: 0, murmur: 0, spade: 0, sow: 0, canoe: 0, deerstep: 0, lap: 0, bark: 0, snuffle: 0, screech: 0, croak: 0, drum: 0, gust: 0, pile: 0, sled: 0, sb: 0, planks: 0, stick: 0, skip: 0, plunk: 0, quack: 0, shake: 0, sing: 0, firework: 0 }, flow: 0, riverPan: 0, veg: 0, ticks: 0, vol: 1, snowCover: 0, rainMuffle: 0, rainCut: 9000, masterT: 0, melt: 0, meltPan: 0 };
 window.LV_AUDIO = AU;
 const AU_KEY = 'lv-sound', AU_MASTER = 0.45, AU_DT = 0.25;
 const AU_MAX = { river: 0.55, rain: 0.42, wind: 0.2, birds: 0.42, crickets: 0.13, owl: 0.38, mill: 0.42, cows: 0.26, thunder: 0.85, melt: 0.3 }; // full-level gain per layer
@@ -8033,6 +8034,13 @@ function sndGust(pan) { // an autumn gust: a soft rising and falling whoosh of w
   fl.frequency.setValueAtTime(420, t); fl.frequency.linearRampToValueAtTime(1300, t + 0.9); fl.frequency.linearRampToValueAtTime(600, t + 2.1);
   for (let k = 0, n = 7 + (Math.random() * 5 | 0); k < n; k++) noiseHit('fx', AG.white, t + 0.35 + Math.random() * 1.4, 0.06, 'highpass', 3200 + Math.random() * 2600, 0.7, 0.04 + Math.random() * 0.04, pan + (Math.random() - 0.5) * 0.3, 0.012);
   AU.ev.gust++;
+}
+function sndBreeze(pan) { // a summer breeze over the washing (2026-11-30): a soft, warm whoosh as long as the gust (GUST_DUR) and a few soft cloth flaps of the sheets filling, fx bus
+  if (!fxOn()) return; const t = AG.ac.currentTime + 0.03, D = GUST_DUR;
+  const { e, fl } = noiseHit('fx', AG.pink, t, D, 'bandpass', 520, 0.6, 0, pan, 1); e.gain.cancelScheduledValues(t); e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(0.05, t + D * 0.45); e.gain.linearRampToValueAtTime(0, t + D * 0.95);
+  fl.frequency.setValueAtTime(380, t); fl.frequency.linearRampToValueAtTime(900, t + D * 0.45); fl.frequency.linearRampToValueAtTime(450, t + D * 0.95);
+  for (let k = 0, n = 2 + (Math.random() * 3 | 0); k < n; k++) noiseHit('fx', AG.brown, t + D * (0.25 + Math.random() * 0.4), 0.09, 'lowpass', 700 + Math.random() * 300, 0.8, 0.05 + Math.random() * 0.03, pan + (Math.random() - 0.5) * 0.2, 0.03);
+  AU.ev.breeze++;
 }
 function sndDrum(pan, n, dur) { // a woodpecker's drum roll: n quick, dry knocks on hollow wood ('trrrrr'), loudest early, a hollow body tone under them, fx bus
   if (!fxOn()) return; const ac = AG.ac, t = ac.currentTime + 0.03; n = Math.max(6, Math.min(22, n | 0)); const gap = dur / n;
