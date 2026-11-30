@@ -166,6 +166,10 @@ And when a grown-up shakes a kite out of a tree, now and then (a seeded chance, 
 squirrel bursts out of the crown on the far side, scrambles head first down the back of the trunk or leaps across to a
 neighbouring crown, sits up and scolds with its tail flicking (a quick chatter with the sound on), then vanishes into the
 wood. (`screenshot-squirrelshake.png`, `tools/squirrelshake-check.js`, desktop + phone.)
+The child, kite safely caught, cheers for a moment, then tucks the kite under one arm, points across the tree at the
+squirrel (which has been sitting up there all along) and laughs, shoulders shaking and little laugh marks round its head
+(a soft "hee-hee-hee" with the sound on). The squirrel takes offence and scolds back even harder until the child turns
+home. (`screenshot-ktrlaugh.png`, `tools/ktrlaugh-check.js`, desktop + phone.)
 
 **Falling leaves**: in autumn, while the leafy trees are orange, red and gold, their leaves let go and tumble
 down, swinging to and fro as a real leaf falls and drifting the way the wind blows (the same wind as the spring
