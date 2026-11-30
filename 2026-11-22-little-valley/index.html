@@ -2916,10 +2916,15 @@ function washBusy(c, day, h) { // 1 while she hangs the washing out (morning), 2
 // or snags in a tree crown in its way; never lands in water (it falls short). The line keeps a gap where it hung for the
 // rest of that day; by the next day it is fetched in and gone. Look only, not saved. Hooks st.sheetFly/sheetLying/sheetSnag/
 // sheetAt/sheetDir/sheetDx/sheetsBlown/sheetRolls/washSheets/washGaps, SHT.
-const SHEET_P = 0.5, SHEET_T = 3.6, SHT = { prev: [], cand: [], k: null, fly: null, lost: [] };
+const SHEET_P = 0.5, SHEET_T = 3.6, SHT = { prev: [], cand: [], shirts: [], k: null, fly: null, lost: [] };
+// A shirt blown off in a summer gust (2026-11-30): when a summer gust starts (gustStep), now and then (SHIRT_P, Math.random;
+// st.shirtForce makes the next gust sure) one shirt on a line in view (SHT.shirts, last frame) tears loose and tumbles downwind
+// like the storm sheet (same SHT.fly path, its own colour, f.shirt) and lies in the grass or hangs in a crown until the next
+// day, a gap on the line. Only while nothing else has blown off that day. Hooks st.shirtsBlown, SHT.fly.shirt.
+const SHIRT_P = 0.25;
 function sheetDayIdx(S) { const dl = S.P.dayLen || 720; return Math.round(S.time / dl - LV.dayFrac(S)); }
 function sheetStorm(S) { // called once a frame before the cottages are drawn: does a storm tear a sheet off the line?
-  const W = S.wx, now = st.time || 0, di = sheetDayIdx(S); SHT.prev = SHT.cand; SHT.cand = [];
+  const W = S.wx, now = st.time || 0, di = sheetDayIdx(S); SHT.prev = SHT.cand; SHT.cand = []; SHT.shirts = [];
   SHT.lost = SHT.lost.filter(l => l.day === di); if (SHT.fly && (SHT.fly.day !== di || !S.cottages.includes(SHT.fly.c))) SHT.fly = null;
   const storm = W && W.storm && ((S.rainNow || 0) > 0 || LT.storm > 0);
   if (!storm || !SHT.prev.length) return; const key = W.k + ':' + W.start; if (SHT.k === key && !st.sheetForce) return;
@@ -2937,7 +2942,7 @@ function sheetDraw(put, S, c, i, x, bx, by, u, cell, hpx) { // the blown sheet o
     f.land = { cells: c0 + kk * f.dir, j: i + c0 + kk * f.dir, snag, kk }; }
   const L = f.land, now = st.time || 0, p = Math.min(1, (now - f.t0) / SHEET_T), W = Math.max(2, Math.round(f.w * u)), Hh = Math.max(2, Math.round(f.h * u));
   const lx = bx + L.cells * cell, ly = by + (S.h[i] - S.h[L.j]) * hpx + (L.snag ? -u * 1.3 : u * 0.15), sx = bx + f.x0 * u, sy = by + f.y0 * u;
-  const sh = (px, py, k) => put(Math.round(px), Math.round(py), 236 * k, 238 * k, 242 * k);
+  const cc = f.col || [236, 238, 242], sh = (px, py, k) => put(Math.round(px), Math.round(py), cc[0] * k, cc[1] * k, cc[2] * k); // the storm sheet is white, a blown shirt keeps its colour
   if (p < 1) { // tumbling: lifted first, then fluttering down; the cloth folds and opens, its rows skewed by the flapping
     const e = 1 - (1 - p) * (1 - p), x0 = sx + (lx - sx) * e, y0 = sy + (ly - sy) * p * p - Math.sin(Math.PI * Math.min(1, p * 1.25)) * u * 2.2 + Math.sin(now * 5 + f.ph) * u * 0.25;
     const ww = Math.max(1, Math.round(W * (0.35 + 0.65 * Math.abs(Math.cos(now * 6.3 + f.ph))))), hh = Math.max(1, Math.round(Hh * (0.55 + 0.45 * Math.abs(Math.sin(now * 4.1 + f.ph)))));
@@ -2969,7 +2974,12 @@ function gustStep(S) { // once a frame, before the cottages are drawn
   if (GUST.t0 >= 0 && now - GUST.t0 > GUST_DUR) GUST.t0 = -1;
   if (GUST.t0 < 0 && !st.gustOff && summer && out && (st.gustForce || Math.random() < dt / GUST_EVERY)) {
     st.gustForce = false; GUST.t0 = now; GUST.n++; const w = petalWind(); GUST.dir = w < 0 ? -1 : 1;
-    if (AU.on && (st.washSheets || 0) > 0) sndBreeze(GUST.dir * 0.3); } // a soft summer whoosh, only when sheets were on screen last frame (st.washSheets is reset after this)
+    if (AU.on && (st.washSheets || 0) > 0) sndBreeze(GUST.dir * 0.3);
+    if (SHT.shirts.length && !SHT.fly && (st.shirtForce || Math.random() < SHIRT_P)) { // a shirt tears loose (SHT.shirts is last frame's, reset in sheetStorm after this)
+      const cd = SHT.shirts[Math.floor(Math.random() * SHT.shirts.length)], t = st.time || 0;
+      SHT.fly = { c: cd.c, k: cd.k, day: cd.day, x0: cd.x0, y0: cd.y0, w: cd.w, h: cd.h, t0: t, dir: GUST.dir, land: null, ph: washHash(cd.c.x * 7.7, t) * 6, shirt: true, col: cd.col };
+      SHT.lost.push({ c: cd.c, k: cd.k, day: cd.day }); st.shirtsBlown = (st.shirtsBlown || 0) + 1; }
+    st.shirtForce = false; } // a soft summer whoosh, only when sheets were on screen last frame (st.washSheets is reset after this)
   const f = GUST.t0 < 0 ? -1 : (now - GUST.t0) / GUST_DUR;
   st.gustG = f < 0 ? 0 : Math.pow(Math.sin(Math.PI * Math.min(1, f)), 0.8); st.gustOn = st.gustG > 0.02; st.gustN = GUST.n; st.washBillow = 0; st.billowMax = 0; st.billowAt = null;
 }
@@ -3110,6 +3120,7 @@ function rasterCottages(T, data) {
           const pl = kind === 3 ? Math.max(2, Math.round(u * 0.4)) : Math.max(3, Math.round(u * (kind === 1 ? 1.0 : kind === 2 ? 0.95 : 0.7)));
           if (px0 + pw > lx1 - 1) break;
           if (SHT.lost.some(l => l.c === c && l.k === k && l.day === st.washDayN)) { st.washGaps++; px0 += pw + 2; continue; } // the sheet the storm took: a gap on the line for the rest of the day
+          if (kind === 0) SHT.shirts.push({ c, k, day: st.washDayN, x0: (px0 + (pw >> 1) - bx) / u, y0: (lineY(px0 + (pw >> 1)) + 1 - by) / u, w: pw / u, h: pl / u, col: [col[0], col[1], col[2]] });
           if (kind === 1) { SHT.cand.push({ c, k, day: st.washDayN, x0: (px0 + (pw >> 1) - bx) / u, y0: (lineY(px0 + (pw >> 1)) + 1 - by) / u, w: pw / u, h: pl / u }); st.washSheets++; }
           const fl2 = Math.sin(now * (2.2 + Math.abs(w)) + k * 1.7 + c.x * 40) * (0.35 + 0.25 * Math.abs(w)); // the hem swinging
           const gg = st.gustG || 0, gd = GUST.dir, bil = kind === 1 && gg > 0.05; // a summer gust: the sheet billows like a sail
@@ -8514,7 +8525,7 @@ addEventListener('pagehide', () => autoSave('pagehide'));
 window.LV_AUTO = { AS, save: autoSave, get: asGet, put: asPut, clear: asClear, restore: autoRestore };
 
 
-window.__lv = { st, GUST, GUST_DUR, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
+window.__lv = { st, GUST, GUST_DUR, SHIRT_P, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
 updUI(); updSound();
 const rawHash = (location.hash || '').slice(1);
 let fromHash = ''; try { fromHash = decodeURIComponent(rawHash); } catch (e) { fromHash = ''; }
