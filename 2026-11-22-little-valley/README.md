@@ -170,6 +170,9 @@ The child, kite safely caught, cheers for a moment, then tucks the kite under on
 squirrel (which has been sitting up there all along) and laughs, shoulders shaking and little laugh marks round its head
 (a soft "hee-hee-hee" with the sound on). The squirrel takes offence and scolds back even harder until the child turns
 home. (`screenshot-ktrlaugh.png`, `tools/ktrlaugh-check.js`, desktop + phone.)
+Sometimes the squirrel has had enough: half a second into its scolding it flings a hazelnut shell at the laughing
+child. The little brown half-shell spins across in an arc, falls short a little over halfway, bounces once with a dry
+wooden "tock" (sound on) and stays lying in the grass. (`screenshot-ktrshell.png`, `tools/ktrshell-check.js`, desktop + phone.)
 
 **Falling leaves**: in autumn, while the leafy trees are orange, red and gold, their leaves let go and tumble
 down, swinging to and fro as a real leaf falls and drifting the way the wind blows (the same wind as the spring
