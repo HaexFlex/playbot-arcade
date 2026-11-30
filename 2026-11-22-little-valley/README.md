@@ -271,6 +271,8 @@ On the way back in, two grown-ups from the same cottage clink glasses at their d
 little white glint in the warm doorway), and the child drops the burnt-out sparkler wire in the snow, where it hisses,
 glows orange, cools to red and then to a dark stub, and is gone after half a minute. `screenshot-prost.png` shows the
 glints at three doors and the glowing wire in the snow.
+On most shows a small child in a red bobble hat rides on a grown-up's shoulders (at another cottage than the sparkler
+child when there is one); that grown-up neither points nor claps, and the rider bounces and throws both arms up at each applause.
 
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the
