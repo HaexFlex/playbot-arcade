@@ -4936,7 +4936,7 @@ const MAL = { S: null, pairs: [], findT: -1e9, last: -1, cross: 0, seen: 0, hint
 // CR_PECK s each; the hen takes crumbs she passes). Uneaten crumbs soak and fade after CR_LIFE s. The first time in a
 // valley gives a hint. Visual only. Hooks: st.crOn, st.crFly (crumbs in the air), st.crWater (crumbs on the water),
 // st.crToss (child tossing), st.crSide (test: force the side, -1 / 1), st.malPeck (ducks pecking now), st.crEaten, st.crGames, st.crSeen, st.crQuacks.
-const CRB = { games: 0, seen: 0, eaten: 0, hinted: null, quacks: 0, mh: 0, mhStole: 0, mhEmpty: 0, mhHinted: null };
+const CRB = { games: 0, seen: 0, eaten: 0, hinted: null, quacks: 0, mh: 0, mhStole: 0, mhEmpty: 0, mhHinted: null, mhChase: 0 };
 const CR_P = 0.6, CR_T0 = 3.9, CR_N = 3, CR_GAP = 0.6, CR_BITS = 2, CR_FLY = 0.55, CR_PECK = 0.5, CR_LIFE = 22;
 // a moorhen steals a crumb: on MH_P of the crumb tosses (st.mhForce: always; st.mhOff: never), once at least MH_MIN crumbs
 // float on the water, a moorhen (slate-black, a white flank streak, a red shield and a yellow-tipped bill, its white
@@ -4947,6 +4947,14 @@ const CR_P = 0.6, CR_T0 = 3.9, CR_N = 3, CR_GAP = 0.6, CR_BITS = 2, CR_FLY = 0.5
 // arrives (sndMoorhen, fx bus, AU.ev.moorhen) and the drake quacks indignantly when it snatches. First steal in a valley:
 // a hint. Hooks: st.mhOn, st.mhPh, st.mhPx ([x, y, u]), st.mhHold, CRB.mh (moorhens seen), CRB.mhStole, CRB.mhEmpty.
 const MH_P = 0.5, MH_MIN = 2, MH_V = 1.0, MH_GRAB = 0.35, MH_FADE = 0.5;
+// the drake gives chase: on MHC_P of the steals (seeded per valley and moorhen, mhChRoll; st.mhChaseForce: always,
+// st.mhChaseOff: never) the drake, indignant, flaps on the spot (MHC_FLAP s), then rushes after the moorhen for the rest
+// of MHC_LEN s at MHC_V x the mallard speed (never closer than MHC_GAP cells) with its wings half raised and beating, kicking up a quick splash (white droplets, MHC_SPL s; with sound on a small
+// slosh, AU.ev.mhChase), never quite catching it (the moorhen is faster), then gives up, folds its wings and paddles back
+// to the hen, who waits where she was. Then the pair go on with any crumbs left. Hooks: st.mhChase ('' / 'chase' /
+// 'back'), st.mhWing (wings drawn now), st.mhSplash (droplets drawn now), CRB.mhChase (chases so far).
+const MHC_P = 0.5, MHC_LEN = 1.7, MHC_V = 2.5, MHC_SPL = 0.45, MHC_FLAP = 0.3, MHC_GAP = 0.9;
+function mhChRoll(S, n) { return ktrSqRoll(S, n * 1.618 + 0.37); }
 function crLeft(p) { return p && p.crumbs ? p.crumbs.filter(c => !c.eaten && !c.gone) : []; }
 function malOK(S) { if (!S || LT.h < MAL_H0 || LT.h >= MAL_H1 || LT.storm > 0.2 || (S.rainNow || 0) > 0.55 || LV.weatherEvent(S) === 'storm') return false; return true; }
 function malOpen(S, gx, gy) { const N = S.N, x = Math.round(gx), y = Math.round(gy); if (x < 1 || y < 1 || x >= N - 1 || y >= N - 1) return false; const i = y * N + x; return S.d[i] > 0.04 && !(S.ice && S.ice[i] > 0.3); }
@@ -4977,6 +4985,9 @@ function mhStep(S, p, landed, now, dt, P, N, T) { // the moorhen of one fed pair
     if (!tgOK(m.c)) { let c = null, bd = 1e9; for (const q of landed) if (tgOK(q)) { const d = Math.abs(q.s - m.s); if (d < bd) { bd = d; c = q; } } m.c = c; if (!c) { m.ph = 'off'; m.t0 = now; CRB.mhEmpty++; } }
     if (m.c) { if (!m.kr && Math.abs(m.c.s - m.s) < 1.2) { m.kr = true; if (AU.on) sndMoorhen(fxPan(P(r.x, r.y, 0)[0])); }
       const d = m.c.s - m.s; if (Math.abs(d) < 0.1) { m.ph = 'grab'; m.t0 = now; m.c.eaten = true; m.c.mh = true; m.hold = true; CRB.mhStole++;
+        if (!st.mhChaseOff && (st.mhChaseForce || mhChRoll(S, CRB.mh) < MHC_P)) { p.chase = { ph: 'chase', t0: now, hs: p.hs, m }; CRB.mhChase++;
+          if ((m.s0 - m.s) * (p.s - m.s) > 0) m.s0 = m.s0 === r.hi ? r.lo : r.hi; // the drake is in its way home: it bolts for the other end
+          if (AU.on) { sndSplash(P(r.x + r.dx * p.s, r.y + r.dy * p.s, 0)[0], 0.3); AU.ev.mhChase = (AU.ev.mhChase || 0) + 1; } }
         if (AU.on && now - MAL.q > 0.8) { MAL.q = now; sndQuack(fxPan(P(r.x, r.y, 0)[0]), 1.35); }
         if (CRB.mhHinted !== S.seed) { CRB.mhHinted = S.seed; hint('🐦 A cheeky moorhen darts out and steals a crumb from the mallards'); } }
       else m.s += Math.sign(d) * Math.min(Math.abs(d), MAL_V * MH_V * 2.6 * dt); } }
@@ -5010,29 +5021,40 @@ function drawMallards(t) { // tilt view, before the bridges (the deck passes ove
   malUpdate(S, now, T); const N = S.N;
   const P = (gx, gy, hs) => { const sc = persp(gy, N), ox = (gx - N / 2) * T.cp * sc + T.ow / 2, oy = baseY(T, gy, N) - hs * T.cp * T.hEx * sc; return [T.sx + ox * T.s, T.sy + oy * T.s, T.cp * sc * T.s]; };
   cx.save(); cx.lineCap = 'round';
-  st.malPeck = 0; st.crWater = 0; st.mhOn = false; st.mhPh = ''; st.mhPx = null; st.mhHold = false;
+  st.malPeck = 0; st.crWater = 0; st.mhOn = false; st.mhPh = ''; st.mhPx = null; st.mhHold = false; st.mhChase = ''; st.mhWing = 0; st.mhSplash = 0;
   for (const p of MAL.pairs) { const r = p.r, ps = PS.g && PS.g.b === p.b && now - PS.g.t0 > 0.6 && now - PS.g.t0 < PS_LEN && p.fedG !== PS.g;
     if (p.crumbs) for (const c of p.crumbs) if (!c.eaten && !c.gone && now - c.t > CR_LIFE) c.gone = true;
     const left = crLeft(p), landed = left.filter(c => now >= c.t), beg = left.length > 0;
+    const ch = p.chase; // the drake chasing the moorhen (see MHC_P): overrides its own paddling, the hen waits
+    if (ch) { const e = now - ch.t0;
+      if (ch.ph === 'chase') { const fdir = Math.sign(ch.m.s0 - ch.m.s) || 1, tg = Math.max(r.lo, Math.min(r.hi, ch.m.s - fdir * MHC_GAP)), d = tg - p.s; p.tg = ch.m.s; p.st = 'swim'; // an indignant flap on the spot first (MHC_FLAP s), then after it, never closer than MHC_GAP cells (it is ahead or it just flaps)
+        if (e > MHC_FLAP && d * fdir > 0) p.s += Math.sign(d) * Math.min(Math.abs(d), MAL_V * MHC_V * dt);
+        if (e >= MHC_LEN || p.mh !== ch.m) { ch.ph = 'back'; ch.t1 = now; } }
+      if (ch.ph === 'back') { const d0 = ch.hs - p.s, side = Math.sign(d0) || 1; p.tg = Math.max(r.lo, Math.min(r.hi, ch.hs - side * 0.9)); p.st = 'swim'; const d = p.tg - p.s;
+        if (Math.abs(d) < 0.05 || now - ch.t1 > 8) { p.chase = null; p.st = beg ? 'wait' : 'dabble'; p.t0 = now; p.dur = 1.2 + Math.random(); } else p.s += Math.sign(d) * Math.min(Math.abs(d), MAL_V * 1.2 * dt); }
+      st.mhChase = p.chase ? p.chase.ph : ''; }
     if (beg) { p.flee = 0; if (PS.g && PS.g.b === p.b) p.fedG = PS.g;
       if (landed.length && !p.begQ) { p.begQ = 1; if (AU.on && now - MAL.q > 1.2) { MAL.q = now; CRB.quacks++; sndQuack(fxPan(P(r.x, r.y, 0)[0]), 1.15); } } }
     else if (p.crumbs) { p.crumbs = null; p.begQ = 0; p.mhD = undefined; p.st = 'dabble'; p.t0 = now; p.dur = 1.2 + Math.random(); }
-    if (beg) { // paddle to the nearest landed crumb and peck it up
+    if (beg && !p.chase) { // paddle to the nearest landed crumb and peck it up
       let c = null, bd = 1e9; for (const q of landed) { const d = Math.abs(q.s - p.s); if (d < bd) { bd = d; c = q; } }
       if (!c) { if (p.st !== 'swim') { p.st = 'wait'; p.t0 = now; } }
       else if (bd > 0.12) { if (p.st !== 'swim' || Math.abs(p.tg - c.s) > 0.01) { p.st = 'swim'; p.tg = c.s; p.t0 = now; } }
       else if (p.st !== 'peck') { p.st = 'peck'; p.t0 = now; p.tg = c.s; }
       else if (now - p.t0 > CR_PECK) { c.eaten = true; CRB.eaten++; p.t0 = now; }
+    }
+    if (beg) {
       for (const q of landed) if (!q.eaten && Math.abs(q.s - p.hs) < 0.18) { if (!q.hen) q.hen = now; else if (now - q.hen > CR_PECK * 1.2) { q.eaten = true; CRB.eaten++; } } // the hen takes crumbs she passes
     }
-    if (!beg && ps && !p.flee) { p.flee = 1; p.st = 'swim'; p.tg = Math.abs(r.hi) > Math.abs(r.lo) ? r.hi : r.lo; if (Math.abs(p.tg - p.s) < 1) p.tg = p.tg === r.hi ? r.lo : r.hi; p.t0 = now; if (AU.on && now - MAL.q > 1.5) { MAL.q = now; sndQuack(fxPan(P(r.x, r.y, 0)[0]), 1.3); } }
+    if (!beg && ps && !p.flee && !p.chase) { p.flee = 1; p.st = 'swim'; p.tg = Math.abs(r.hi) > Math.abs(r.lo) ? r.hi : r.lo; if (Math.abs(p.tg - p.s) < 1) p.tg = p.tg === r.hi ? r.lo : r.hi; p.t0 = now; if (AU.on && now - MAL.q > 1.5) { MAL.q = now; sndQuack(fxPan(P(r.x, r.y, 0)[0]), 1.3); } }
     if (!ps && p.flee && p.st !== 'swim') p.flee = 0;
     const sp = MAL_V * (p.flee ? 2.4 : beg ? 1.9 : 1), s0 = p.s;
-    if (p.st === 'swim') { const d = p.tg - p.s; if (Math.abs(d) < 0.05) { if (beg) { p.st = 'wait'; p.t0 = now; } else { p.st = p.flee ? 'rest' : 'dabble'; p.t0 = now; p.dur = p.flee ? 3 : 2 + Math.random() * 2.5; } } else p.s += Math.sign(d) * Math.min(Math.abs(d), sp * dt); }
+    if (p.chase) { /* moved above */ }
+    else if (p.st === 'swim') { const d = p.tg - p.s; if (Math.abs(d) < 0.05) { if (beg) { p.st = 'wait'; p.t0 = now; } else { p.st = p.flee ? 'rest' : 'dabble'; p.t0 = now; p.dur = p.flee ? 3 : 2 + Math.random() * 2.5; } } else p.s += Math.sign(d) * Math.min(Math.abs(d), sp * dt); }
     else if (!beg && now - p.t0 > p.dur && !ps) { // pick the next spot: more often than not across the bridge
       const other = p.s > 0 ? [r.lo, -0.8] : [0.8, r.hi], same = p.s > 0 ? [0.5, r.hi] : [r.lo, -0.5], R = Math.random() < 0.62 ? other : same; p.tg = R[0] + Math.random() * Math.max(0, R[1] - R[0]); p.st = 'swim'; p.t0 = now; p.flee = 0; }
     if ((s0 < 0) !== (p.s < 0) && s0 !== 0) MAL.cross++;
-    const dir = Math.sign(p.tg - p.s) || (p.s > p.hs ? 1 : -1); p.hs += Math.sign(p.s - 1.4 * dir - p.hs) * Math.min(Math.abs(p.s - 1.4 * dir - p.hs), sp * 1.15 * dt); p.hs = Math.max(r.lo, Math.min(r.hi, p.hs)); // the hen stays on the open reach
+    const dir = Math.sign(p.tg - p.s) || (p.s > p.hs ? 1 : -1); if (p.chase) p.hs = p.chase.hs; else p.hs += Math.sign(p.s - 1.4 * dir - p.hs) * Math.min(Math.abs(p.s - 1.4 * dir - p.hs), sp * 1.15 * dt); p.hs = Math.max(r.lo, Math.min(r.hi, p.hs)); // the hen stays on the open reach
     { const o = 0.3 * p.side, hx = Math.floor(r.x + r.dx * p.hs - r.dy * o), hy = Math.floor(r.y + r.dy * p.hs + r.dx * o); p.hoff = hx >= 1 && hy >= 1 && hx < N - 1 && hy < N - 1 && S.d[hy * N + hx] > 0.04 && !(S.ice && S.ice[hy * N + hx] > 0.3) ? o : 0; } // a touch to the side only where that is water
     const dab = p.st === 'dabble' && now - p.t0 > 0.3 && now - p.t0 < p.dur - 0.3, swim = p.st === 'swim';
     let pairDrawn = 0;
@@ -5057,6 +5079,13 @@ function drawMallards(t) { // tilt view, before the bridges (the deck passes ove
         cx.fillStyle = k ? 'rgb(138,102,64)' : 'rgb(196,192,184)'; cx.beginPath(); cx.ellipse(X, Y - Hh * 0.35, L * 0.5, Hh * 0.55, 0, 0, Math.PI * 2); cx.fill(); // body
         cx.fillStyle = k ? 'rgb(96,70,44)' : 'rgb(40,40,46)'; cx.beginPath(); cx.moveTo(X - fd * L * 0.35, Y - Hh * 0.6); cx.lineTo(X - fd * L * 0.62, Y - Hh * 0.75); cx.lineTo(X - fd * L * 0.4, Y - Hh * 0.15); cx.closePath(); cx.fill(); // tail
         if (!k) { cx.fillStyle = 'rgb(110,74,58)'; cx.fillRect(X + fd * L * 0.22 - (fd < 0 ? L * 0.2 : 0), Y - Hh * 0.75, L * 0.2, Hh * 0.35); } // chestnut breast
+        if (!k && p.chase && p.chase.ph === 'chase') { const ce = now - p.chase.t0, fl = Math.floor(now * 9) % 2, wy = Y - Hh * 0.7, wr = Hh * (0.9 + fl * 0.45); // wings half raised, beating
+          for (const sd of [1, -1]) { cx.fillStyle = sd > 0 ? 'rgb(150,146,140)' : 'rgb(212,208,200)'; cx.beginPath(); cx.moveTo(X - fd * L * 0.25, wy); cx.lineTo(X + fd * L * 0.15, wy); cx.lineTo(X - fd * L * (0.3 + sd * 0.06), wy - wr * (sd > 0 ? 0.8 : 1)); cx.closePath(); cx.fill();
+            cx.fillStyle = 'rgb(70,96,190)'; cx.fillRect(X - fd * L * 0.12 - L * 0.05, wy - wr * (sd > 0 ? 0.42 : 0.5), L * 0.1, Math.max(0.6, Hh * 0.14)); } // speculum blue
+          st.mhWing++;
+          const sf = ce < MHC_SPL ? 1 : Math.floor(now * 6) % 3 === 0 ? 0.5 : 0; if (sf) { cx.fillStyle = 'rgb(236,248,255)'; cx.globalAlpha = 0.9 * sf * (ce < MHC_SPL ? 1 - 0.5 * ce / MHC_SPL : 1); // a quick splash at the start, then flicks of spray
+            for (let j = 0; j < 5; j++) { const a = (j - 2) * 0.55, rr = L * (0.45 + 0.35 * ((now * 5 + j * 0.37) % 1)); cx.fillRect(X - fd * L * 0.2 + Math.sin(a) * rr - 0.6, Y - Hh * 0.2 - Math.cos(a) * rr * 0.55 * (ce < MHC_SPL ? 1 : 0.6) - 0.6, 1.3, 1.3); }
+            cx.globalAlpha = 1; st.mhSplash++; } }
         const pk = (k === 0 && p.st === 'peck') || (k === 1 && landed.some(q => q.hen && !q.eaten)) ? Math.floor(now * 6 + k * 0.5) % 2 : 0; if (pk) st.malPeck++;
         const hx = X + fd * L * (0.34 + pk * 0.12), hy = Y - Hh * (1.15 - pk * 0.6), hr = Math.max(0.9, L * 0.17);
         if (!k) { cx.fillStyle = 'rgb(246,246,240)'; cx.fillRect(hx - hr, hy + hr * 0.7, hr * 2, Math.max(0.6, hr * 0.4)); } // white collar
@@ -8369,7 +8398,7 @@ addEventListener('pagehide', () => autoSave('pagehide'));
 window.LV_AUTO = { AS, save: autoSave, get: asGet, put: asPut, clear: asClear, restore: autoRestore };
 
 
-window.__lv = { st, SQ, sqSea, CRB, crLeft, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
+window.__lv = { st, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
 updUI(); updSound();
 const rawHash = (location.hash || '').slice(1);
 let fromHash = ''; try { fromHash = decodeURIComponent(rawHash); } catch (e) { fromHash = ''; }

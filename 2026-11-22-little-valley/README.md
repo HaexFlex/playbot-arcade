@@ -396,6 +396,11 @@ moorhen (slate-black, white flank streak and under-tail, red shield) darts out o
 paddles fast with its head pumping, snatches a crumb from under the mallards' bills and hurries back with it, while
 the drake quacks indignantly; with sound on it gives a sharp 'kr-rruk'. If the ducks are quicker it leaves
 empty-billed (`screenshot-moorhen.png`, `tools/moorhen-check.js`, desktop + phone).
+The drake chases the moorhen: on about every second steal the drake is having none of it. It flaps up indignantly,
+then rushes after the thief a few strokes with its wings half raised and beating and a quick splash of spray, but
+never quite catches it (the moorhen is faster). It soon gives up, folds its wings and paddles back to the hen, who
+waited where she was, and the pair go on with any crumbs left. With sound on a small slosh, silent when muted
+(`screenshot-mhchase.png`, `tools/mhchase-check.js`, desktop + phone).
 
 **Hoar frost**: after a clear, cold winter night the trees wake up white-rimed: the pine and leafy crowns
 (and the bare winter twigs) go frosty white with a bright rim on their edges and the open grass turns pale.
