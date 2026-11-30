@@ -622,7 +622,7 @@ $('bTempo').onclick = cycleTempo; tempoLabel();
 // then a small box lets you listen, save the file, or share it (phones). Hidden where the browser cannot record audio.
 const REC_MAX = 30;
 let recMax = REC_MAX, recBus = null, recDest = null;
-const rec = { on: false, stopping: false, mr: null, chunks: [], t0: 0, url: null, blob: null, name: '', type: '', dur: 0, timer: 0, files: 0 };
+const rec = { on: false, stopping: false, fixing: false, lenFixed: false, len: 0, mr: null, chunks: [], t0: 0, url: null, blob: null, name: '', type: '', dur: 0, timer: 0, files: 0 };
 const AC = window.AudioContext || window.webkitAudioContext;
 const canRec = () => !!(window.MediaRecorder && AC && AC.prototype.createMediaStreamDestination);
 function recType() { if (!MediaRecorder.isTypeSupported) return ''; for (const t of ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']) { try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e) {} } return ''; }
@@ -659,13 +659,58 @@ function stopRec() {
   const t = ac.currentTime; recBus.gain.cancelScheduledValues(t); recBus.gain.setValueAtTime(recBus.gain.value, t); recBus.gain.linearRampToValueAtTime(0, t + 0.5); // soft fade-out, then stop
   setTimeout(() => { try { rec.mr.stop(); } catch (e) { recDone(); } }, 600);
 }
+// ---------- recordings know their length: Chrome's MediaRecorder webm has no Duration in its header (players show the length
+// only after playing it once and cannot seek). webmLen() reads the real end time from the blocks; webmFix() writes a Duration
+// into the Segment Info. Anything unexpected (no Info, a SeekHead/Cues whose offsets would move, a Duration already there) = untouched.
+function ebmlVint(u, i, keep) { const b = u[i]; if (b === undefined) return null; let w = 1, m = 0x80; while (w <= 8 && !(b & m)) { w++; m >>= 1; } if (w > 8 || i + w > u.length) return null;
+  let v = keep ? b : b & (m - 1), all = (b & (m - 1)) === m - 1; for (let k = 1; k < w; k++) { v = v * 256 + u[i + k]; if (u[i + k] !== 255) all = false; } return { v, w, unknown: !keep && all }; }
+function ebmlEl(u, i) { const id = ebmlVint(u, i, true); if (!id) return null; const sz = ebmlVint(u, i + id.w, false); if (!sz) return null; const d = i + id.w + sz.w; return { id: id.v, at: i, d, size: sz.unknown ? -1 : sz.v, end: sz.unknown ? -1 : d + sz.v, szw: sz.w }; }
+const EB = { SEG: 0x18538067, INFO: 0x1549A966, DUR: 0x4489, SCALE: 0x2AD7B1, CLUSTER: 0x1F43B675, TC: 0xE7, SB: 0xA3, BG: 0xA0, BLOCK: 0xA1, SEEK: 0x114D9B74, CUES: 0x1C53BB6B };
+function ebmlUint(u, a, b) { let v = 0; for (let k = a; k < b; k++) v = v * 256 + u[k]; return v; }
+function webmScan(u) { // -> { seg, info, scale, hasDur, hasSeek, endTc } or null
+  let i = 0, seg = null; while (i < u.length) { const e = ebmlEl(u, i); if (!e) return null; if (e.id === EB.SEG) { seg = e; break; } if (e.size < 0) return null; i = e.end; }
+  if (!seg) return null; const segEnd = seg.size < 0 ? u.length : Math.min(u.length, seg.end);
+  const r = { seg, info: null, scale: 1e6, hasDur: false, hasSeek: false, endTc: -1 }; i = seg.d;
+  while (i < segEnd) { const e = ebmlEl(u, i); if (!e) break;
+    if (e.id === EB.SEEK || e.id === EB.CUES) r.hasSeek = true;
+    if (e.id === EB.INFO && e.size >= 0) { r.info = e; for (let j = e.d; j < e.end;) { const c = ebmlEl(u, j); if (!c || c.size < 0) break; if (c.id === EB.DUR) r.hasDur = true; if (c.id === EB.SCALE) r.scale = ebmlUint(u, c.d, c.end) || 1e6; j = c.end; } }
+    if (e.id === EB.CLUSTER) { const cEnd = e.size < 0 ? segEnd : Math.min(segEnd, e.end); let tc = 0, j = e.d;
+      while (j < cEnd) { const c = ebmlEl(u, j); if (!c) break; if (e.size < 0 && (c.id === EB.CLUSTER || c.id === EB.CUES)) break; // an unknown-size cluster ends where the next one starts
+        if (c.size < 0) break; if (c.id === EB.TC) tc = ebmlUint(u, c.d, c.end);
+        let blk = c.id === EB.SB ? c.d : -1; if (c.id === EB.BG) for (let k = c.d; k < c.end;) { const g = ebmlEl(u, k); if (!g || g.size < 0) break; if (g.id === EB.BLOCK) blk = g.d; k = g.end; }
+        if (blk >= 0) { const tn = ebmlVint(u, blk, false); if (tn && blk + tn.w + 2 <= u.length) { let rel = (u[blk + tn.w] << 8) | u[blk + tn.w + 1]; if (rel & 0x8000) rel -= 0x10000; r.endTc = Math.max(r.endTc, tc + rel); } }
+        j = c.end; }
+      i = e.size < 0 ? j : cEnd; continue; } // an unknown-size cluster: carry on right after its last child
+    if (e.size < 0) break; i = e.end; }
+  return r;
+}
+const webmLen = buf => { const r = webmScan(new Uint8Array(buf)); return r && r.endTc >= 0 ? (r.endTc * r.scale / 1e9) + 0.02 : 0; }; // seconds; + one 20 ms Opus frame
+function ebmlSize8(n) { const o = new Uint8Array(8); o[0] = 1; for (let k = 7; k >= 1; k--) { o[k] = n % 256; n = Math.floor(n / 256); } return o; }
+function webmFix(buf, secs) { // -> a new ArrayBuffer with Duration, or null (leave the file as it is)
+  const u = new Uint8Array(buf), r = webmScan(u); if (!r || !r.info || r.hasDur || r.hasSeek) return null;
+  const len = secs > 0 ? secs : (r.endTc >= 0 ? r.endTc * r.scale / 1e9 + 0.02 : 0); if (!(len > 0) || !isFinite(len)) return null;
+  const dur = new Uint8Array(11); dur[0] = 0x44; dur[1] = 0x89; dur[2] = 0x88; new DataView(dur.buffer).setFloat64(3, len * 1e9 / r.scale);
+  const I = r.info, idW = I.d - I.szw - I.at, newInfoSize = I.size + 11, grow = 11 + (8 - I.szw);
+  const S = r.seg, sIdW = S.d - S.szw - S.at, parts = [];
+  parts.push(u.subarray(0, S.at + sIdW)); parts.push(S.size < 0 ? u.subarray(S.at + sIdW, S.d) : ebmlSize8(S.size + grow)); // unknown-size segments stay unknown
+  parts.push(u.subarray(S.d, I.at)); parts.push(u.subarray(I.at, I.at + idW)); parts.push(ebmlSize8(newInfoSize)); parts.push(u.subarray(I.d, I.end)); parts.push(dur); parts.push(u.subarray(I.end));
+  let n = 0; for (const p of parts) n += p.length; const out = new Uint8Array(n); n = 0; for (const p of parts) { out.set(p, n); n += p.length; } return out.buffer;
+}
+async function fixRecLen(blob, mime) { // never throws; falls back to the untouched blob
+  if (!/webm/.test(mime) || !blob.arrayBuffer) return { blob, fixed: false, len: 0 };
+  try { const buf = await blob.arrayBuffer(), len = webmLen(buf), out = webmFix(buf, len); return out ? { blob: new Blob([out], { type: mime }), fixed: true, len } : { blob, fixed: false, len }; } catch (e) { return { blob, fixed: false, len: 0 }; }
+}
 function recDone() {
-  if (!rec.stopping) return; rec.stopping = false;
+  if (!rec.stopping || rec.fixing) return; rec.fixing = true;
   const mime = rec.type.split(';')[0] || 'audio/webm', ext = /mp4|aac|m4a/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
-  rec.blob = new Blob(rec.chunks, { type: mime }); rec.chunks = [];
+  const raw = new Blob(rec.chunks, { type: mime }); rec.chunks = [];
+  fixRecLen(raw, mime).then(f => { rec.fixing = false; rec.stopping = false; rec.raw = raw; rec.lenFixed = f.fixed; rec.len = f.len; recFinish(f.blob, mime, ext); });
+}
+function recFinish(blob, mime, ext) {
+  rec.blob = blob;
   if (rec.url) URL.revokeObjectURL(rec.url); rec.url = URL.createObjectURL(rec.blob); rec.name = 'rain-organ-' + stamp() + '.' + ext; rec.files++;
   $('recAudio').src = rec.url; $('recSave').href = rec.url; $('recSave').download = rec.name;
-  $('recInfo').textContent = Math.max(1, Math.round(rec.dur)) + ' s · ' + Math.max(1, Math.round(rec.blob.size / 1024)) + ' KB';
+  $('recInfo').textContent = Math.max(1, Math.round(rec.len || rec.dur)) + ' s · ' + Math.max(1, Math.round(rec.blob.size / 1024)) + ' KB';
   let share = false; try { share = !!(navigator.canShare && navigator.share && navigator.canShare({ files: [new File([rec.blob], rec.name, { type: mime })] })); } catch (e) {}
   $('recShare').hidden = !share; recLabel(); openRecBox(true); clearTimeout(sayT); hint.classList.add('gone'); // the box speaks for itself (and the hint would sit on top of it)
 }
@@ -738,7 +783,7 @@ function frame(now) {
   draw(); requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.RO_APP = { graceHit, GRACE_GAP, GRACE_LEAF_GAP, rec, startRec, stopRec, toggleRec, canRec, set recMax(v) { recMax = v; recLabel(); }, get recMax() { return recMax; }, set padBudget(v) { PAD_BUDGET = v; }, get padBudget() { return PAD_BUDGET; }, startShower, showerAmt, rainbowAmt, shower, setTempo, cycleTempo, get bpm() { return BPM; }, setSky, cycleSky, get skyMode() { return skyMode; }, setHour: h => { forcedHour = h === null || h === undefined ? null : +h; skyLabel(); }, skyHour, get pal() { return pal; }, cycleMat, MATS, pad, buildVoice, buildVoiceAsync, openPad, get FH() { return FH; }, PIECES, loadPiece, encode, decode, st, makeLeaf, tick, save, load, setSound, get soundOn() { return soundOn; }, audio: () => ({ ctx: !!ac, reverb: !!verb, state: ac ? ac.state : 'none' }) };
+window.RO_APP = { webmScan, webmLen, webmFix, fixRecLen, graceHit, GRACE_GAP, GRACE_LEAF_GAP, rec, startRec, stopRec, toggleRec, canRec, set recMax(v) { recMax = v; recLabel(); }, get recMax() { return recMax; }, set padBudget(v) { PAD_BUDGET = v; }, get padBudget() { return PAD_BUDGET; }, startShower, showerAmt, rainbowAmt, shower, setTempo, cycleTempo, get bpm() { return BPM; }, setSky, cycleSky, get skyMode() { return skyMode; }, setHour: h => { forcedHour = h === null || h === undefined ? null : +h; skyLabel(); }, skyHour, get pal() { return pal; }, cycleMat, MATS, pad, buildVoice, buildVoiceAsync, openPad, get FH() { return FH; }, PIECES, loadPiece, encode, decode, st, makeLeaf, tick, save, load, setSound, get soundOn() { return soundOn; }, audio: () => ({ ctx: !!ac, reverb: !!verb, state: ac ? ac.state : 'none' }) };
 })();
 </script>
 <!-- pb-i18n:begin --><script>
