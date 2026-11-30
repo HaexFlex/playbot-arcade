@@ -401,6 +401,12 @@ then rushes after the thief a few strokes with its wings half raised and beating
 never quite catches it (the moorhen is faster). It soon gives up, folds its wings and paddles back to the hen, who
 waited where she was, and the pair go on with any crumbs left. With sound on a small slosh, silent when muted
 (`screenshot-mhchase.png`, `tools/mhchase-check.js`, desktop + phone).
+A gull steals a crumb in winter: there are no Poohsticks in winter, but now and then two children come out onto
+the footbridge just to feed the mallards. On about every second toss a greedy black-headed gull in winter plumage
+(white with a dark ear spot, pale grey wings with black tips, red bill and legs) glides in from high up, swoops low
+over the water, snatches a crumb with its legs dangling while the ducks flinch, and flaps off with it in its bill;
+with sound on a short harsh 'kee-ar'. The moorhen keeps to the reeds in winter
+([`screenshot-gull.png`](screenshot-gull.png), `tools/gull-check.js`, desktop + phone).
 
 **Hoar frost**: after a clear, cold winter night the trees wake up white-rimed: the pine and leafy crowns
 (and the bare winter twigs) go frosty white with a bright rim on their edges and the open grass turns pale.
