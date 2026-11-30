@@ -365,6 +365,10 @@ for Poohsticks on their bridge the pair hurries off to the far end of the reach 
 valley gives a hint. Tilt view only, hidden behind ridges. With sound on, now and then the hen's soft
 'quack-quack-quack' (fx bus). About 0.02-0.04 ms a frame. `screenshot-mallards.png` shows a pair by a footbridge;
 `tools/mallard-check.js` checks it on a desktop and a phone.
+Bread crumbs: on about 3 in 5 Poohsticks games on their bridge, once the sticks have gone one child leans over the
+rail and tosses three handfuls of crumbs onto the water on the ducks' side; the pair forget their fright, paddle
+eagerly back (the hen quacks) and peck the crumbs up one by one, head bobbing (`screenshot-crumbs.png`,
+`tools/crumbs-check.js`, desktop + phone).
 
 **Hoar frost**: after a clear, cold winter night the trees wake up white-rimed: the pine and leafy crowns
 (and the bare winter twigs) go frosty white with a bright rim on their edges and the open grass turns pale.
