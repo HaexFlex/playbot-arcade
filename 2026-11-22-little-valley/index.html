@@ -5356,6 +5356,14 @@ const KTR_LAUGH0 = KTR_FALL + 0.6, KTR_LAUGH1 = KTR_CHEER, KTR_SQ_BACK = KTR_LAU
 // lies there in the grass until the scene fades. Hooks: st.ktrShell ('fly' | 'rest' | ''), st.ktrShellPx ([x, y]), KTR.shells,
 // AU.ev.nutTock.
 const KTR_SHELL_P = 0.6, KTR_SHELL_T = KTR_LAUGH0 + 0.75, KTR_SHELL_FLY = 0.7;
+// The child picks up the shell: whenever a shell was thrown and came to rest, the child (instead of turning home at once) walks
+// the few steps to it with the kite still under its arm, crouches, picks it up, holds it up high to show the grown-up (who gives
+// a small nod or a head-shake with a smile; seeded: ktrSqRoll(S, KTR.n + 0.75)) and pockets it; then both turn home as before,
+// the whole rest of the scene KTR_PICK s later. Phases (s after KTR_CHEER): 'fetch' to KTR_PK_C, 'crouch' (the shell leaves the
+// grass at KTR_PK_GOT), 'show' from KTR_PK_S, 'pocket' from KTR_PK_P. No shell, no change. Hooks: st.ktrKid / st.ktrPick
+// ('fetch' | 'crouch' | 'show' | 'pocket' | ''), st.ktrPickPx ([x, y] of the shell in the hand), st.ktrParNod ('nod' | 'shake'
+// while it smiles, else ''), st.ktrPar 'smile', st.ktrPh 'pick', KTR.picks.
+const KTR_PICK = 3.4, KTR_PK_C = 0.9, KTR_PK_GOT = 1.25, KTR_PK_S = 1.5, KTR_PK_P = 2.7, KTR_PK_GONE = 3.05;
 function sndNutTock(pan) { // a hazelnut shell landing: a dry, hollow little wooden tock, then a softer one as it bounces
   if (!fxOn()) return; const t = AG.ac.currentTime + 0.02;
   for (const [dt, v] of [[0, 0.07], [0.17, 0.03]]) { noiseHit('fx', AG.white, t + dt, 0.04, 'bandpass', 2100, 6, v, pan, 0.008); const e = auVoice('fx', t + dt, 0.06, pan), o = osc('sine', 1250, t + dt, 0.06, e); o.frequency.exponentialRampToValueAtTime(900, t + dt + 0.04); e.gain.setValueAtTime(0, t + dt); e.gain.linearRampToValueAtTime(v * 0.6, t + dt + 0.003); e.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.05); }
@@ -5422,12 +5430,12 @@ function drawKtrSquirrel(g, q, o) { // the startled squirrel (see KTR_SQ_P); q: 
   st.ktrSq = ph; st.ktrSqPx = [x, y, w]; st.ktrSqWay = g.sqWay;
 }
 function drawKiteTree(t) { // tilt view, after the kites
-  void t; const t0 = performance.now(), now = t0 / 1000; st.ktrOn = false; st.ktrPh = ''; st.ktrKid = ''; st.ktrPar = ''; st.ktrKidPx = null; st.ktrParPx = null; st.ktrKitePx = null; st.ktrCrownPx = null; st.ktrKidAt = null; st.ktrParAt = null; st.ktrLeaves = 0; st.ktrSq = ''; st.ktrSqPx = null; st.ktrLaughPx = null; st.ktrSqBack = false; st.ktrShell = ''; st.ktrShellPx = null;
+  void t; const t0 = performance.now(), now = t0 / 1000; st.ktrOn = false; st.ktrPh = ''; st.ktrKid = ''; st.ktrPar = ''; st.ktrKidPx = null; st.ktrParPx = null; st.ktrKitePx = null; st.ktrCrownPx = null; st.ktrKidAt = null; st.ktrParAt = null; st.ktrLeaves = 0; st.ktrSq = ''; st.ktrSqPx = null; st.ktrLaughPx = null; st.ktrSqBack = false; st.ktrShell = ''; st.ktrShellPx = null; st.ktrPick = ''; st.ktrPickPx = null; st.ktrParNod = '';
   const S = st.S, T = tilt; if (!S || !T || T.s == null) return;
   if (KTR.S !== S || now - KTR.last > 1.5) { if (KTR.S !== S) { KTR.S = S; KTR.next = now + 30 + Math.random() * 40; } KTR.g = null; KTR.spots = []; KTR.findT = -1e9; } // a new valley, or back from the map view / a pause in drawing
   KTR.last = now;
   if (now - KTR.findT > 4 || now < KTR.findT) { KTR.findT = now; KTR.spots = ktOK(S) ? ktrFind(S, T) : []; } st.ktrTrees = KTR.spots.length;
-  if (KTR.g && now - KTR.g.t0 > KTR_END) KTR.g = null;
+  if (KTR.g && now - KTR.g.t0 > KTR_END + (KTR.g.dl || 0)) KTR.g = null;
   if (!KTR.g && (KTR.force || (now >= KTR.next && !KT.g))) { KTR.next = now + KTR.gap[0] + Math.random() * (KTR.gap[1] - KTR.gap[0]);
     if (KTR.force) KTR.spots = ktOK(S) ? ktrFind(S, T) : []; KTR.force = false;
     if (ktOK(S) && KTR.spots.length) { const s = KTR.spots[(Math.random() * Math.min(3, KTR.spots.length)) | 0];
@@ -5440,25 +5448,32 @@ function drawKiteTree(t) { // tilt view, after the kites
   const ccx = T.sx + R[k + 2] * T.s, ccy = T.sy + R[k + 3] * T.s, rad = R[k + 4] * T.s, AC = AUTUMN[R[k + 6]] || AUTUMN[0];
   const tx = s.x + 0.5, kxg = tx + s.side * 0.75, kyg = s.y + 1.35, pxg = tx - s.side * 0.05, pyg = s.y + 1.05; // where the child and the parent stand
   const hx = s.cx - pxg, hy = s.cy - pyg, hl = Math.hypot(hx, hy) || 1, ux = hx / hl, uy = hy / hl; // toward home
-  const ph = e < KTR_LOOK ? 'stuck' : e < KTR_SHAKE ? 'shake' : e < KTR_FALL ? 'fall' : e < KTR_CHEER ? 'cheer' : 'home';
-  const hb = e >= KTR_CHEER ? 2.2 * sm((e - KTR_CHEER) / (KTR_END - KTR_CHEER - 0.6)) : 0;
+  if (g.pk === undefined && e >= KTR_CHEER) { g.pk = !!(g.sq && g.shell && g.shRestB); g.dl = g.pk ? KTR_PICK : 0; // a shell lies in the grass: go and get it first
+    if (g.pk) { const b = P(kxg, kyg), rx = T.sx + g.shRestB[0] * T.s, dc = (rx - b[0]) / (b[2] || 1), dd = Math.sign(dc) * Math.max(0, Math.min(3, Math.abs(dc) - 0.3)); // stop just short of it
+      g.pkAt = [pxg + s.side * Math.max(0.6, (kxg + dd - pxg) * s.side), kyg]; /* but not on top of the grown-up: it reaches over if need be */ g.pkDir = dc >= 0 ? 1 : -1; g.pkNod = ktrSqRoll(S, KTR.n + 0.75) < 0.5 ? 'nod' : 'shake'; g.pkGot = false; g.pkIn = false; KTR.picks = (KTR.picks || 0) + 1; } }
+  const dl = g.dl || 0, pk = e >= KTR_CHEER && e < KTR_CHEER + dl ? e - KTR_CHEER : -1, eh = e < KTR_CHEER ? e : Math.max(KTR_CHEER, e - dl); // eh: the scene's clock with the pick-up cut out
+  const ph = pk >= 0 ? 'pick' : eh < KTR_LOOK ? 'stuck' : eh < KTR_SHAKE ? 'shake' : eh < KTR_FALL ? 'fall' : eh < KTR_CHEER ? 'cheer' : 'home';
+  const hb = pk < 0 && eh >= KTR_CHEER ? 2.2 * sm((eh - KTR_CHEER) / (KTR_END - KTR_CHEER - 0.6)) : 0;
   // the parent: walks over from home, looks up, shakes the trunk, watches, walks home
   let pgx = pxg, pgy = pyg, pph = 'watch', pbob = 0;
   if (e < KTR_WALK) { const b = 3 * (1 - sm(e / KTR_WALK)); pgx += ux * b; pgy += uy * b; pph = 'walk'; pbob = Math.floor(now * 6) % 2; }
-  else if (e < KTR_LOOK) pph = 'look'; else if (e < KTR_SHAKE) pph = 'shake'; else if (e >= KTR_CHEER) { pgx += ux * hb; pgy += uy * hb; pph = 'home'; pbob = Math.floor(now * 6) % 2; }
+  else if (e < KTR_LOOK) pph = 'look'; else if (e < KTR_SHAKE) pph = 'shake'; else if (pk >= 0) { if (pk >= KTR_PK_S) pph = 'smile'; } else if (e >= KTR_CHEER) { pgx += ux * hb; pgy += uy * hb; pph = 'home'; pbob = Math.floor(now * 6) % 2; }
   // the child: hops and reaches up under the tree, watches it fall, catches it, cheers, walks home beside the parent
   let kgx = kxg, kgy = kyg, kph = 'reach', kbob = 0;
   if (e < KTR_SHAKE) { kph = 'reach'; kbob = (Math.floor(now * 3 + g.ph) % 3) === 0 ? 1 : 0; if (e > KTR_LOOK) kbob = 0; }
   else if (e < KTR_FALL) kph = e > KTR_FALL - 0.5 ? 'catch' : 'watch'; else if (e < KTR_CHEER) { kph = 'cheer'; kbob = Math.floor(now * 6) % 2; if (g.sqLaugh && e >= KTR_LAUGH0 && e < KTR_LAUGH1) { kph = 'laugh'; kbob = (Math.floor(now * 9) % 2) * 0.35; } }
-  else { kgx += ux * hb + s.side * 0.2 * sm(e - KTR_CHEER); kgy += uy * hb; kph = 'home'; kbob = Math.floor(now * 7 + 0.5) % 2; }
+  else if (pk >= 0) { const f = sm(pk / KTR_PK_C); kgx += (g.pkAt[0] - kxg) * f; kgy += (g.pkAt[1] - kyg) * f; // over to the shell, crouch, show it, pocket it
+    if (pk < KTR_PK_C) { kph = 'fetch'; kbob = Math.abs(g.pkAt[0] - kxg) > 0.05 && pk < KTR_PK_C - 0.1 ? Math.floor(now * 7) % 2 : 0; } else if (pk < KTR_PK_S) kph = 'crouch'; else if (pk < KTR_PK_P) kph = 'show'; else kph = 'pocket';
+    if (pk >= KTR_PK_GOT) g.pkGot = true; if (pk >= KTR_PK_GONE) g.pkIn = true; }
+  else { const bx = g.pk ? g.pkAt[0] : kxg, by = g.pk ? g.pkAt[1] : kyg; kgx = bx + ux * hb + s.side * 0.2 * sm(eh - KTR_CHEER); kgy = by + uy * hb; kph = 'home'; kbob = Math.floor(now * 7 + 0.5) % 2; }
   if (pph === 'shake' && !g.shook) { g.shook = true; sndShake(Math.max(-1, Math.min(1, (ccx / innerWidth) * 2 - 1)));
     KTR.sqRolls = (KTR.sqRolls || 0) + 1; const f = st.ktrSqForce; g.sq = f === true || (f !== false && ktrSqRoll(S, KTR.n) < KTR_SQ_P);
     if (g.sq) { KTR.sqN = (KTR.sqN || 0) + 1; let best = -1, bd = 1e9; const d0 = -s.side; // a neighbouring crown on the far side to leap to?
       for (let j = 0; j < R.length; j += 7) { if (j === k) continue; const dx = (R[j + 2] - R[k + 2]) * d0, dy = Math.abs(R[j + 3] - R[k + 3]); if (dx > R[k + 4] * 1.1 && dx < R[k + 4] * 4.5 + 6 && dy < R[k + 4] * 1.4 && dx + dy < bd) { bd = dx + dy; best = j; } }
       const wf = st.ktrSqWayForce; g.sqWay = wf === 'trunk' || best < 0 ? 'trunk' : wf === 'leap' ? 'leap' : ktrSqRoll(S, KTR.n + 0.5) < 0.5 ? 'leap' : 'trunk';
       g.sqTo = best >= 0 ? [R[best + 2], R[best + 3], R[best + 4]] : null; g.sqChat = false; g.sqLaugh = true; g.sqBack = false; g.laughed = false; const sf = st.ktrShellForce; g.shell = sf === true || (sf !== false && ktrSqRoll(S, KTR.n + 0.25) < KTR_SHELL_P); g.shFrom = null; g.shTock = false; } }
-  const al = Math.max(0, Math.min(1, (KTR_END - e) / 1.2)), pp = P(pgx, pgy), kp = P(kgx, kgy), u = kp[2];
-  const kh = Math.max(1.6, u * 0.42), kw = Math.max(2, Math.round(kh * 1.3)), legs = kh * 0.9, coat = kh * 1.3, head = kh * 1.05, kfx = kp[0] - kw / 2, kfy = kp[1] - kbob * kh * 0.4;
+  const al = Math.max(0, Math.min(1, (KTR_END - eh) / 1.2)), pp = P(pgx, pgy), kp = P(kgx, kgy), u = kp[2];
+  const kh = Math.max(1.6, u * 0.42), kw = Math.max(2, Math.round(kh * 1.3)), legs = kh * 0.9 * (kph === 'crouch' ? 0.5 : 1), coat = kh * 1.3, head = kh * 1.05, kfx = kp[0] - kw / 2, kfy = kp[1] - kbob * kh * 0.4;
   const kHand = [kp[0] - s.side * kw * 0.1, kfy - legs - coat - head - kh * 0.9]; // both hands up over the head
   const shk = pph === 'shake' ? Math.sin(now * 38) * Math.min(1, (e - KTR_LOOK) * 3) * Math.min(1, (KTR_SHAKE - e) * 3) : 0;
   // the kite: stuck on the side of the crown, jiggling when the trunk is shaken, then tumbling down to the child's hands
@@ -5469,7 +5484,7 @@ function drawKiteTree(t) { // tilt view, after the kites
   if (e >= KTR_SHAKE) { const f = Math.min(1, (e - KTR_SHAKE) / (KTR_FALL - KTR_SHAKE)), ex = kHand[0], ey = kHand[1] - sz * 0.2; // into the raised hands
     if (f < 1) { const ff = f * f * 0.6 + f * 0.4; kx = stx + (ex - stx) * f + Math.sin(f * Math.PI * 3) * sz * 1.4 * (1 - f); ky = sty + (ey - sty) * ff; rot = g.ks * 0.7 * (1 - f) + Math.sin(f * Math.PI * 2.5) * 0.9; }
     else { kx = ex; ky = ey; rot = s.side * 0.12; if (!g.freed) { g.freed = true; KTR.frees++; } } }
-  if (kph === 'home' || kph === 'laugh') { kx = kp[0] + s.side * kw * 0.9; ky = kfy - legs - coat * 0.6; rot = s.side * 1.0; } // carried under the arm
+  if (kph === 'home' || kph === 'laugh' || pk >= 0) { kx = kp[0] + s.side * kw * 0.9; ky = kfy - legs - coat * 0.6; rot = s.side * 1.0; } // carried under the arm
   cx.save(); cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.globalAlpha = Math.max(0, Math.min(1, al * 1.5));
   { const dim = 1 - LT.night * 0.55, D = (c, f) => `rgb(${c[0] * f * dim | 0},${c[1] * f * dim | 0},${c[2] * f * dim | 0})`; cx.globalAlpha = 1;
     cx.strokeStyle = D([96, 70, 46], 1); cx.lineWidth = Math.max(1, cR * 0.22); cx.beginPath(); cx.moveTo(fX, fY); cx.lineTo(ccx2 * 0.5 + fX * 0.5, ccy2 + cR * 0.4); cx.stroke();
@@ -5486,7 +5501,7 @@ function drawKiteTree(t) { // tilt view, after the kites
   // the dangling string and the tail
   const K = KT_COL[g.kc], bx = kx - Math.sin(rot) * sz * 1.25, by = ky + Math.cos(rot) * sz * 1.25;
   if (e < KTR_FALL) { cx.strokeStyle = 'rgba(248,246,236,0.7)'; cx.lineWidth = isPhone ? 0.7 : 0.8; cx.beginPath(); cx.moveTo(kx, ky); const ly = Math.min(ky + u * 1.6, kHand[1] - u * 0.3); cx.quadraticCurveTo(kx - g.ks * u * 0.3 + shk * u * 0.2, (ky + ly) / 2, kx - g.ks * u * 0.15 + Math.sin(now * 1.1 + g.ph) * u * 0.08, ly); cx.stroke(); }
-  const tp = [[bx, by]]; let qx = bx, qy = by; const hang = kph === 'home' ? 0.35 : 0.72;
+  const tp = [[bx, by]]; let qx = bx, qy = by; const hang = kph === 'home' || pk >= 0 ? 0.35 : 0.72;
   for (let j = 1; j <= 6; j++) { const w = Math.sin(now * 5 - j * 0.9 + g.ph) * sz * (e < KTR_LOOK ? 0.12 : 0.3); qx += w + shk * sz * 0.1; qy += sz * hang; tp.push([qx, qy]); }
   cx.strokeStyle = 'rgba(250,248,240,0.85)'; cx.lineWidth = Math.max(0.6, sz * 0.12); cx.beginPath(); cx.moveTo(tp[0][0], tp[0][1]); for (let j = 1; j < tp.length; j++) cx.lineTo(tp[j][0], tp[j][1]); cx.stroke();
   for (const j of [2, 4, 6]) { const [qx2, qy2] = tp[j], c = K[(j / 2) % 2], r = Math.max(1, sz * 0.26); cx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; cx.beginPath(); cx.moveTo(qx2, qy2); cx.lineTo(qx2 - r, qy2 - r * 0.6); cx.lineTo(qx2 - r, qy2 + r * 0.6); cx.closePath(); cx.moveTo(qx2, qy2); cx.lineTo(qx2 + r, qy2 - r * 0.6); cx.lineTo(qx2 + r, qy2 + r * 0.6); cx.closePath(); cx.fill(); }
@@ -5504,8 +5519,10 @@ function drawKiteTree(t) { // tilt view, after the kites
   if (pph === 'shake') { cx.moveTo(pfx, ps0); cx.lineTo(trX - pw * 0.2 + shk * pw * 0.2, trY); cx.moveTo(pfx + pw, ps0); cx.lineTo(trX + pw * 0.2 + shk * pw * 0.2, trY); }
   else if (pph === 'look') { cx.moveTo(pfx + pw, ps0); cx.lineTo(pfx + pw * 0.75, pfy - pl - pc - phd * 0.55); cx.moveTo(pfx, ps0); cx.lineTo(pfx - pw * 0.2, pfy - pl - pc * 0.3); }
   else { cx.moveTo(pfx + pw * 0.08, ps0); cx.lineTo(pfx - pw * 0.06, pfy - pl - pc * 0.15); cx.moveTo(pfx + pw * 0.92, ps0); cx.lineTo(pfx + pw * 1.06, pfy - pl - pc * 0.15); }
-  cx.stroke(); cx.fillStyle = 'rgb(240,206,176)'; cx.fillRect(pfx, pfy - pl - pc - phd, pw, phd);
-  cx.fillStyle = 'rgb(62,52,46)'; cx.fillRect(pfx - pw * 0.08, pfy - pl - pc - phd - Math.max(1, ph2 * 0.22), pw * 1.16, Math.max(1, ph2 * 0.26)); // the cap
+  const nq = pph === 'smile' ? Math.max(0, Math.min(1, (KTR_PK_P + 0.2 - pk) * 2)) * Math.sin((pk - KTR_PK_S) * 10) : 0, hdx = g.pkNod === 'shake' ? nq * pw * 0.16 : 0, hdy = g.pkNod === 'nod' ? Math.max(0, nq) * phd * 0.22 : 0; // a small nod or head-shake
+  cx.stroke(); cx.fillStyle = 'rgb(240,206,176)'; cx.fillRect(pfx + hdx, pfy - pl - pc - phd + hdy, pw, phd);
+  cx.fillStyle = 'rgb(62,52,46)'; cx.fillRect(pfx - pw * 0.08 + hdx, pfy - pl - pc - phd - Math.max(1, ph2 * 0.22) + hdy, pw * 1.16, Math.max(1, ph2 * 0.26)); // the cap
+  if (pph === 'smile') { cx.strokeStyle = 'rgba(120,60,50,0.9)'; cx.lineWidth = Math.max(0.5, pw * 0.1); cx.beginPath(); cx.arc(pfx + hdx + pw / 2, pfy - pl - pc - phd * 0.62 + hdy, pw * 0.26, 0.45, Math.PI - 0.45); cx.stroke(); st.ktrParNod = g.pkNod; } // and a smile
   // the child: arms up reaching (hopping) or holding the kite up, arms down while it watches, an arm round the kite going home
   const C = KID_C[g.ck]; cx.fillStyle = 'rgb(60,54,70)'; cx.fillRect(kfx, kfy - legs, kw * 0.38, legs); cx.fillRect(kfx + kw * 0.62, kfy - legs, kw * 0.38, legs);
   cx.fillStyle = `rgb(${C[0]},${C[1]},${C[2]})`; cx.fillRect(kfx, kfy - legs - coat, kw, coat);
@@ -5514,24 +5531,31 @@ function drawKiteTree(t) { // tilt view, after the kites
   else if (kph === 'laugh') { const sd = s.side > 0 ? kfx + kw : kfx, od = s.side > 0 ? kfx : kfx + kw, d0 = -s.side, sq = st.ktrSqPx, tyy = sq ? sq[1] - sq[2] * 0.4 : ks0, ang = Math.max(-0.9, Math.min(0.35, Math.atan2(tyy - ks0, Math.abs((sq ? sq[0] : od + d0 * 50) - od) + 1))), al2 = kw * 1.5;
     cx.moveTo(sd, ks0); cx.lineTo(sd + s.side * kw * 0.4, ks0 + kh * 0.5); // the arm round the kite
     const hx2 = od + d0 * Math.cos(ang) * al2, hy2 = ks0 + Math.sin(ang) * al2; cx.moveTo(od, ks0); cx.lineTo(hx2, hy2); st.ktrLaughPx = [hx2, hy2]; } // the other arm points at the squirrel
+  else if (pk >= 0) { const sd = s.side > 0 ? kfx + kw : kfx, od = s.side > 0 ? kfx : kfx + kw; cx.moveTo(sd, ks0); cx.lineTo(sd + s.side * kw * 0.4, ks0 + kh * 0.5); cx.moveTo(od, ks0); // the kite stays under one arm; the other one does the work
+    let hx3, hy3; if (kph === 'crouch') { const rx = T.sx + g.shRestB[0] * T.s; hx3 = kp[0] + Math.max(-kw * 1.4, Math.min(kw * 1.4, rx - kp[0])); hy3 = kfy - kh * 0.25; } /* the hand down to the shell */ else if (kph === 'show') { const pd = pp[0] >= kp[0] ? 1 : -1, w2 = Math.sin((pk - KTR_PK_S) * 7) * kw * 0.08; hx3 = od + pd * kw * 0.35 + w2; hy3 = ktop - kh * 1.0; }
+    else if (kph === 'pocket') { const f = Math.min(1, (pk - KTR_PK_P) / (KTR_PK_GONE - KTR_PK_P)); hx3 = od + (s.side > 0 ? 1 : -1) * kw * 0.3 * f; hy3 = ks0 + (kfy - legs - coat * 0.25 - ks0) * Math.min(1, f * 1.4); } else { hx3 = od - s.side * kw * 0.1; hy3 = ks0 + kh * 0.8; }
+    cx.lineTo(hx3, hy3); if (g.pkGot && !g.pkIn) st.ktrPickPx = [hx3, hy3 - Math.max(1.3, kw * 0.4) * 0.6]; }
   else if (kph === 'home') { const sd = s.side > 0 ? kfx + kw : kfx; cx.moveTo(sd, ks0); cx.lineTo(sd + s.side * kw * 0.4, ks0 + kh * 0.5); cx.moveTo(s.side > 0 ? kfx : kfx + kw, ks0); cx.lineTo(s.side > 0 ? kfx - kw * 0.1 : kfx + kw * 1.1, ks0 + kh * 0.8); }
   else { cx.moveTo(kfx + kw * 0.1, ks0); cx.lineTo(kfx - kw * 0.05, ks0 + kh * 0.8); cx.moveTo(kfx + kw * 0.9, ks0); cx.lineTo(kfx + kw * 1.05, ks0 + kh * 0.8); }
   cx.stroke(); cx.fillStyle = 'rgb(246,214,186)'; cx.fillRect(kfx, ktop, kw, head);
+  if (g.pkIn) { const pw2 = Math.max(1, kw * 0.32), ox = s.side > 0 ? kfx + kw * 0.06 : kfx + kw * 0.94 - pw2; cx.fillStyle = `rgb(${C[0] * 0.62 | 0},${C[1] * 0.62 | 0},${C[2] * 0.62 | 0})`; cx.fillRect(ox, kfy - legs - coat * 0.42, pw2, Math.max(1, coat * 0.26)); } // the pocket with the shell in it
+  if (st.ktrPickPx) { const [nx, ny] = st.ktrPickPx, r = Math.max(1.5, kw * 0.48); cx.save(); cx.translate(nx, ny); cx.rotate(0.4 + (kph === 'show' ? Math.sin(now * 3) * 0.3 : 0)); cx.fillStyle = 'rgb(150,98,50)'; cx.beginPath(); cx.ellipse(0, 0, r, r * 0.75, 0, 0, 6.283); cx.fill();
+    cx.fillStyle = 'rgb(214,188,140)'; cx.beginPath(); cx.ellipse(0, r * 0.3, r * 0.45, r * 0.25, 0, 0, 6.283); cx.fill(); cx.restore(); } // the shell in the hand, its brown back out
   if (kph === 'laugh') { const lx0 = kp[0], ly0 = ktop + head * 0.5, r = Math.max(1.5, kw * 0.45) + head * 0.5, wob = Math.floor(now * 9) % 2; cx.strokeStyle = 'rgba(70,52,40,0.8)'; cx.lineWidth = Math.max(0.7, kw * 0.12); cx.beginPath(); // little laugh marks fanning up round the head (clear of the kite under the arm)
     for (const da of [-1.15, -0.5, 0.5, 1.15]) { const a = -Math.PI / 2 + da, rr = r * (1 + 0.2 * wob); cx.moveTo(lx0 + Math.cos(a) * rr, ly0 + Math.sin(a) * rr); cx.lineTo(lx0 + Math.cos(a) * (rr + kw * 0.35), ly0 + Math.sin(a) * (rr + kw * 0.35)); } cx.stroke();
     if (!g.laughed) { g.laughed = true; KTR.laughs = (KTR.laughs || 0) + 1; sndGiggle(fxPan(kp[0])); } }
-  if (g.sq && g.shell && e >= KTR_SHELL_T) { // the hazelnut shell flung at the laughing child
+  if (g.sq && g.shell && e >= KTR_SHELL_T && !g.pkGot) { // the hazelnut shell flung at the laughing child
     if (!g.shFrom && st.ktrSqPx) { const q = st.ktrSqPx; const f0 = [q[0], q[1] - q[2] * 0.5], t1 = [f0[0] + (kp[0] - f0[0]) * 0.55, kp[1] - kh * 0.1], B = v => [(v[0] - T.sx) / T.s, (v[1] - T.sy) / T.s]; g.shFrom = B(f0); g.shTo = B(t1); /* kept in buffer px, so it stays put if the view moves */ KTR.shells = (KTR.shells || 0) + 1; }
     if (g.shFrom) { const a = e - KTR_SHELL_T, W = v => [T.sx + v[0] * T.s, T.sy + v[1] * T.s], [x0, y0] = W(g.shFrom), [x1, y1] = W(g.shTo), r = Math.max(1.3, kw * 0.4); let x, y, sp = a * 14, ph2 = 'fly';
       if (a < KTR_SHELL_FLY) { const f = a / KTR_SHELL_FLY, lift = Math.max(kh * 2.2, Math.abs(x1 - x0) * 0.35); x = x0 + (x1 - x0) * f; y = y0 + (y1 - y0) * f - Math.sin(f * Math.PI) * lift * (y1 > y0 + lift ? 0.3 : 1); }
       else { const b = a - KTR_SHELL_FLY, bd = (x1 - x0) > 0 ? 1 : -1; if (!g.shTock) { g.shTock = true; sndNutTock(fxPan(x1)); }
-        if (b < 0.25) { const f = b / 0.25; x = x1 + bd * r * 1.5 * f; y = y1 - Math.sin(f * Math.PI) * kh * 0.6; } else { x = x1 + bd * r * 1.5; y = y1; sp = 0.4; ph2 = 'rest'; } }
+        if (b < 0.25) { const f = b / 0.25; x = x1 + bd * r * 1.5 * f; y = y1 - Math.sin(f * Math.PI) * kh * 0.6; } else { x = x1 + bd * r * 1.5; y = y1; sp = 0.4; ph2 = 'rest'; g.shRestB = [(x - T.sx) / T.s, (y - T.sy) / T.s]; } }
       cx.save(); cx.translate(x, y); cx.rotate(sp); cx.fillStyle = 'rgb(150,98,50)'; cx.beginPath(); cx.ellipse(0, 0, r, r * 0.75, 0, 0, 6.283); cx.fill();
       cx.fillStyle = 'rgb(228,206,160)'; cx.beginPath(); cx.ellipse(0, r * 0.15, r * 0.6, r * 0.38, 0, 0, 6.283); cx.fill(); cx.restore(); // the pale inside of the half-shell
       st.ktrShell = ph2; st.ktrShellPx = [x, y]; } }
   cx.restore();
   st.ktrOn = true; st.ktrPh = ph; st.ktrKid = kph; st.ktrPar = pph; st.ktrKidPx = [kp[0], kp[1], u]; st.ktrParPx = [pp[0], pp[1], pu]; st.ktrKitePx = [kx, ky, sz]; st.ktrCrownPx = [ccx2, ccy2, cR];
-  st.ktrKidAt = [kgx, kgy]; st.ktrParAt = [pgx, pgy]; st.ktrShk = shk;
+  st.ktrKidAt = [kgx, kgy]; st.ktrParAt = [pgx, pgy]; st.ktrShk = shk; st.ktrPick = pk >= 0 ? kph : '';
   if (!g.drawn) { g.drawn = true; KTR.seen++; if (KTR.hinted !== S.seed) { KTR.hinted = S.seed; hint('🪁 A kite is caught in a tree: a grown-up comes over and shakes it free'); } }
   st.ktrMs = (st.ktrMs || 0) * 0.9 + (performance.now() - t0) * 0.1;
 }

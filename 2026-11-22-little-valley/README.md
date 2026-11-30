@@ -173,6 +173,10 @@ home. (`screenshot-ktrlaugh.png`, `tools/ktrlaugh-check.js`, desktop + phone.)
 Sometimes the squirrel has had enough: half a second into its scolding it flings a hazelnut shell at the laughing
 child. The little brown half-shell spins across in an arc, falls short a little over halfway, bounces once with a dry
 wooden "tock" (sound on) and stays lying in the grass. (`screenshot-ktrshell.png`, `tools/ktrshell-check.js`, desktop + phone.)
+Then the child does not leave it lying there: before turning home it walks the few steps over to the shell (kite
+still under its arm), crouches, picks it up and holds it up high to show the grown-up, who smiles and gives a small nod
+or a shake of the head. Into the pocket it goes, and the two walk home as before. Without a shell nothing changes.
+(`screenshot-ktrpick.png`, `tools/ktrpick-check.js`, desktop + phone.)
 
 **Falling leaves**: in autumn, while the leafy trees are orange, red and gold, their leaves let go and tumble
 down, swinging to and fro as a real leaf falls and drifting the way the wind blows (the same wind as the spring
