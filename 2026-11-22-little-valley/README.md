@@ -391,6 +391,11 @@ Bread crumbs: on about 3 in 5 Poohsticks games on their bridge, once the sticks 
 rail and tosses three handfuls of crumbs onto the water on the ducks' side; the pair forget their fright, paddle
 eagerly back (the hen quacks) and peck the crumbs up one by one, head bobbing (`screenshot-crumbs.png`,
 `tools/crumbs-check.js`, desktop + phone).
+A moorhen steals a crumb: on about every second toss, once a couple of crumbs float on the water, a cheeky
+moorhen (slate-black, white flank streak and under-tail, red shield) darts out of the bank at the end of the reach,
+paddles fast with its head pumping, snatches a crumb from under the mallards' bills and hurries back with it, while
+the drake quacks indignantly; with sound on it gives a sharp 'kr-rruk'. If the ducks are quicker it leaves
+empty-billed (`screenshot-moorhen.png`, `tools/moorhen-check.js`, desktop + phone).
 
 **Hoar frost**: after a clear, cold winter night the trees wake up white-rimed: the pine and leafy crowns
 (and the bare winter twigs) go frosty white with a bright rim on their edges and the open grass turns pale.
