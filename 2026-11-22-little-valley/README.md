@@ -162,6 +162,10 @@ behind it), pats the nut in, sits up with its tail curled over its back, then bo
 a dark fleck of earth marks the spot for a while. Rain sends it straight back up its tree. None in spring, summer or
 winter, at night or in the map view. (`screenshot-squirrel.png`: the squirrel digging at the edge of a wood,
 `tools/squirrel-check.js`, desktop + phone.)
+And when a grown-up shakes a kite out of a tree, now and then (a seeded chance, a bit under half the time) a startled red
+squirrel bursts out of the crown on the far side, scrambles head first down the back of the trunk or leaps across to a
+neighbouring crown, sits up and scolds with its tail flicking (a quick chatter with the sound on), then vanishes into the
+wood. (`screenshot-squirrelshake.png`, `tools/squirrelshake-check.js`, desktop + phone.)
 
 **Falling leaves**: in autumn, while the leafy trees are orange, red and gold, their leaves let go and tumble
 down, swinging to and fro as a real leaf falls and drifting the way the wind blows (the same wind as the spring
