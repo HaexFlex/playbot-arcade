@@ -456,6 +456,13 @@ without seasons, at night, in storms, on frozen streams, or in the map view.
 **Snowmen**: when the snow reaches the village, little snowmen with red scarves and dark hats
 appear in the cottage gardens, and they melt with the snow in spring.
 
+**Washing day**: about half the cottages (not the mills, whose flour sacks stand there) have a washing line on two
+posts beside the house. On dry days from spring to early autumn about two in three of them hang out their washing: from
+about 8:30 one piece after another goes up (shirts, a white sheet, trousers, socks, in cheerful colours), the pieces hang
+skewed downwind and their hems flutter in the breeze, and from about 16:30 they are taken in again one by one. When rain or
+a storm comes everything is taken in at once. Never in winter, at night, at a sad or flooded cottage, or in the map view;
+the empty lines stay all year, and no line is ever strung across a river or pond. (`screenshot-laundry.png`: washing on the line beside a cottage; `tools/laundry-check.js`.)
+
 **Winter smoke**: in late autumn and winter every lived-in cottage heats, so its chimney puffs thicker, slower, greyer smoke. The smoke takes the light of the hour: at sunset the higher puffs catch the low sun and turn
 pink-orange, and at night the smoke goes a dim blue-grey with a faint warm glow from the hearth just above the chimney.
 
