@@ -266,7 +266,11 @@ clap briefly after each big burst and once more when the last one has gone off. 
 shows the closing volley over a snowy village with its watchers and the first smoke; `tools/fireworks-check.js` checks it on a desktop and a phone.
 When the show is over, a faint powder haze lies low over the roofs, drifts off on the wind and is gone after about a minute.
 `screenshot-sparkler.png` is a close-up of the watchers mid-show: the child with the sparkler beside a grown-up in front of the lit cottages
-(`tools/fireworks-closeup.js` renders such close-ups of the watchers, the applause and the haze).
+(`tools/fireworks-closeup.js` renders such close-ups of the watchers, the applause, the way back in and the haze).
+On the way back in, two grown-ups from the same cottage clink glasses at their door ('Prost!': a quiet double tink and a
+little white glint in the warm doorway), and the child drops the burnt-out sparkler wire in the snow, where it hisses,
+glows orange, cools to red and then to a dark stub, and is gone after half a minute. `screenshot-prost.png` shows the
+glints at three doors and the glowing wire in the snow.
 
 **Footbridges**: where a cottage's footpath to one of its two nearest neighbours fords a narrow stream (up to about
 60 m of water) and the path is well trodden on both banks, the villagers lay a little wooden footbridge across: the
