@@ -2883,6 +2883,7 @@ const flourT = new WeakMap(), SACK_T = 15, SACK_MAX = 3; // a turning mill fills
 // the house, all year. On dry days from spring to early autumn about 2 in 3 of them hang out washing (picked by place and
 // day): from ~8:30 one piece after another, taken in again from ~16:30, and at once when rain or a storm comes. The pieces
 // hang skewed downwind and their hems flutter (petalWind). Look only, not saved, nothing in the map view.
+const WASH_DRESS = [[86, 112, 160], [120, 84, 120], [96, 128, 92], [150, 96, 70]];
 const WASH_Y0 = 0.06, WASH_Y1 = 0.68, WASH_RAIN = 0.12, WASH_COLS = [[236, 238, 242], [196, 70, 64], [70, 120, 190], [236, 196, 80], [120, 170, 110], [214, 150, 186], [96, 104, 150]];
 function washHash(a, b) { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); }
 function washHas(c) { return !c.wheel && washHash(c.x * 3.17 + 0.4, c.y * 5.71 + 1.3) < 0.5; }
@@ -2891,18 +2892,27 @@ function washDay(S) { // the drying weather and the day index (null on a day wit
   if (S.P.seasons) { const y = LV.yearFrac(S); if (y < WASH_Y0 || y >= WASH_Y1) return null; }
   const dl = S.P.dayLen || 720; return Math.round(S.time / dl - LV.dayFrac(S));
 }
-function washPieces(c, day, h) { // how many pieces hang now (0 before/after; one by one in the morning and evening)
-  if (day == null || washHash(c.x * 9.3 + day * 0.618, c.y * 4.1 + day * 0.31) >= 0.67) return 0;
+function washTimes(c, day) { // today's washing at this cottage: n pieces, hung out from h0 (one every 0.25 h), taken in from h1 (one every 0.2 h); null on a day without washing
+  if (day == null || washHash(c.x * 9.3 + day * 0.618, c.y * 4.1 + day * 0.31) >= 0.67) return null;
   const n = 3 + Math.floor(washHash(c.x + day, c.y * 2.3) * 3), r1 = washHash(c.y + day * 1.7, c.x * 1.9), r2 = washHash(c.x * 2.9, c.y + day * 2.3);
-  const h0 = 8.3 + r1 * 1.2, h1 = 16.2 + r2 * 1.2;
+  return { n, h0: 8.3 + r1 * 1.2, h1: 16.2 + r2 * 1.2 };
+}
+function washPieces(c, day, h) { // how many pieces hang now (0 before/after; one by one in the morning and evening)
+  const t = washTimes(c, day); if (!t) return 0; const { n, h0, h1 } = t;
   if (h < h0 || h >= h1 + n * 0.2) return 0;
   return Math.max(0, Math.min(n, Math.floor((h - h0) / 0.25) + 1, n - Math.floor((h - h1) / 0.2) - (h >= h1 ? 1 : 0)));
+}
+function washBusy(c, day, h) { // 1 while she hangs the washing out (morning), 2 while she takes it in (evening), else 0
+  const t = washTimes(c, day); if (!t) return 0;
+  if (h >= t.h0 && h < t.h0 + t.n * 0.25) return 1;
+  if (h >= t.h1 && h < t.h1 + t.n * 0.2) return 2;
+  return 0;
 }
 // little cottages, rasterised into the tilt buffer back to front (after the trees, so they stand
 // in their cleared gardens): cream walls, a sun-lit gable roof, a door and a window that glows when
 // the cottage is happy. Flooded cottages get blue water up the walls, ruins are low broken walls.
 function rasterCottages(T, data) {
-  st.washMs = (st.washMs || 0) * 0.9 + (st.washAcc || 0) * 0.1; st.washAcc = 0; st.washLines = 0; st.washKn = 0; st.washPieces = 0; st.washFull = 0; st.washSway = 0; st.washAt = null; st.washDayN = washDay(st.S); st.washWind = petalWind();
+  st.washMs = (st.washMs || 0) * 0.9 + (st.washAcc || 0) * 0.1; st.washAcc = 0; st.washLines = 0; st.washKn = 0; st.washFolk = 0; st.washFolkBusy = 0; st.washFolkAt = null; st.washReach = 0; st.washDown = 0; st.washBasket = 0; st.washPieces = 0; st.washFull = 0; st.washSway = 0; st.washAt = null; st.washDayN = washDay(st.S); st.washWind = petalWind();
   const S = st.S, N = S.N, ow = T.ow, oh = T.oh, pick = T.pick, cp = T.cp; let n = 0;
   const list = S.cottages.map(c => [c, LV.cottageCell(S, c)]).sort((a, b) => a[1] - b[1]); st.wellsDrawn = 0; st.bucketsDrawn = 0; st.bucketsMoving = 0; st.bucketsDown = 0; st.bucketYs = []; st.bucketDt = Math.max(0, Math.min(0.25, st.time - (st.bucketT == null ? st.time : st.bucketT))); st.bucketT = st.time; st.wins = []; st.lamps = []; st.snowmenDrawn = 0; st.roofsSnowy = 0; st.icicles = 0; st.drips = []; st.iceMelting = 0; st.sacksDrawn = 0; st.sackMills = 0; st.sackFull = 0;
   const put = (px, py, r, g, b) => { if (px < 0 || py < 0 || px >= ow || py >= oh) return; const q = (py * ow + px) * 4; data[q] = r; data[q + 1] = g; data[q + 2] = b; data[q + 3] = 255; };
@@ -3049,6 +3059,23 @@ function rasterCottages(T, data) {
           st.washPieces++; st.washSway = Math.max(st.washSway, maxs); px0 += pw + (kind === 0 ? 3 : 2);
         }
         st.washFull++;
+        const busy = washBusy(c, st.washDayN, LT.h), wt = washTimes(c, st.washDayN);
+        if (busy && wt) { // the washerwoman at the line with her basket: pegging the next piece up, or unpegging the last one
+          const fw = Math.max(2, Math.round(u * 0.5)), fh = Math.max(4, Math.round(u * 1.0)), hd = Math.max(2, Math.round(u * 0.34));
+          const fx = Math.max(lx0 + 2, Math.min(lx1 - fw - 1, px0)), dr = WASH_DRESS[Math.floor(washHash(c.x * 5.3, c.y * 2.1) * WASH_DRESS.length)];
+          const reach = Math.sin(now * 3.1 + c.x * 31) > -0.2; // arms up at the line most of the time, now and then down to the basket
+          for (let r = 0; r < fh; r++) for (let q = 0; q < fw; q++) { const ap = fw > 2 && q === (fw >> 1) && r > 0 && r <= (fh >> 1); const sh = q === fw - 1 ? 0.82 : 1;
+            put(fx + q, by - r, ap ? 236 : dr[0] * sh, ap ? 232 : dr[1] * sh, ap ? 222 : dr[2] * sh); } // dress, white apron
+          const hx = fx + ((fw - hd) >> 1), hy = by - fh - hd + 1;
+          for (let r = 0; r < hd; r++) for (let q = 0; q < hd; q++) put(hx + q, hy + r, 236, 196, 164); // head
+          for (let q = -1; q <= hd; q++) put(hx + q, hy - 1, 196, 72, 70); // red headscarf
+          const ax = fx + fw, sy = by - fh + 1, ty = reach ? Math.min(sy, lineY(Math.min(lx1 - 1, ax)) + 1) : sy + Math.max(1, fh >> 1);
+          for (let py = Math.min(sy, ty); py <= Math.max(sy, ty); py++) put(ax, py, 226, 186, 156); // the arm, up to the peg or down
+          const left = wt.n - np, bw = Math.max(3, Math.round(u * 0.6)), bx0 = fx - bw - 1;
+          for (let q = 0; q < bw; q++) { put(bx0 + q, by, 150, 108, 60); put(bx0 + q, by - 1, q === 0 || q === bw - 1 ? 128 : 182, q === 0 || q === bw - 1 ? 92 : 138, 72); } // wicker basket
+          for (let k = 0; k < Math.min(left, bw); k++) { const cc = WASH_COLS[Math.floor(washHash(c.y * 3.3 + k * 1.1, c.x + st.washDayN) * WASH_COLS.length)]; put(bx0 + k, by - 2, cc[0], cc[1], cc[2]); } // washing in it
+          st.washFolk++; st.washFolkBusy = busy; st.washFolkAt = [fx, by]; st.washReach += reach ? 1 : 0; st.washDown += reach ? 0 : 1; st.washBasket = Math.max(st.washBasket, left);
+        }
       }
       st.washAcc += performance.now() - tw0;
     }
@@ -7976,7 +8003,7 @@ addEventListener('pagehide', () => autoSave('pagehide'));
 window.LV_AUTO = { AS, save: autoSave, get: asGet, put: asPut, clear: asClear, restore: autoRestore };
 
 
-window.__lv = { st, washHas, washDay, washPieces, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CR, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
+window.__lv = { st, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CR, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
 updUI(); updSound();
 const rawHash = (location.hash || '').slice(1);
 let fromHash = ''; try { fromHash = decodeURIComponent(rawHash); } catch (e) { fromHash = ''; }
