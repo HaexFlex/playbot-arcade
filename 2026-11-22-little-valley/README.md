@@ -288,6 +288,15 @@ window. Only one cat a round; the first one in a valley gives a hint (English an
 `screenshot-catwindow.png` shows it watching the three kings from the next house's yellow window (tiny at this size);
 `tools/catwindow-check.js` checks it on a desktop and a phone.
 
+**Shooting stars**: on clear winter nights (from the start of winter to the year's turn, with seasons on, no rain
+or storm) a shooting star streaks across the sky every few seconds, high above the far mountains, all of them down to
+the right as if from one point in the sky; mid winter is the peak of the shower, with twice as many. About one in five is
+a bright fireball with a green glow and sparks dropping off it (with sound on a faint glassy shimmer). Tap or click a
+shooting star while it flies and you make a wish: it bursts into a little gold star with glitter and a soft three-note
+chime. The first shooting star and the first wish in a valley give a hint (English and German).
+`screenshot-meteors.png` shows a fireball over the snowy valley at night;
+`tools/meteors-check.js` checks it on a desktop and a phone.
+
 **New Year's fireworks**: on the night the year turns (the midnight nearest to the turn of the year, from about 23:45 to
 00:45, with seasons on), if the valley has a village, the villagers set off a small fireworks show: over about 26 seconds
 a handful of rockets (14, or 8 on a phone) rise from the cottages on thin glowing trails and burst into a ball, a ring or
