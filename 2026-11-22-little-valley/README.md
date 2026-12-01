@@ -294,6 +294,7 @@ the right as if from one point in the sky; mid winter is the peak of the shower,
 a bright fireball with a green glow and sparks dropping off it (with sound on a faint glassy shimmer). Tap or click a
 shooting star while it flies and you make a wish: it bursts into a little gold star with glitter and a soft three-note
 chime. The first shooting star and the first wish in a valley give a hint (English and German).
+Every shooting star you catch counts for the 🌠 wish 'Wishes on shooting stars' (1, 3 and 6 caught for the stars).
 `screenshot-meteors.png` shows a fireball over the snowy valley at night;
 `tools/meteors-check.js` checks it on a desktop and a phone.
 
@@ -590,7 +591,7 @@ freeze again at night). On winter days the bullfinches in the bare trees call no
 low, slightly wistful whistled *pew*, and when the fox or a skater sends them up you hear a quick whirr of small wings.
 
 ## Valley wishes
-Tap the **Wishes** star for a small panel of thirty gentle goals, each with three stars:
+Tap the **Wishes** star for a small panel of thirty-one gentle goals, each with three stars:
 a lake to row on (one still lake covering 3.5%, 6% or 10% of the valley), a deep green forest
 (32%, 38%, 45% forest), a little village (3, 6, 10 cottages), the mill wheel turns (1, 2, 3 mills
 turning), dry feet in a storm (1, 3, 5 cottages kept dry until a storm has passed), rainbow hunter
@@ -615,7 +616,8 @@ a windy autumn day (🍂, 1, 3, 6 autumn days on which a leaf-fall gust is seen 
 a sledging day (🛷, 1, 3, 6 snowy winter days on which a child is seen riding a sled down a slope above the cottages in the 3D view: one per clock day, however many rides),
 a snowman (☃️, 1, 3, 6 finished snowmen seen standing in the 3D view: each snowman counts once, the first time it is drawn whole, so not in the map view or hidden behind a ridge; unlike 'snowmen in the gardens' above, which counts the snowmen standing in the village right now)
 a snowball fight (❄️, 1, 3, 6 snowy winter afternoons on which a snowball fight is seen in the 3D view, with at least two children out on the snow: one per clock day, however many throws; not in the map view, in a storm or hidden behind a ridge)
-and star singers at the door (🌟, 1, 3, 6 midwinter evenings on which the star singers are seen singing at a cottage door in the 3D view: one per clock day, however many doors or rounds; see Star singers).
+star singers at the door (🌟, 1, 3, 6 midwinter evenings on which the star singers are seen singing at a cottage door in the 3D view: one per clock day, however many doors or rounds; see Star singers)
+and wishes on shooting stars (🌠, 1, 3, 6 shooting stars caught with a tap or click while they fly on a clear winter night; a tap on empty sky does not count; see Shooting stars).
 Like rainbows, sightings count from when the page opened; the stars are kept. Each line shows live
 progress, the next goal and a short tip. Wishes are checked against the real valley twice a
 second (they only read it; the simulation is unchanged). Reaching a goal gives a star with a
