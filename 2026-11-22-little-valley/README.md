@@ -51,6 +51,7 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
   (`river-carving.gif`: a fresh valley with one spring on the high ground, from midsummer into autumn: the river cuts its bed, the forest closes in along the banks and turns red and gold; made with `node tools/carve-gif.js`.)
 - **Shower** rains on the whole valley, **Map** switches to a top view, **New** makes a new
   named world, **Reset** restarts the same one, the speaker turns the sound on or off. Keys 1–9 pick tools, Space pauses.
+- **Close-up** (the magnifier button beside EN | DE, or key M) shows a round 4x lens under the mouse or just above your finger (scroll zooms 2–8x, the tools wait until you close it), so tiny things like the window cat can be seen (`screenshot-loupe.png`: the lens at 6x over the star singers at a door).
 
 ## Day, night and weather
 The valley has its own clock (in the title pill, e.g. "☀️ 14:20"). One day lasts about 100 s at
