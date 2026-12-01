@@ -2928,10 +2928,20 @@ const SHEET_P = 0.5, SHEET_T = 3.6, SHT = { prev: [], cand: [], shirts: [], k: n
 // like the storm sheet (same SHT.fly path, its own colour, f.shirt) and lies in the grass or hangs in a crown until the next
 // day, a gap on the line. Only while nothing else has blown off that day. Hooks st.shirtsBlown, SHT.fly.shirt.
 const SHIRT_P = 0.25;
+// The washerwoman fetching the shirt (2026-12-01): a blown shirt that came down in the grass (not one hanging in a crown, that
+// stays till the next day) is fetched: FETCH_WAIT s after it lands she comes out from her door, walks over (FETCH_V cells/s),
+// stoops to pick it up, carries it back held out in front of her, pegs it up again and the gap on the line is filled (the
+// SHT.lost entry goes). Timed on st.time, so a fetch finishes off screen too (sheetStorm). Look only, not saved. Hooks
+// st.shirtFetch (0 none, 1 waiting, 2 walking out, 3 picking up, 4 carrying back, 5 pegging), st.shirtFetchAt, st.shirtsFetched, SHT.fly.fe.
+const FETCH_WAIT = 1.2, FETCH_V = 1.8, FETCH_PICK = 0.7, FETCH_PEG = 0.9;
+function shirtFetchEnd(f) { // the shirt is back on the line: the gap fills
+  SHT.lost = SHT.lost.filter(l => !(l.c === f.c && l.k === f.k && l.day === f.day)); SHT.fly = null; st.shirtsFetched = (st.shirtsFetched || 0) + 1;
+}
 function sheetDayIdx(S) { const dl = S.P.dayLen || 720; return Math.round(S.time / dl - LV.dayFrac(S)); }
 function sheetStorm(S) { // called once a frame before the cottages are drawn: does a storm tear a sheet off the line?
   const W = S.wx, now = st.time || 0, di = sheetDayIdx(S); SHT.prev = SHT.cand; SHT.cand = []; SHT.shirts = [];
   SHT.lost = SHT.lost.filter(l => l.day === di); if (SHT.fly && (SHT.fly.day !== di || !S.cottages.includes(SHT.fly.c))) SHT.fly = null;
+  if (SHT.fly && SHT.fly.fe && now >= SHT.fly.fe.t5) shirtFetchEnd(SHT.fly); // fetched while off screen
   const storm = W && W.storm && ((S.rainNow || 0) > 0 || LT.storm > 0);
   if (!storm || !SHT.prev.length) return; const key = W.k + ':' + W.start; if (SHT.k === key && !st.sheetForce) return;
   SHT.k = key; st.sheetRolls = (st.sheetRolls || 0) + 1; const go = st.sheetForce || washHash(W.k * 0.731 + 0.17, (W.start % 997) * 0.0137 + S.N * 0.01) < SHEET_P; st.sheetForce = false;
@@ -2946,6 +2956,10 @@ function sheetDraw(put, S, c, i, x, bx, by, u, cell, hpx) { // the blown sheet o
     const c0 = Math.round(f.x0 / Math.max(0.3, cell / u)), dist = 4 + Math.floor(washHash(c.x * 3.9 + f.t0, c.y) * 5); let kk = 0, snag = false;
     for (let k = 1; k <= dist; k++) { const xx = x + c0 + k * f.dir; if (xx < 1 || xx >= N - 1) break; const j = i + c0 + k * f.dir; if (S.d[j] > 0.02) break; kk = k; if (S.tree[j] > 0.35 && k >= 2) { snag = true; break; } }
     f.land = { cells: c0 + kk * f.dir, j: i + c0 + kk * f.dir, snag, kk }; }
+  if (f.shirt && !f.land.snag && !f.fe) { // a shirt in the grass: she will fetch it (times on st.time)
+    const back = Math.abs(f.land.cells - f.x0 * u / Math.max(0.3, cell)), t1 = f.t0 + SHEET_T + FETCH_WAIT, t2 = t1 + Math.max(1, Math.abs(f.land.cells) / FETCH_V), t3 = t2 + FETCH_PICK, t4 = t3 + Math.max(1, back / FETCH_V);
+    f.fe = { t1, t2, t3, t4, t5: t4 + FETCH_PEG }; }
+  if (f.fe && (st.time || 0) >= f.fe.t5) { shirtFetchEnd(f); return; }
   const L = f.land, now = st.time || 0, p = Math.min(1, (now - f.t0) / SHEET_T), W = Math.max(2, Math.round(f.w * u)), Hh = Math.max(2, Math.round(f.h * u));
   const lx = bx + L.cells * cell, ly = by + (S.h[i] - S.h[L.j]) * hpx + (L.snag ? -u * 1.3 : u * 0.15), sx = bx + f.x0 * u, sy = by + f.y0 * u;
   const cc = f.col || [236, 238, 242], sh = (px, py, k) => put(Math.round(px), Math.round(py), cc[0] * k, cc[1] * k, cc[2] * k); // the storm sheet is white, a blown shirt keeps its colour
@@ -2957,13 +2971,43 @@ function sheetDraw(put, S, c, i, x, bx, by, u, cell, hpx) { // the blown sheet o
   } else if (L.snag) { // caught in a crown: hanging from a branch, the loose end flapping downwind
     for (let r = 0; r < Hh; r++) { const s = Math.round((Math.sin(now * 5.2 + f.ph) * 0.5 + 0.6) * f.dir * r * 0.5); for (let q = 0; q < W; q++) sh(lx - (W >> 1) + q + s, ly + r, r === Hh - 1 ? 0.78 : q === W - 1 ? 0.86 : 1); }
     st.sheetLying = 1; st.sheetSnag = 1; st.sheetAt = [lx, ly]; st.sheetDx = (lx - sx) / Math.max(0.5, cell);
+  } else if (f.fe && now >= f.fe.t3) { // picked up: she carries it back and pegs it up again (shirtFetchDraw)
+    shirtFetchDraw(put, f, c, now, bx, by, lx, ly, sx, sy, u, W, Hh, sh);
   } else { // lying crumpled in the grass: wide and flat, a fold across it, the downwind corner lifting a little
+    if (f.fe && now >= f.fe.t1) shirtFetchDraw(put, f, c, now, bx, by, lx, ly, sx, sy, u, W, Hh, sh);
     const lw = Math.round(W * 1.35), lh = Math.max(1, Math.round(Hh * 0.35));
     for (let r = 0; r < lh; r++) for (let q = 0; q < lw; q++) sh(lx - (lw >> 1) + q, ly - lh + 1 + r, r === lh - 1 ? 0.8 : q === (lw >> 1) ? 0.88 : 1);
     if (Math.sin(now * 3.3 + f.ph) > 0.2) sh(lx + f.dir * ((lw >> 1) + 1), ly - lh, 0.9);
+    if (f.fe && now < f.fe.t1) st.shirtFetch = 1;
     st.sheetLying = 1; st.sheetAt = [lx, ly]; st.sheetDx = (lx - sx) / Math.max(0.5, cell);
   }
   st.sheetDir = f.dir;
+}
+function shirtFetchDraw(put, f, c, now, bx, by, lx, ly, sx, sy, u, W, Hh, sh) { // the washerwoman fetching the blown shirt: out from her door, stooping, back to the line
+  const e = f.fe, ph = now < e.t2 ? 2 : now < e.t3 ? 3 : now < e.t4 ? 4 : 5;
+  const fw = Math.max(2, Math.round(u * 0.5)), fh0 = Math.max(4, Math.round(u * 1.0)), hd = Math.max(2, Math.round(u * 0.34)), dr = WASH_DRESS[Math.floor(washHash(c.x * 5.3, c.y * 2.1) * WASH_DRESS.length)];
+  const ease = q => q * q * (3 - 2 * q), lgx = sx; // where the shirt hangs on the line: she pegs it up from there
+  let px, gy, dir;
+  if (ph === 2) { const q = ease(Math.min(1, (now - e.t1) / (e.t2 - e.t1))); px = bx + (lx - bx) * q; gy = by + (ly - by) * q; dir = lx >= bx ? 1 : -1; }
+  else if (ph === 3) { px = lx - (lx >= bx ? 1 : -1) * (fw >> 1) - (lx >= bx ? fw : 0) * 0; gy = ly; dir = lx >= bx ? 1 : -1; }
+  else if (ph === 4) { const q = ease(Math.min(1, (now - e.t3) / (e.t4 - e.t3))); px = lx + (lgx - lx) * q; gy = ly + (by - ly) * q; dir = lgx >= lx ? 1 : -1; }
+  else { px = lgx - fw - 1; gy = by; dir = 1; }
+  const walk = ph === 2 || ph === 4, fh = ph === 3 ? Math.max(3, fh0 - Math.max(1, fh0 >> 2)) : fh0; // she stoops to pick it up
+  const fx = Math.round(px - (fw >> 1)), fy = Math.round(gy), stp = walk && Math.sin(now * 11) > 0;
+  for (let r = 0; r < fh; r++) for (let q = 0; q < fw; q++) { const ap = fw > 2 && q === (fw >> 1) && r > 0 && r <= (fh >> 1), k = q === fw - 1 ? 0.82 : 1;
+    if (r === 0 && walk && (q === 0) === stp && fw > 1) continue; // a stride: one foot forward, then the other
+    put(fx + q, fy - r, ap ? 236 : dr[0] * k, ap ? 232 : dr[1] * k, ap ? 222 : dr[2] * k); } // dress, white apron
+  const hx = fx + ((fw - hd) >> 1) + (ph === 3 ? dir : 0), hy = fy - fh - hd + 1;
+  for (let r = 0; r < hd; r++) for (let q = 0; q < hd; q++) put(hx + q, hy + r, 236, 196, 164); // head
+  for (let q = -1; q <= hd; q++) put(hx + q, hy - 1, 196, 72, 70); // red headscarf
+  const ax = dir > 0 ? fx + fw : fx - 1, ay = fy - fh + 1;
+  if (ph === 3) { for (let py = ay; py <= fy; py++) put(ax, py, 226, 186, 156); } // the arm down to the shirt in the grass
+  else if (ph === 4) { const cw = Math.max(2, Math.round(W * 0.8)), cy = ay + (fh >> 2); // carried back held out in front, bunched up
+    put(ax, cy, 226, 186, 156); for (let r = 0; r < 2; r++) for (let q = 0; q < cw; q++) sh(dir > 0 ? ax + 1 + q : ax - 1 - q, cy + r - (r ? 0 : 0), r ? 0.8 : 0.95); }
+  else if (ph === 5) { const tx = Math.round(sx) - (W >> 1), ty = Math.round(sy); // pegging it up again: the arm up to the line, the shirt hanging from it
+    for (let py = Math.min(ay, ty); py <= Math.max(ay, ty); py++) put(fx + fw, py, 226, 186, 156);
+    for (let r = 0; r < Hh; r++) for (let q = 0; q < W; q++) sh(tx + q + 1, ty + r, r === Hh - 1 ? 0.78 : q === W - 1 ? 0.86 : 1); }
+  st.shirtFetch = ph; st.shirtFetchAt = [fx, fy];
 }
 // little cottages, rasterised into the tilt buffer back to front (after the trees, so they stand
 // in their cleared gardens): cream walls, a sun-lit gable roof, a door and a window that glows when
@@ -2990,7 +3034,7 @@ function gustStep(S) { // once a frame, before the cottages are drawn
   st.gustG = f < 0 ? 0 : Math.pow(Math.sin(Math.PI * Math.min(1, f)), 0.8); st.gustOn = st.gustG > 0.02; st.gustN = GUST.n; st.washBillow = 0; st.billowMax = 0; st.billowAt = null;
 }
 function rasterCottages(T, data) {
-  st.washMs = (st.washMs || 0) * 0.9 + (st.washAcc || 0) * 0.1; st.washAcc = 0; st.washLines = 0; st.washKn = 0; st.washFolk = 0; st.washScarf = 0; st.washScarfAt = null; st.washFolkBusy = 0; st.washFolkAt = null; st.washReach = 0; st.washDown = 0; st.washBasket = 0; st.washPieces = 0; st.washFull = 0; st.washSway = 0; st.washAt = null; st.washDayN = washDay(st.S); st.washWind = petalWind(); gustStep(st.S); st.sheetFly = 0; st.sheetLying = 0; st.sheetSnag = 0; st.sheetAt = null; st.washSheets = 0; st.washGaps = 0; sheetStorm(st.S);
+  st.washMs = (st.washMs || 0) * 0.9 + (st.washAcc || 0) * 0.1; st.washAcc = 0; st.washLines = 0; st.washKn = 0; st.washFolk = 0; st.washScarf = 0; st.washScarfAt = null; st.washFolkBusy = 0; st.washFolkAt = null; st.washReach = 0; st.washDown = 0; st.washBasket = 0; st.washPieces = 0; st.washFull = 0; st.washSway = 0; st.washAt = null; st.washDayN = washDay(st.S); st.washWind = petalWind(); gustStep(st.S); st.sheetFly = 0; st.sheetLying = 0; st.sheetSnag = 0; st.sheetAt = null; st.shirtFetch = 0; st.shirtFetchAt = null; st.washSheets = 0; st.washGaps = 0; sheetStorm(st.S);
   const S = st.S, N = S.N, ow = T.ow, oh = T.oh, pick = T.pick, cp = T.cp; let n = 0;
   const list = S.cottages.map(c => [c, LV.cottageCell(S, c)]).sort((a, b) => a[1] - b[1]); st.wellsDrawn = 0; st.bucketsDrawn = 0; st.bucketsMoving = 0; st.bucketsDown = 0; st.bucketYs = []; st.bucketDt = Math.max(0, Math.min(0.25, st.time - (st.bucketT == null ? st.time : st.bucketT))); st.bucketT = st.time; st.wins = []; st.lamps = []; st.snowmenDrawn = 0; st.roofsSnowy = 0; st.icicles = 0; st.drips = []; st.iceMelting = 0; st.sacksDrawn = 0; st.sackMills = 0; st.sackFull = 0;
   const put = (px, py, r, g, b) => { if (px < 0 || py < 0 || px >= ow || py >= oh) return; const q = (py * ow + px) * 4; data[q] = r; data[q + 1] = g; data[q + 2] = b; data[q + 3] = 255; };
@@ -3147,7 +3191,8 @@ function rasterCottages(T, data) {
         }
         st.washFull++;
         const busy = washBusy(c, st.washDayN, LT.h), wt = washTimes(c, st.washDayN);
-        if (busy && wt) { // the washerwoman at the line with her basket: pegging the next piece up, or unpegging the last one
+        const away = SHT.fly && SHT.fly.c === c && SHT.fly.fe && now >= SHT.fly.fe.t1; // out fetching the blown shirt (shirtFetchDraw)
+        if (busy && wt && !away) { // the washerwoman at the line with her basket: pegging the next piece up, or unpegging the last one
           const fw = Math.max(2, Math.round(u * 0.5)), fh = Math.max(4, Math.round(u * 1.0)), hd = Math.max(2, Math.round(u * 0.34));
           const fx = Math.max(lx0 + 2, Math.min(lx1 - fw - 1, px0)), dr = WASH_DRESS[Math.floor(washHash(c.x * 5.3, c.y * 2.1) * WASH_DRESS.length)];
           const reach = Math.sin(now * 3.1 + c.x * 31) > -0.2; // arms up at the line most of the time, now and then down to the basket
@@ -8531,7 +8576,7 @@ addEventListener('pagehide', () => autoSave('pagehide'));
 window.LV_AUTO = { AS, save: autoSave, get: asGet, put: asPut, clear: asClear, restore: autoRestore };
 
 
-window.__lv = { st, GUST, GUST_DUR, SHIRT_P, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
+window.__lv = { st, GUST, GUST_DUR, SHIRT_P, FETCH_WAIT, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
 updUI(); updSound();
 const rawHash = (location.hash || '').slice(1);
 let fromHash = ''; try { fromHash = decodeURIComponent(rawHash); } catch (e) { fromHash = ''; }
