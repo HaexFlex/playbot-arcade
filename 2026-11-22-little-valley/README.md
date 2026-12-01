@@ -269,6 +269,13 @@ for a coin, a soft tock for a cookie). In fresh snow the three leave a trail of 
 a frame. `screenshot-starsingers.png` shows them singing at a lit door on a snowy evening (small at this size);
 `tools/starsingers-check.js` checks it on a desktop and a phone.
 
+**A dog at the door**: now and then (about one round in three) a little brown dog with a white chest trots out of the
+lit doorway at one of the doors, stands beside the star singers and yaps at them three times (its head jerks up and little
+bark marks fly from its muzzle; with sound on a high little 'wuff' each), then sits wagging its tail until the door closes
+and trots back in. Only one dog a round; the first one in a valley gives a hint (English and German).
+`screenshot-doordog.png` shows it beside the three kings at a lit door on a winter evening (tiny at this size);
+`tools/doordog-check.js` checks it on a desktop and a phone.
+
 **New Year's fireworks**: on the night the year turns (the midnight nearest to the turn of the year, from about 23:45 to
 00:45, with seasons on), if the valley has a village, the villagers set off a small fireworks show: over about 26 seconds
 a handful of rockets (14, or 8 on a phone) rise from the cottages on thin glowing trails and burst into a ball, a ring or
