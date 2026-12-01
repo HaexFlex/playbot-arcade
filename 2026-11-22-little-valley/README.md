@@ -273,6 +273,10 @@ a frame. `screenshot-starsingers.png` shows them singing at a lit door on a snow
 lit doorway at one of the doors, stands beside the star singers and yaps at them three times (its head jerks up and little
 bark marks fly from its muzzle; with sound on a high little 'wuff' each), then sits wagging its tail until the door closes
 and trots back in. Only one dog a round; the first one in a valley gives a hint (English and German).
+Often (about three dogs in five) it does not go in at once: it stays out while the lintel is chalked, then trots after
+the singers a few steps towards the next door, until the door opens a crack and the grown-up whistles (little whistle
+marks over the door; with sound on a short two-note 'pfiff'). The dog stops, turns and trots back in. The first time in
+a valley gives a hint too.
 `screenshot-doordog.png` shows it beside the three kings at a lit door on a winter evening (tiny at this size);
 `tools/doordog-check.js` checks it on a desktop and a phone.
 
