@@ -301,6 +301,11 @@ doorstep, looks up and points at it for a moment before going back in. Both give
 cottage stands nearby, the pointer calls a tiny "Look!" (in German "Lueg!") and a neighbour steps out of that door too,
 looks up where it points and goes back in just after it (a hint the first time). `screenshot-lueg.png` is a close-up of the call. `screenshot-meteor2.png` shows a fireball over the valley with a
 close-up of someone pointing up from a lit doorstep (tiny at this size).
+Late on a star singer evening (shooting stars start once it is properly dark, from about 20:40) a fireball may go over
+while the three kings are out: the star bearer stops, tips its head back and lifts its star up after the fireball, and
+the other two look up a moment later. On the way the little procession waits until they have looked; at a door the
+carol goes on, only the star bearer stops singing (a hint the first time). `screenshot-sgup.png` shows a fireball above
+the valley and, in the inset, the star bearer's star raised after it (`tools/starsingers-check.js` checks it).
 `screenshot-meteors.png` shows a fireball over the snowy valley at night;
 `tools/meteors-check.js` checks it on a desktop and a phone.
 
