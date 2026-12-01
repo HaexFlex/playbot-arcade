@@ -294,7 +294,11 @@ the right as if from one point in the sky; mid winter is the peak of the shower,
 a bright fireball with a green glow and sparks dropping off it (with sound on a faint glassy shimmer). Tap or click a
 shooting star while it flies and you make a wish: it bursts into a little gold star with glitter and a soft three-note
 chime. The first shooting star and the first wish in a valley give a hint (English and German).
-Every shooting star you catch counts for the 🌠 wish 'Wishes on shooting stars' (1, 3 and 6 caught for the stars).
+Every shooting star you catch counts for the 🌠 wish 'Wishes on shooting stars' (1, 3 and 6 caught for the stars);
+a caught fireball counts double. Now and then two shooting stars fall at once from the same point in the sky (a double
+meteor), and when a bright fireball goes over, someone (now and then a child) steps out of a lit cottage door onto the
+doorstep, looks up and points at it for a moment before going back in. Both give a hint the first time. `screenshot-meteor2.png` shows a fireball over the valley with a
+close-up of someone pointing up from a lit doorstep (tiny at this size).
 `screenshot-meteors.png` shows a fireball over the snowy valley at night;
 `tools/meteors-check.js` checks it on a desktop and a phone.
 
