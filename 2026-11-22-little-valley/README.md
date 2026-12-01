@@ -297,7 +297,9 @@ chime. The first shooting star and the first wish in a valley give a hint (Engli
 Every shooting star you catch counts for the 🌠 wish 'Wishes on shooting stars' (1, 3 and 6 caught for the stars);
 a caught fireball counts double. Now and then two shooting stars fall at once from the same point in the sky (a double
 meteor), and when a bright fireball goes over, someone (now and then a child) steps out of a lit cottage door onto the
-doorstep, looks up and points at it for a moment before going back in. Both give a hint the first time. `screenshot-meteor2.png` shows a fireball over the valley with a
+doorstep, looks up and points at it for a moment before going back in. Both give a hint the first time. When another lit
+cottage stands nearby, the pointer calls a tiny "Look!" (in German "Lueg!") and a neighbour steps out of that door too,
+looks up where it points and goes back in just after it (a hint the first time). `screenshot-lueg.png` is a close-up of the call. `screenshot-meteor2.png` shows a fireball over the valley with a
 close-up of someone pointing up from a lit doorstep (tiny at this size).
 `screenshot-meteors.png` shows a fireball over the snowy valley at night;
 `tools/meteors-check.js` checks it on a desktop and a phone.
