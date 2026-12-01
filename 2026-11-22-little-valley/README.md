@@ -281,6 +281,13 @@ Each evening you catch the star singers singing at a door counts for the 🌟 wi
 `screenshot-doordog.png` shows it beside the three kings at a lit door on a winter evening (tiny at this size);
 `tools/doordog-check.js` checks it on a desktop and a phone.
 
+**A cat in the window**: now and then (about one door in three) while the star singers sing, a small dark cat
+appears on the sill of a lit window of a house nearby (another house when there is one, never the dog's). Its head
+follows the singers as they move, its tail sways and flicks now and then, and when they walk off it slips away from the
+window. Only one cat a round; the first one in a valley gives a hint (English and German).
+`screenshot-catwindow.png` shows it watching the three kings from the next house's yellow window (tiny at this size);
+`tools/catwindow-check.js` checks it on a desktop and a phone.
+
 **New Year's fireworks**: on the night the year turns (the midnight nearest to the turn of the year, from about 23:45 to
 00:45, with seasons on), if the valley has a village, the villagers set off a small fireworks show: over about 26 seconds
 a handful of rockets (14, or 8 on a phone) rise from the cottages on thin glowing trails and burst into a ball, a ring or
