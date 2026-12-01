@@ -306,6 +306,10 @@ while the three kings are out: the star bearer stops, tips its head back and lif
 the other two look up a moment later. On the way the little procession waits until they have looked; at a door the
 carol goes on, only the star bearer stops singing (a hint the first time). `screenshot-sgup.png` shows a fireball above
 the valley and, in the inset, the star bearer's star raised after it (`tools/starsingers-check.js` checks it).
+If the window cat is sitting in its window just then, it looks up too: its head lifts on a stretched neck, its tail gives one
+startled flick, its eyes follow the fireball across the sky and stay a moment where it went out, then it settles back to
+watching the singers (a hint the first time; `screenshot-catup.png`: the fireball over the valley and, in the inset, the cat
+looking up from its yellow window; `tools/catwindow-check.js` checks it).
 `screenshot-meteors.png` shows a fireball over the snowy valley at night;
 `tools/meteors-check.js` checks it on a desktop and a phone.
 
