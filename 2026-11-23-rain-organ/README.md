@@ -2,18 +2,39 @@
 
 A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one cloud every second eighth, the other every third, so they drift in and out of step). Drag to draw leaves under them. A drop that hits a leaf bounces off and rings a note: short leaves ring high, long leaves ring low, always in C major pentatonic, so whatever you build sounds friendly. Tilted leaves pass the drop on to the next one, so a drawing turns into a little piece that plays itself.
 
-- Tap ✏️ Draw again to pick the leaf material: 🪵 wood (marimba), 🔔 glass (bell) or 🌾 reed (soft pluck).
+![Rain Organ at dusk](rain-organ.gif)
+
+**How to play**
 - Drag: draw a leaf (the note name shows while you draw). Drag a cloud to move it.
-- Erase (E): tap or swipe over leaves to remove them. Clear removes all.
+- Tap ✏️ Draw again to pick the leaf material: 🪵 wood (marimba), 🔔 glass (bell) or 🌾 reed (soft pluck).
+- Tap a cloud to change its rhythm (a drop every 2, 3, 4 or 6 eighths; dots show the cycle). Tap empty sky for a third cloud.
+- Erase (E): tap or swipe over leaves to remove them. 🗑 Clear removes all.
 - 🎹 Compose (C): tap a short tune (up to 8 notes) on the little keyboard, pick a cloud, and press "Let it rain": the cloud builds a falling path of leaves that one drop rings in exactly that order. Drag the cloud and its tune moves with it.
-- 🎵 Pieces: three built-in two-cloud pieces (Lullaby, Waterwheel, Bells), laid out by the same composer.
-- 🔗 Share: copies a link that carries your drawing.
+- 🎵 Pieces: four built-in pieces (Lullaby, Waterwheel, Bells, Three Clouds), laid out by the same composer.
+- 🔗 Share: copies a link that carries your drawing. Your drawing is also kept on this device.
 - Pause (Space), sound on/off (M). Sound starts with your first tap.
-- Drops throw tiny droplets off the leaves they ring and ripple the puddle; notes ring in a soft, small room (a gentle reverb).
+
+**The corner buttons (top right, top to bottom)**
+- 🌗 Sky (N): follows your local time of day (dawn, day, dusk, night, with soft blends); tap to pin it to 🌅 dawn, ☀️ day, 🌇 dusk or 🌙 night, and once more for 🌗 auto again. At night a few stars and a soft crescent moon show and the leaves glow a little.
+- 84 Tempo (T): 72 / 84 / 96 bpm.
+- ⏺ Record (R): up to 30 s of your rain as an audio file. Everything you hear goes in (notes, echo, room, puddle plips, the rain hiss), with a soft fade in and out. Tap again to stop early; then a small box lets you listen, ⬇ save the file (`rain-organ-<date>-<time>.webm`, or `.m4a` on iPhone/Safari) or 📤 share it straight to a chat on phones. Browsers without audio recording simply don't show the button.
+- 🏠 Room (H): how the notes ring: 🏠 a small room (the gentle default), ⛪ a big hall (its own longer, darker 3.4 s tail on top of a little room), or ▫️ dry (only the echo).
+- Every choice is kept on this device.
+
+**Little things to notice**
+- Drops throw tiny droplets off the leaves they ring and ripple the puddle at the bottom, which plips softly.
 - Grace notes: when a droplet thrown off one leaf lands on another leaf, that leaf answers with a tiny, quiet "tink" an octave up and glows faintly. They stay sparse on purpose (at most about ten a second, each leaf at most four), and they never change the music itself.
-- 🌗 (top right, or N): the sky follows your local time of day (dawn, day, dusk, night, with soft blends); tap to pin it to 🌅 dawn, ☀️ day, 🌇 dusk or 🌙 night, and once more for 🌗 auto again. At night a few stars and a soft crescent moon show and the leaves glow a little. The choice is kept.
-- Your drawing is kept on this device.
-- ⏺ (top right, under the tempo, or R): record up to 30 s of your rain as an audio file. Everything you hear goes in (notes, echo, room, puddle plips, the rain hiss), with a soft fade in and out. Tap again to stop early; then a small box lets you listen, ⬇ save the file (`rain-organ-<date>-<time>.webm`, or `.m4a` on iPhone/Safari) or 📤 share it straight to a chat on phones. Browsers without audio recording simply don't show the button.
+- Every few minutes a shower passes (key W calls one): the far rain thickens, the hiss swells, and by day a faint rainbow follows.
+- English and Swiss German: the EN/DE switch in the corner.
+
+## v1.8 (2026-12-02)
+- 🏠 Room button (key H): small room (as before), big hall or dry. The hall is a real second space: a longer (3.4 s), darker impulse mixed with a little of the room, and it only runs while you have it picked (it rings out, then switches off, so phones don't pay for it). Saved on this device.
+- The last English leftovers in the German UI are translated (the canvas label and the three "Draw … leaves" button hints).
+- Card GIF refreshed: the Waterwheel piece under the dusk sky, 426 KB.
+- README reorganised: how to play, the corner buttons, little things to notice.
+
+## v1.7 (2026-12-02)
+- The sky button cycles auto → 🌅 dawn → ☀️ day → 🌇 dusk → 🌙 night; night gets a soft crescent moon, dawn is warmer and lighter.
 
 ## v1.6 (2026-11-30)
 - Recordings know their length: Chrome's .webm files now carry their real duration, so players show the length at once and can jump around in it (other formats and odd files are left as they are).
@@ -40,8 +61,7 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - Tempo button in the corner: 72 / 84 / 96 bpm (key T), remembered on this device.
 - Passing showers: every few minutes the far rain thickens and the hiss swells for about 45 s, and by day a faint rainbow follows (key W calls one). Pure mood: the music never changes.
 - The melody pad composes in small slices, so even a hard tune never freezes the page.
-- Share links, autosave, phone/tablet/desktop layouts (toolbar fits from 360 px), keyboard keys (D, E, C, N, M, Space, Esc), labelled buttons for screen readers, first-run tips.
+- Share links, autosave, phone/tablet/desktop layouts (toolbar fits from 360 px), keyboard keys (D, E, C, N, M, Space, Esc; later also T, W, R, H), labelled buttons for screen readers, first-run tips.
 
-One self-contained `index.html` built from `src/` with `node tools/build.js`. Tests: `node tools/test.js` (music mapping, bounce maths, the composer), `node tools/pad-check.js` (headless: the melody pad on desktop and phone), `node tools/mat-check.js` (materials, share/reload, puddle), `node tools/rhythm-check.js` (cloud rhythms), `node tools/clouds-check.js` (the third cloud), `node tools/fx-check.js` (droplets, puddle rings, reverb, and running without audio), `node tools/sky-check.js` (day/night skies, the saved 5-step sky toggle, toolbar fit at 360/844/1280, button labels, first-run tip), `node tools/spread-check.js` (every piece reaches down the field on 390x844 and 360x780 portrait, 844x390 landscape and desktop, 0 crossings, melodies in order, the pad on a tall field), `node tools/grace-check.js` (grace notes on desk, phone and without audio: one tink per droplet from another leaf, never from puddle, rising or own droplets, the rate limits, identical music with or without droplets, sparse in every piece), `node tools/len-check.js` (recordings carry their length: Duration written into Chrome's webm, finite length and seeking at once, same decoded audio, odd files untouched; desk + 390 phone), `node tools/rec-check.js` (the recorder on desktop, 844 landscape and a 360 phone: a real, decodable, non-silent file, the countdown, auto-stop at the limit, the box, and no button where MediaRecorder is missing), `node tools/shot.js` (headless smoke check and screenshots), `node tools/phase-shots.js [de]` (one screenshot per sky phase, desk + phone, into scratch/).
+One self-contained `index.html` built from `src/` with `node tools/build.js`. Tests: `node tools/test.js` (music mapping, bounce maths, the composer), `node tools/pad-check.js` (headless: the melody pad on desktop and phone), `node tools/mat-check.js` (materials, share/reload, puddle), `node tools/rhythm-check.js` (cloud rhythms), `node tools/clouds-check.js` (the third cloud), `node tools/fx-check.js` (droplets, puddle rings, reverb, and running without audio), `node tools/sky-check.js` (day/night skies, the saved 5-step sky toggle, toolbar fit at 360/844/1280, button labels, first-run tip), `node tools/spread-check.js` (every piece reaches down the field on 390x844 and 360x780 portrait, 844x390 landscape and desktop, 0 crossings, melodies in order, the pad on a tall field), `node tools/grace-check.js` (grace notes on desk, phone and without audio: one tink per droplet from another leaf, never from puddle, rising or own droplets, the rate limits, identical music with or without droplets, sparse in every piece), `node tools/len-check.js` (recordings carry their length: Duration written into Chrome's webm, finite length and seeking at once, same decoded audio, odd files untouched; desk + 390 phone), `node tools/rec-check.js` (the recorder on desktop, 844 landscape and a 360 phone: a real, decodable, non-silent file, the countdown, auto-stop at the limit, the box, and no button where MediaRecorder is missing), `node tools/shot.js` (headless smoke check and screenshots), `node tools/phase-shots.js [de]` (one screenshot per sky phase, desk + phone, into scratch/), `node tools/room-check.js` (the 🏠 reverb button: cycle, key H, the reverb gain follows, saved across reloads, fits clear of the toolbar and the other corner buttons at 1280/844/360, German labels), `node tools/room-shots.js` (German screenshots with the hall picked), `node tools/make-gif.js` (the card GIF).
 
-![Rain Organ](rain-organ.gif)

@@ -27,8 +27,8 @@ Not a game with goals: a sound toy and a little generative-music study.
 4. Done: headless checks (shot.js, pad-check.js, mat-check.js) and the card GIF (tools/make-gif.js, rain-organ.gif 412 KB).
 
 ## Next steps (after 2026-11-23 22:06)
-- Done: day/night palette (2026-11-23, v1.0) and the 4-phase sky override with moon (2026-12-02, v1.7). Still open: refresh the card GIF (current one is 469 KB, day only; aim for < 450 KB, maybe dusk), README pass.
-- Maybe: a reverb amount in a settings corner; droplets that ring a tiny note if they land on another leaf (careful: noise).
+- Done: day/night palette (2026-11-23, v1.0) and the 4-phase sky override with moon (2026-12-02, v1.7). Done 2026-12-02 (v1.8): card GIF refresh (dusk, 426 KB), README pass, reverb amount (🏠 corner button).
+- Maybe: droplets that ring a tiny note if they land on another leaf (careful: noise).
 
 ## Checklist (every step)
 - [ ] build, tests pass, look at a screenshot, publish if the project is listed in publish.sh
@@ -73,3 +73,12 @@ Update 2026-11-30 (grace notes, v1.5): `graceHit(q)` runs for every falling spra
 - [x] Labels are whole phrases per phase (`SKY_NOW`, `SKY_FIX`, `SKY_SAY`), with de-CH overrides in /workspace/i18n/work/overrides.json ("rain-organ"; backup overrides.json.bak-2026-12-02). This fixes the old "(jetzt night)" leftover: i18n-check now shows only the 4 known title leftovers.
 - [x] Checks: test.js 20/20, sky-check 36 ok (5-step cycle + reload on desk, 844 landscape, 360 phone), shot, pad, mat, rhythm, clouds, fx, tempo all ok, 0 console errors. New tools/phase-shots.js [de]. Card screenshot.png is now the desk dusk shot. Backup: scratch/src-sky4-pre.
 - Next: the card GIF refresh (< 450 KB) and a README pass; maybe a reverb amount in a settings corner.
+
+## Update 2026-12-02 (v1.8, extra-budget polish): room button, German leftovers, dusk GIF, README pass
+- [x] 🏠 Room corner button (key H, under ⏺; moves up into the ⏺ slot where recording is missing): cycles 🏠 small room (0.18, the old default, so nothing changes for anyone) → ⛪ big hall (0.42) → ▫️ dry (0, only the echo). The reverb gain glides there (setTargetAtTime 0.08 s; set directly while the context is suspended); saved under rain-organ-room; a hint and a sample note confirm the change.
+- [x] German: the 4 known title leftovers are gone (canvas aria-label and the three "Draw wood/glass/reed leaves (D); …" titles get whole-phrase de-CH overrides), plus all room strings (Hall: trocken / kleiner Raum / grosser Saal; no ß). i18n-check: 0 leftovers, 0 errors, 0 overflow.
+- [x] Card GIF: make-gif.js now films the Waterwheel piece under the dusk sky with all corner buttons and the EN/DE switch hidden: 60 frames, 426 KB (was 469 KB day). Old one in scratch/rain-organ.gif.pre-dusk.
+- [x] README pass: GIF on top; how to play / the corner buttons / little things to notice; four pieces (not three), cloud rhythm taps and the third cloud, tempo and showers in the main list; v1.7 and v1.8 sections; new tools listed.
+- [x] Checks: test.js 20/20, new tools/room-check.js all ok (desk, 844 landscape, 360 phone; it waits up to 3 s for the first audio device), sky, shot, pad, mat, rhythm, clouds, fx, tempo, rec, grace all ok, 0 console errors. Looked at scratch/room-phone-de.png and room-land-de.png (tools/room-shots.js). Backup: scratch/src-room-pre (+ PLAN/README/index/overrides .pre-room).
+- [x] Hall step (07:1x): the hall is no longer just "more of the room": its own impulse (makeIR 3.4 s, decay pow 2.1, darker noise smooth 0.72) next to the room (1.8 s); ROOM_MIX room [0.18, 0], hall [0.08, 0.34], dry [0, 0] (ROOM_WET keeps the sums for checks). The hall convolver is connected only while picked and unlinked 3.6 s after leaving it (tail rings out). room-check + 1 check (linked / still ringing / unlinked); test, fx, rec, sky, grace, tempo, shot, pad, mat, rhythm, clouds all ok; i18n-check 0 leftovers. Backup scratch/src-hall-pre.
+- Next (open ideas): a gentle low-pass "behind glass" mode; let the hall widen the stereo of the far rain too.
