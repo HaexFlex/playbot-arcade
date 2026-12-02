@@ -13,7 +13,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 button{font:inherit;color:#f6efe4;background:rgba(255,236,210,.08);border:1px solid rgba(255,220,180,.16);border-radius:12px;cursor:pointer;touch-action:manipulation}
 button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
 button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
-#top{position:fixed;z-index:3;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:16px;background:rgba(42,24,16,.78);border:1px solid rgba(255,220,180,.14);backdrop-filter:blur(8px);box-sizing:border-box}
+#back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(42,24,16,.88);color:#f6efe4;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
+#top{position:fixed;z-index:3;top:calc(max(8px,env(safe-area-inset-top)) + 40px);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:16px;background:rgba(42,24,16,.78);border:1px solid rgba(255,220,180,.14);backdrop-filter:blur(8px);box-sizing:border-box}
 #top strong{font-size:17px;letter-spacing:.01em;padding:0 4px}
 #count{margin-left:auto;font-size:13px;opacity:.9;white-space:nowrap}
 #top button{min-height:40px;padding:6px 10px;font-size:15px}
@@ -51,6 +52,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
 </style>
 </head>
 <body>
+<a id="back" href="../">Zurück</a>
 <canvas id="c" aria-label="Murmelbahn, eine Kugelbahn aus Holz. Im Bauen Teile setzen, im Spielen Murmeln laufen lassen."></canvas>
 <div id="top">
   <strong>Murmelbahn</strong>
@@ -134,7 +136,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
   let selected = 0;
   let rate = 1;
   let soundOn = false;
-  let basket = 0, lost = 0, nan = 0, deep = 0, tunnel = 0, spawned = 0;
+  let basket = 0, bestBasket = 0, lost = 0, nan = 0, deep = 0, tunnel = 0, spawned = 0;
   let spawnAcc = 0, dispCursor = 0, spawnN = 0;
   let undo = [];
   let cell = 40, originX = 0, originY = 0, panX = 0, panY = 0, fitAll = true;
@@ -143,7 +145,6 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
   let hintT = 0;
   let hintArmed = false;
   function armHint() {
-    if (hintArmed) return;
     hintArmed = true;
     $('hint').classList.remove('gone');
     hintT = 7;
@@ -531,6 +532,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
           }
           if (caught) {
             basket++;
+            if (basket > bestBasket) { bestBasket = basket; save(); }
             const arr = pile[caught.id] || (pile[caught.id] = []);
             arr.push(b.col);
             if (arr.length > 10) arr.shift();
@@ -632,7 +634,16 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
   function save() {
     try {
       const slim = parts.map(p => ({ t: p.t, x: p.x, y: p.y, r: p.r, s: p.s }));
-      localStorage.setItem(KEY, JSON.stringify({ v: 1, rate, parts: slim }));
+      let prev = {};
+      try {
+        const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (d && typeof d === 'object') prev = d;
+      } catch (e) {}
+      prev.v = 1;
+      prev.rate = rate;
+      prev.parts = slim;
+      prev.best = bestBasket | 0;
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (e) { /* private mode */ }
   }
   function snapshot() { undo.push(hashNow()); if (undo.length > 50) undo.shift(); }
@@ -692,7 +703,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
     $('bSound').setAttribute('aria-label', soundOn ? 'Ton ist ein. Tippen zum Ausschalten' : 'Ton ist aus. Tippen zum Einschalten');
     $('bSound').textContent = soundOn ? 'Ton an' : 'Ton';
     $('bRate').textContent = 'Takt: ' + RATE_NAME[rate];
-    $('korb').textContent = 'Im Korb ' + basket;
+    $('korb').textContent = bestBasket > 0 ? ('Im Korb ' + basket + ' · Rekord ' + bestBasket) : ('Im Korb ' + basket);
     $('weg').textContent = 'unterwegs ' + balls.length;
     for (const btn of pal.children) btn.classList.toggle('on', btn.dataset.t === tool);
   }
@@ -1132,7 +1143,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
       b.addEventListener('click', () => { tool = t; selected = 0; syncUI(); });
       pal.appendChild(b);
     }
-    $('bBuild').onclick = () => { mode = 'build'; resetRun(); syncUI(); armHint(); };
+    $('bBuild').onclick = () => { mode = 'build'; resetRun(); syncUI(); $('hint').textContent = 'Tippe ins Raster, um ein Teil zu setzen. Nochmals tippen wählt es. Drehen, Grösse und Entfernen gelten für die Auswahl.'; armHint(); };
     $('bPlay').onclick = () => { mode = 'play'; resetRun(); syncUI(); hideHint(); };
     $('bSound').onclick = () => {
       soundOn = !soundOn;
@@ -1231,7 +1242,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
       guard++;
     }
     draw();
-    $('korb').textContent = 'Im Korb ' + basket;
+    $('korb').textContent = bestBasket > 0 ? ('Im Korb ' + basket + ' · Rekord ' + bestBasket) : ('Im Korb ' + basket);
     $('weg').textContent = 'unterwegs ' + balls.length;
     simTimes.push(performance.now() - t0);
     if (simTimes.length > 120) simTimes.shift();
@@ -1244,11 +1255,14 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
     if (!fromHash) {
       let stored = null;
       try { stored = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { stored = null; }
+      if (stored && Number.isFinite(+stored.best)) bestBasket = Math.max(0, stored.best | 0);
       if (stored && stored.v === 1 && Array.isArray(stored.parts) && stored.parts.length) {
         applyList(stored.parts, stored.rate | 0, false);
       } else loadExample('bach');
     }
     mode = 'play';
+    $('hint').textContent = 'Murmeln laufen in den Korb. Bauen ändert die Bahn. Der Rekord bleibt.';
+    armHint();
     layout();
     syncUI();
     requestAnimationFrame(loop);
@@ -1287,7 +1301,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or","· Ton":"· Sound","Aktionen":"Actions","Bach":"Brook","Bauen":"Build","Beispiel":"Example","Beispiel:":"Example:","Beispiele":"Examples","Drehen":"Turn","Eine ruhige Treppe bis in den Korb":"A calm staircase right into the basket","Entfernen":"Remove","Geleert":"Emptied","Gerade":"Straight","Glocke":"Bell","Grad":"Degree","Grösse":"Size","Grösse der Glocke oder des Klangstabs":"Size of the bell or chime bar","Heberad":"Lift wheel","Heberad, Spirale, Weiche, Wippe, Trampolin":"Lift wheel, spiral, switch, seesaw, trampoline","Holz":"Wood","Im Korb":"In the basket","Im Korb 0":"In the basket 0","Im Korb #":"In the basket #","Kein Platz hier":"No room here","Klangstab":"Chime bar","Klangstäbe spielen eine kleine Weise":"Chime bars play a little tune","Korb":"Basket","Kugel":"Sphere","Kurve":"Curve","Langsam":"Slow","Leer":"Empty","Leeren":"Clear","Link kopiert":"Link copied","Link steht in der Adresszeile":"Link is in the address bar","Melodie":"Melody","Mittel":"Medium","Murmelbahn":"Marble Run","Murmelbahn, eine Kugelbahn aus Holz. Im Bauen Teile setzen, im Spielen Murmeln laufen lassen.":"Marble run, a wooden ball track. In Build place pieces, in Play let marbles roll.","Nächstes Teil: Drehung":"Next piece: rotation","Nichts gewählt":"Nothing selected","Nichts zum Rückgängigmachen":"Nothing to undo","Nochmal":"Again","Platz":"Slot","Rampe":"Ramp","Rasch":"Fast","Rückgängig":"Undo","Schliessen":"Close","Schnell":"Fast","Spender":"Dispenser","Spielen":"Play","Spirale":"Spiral","Takt":"Rhythm","Takt:":"Rhythm:","Teile":"Pieces","Teilen":"Share","Tempo der Murmeln":"Speed of the marbles","Tipp":"Hint","Tippe ins Raster, um ein Teil zu setzen. Nochmals tippen wählt es. Drehen, Grösse und Entfernen gelten für die Auswahl.":"Tap the grid to place a piece. Tap again to select it. Rotate, Size and Remove apply to the selection.","Ton":"Sound","Ton an":"Sound on","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Ton ist ein. Tippen zum Ausschalten":"Sound is on. Tap to switch off","Trampolin":"Trampoline","Treppe":"Stairs","Trichter":"Funnel","Uhrwerk":"Clockwork","unterwegs 0":"on the way 0","unterwegs #":"on the way #","Weich":"Soft","Weiche":"Switch","Wippe":"Seesaw","Ton (M)":"Sound (M)","Rückgängig (Z)":"Undo (Z)","Drehen (R)":"Turn (R)","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Im Korb # · Rekord #":"In the basket # · Record #","Murmeln laufen in den Korb. Bauen ändert die Bahn. Der Rekord bleibt.":"Marbles run into the basket. Build changes the track. The record stays.","von":"of","und":"and","oder":"or","· Ton":"· Sound","Aktionen":"Actions","Bach":"Brook","Bauen":"Build","Beispiel":"Example","Beispiel:":"Example:","Beispiele":"Examples","Drehen":"Turn","Eine ruhige Treppe bis in den Korb":"A calm staircase right into the basket","Entfernen":"Remove","Geleert":"Emptied","Gerade":"Straight","Glocke":"Bell","Grad":"Degree","Grösse":"Size","Grösse der Glocke oder des Klangstabs":"Size of the bell or chime bar","Heberad":"Lift wheel","Heberad, Spirale, Weiche, Wippe, Trampolin":"Lift wheel, spiral, switch, seesaw, trampoline","Holz":"Wood","Im Korb":"In the basket","Im Korb 0":"In the basket 0","Im Korb #":"In the basket #","Kein Platz hier":"No room here","Klangstab":"Chime bar","Klangstäbe spielen eine kleine Weise":"Chime bars play a little tune","Korb":"Basket","Kugel":"Sphere","Kurve":"Curve","Langsam":"Slow","Leer":"Empty","Leeren":"Clear","Link kopiert":"Link copied","Link steht in der Adresszeile":"Link is in the address bar","Melodie":"Melody","Mittel":"Medium","Murmelbahn":"Marble Run","Murmelbahn, eine Kugelbahn aus Holz. Im Bauen Teile setzen, im Spielen Murmeln laufen lassen.":"Marble run, a wooden ball track. In Build place pieces, in Play let marbles roll.","Nächstes Teil: Drehung":"Next piece: rotation","Nichts gewählt":"Nothing selected","Nichts zum Rückgängigmachen":"Nothing to undo","Nochmal":"Again","Platz":"Slot","Rampe":"Ramp","Rasch":"Fast","Rückgängig":"Undo","Schliessen":"Close","Schnell":"Fast","Spender":"Dispenser","Spielen":"Play","Spirale":"Spiral","Takt":"Rhythm","Takt:":"Rhythm:","Teile":"Pieces","Teilen":"Share","Tempo der Murmeln":"Speed of the marbles","Tipp":"Hint","Tippe ins Raster, um ein Teil zu setzen. Nochmals tippen wählt es. Drehen, Grösse und Entfernen gelten für die Auswahl.":"Tap the grid to place a piece. Tap again to select it. Rotate, Size and Remove apply to the selection.","Ton":"Sound","Ton an":"Sound on","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Ton ist ein. Tippen zum Ausschalten":"Sound is on. Tap to switch off","Trampolin":"Trampoline","Treppe":"Stairs","Trichter":"Funnel","Uhrwerk":"Clockwork","unterwegs 0":"on the way 0","unterwegs #":"on the way #","Weich":"Soft","Weiche":"Switch","Wippe":"Seesaw","Ton (M)":"Sound (M)","Rückgängig (Z)":"Undo (Z)","Drehen (R)":"Turn (R)","lang":"long"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

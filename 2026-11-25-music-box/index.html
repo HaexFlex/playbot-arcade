@@ -12,6 +12,7 @@ html,body{margin:0;height:100%;background:#c49a6a;color:#3b2415;font-family:"Iow
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
 #main{flex:1 1 34%;min-height:190px;display:flex;flex-direction:column;min-width:0}
 header{padding:max(8px,env(safe-area-inset-top)) 12px 4px;display:flex;flex-direction:column;gap:2px}
+#back{align-self:flex-start;display:inline-flex;align-items:center;min-height:32px;margin:0 0 4px;padding:4px 10px;border-radius:999px;background:#3b2415;color:#f6e6cc;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:700;letter-spacing:.01em;line-height:1.1}
 #help,#hint{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px;line-height:1.3;opacity:.9}
 #hint{min-height:1.3em;font-weight:600}
@@ -22,10 +23,10 @@ canvas.hold{cursor:grabbing}
 #rollHead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 10px 2px;font-family:system-ui,sans-serif;font-size:13px}
 #wind{font-variant-numeric:tabular-nums;opacity:.8}
 #rollWrap{flex:1;min-height:0;overflow:auto;padding:2px 8px 6px;-webkit-overflow-scrolling:touch}
-#roll{--cell:22px;--row:20px;--lab:42px;width:max-content}
+#roll{--cell:32px;--row:32px;--lab:52px;width:max-content}
 #roll .ruler,#roll .row{display:grid;grid-template-columns:var(--lab) repeat(32,var(--cell));gap:3px;margin-bottom:3px;align-items:center}
-#roll .nl{font:600 10px/1.1 system-ui,sans-serif;text-align:right;padding-right:4px;opacity:.8}
-#roll .ruler i{font:600 9px/1 system-ui,sans-serif;font-style:normal;text-align:center;opacity:.55}
+#roll .nl{font:600 12px/1.1 system-ui,sans-serif;text-align:right;padding-right:4px;opacity:.8}
+#roll .ruler i{font:600 12px/1 system-ui,sans-serif;font-style:normal;text-align:center;opacity:.55}
 #roll .ruler i.now{opacity:1;color:#6b3a22}
 button{touch-action:manipulation}
 #roll button{width:var(--cell);height:var(--row);padding:0;border-radius:4px;border:1px solid #6b4528;background:radial-gradient(circle at 50% 40%,#a87848,#6a4326 70%);cursor:pointer}
@@ -37,8 +38,7 @@ button{touch-action:manipulation}
 #bar button{font:600 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;color:#3b2415;background:#f6e6cc;border:1px solid #8a5a32;border-radius:999px;padding:8px 10px;min-height:40px;cursor:pointer}
 #bar button.on,#bar button.sel{background:#6b3a22;color:#f8ecd8;border-color:#4a2614}
 #bar button.full{box-shadow:inset 0 -3px 0 #e0b03a}
-@media (pointer:coarse){#roll{--cell:24px;--row:22px}}
-@media (min-width:1100px){#roll{--cell:24px;--row:22px;--lab:48px}#help{font-size:14px}}
+@media (min-width:1100px){#help{font-size:14px}}
 @media (max-width:420px){#bar button{padding:8px 8px;font-size:13px}#help{display:none}}
 @media (orientation:landscape) and (max-height:560px){
   #app{flex-direction:row}
@@ -55,7 +55,8 @@ button{touch-action:manipulation}
 <body>
 <div id="app">
   <div id="main">
-    <header>
+      <header>
+      <a id="back" href="../">Zurück</a>
       <h1>Spieldosen-Werkstatt</h1>
       <p id="help">Tippe Stifte ins Raster. Drehe die Kurbel oder ziehe die Feder auf.</p>
       <p id="hint" role="status" aria-live="polite"></p>
@@ -132,7 +133,7 @@ button{touch-action:manipulation}
   const PIN_POOL = Array.from({ length: STEPS * TEETH }, () => ({ x: 0, y: 0, r: 0, a: 0, z: 0 }));
   const events = [];
   let sparkI = 0, scaleIx = 0, pos = -0.001, crankAngle = 0, keyAngle = 0, wind = 0, springOn = false;
-  let holdingCrank = false, holdingKey = false, saidEnd = false, soundOn = false, userMuted = false, announced = false;
+  let holdingCrank = false, holdingKey = false, saidEnd = false, soundOn = false, userMuted = false, announced = false, trioTold = false;
   let sel = 0, slots = [null, null, null], windShown = 0, head = 0, headReady = false;
   let ac = null, master = null, dry = null, send = null, noiseBuf = null, voices = 0, saveTimer = 0;
   let lastLayout = null, wood = null, woodW = 0, woodH = 0, reduceMotion = false;
@@ -254,7 +255,18 @@ button{touch-action:manipulation}
   }
   function writeStore() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ v: 1, sel: sel, slots: slots, cur: encodeHash() }));
+      let prev = {};
+      try {
+        const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+        if (d && typeof d === 'object') prev = d;
+      } catch (e) {}
+      prev.v = 1;
+      prev.sel = sel;
+      prev.slots = slots;
+      prev.cur = encodeHash();
+      prev.sound = soundOn ? 1 : 0;
+      prev.trio = trioTold ? 1 : 0;
+      localStorage.setItem(STORE, JSON.stringify(prev));
     } catch (e) {}
   }
   function persistCur() {
@@ -274,8 +286,11 @@ button{touch-action:manipulation}
     sel = clamp(i | 0, 0, 2);
     slots[sel] = encodeHash();
     refreshSlots();
+    if (!trioTold && slots[0] && slots[1] && slots[2]) {
+      trioTold = true;
+      say('Alle drei Plätze sind gemerkt.');
+    } else say('In Platz ' + (sel + 1) + ' gemerkt.');
     writeStore();
-    say('In Platz ' + (sel + 1) + ' gemerkt.');
   }
   function loadSlot(i) {
     sel = clamp(i | 0, 0, 2);
@@ -294,8 +309,11 @@ button{touch-action:manipulation}
     if (data && data.v === 1 && Array.isArray(data.slots)) {
       slots = [data.slots[0] || null, data.slots[1] || null, data.slots[2] || null];
       sel = clamp(data.sel | 0, 0, 2);
+      if (data.sound) soundOn = true;
+      if (data.trio) trioTold = true;
     }
     refreshSlots();
+    paintSound();
     if (applyHash(location.hash)) return;
     if (data && data.cur) applyHash(data.cur);
   }
@@ -342,6 +360,12 @@ button{touch-action:manipulation}
     for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
     return true;
   }
+  function paintSound() {
+    bSound.textContent = soundOn ? 'Ton an' : 'Ton aus';
+    bSound.classList.toggle('on', soundOn);
+    bSound.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+    bSound.setAttribute('aria-label', soundOn ? 'Ton ist an' : 'Ton ist aus');
+  }
   function setSound(on) {
     if (on && !ensureAudio()) { say('Ton konnte nicht starten.'); return; }
     soundOn = !!on;
@@ -349,10 +373,8 @@ button{touch-action:manipulation}
       if (ac.state === 'suspended') ac.resume();
       master.gain.setTargetAtTime(soundOn ? 0.4 : 0.0001, ac.currentTime, 0.015);
     }
-    bSound.textContent = soundOn ? 'Ton an' : 'Ton aus';
-    bSound.classList.toggle('on', soundOn);
-    bSound.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-    bSound.setAttribute('aria-label', soundOn ? 'Ton ist an' : 'Ton ist aus');
+    paintSound();
+    writeStore();
     if (soundOn && !announced) { announced = true; say('Ton an.'); }
     else if (!soundOn && announced) say('Ton aus.');
   }
@@ -1116,7 +1138,7 @@ button{touch-action:manipulation}
 
   function armSound(e) {
     if (e.target && e.target.closest && e.target.closest('#bSound')) return;
-    if (!soundOn && !userMuted) setSound(true);
+    if (soundOn) ensureAudio();
   }
   document.addEventListener('pointerdown', armSound, { passive: true });
   document.addEventListener('click', armSound);
@@ -1263,7 +1285,7 @@ button{touch-action:manipulation}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or",". Dieselben Stifte, neue Stimmung.":". The same pins, a new mood.","Dieselben Stifte, neue Stimmung.":"The same pins, a new mood.","Alle meine Entchen":"All My Ducklings","Die Feder hält an.":"The spring stops.","Die Feder ist abgelaufen.":"The spring has run down.","Die Feder spielt.":"The spring is playing.","Dur":"Major","Entchen":"Little Duck","Feder":"Spring","Feder 0%":"Spring 0%","Feder #%":"Spring #%","gewählt.":"selected.","Gewählten Platz laden":"Load the selected slot","Grad":"Degree","In den gewählten Platz merken":"Save to the selected slot","In Platz":"In slot","ist leer.":"is empty.","Kamm":"Comb","Kleiner Walzer":"Little Waltz","Kurbel":"Crank","Laden":"Load","Leer":"Empty","Leeren":"Clear","Link kopiert":"Link copied","Link kopiert.":"Link copied.","Link steht in der Adresszeile":"Link is in the address bar","Link steht in der Adresszeile.":"Link is in the address bar.","Merken":"Save","Messing":"Brass","Metall":"Metal","Mixolydisch":"Mixolydian","Moll":"Minor","Morgen":"Morning","Morgen kommt der Weihnachtsmann":"Tomorrow Santa Claus is coming","Pentatonik":"Pentatonic","Platz":"Slot","Platz 1":"Slot 1","Platz #":"Slot #","Platz 2":"Slot 2","Platz 3":"Slot 3","Schritt":"Step","Spieldose":"Music box","Spieldosen-Werkstatt":"Music Box Workshop","Stift":"Pen","Stifte auf der Walze":"Pins on the cylinder","Stifte der Walze, hohe Töne oben":"Cylinder pins, high notes at the top","Tänzer":"Dancer","Teile":"Pieces","Teilen":"Share","Tipp":"Hint","Tippe Stifte ins Raster. Drehe die Kurbel oder ziehe die Feder auf.":"Tap pins into the grid. Turn the crank or wind the spring.","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Ton konnte nicht starten.":"Sound could not start.","Tonleiter:":"Scale:","Tonleiter: Dur":"Scale: Major","Walze":"Cylinder","Walze geleert.":"Drum cleared.","Walzer":"Waltz","Weihnacht":"Christmas","Werkbank":"Workbench","Werkbank von oben: offene Spieldose mit Walze, Kamm, Tänzerin, Kurbel und Feder":"Workbench from above: open music box with cylinder, comb, dancer, crank and spring","Werkstatt":"Workshop","Zieh die Feder weiter auf.":"Wind the spring further.","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Alle drei Plätze sind gemerkt.":"All three slots are saved.","von":"of","und":"and","oder":"or",". Dieselben Stifte, neue Stimmung.":". The same pins, a new mood.","Dieselben Stifte, neue Stimmung.":"The same pins, a new mood.","Alle meine Entchen":"All My Ducklings","Die Feder hält an.":"The spring stops.","Die Feder ist abgelaufen.":"The spring has run down.","Die Feder spielt.":"The spring is playing.","Dur":"Major","Entchen":"Little Duck","Feder":"Spring","Feder 0%":"Spring 0%","Feder #%":"Spring #%","gewählt.":"selected.","Gewählten Platz laden":"Load the selected slot","Grad":"Degree","In den gewählten Platz merken":"Save to the selected slot","In Platz":"In slot","ist leer.":"is empty.","Kamm":"Comb","Kleiner Walzer":"Little Waltz","Kurbel":"Crank","Laden":"Load","Leer":"Empty","Leeren":"Clear","Link kopiert":"Link copied","Link kopiert.":"Link copied.","Link steht in der Adresszeile":"Link is in the address bar","Link steht in der Adresszeile.":"Link is in the address bar.","Merken":"Save","Messing":"Brass","Metall":"Metal","Mixolydisch":"Mixolydian","Moll":"Minor","Morgen":"Morning","Morgen kommt der Weihnachtsmann":"Tomorrow Santa Claus is coming","Pentatonik":"Pentatonic","Platz":"Slot","Platz 1":"Slot 1","Platz #":"Slot #","Platz 2":"Slot 2","Platz 3":"Slot 3","Schritt":"Step","Spieldose":"Music box","Spieldosen-Werkstatt":"Music Box Workshop","Stift":"Pen","Stifte auf der Walze":"Pins on the cylinder","Stifte der Walze, hohe Töne oben":"Cylinder pins, high notes at the top","Tänzer":"Dancer","Teile":"Pieces","Teilen":"Share","Tipp":"Hint","Tippe Stifte ins Raster. Drehe die Kurbel oder ziehe die Feder auf.":"Tap pins into the grid. Turn the crank or wind the spring.","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Ton konnte nicht starten.":"Sound could not start.","Tonleiter:":"Scale:","Tonleiter: Dur":"Scale: Major","Walze":"Cylinder","Walze geleert.":"Drum cleared.","Walzer":"Waltz","Weihnacht":"Christmas","Werkbank":"Workbench","Werkbank von oben: offene Spieldose mit Walze, Kamm, Tänzerin, Kurbel und Feder":"Workbench from above: open music box with cylinder, comb, dancer, crank and spring","Werkstatt":"Workshop","Zieh die Feder weiter auf.":"Wind the spring further.","lang":"long"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
