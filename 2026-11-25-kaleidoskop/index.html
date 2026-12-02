@@ -19,6 +19,8 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
 #top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);max-width:calc(100% - 16px);pointer-events:none;background:rgba(16,12,24,.74);border:1px solid rgba(230,201,138,.38);border-radius:14px;padding:8px 12px 9px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 #top strong{display:block;font-size:17px;font-weight:650;letter-spacing:.02em}
 #status{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px;margin-top:2px;line-height:1.3;color:#f3e6c8}
+#wait{margin:2px 0 0;font:italic 13px/1.35 Georgia,serif;color:#f0d7a4;overflow-wrap:anywhere;max-width:28rem}
+#wait[hidden]{display:none}
 #bar{position:fixed;z-index:3;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;max-width:100%;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));pointer-events:none}
 #bar button{pointer-events:auto;min-width:36px;min-height:40px;padding:6px 12px;font-size:15px;line-height:1.1;white-space:nowrap;color:#2a2116;background:#f4ead7;border:1px solid #c4a46a;border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 1px 2px rgba(0,0,0,.28)}
 #bar button.on{background:#e7c27a;border-color:#8a6a32;color:#24180c}
@@ -45,6 +47,7 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
 <div id="top">
   <strong>Kaleidoskop</strong>
   <div id="status" aria-live="polite">Glas · sechs Spiegel</div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="bar" role="toolbar" aria-label="Kaleidoskop">
   <button id="bTon" type="button" aria-pressed="false" aria-label="Ton einschalten" title="Ton (M)">Ton</button>
@@ -153,6 +156,26 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
   let lastPtr = 0;
   let soundOn = false;
   let shots = 0;
+  let cards = [];
+  let days = [];
+  let gapDays = 0;
+  function isoToday() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function daySpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function uiLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
   let gestured = false;
   let actx = null;
   let master = null;
@@ -1069,7 +1092,9 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
     const first = !gestured;
     gestured = true;
     if (first) askTilt();
+    if (soundOn && !actx) ensureAudio();
     if (soundOn && actx && actx.state === 'suspended') actx.resume().catch(function () {});
+    if (soundOn) applyGain();
   }
 
   function askTilt() {
@@ -1132,11 +1157,14 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
     bTon.classList.toggle('on', soundOn);
     bTon.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     bTon.setAttribute('aria-label', soundOn ? 'Ton ausschalten' : 'Ton einschalten');
+    paintWait();
   }
 
   function persist() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ v: 1, setId: setId, folds: folds, shots: shots | 0 }));
+      const pack = { v: 1, setId: setId, folds: folds, shots: shots | 0, cards: cards.slice(0, 4), days: days.slice(0, 8), last: isoToday() };
+      if (soundOn) pack.sound = true;
+      localStorage.setItem(KEY, JSON.stringify(pack));
     } catch (e) {}
   }
 
@@ -1148,7 +1176,42 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
       if (o && RECIPES[o.setId]) setId = o.setId;
       if (o && (o.folds === 3 || o.folds === 4 || o.folds === 6 || o.folds === 8)) folds = o.folds;
       if (o && typeof o.shots === 'number') shots = Math.max(0, o.shots | 0);
+      if (o && Array.isArray(o.cards)) {
+        cards = o.cards.filter(c => c && typeof c.date === 'string' && RECIPES[c.setId] && (c.folds === 3 || c.folds === 4 || c.folds === 6 || c.folds === 8)).slice(0, 4);
+      }
+      if (o && Array.isArray(o.days)) {
+        days = o.days.filter(s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 8);
+      }
+      if (o && typeof o.last === 'string' && o.last < isoToday()) gapDays = daySpan(o.last, isoToday());
+      else {
+        const prevDay = days.slice().sort().pop() || '';
+        if (prevDay && prevDay < isoToday()) gapDays = daySpan(prevDay, isoToday());
+      }
+      if (o && o.sound === true) soundOn = true;
     } catch (e) {}
+  }
+  function noteDay() {
+    const today = isoToday();
+    if (days.indexOf(today) < 0) {
+      days.push(today);
+      if (days.length > 8) days = days.slice(-8);
+    }
+  }
+  function paintWait() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = uiLang();
+    const bits = [];
+    if (gapDays > 0) bits.push(L === 'de'
+      ? (gapDays === 1 ? 'Einen Tag ruhte das Rohr.' : gapDays + ' Tage ruhte das Rohr.')
+      : (gapDays === 1 ? 'The tube rested for a day.' : 'The tube rested for ' + gapDays + ' days.'));
+    if (cards.length >= 4) bits.push(L === 'de' ? 'Das Musterbuch ist voll.' : 'The pattern book is full.');
+    else bits.push(L === 'de'
+      ? 'Musterbuch ' + cards.length + ' von 4. Ein Muster am Tag.'
+      : 'Pattern book ' + cards.length + ' of 4. One pattern a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
   }
 
   function toggleSound() {
@@ -1166,6 +1229,7 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
     } else {
       applyGain();
     }
+    persist();
     updateLabels();
   }
 
@@ -1218,8 +1282,14 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
       a.click();
       a.remove();
       shots += 1;
+      const today = isoToday();
+      const have = cards.some(c => c.date === today);
+      if (!have && cards.length < 4) {
+        cards.push({ date: today, setId: setId, folds: folds });
+        toast(cards.length === 4 ? 'Vier Muster im Buch.' : 'Foto ' + shots + ' im Musterbuch.');
+      } else if (have) toast('Morgen wieder ein Muster.');
+      else toast('Das Musterbuch ist voll.');
       persist();
-      toast(shots === 4 ? 'Vier Muster im Buch.' : 'Foto ' + shots + ' im Musterbuch.');
     } catch (e) {
       toast('Das Foto ging nicht.');
     }
@@ -1325,13 +1395,16 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
     });
   }
 
+  window.addEventListener('pblangchange', updateLabels);
   restore();
+  noteDay();
   const params = new URLSearchParams(location.search);
   const qs = params.get('satz');
   if (qs && RECIPES[qs]) setId = qs;
   const qf = parseInt(params.get('spiegel'), 10);
   if (qf === 3 || qf === 4 || qf === 6 || qf === 8) folds = qf;
   alpha = TAU / folds;
+  persist();
   layout();
   spawn();
   updateLabels();
@@ -1400,7 +1473,7 @@ button:focus-visible{outline:2px solid #f0d48a;outline-offset:2px}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Vier Muster im Buch.":"Four patterns in the book.","Fotos":"Photos","im Musterbuch.":"in the pattern book.","von":"of","und":"and","oder":"or",". Tippen für die nächste.":". Tap for the next one.","Tippen für die nächste.":"Tap for the next one.","Blüten":"Blossoms","Blüten einlegen":"Add blossoms","Das Foto ging nicht.":"The photo didn't work.","Drehen":"Turn","Edelsteine":"Gems","Edelsteine einlegen":"Add gems","Foto":"Photo","Foto gespeichert":"Photo saved","Foto gespeichert.":"Photo saved.","Foto speichern":"Save photo","Glas":"Glass","Glas · sechs Spiegel":"Glass · six mirrors","Glas einlegen":"Add glass","Grad":"Degree","Kaleidoskop":"Kaleidoscope","Kaleidoskop. Ziehe, um das Rohr zu drehen.":"Kaleidoscope. Drag to turn the tube.","Leer":"Empty","Leertaste":"Space","Perle":"Pearl","Rohr":"Tube","Schütteln":"Shake","Spiegel":"Mirror","Spiegel 6":"Mirror 6","Spiegel #":"Mirror #","Spiegel. Tippen für die nächste.":"Mirror. Tap for the next one.","Symmetrie,":"Symmetry,","Symmetrie, sechs Spiegel. Tippen für die nächste.":"Symmetry, six mirrors. Tap for the next one.","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton ausschalten":"Turn sound off","Ton einschalten":"Turn sound on","Winter einlegen":"Add winter","Ziehen":"Drag","Ziehen oder neigen dreht das Rohr. Die Perlen fallen mit.":"Dragging or tilting turns the tube. The beads fall along.","Ton (M)":"Sound (M)","Spiegel (S)":"Mirror (S)","Glas (1)":"Glass (1)","Glas (#)":"Glass (#)","Edelsteine (2)":"Gems (2)","Edelsteine (#)":"Gems (#)","Blüten (3)":"Blossoms (3)","Blüten (#)":"Blossoms (#)","Schütteln (Leertaste)":"Shake (Space)","Foto (F)":"Photo (F)","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Vier Muster im Buch.":"Four patterns in the book.","Morgen wieder ein Muster.":"Another pattern tomorrow.","Das Musterbuch ist voll.":"The pattern book is full.","Fotos":"Photos","im Musterbuch.":"in the pattern book.","von":"of","und":"and","oder":"or",". Tippen für die nächste.":". Tap for the next one.","Tippen für die nächste.":"Tap for the next one.","Blüten":"Blossoms","Blüten einlegen":"Add blossoms","Das Foto ging nicht.":"The photo didn't work.","Drehen":"Turn","Edelsteine":"Gems","Edelsteine einlegen":"Add gems","Foto":"Photo","Foto gespeichert":"Photo saved","Foto gespeichert.":"Photo saved.","Foto speichern":"Save photo","Glas":"Glass","Glas · sechs Spiegel":"Glass · six mirrors","Glas einlegen":"Add glass","Grad":"Degree","Kaleidoskop":"Kaleidoscope","Kaleidoskop. Ziehe, um das Rohr zu drehen.":"Kaleidoscope. Drag to turn the tube.","Leer":"Empty","Leertaste":"Space","Perle":"Pearl","Rohr":"Tube","Schütteln":"Shake","Spiegel":"Mirror","Spiegel 6":"Mirror 6","Spiegel #":"Mirror #","Spiegel. Tippen für die nächste.":"Mirror. Tap for the next one.","Symmetrie,":"Symmetry,","Symmetrie, sechs Spiegel. Tippen für die nächste.":"Symmetry, six mirrors. Tap for the next one.","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton ausschalten":"Turn sound off","Ton einschalten":"Turn sound on","Winter einlegen":"Add winter","Ziehen":"Drag","Ziehen oder neigen dreht das Rohr. Die Perlen fallen mit.":"Dragging or tilting turns the tube. The beads fall along.","Ton (M)":"Sound (M)","Spiegel (S)":"Mirror (S)","Glas (1)":"Glass (1)","Glas (#)":"Glass (#)","Edelsteine (2)":"Gems (2)","Edelsteine (#)":"Gems (#)","Blüten (3)":"Blossoms (3)","Blüten (#)":"Blossoms (#)","Schütteln (Leertaste)":"Shake (Space)","Foto (F)":"Photo (F)","lang":"long"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

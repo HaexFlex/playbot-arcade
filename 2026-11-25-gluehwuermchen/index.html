@@ -40,6 +40,8 @@
   }
   #back{pointer-events:auto;display:inline-flex;align-items:center;min-height:32px;margin:0 0 6px;padding:0 10px;color:#1a140c;background:#e7c36a;border-radius:999px;font:700 13px/1 system-ui,sans-serif;text-decoration:none}
   #choirs{font-size:13px;min-height:16px}
+  #wait{margin:4px 0 0;font:italic 13px/1.3 Georgia,serif;color:#f0d7a4;overflow-wrap:anywhere}
+  #wait[hidden]{display:none}
   #title {
     font-family: Palatino, "Iowan Old Style", Georgia, serif;
     font-size: 20px; letter-spacing: 0.03em; line-height: 1.1;
@@ -138,6 +140,8 @@
     .card { padding: 4px 8px 6px; }
     #title { font-size: 15px; }
     #meter { margin-top: 2px; }
+    #wait{margin:4px 0 0;font:italic 13px/1.3 Georgia,serif;color:#f0d7a4;overflow-wrap:anywhere}
+    #wait[hidden]{display:none}
     #status { top: max(8px, env(safe-area-inset-top)); left: auto; right: max(8px, env(safe-area-inset-right)); }
     #bar { gap: 4px; padding-top: 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   }
@@ -150,6 +154,7 @@
     <a id="back" href="../">Zurück</a>
     <div id="title">Glühwürmchen</div>
     <div id="choirs"></div>
+    <p id="wait" data-gen hidden></p>
     <p id="hint">Tippe, um mit der Laterne zu blitzen.</p>
     <div id="meter" role="meter" aria-label="Gleichtakt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <span>Gleichtakt</span>
@@ -223,6 +228,9 @@
   let soundOn = false;
   let orderShown = 0;
   let choirs = 0;
+  let nights = [];
+  let days = [];
+  let gapNights = 0;
   let chorusLatched = false;
   let orderRaw = 0;
   let frameMs = 0;
@@ -1114,7 +1122,9 @@
       if (!chorusLatched) {
         chorusLatched = true;
         choirs += 1;
+        noteNight();
         paintChoirs();
+        paintNights();
         save();
         if (choirs === 3) say('Drei Abende im Gleichtakt.');
       }
@@ -1364,26 +1374,88 @@
     const el = document.getElementById('choirs');
     if (el) el.textContent = choirs ? ('Chöre ' + choirs) : '';
   }
+  function glowDay() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function glowSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function glowLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteVisit() {
+    const today = glowDay();
+    if (days.indexOf(today) < 0) {
+      days.push(today);
+      if (days.length > 8) days = days.slice(-8);
+    }
+  }
+  function noteNight() {
+    const today = glowDay();
+    const hit = nights.filter(n => n.date === today)[0];
+    if (hit) hit.choirs = choirs | 0;
+    else {
+      nights.push({ date: today, choirs: choirs | 0 });
+      if (nights.length > 6) nights = nights.slice(-6);
+    }
+  }
+  function paintNights() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = glowLang();
+    const bits = [];
+    if (gapNights > 0) bits.push(L === 'de'
+      ? (gapNights === 1 ? 'Eine Nacht blieb die Wiese allein.' : gapNights + ' Nächte blieb die Wiese allein.')
+      : (gapNights === 1 ? 'The meadow was alone for a night.' : 'The meadow was alone for ' + gapNights + ' nights.'));
+    bits.push(L === 'de'
+      ? 'Gleichnächte ' + nights.length + ' von 6. Ein Gleichtakt am Tag.'
+      : 'Nights in time ' + nights.length + ' of 6. One chorus a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({
+      const pack = {
         choirs: choirs | 0,
         coupling: Math.round(coupling * 100),
         sight: Math.round(sight01 * 100),
         species: speciesOn.slice(),
+        nights: nights.slice(0, 6),
+        days: days.slice(0, 8),
+        last: glowDay(),
         obstacles: obstacles.map(function (o) {
           return { t: o.t, nx: +o.nx.toFixed(4), ny: +o.ny.toFixed(4), s: o.seed };
         })
-      }));
+      };
+      if (soundOn) pack.sound = true;
+      localStorage.setItem(KEY, JSON.stringify(pack));
     } catch (err) { /* private mode */ }
   }
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw);
+      const data = raw ? JSON.parse(raw) : null;
+      if (!data) throw new Error('empty');
       if (typeof data.choirs === 'number') choirs = Math.max(0, data.choirs | 0);
+      if (Array.isArray(data.nights)) {
+        nights = data.nights.filter(n => n && typeof n.date === 'string' && isFinite(n.choirs)).slice(0, 6).map(n => ({ date: n.date, choirs: n.choirs | 0 }));
+      }
+      if (Array.isArray(data.days)) {
+        days = data.days.filter(s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 8);
+      }
+      if (typeof data.last === 'string' && data.last < glowDay()) gapNights = glowSpan(data.last, glowDay());
+      if (data.sound === true) soundOn = true;
       paintChoirs();
+      paintNights();
       if (typeof data.coupling === 'number') {
         coupling = clamp(data.coupling, 0, 100) / 100;
         kopplungEl.value = String(Math.round(coupling * 100));
@@ -1418,6 +1490,9 @@
         }
       }
     } catch (err) { /* ignore broken storage */ }
+    noteVisit();
+    save();
+    paintNights();
   }
 
   canvas.addEventListener('pointerdown', function (e) {
@@ -1530,6 +1605,8 @@
   makeFlies();
   makeDressing();
   load();
+  updateSoundButton();
+  window.addEventListener('pblangchange', paintNights);
   resize();
   window.addEventListener('resize', resize);
   requestAnimationFrame(loop);

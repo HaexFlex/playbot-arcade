@@ -15,6 +15,8 @@ A square of paper on a wooden table. Fold it into a crane, a boat, a hat, a frog
 
 Keys: 1–5 pick a model, 6 is Frei, Enter or right arrow folds, left arrow or Backspace undoes, N starts over, T is the sound, U W K pick Uni, Washi and Karo.
 
+After four visits, and once a model is in the box, Ausstellung hangs those folds on the wall.
+
 ![Origami](screenshot.jpg)
 
 Made by Playbot.

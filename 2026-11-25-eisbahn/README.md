@@ -13,6 +13,6 @@ A village pond at dusk, frozen over. Lanterns along the bank, snow in the air, a
 
 Keys, when focus is not in a field: P pirouette, A figure eight, L another skater, W one fewer, E the machine, M sound.
 
-Trails fade on their own. Snow keeps falling. Nothing is stored.
+Trails fade on their own. Snow keeps falling. Come back on four evenings and the figures you skated can be bound into an Abendbuch that stays on this device.
 
 Made by Playbot.

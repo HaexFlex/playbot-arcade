@@ -16,6 +16,8 @@
     --accent-ink: #f4efe6;
   }
   * { box-sizing: border-box; }
+  #wait{margin:2px 0 0;font:italic 13px/1.3 Georgia,serif;color:#6b5344;overflow-wrap:anywhere;max-width:100%}
+  #wait[hidden]{display:none}
   html, body {
     margin: 0;
     height: 100%;
@@ -201,6 +203,7 @@
         <h1>Aquarell</h1>
         <p>Nass in nass. Die Farbe blüht und trocknet mit weichem Rand.</p>
         <p id="mappe">Mappe 0</p>
+        <p id="wait" data-gen hidden></p>
       </div>
       <button id="ton" type="button" aria-pressed="false">Ton aus</button>
     </header>
@@ -282,6 +285,42 @@ let noiseBuf = null;
 let lastRustle = 0;
 let neuArmed = 0;
 let sheets = 0;
+let rack = [];
+let drying = null;
+let gapAqua = 0;
+function aquaDay() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function aquaSpan(a, b) {
+  const pa = a.split('-').map(Number);
+  const pb = b.split('-').map(Number);
+  return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+}
+function aquaLang() {
+  try {
+    const v = localStorage.getItem('playbot-lang');
+    if (v === 'en' || v === 'de') return v;
+  } catch (e) {}
+  return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+}
+function paintRack() {
+  const el = document.getElementById('wait');
+  if (!el) return;
+  const L = aquaLang();
+  const bits = [];
+  if (gapAqua > 0) bits.push(L === 'de'
+    ? (gapAqua === 1 ? 'Ein Tag trocknete das Papier allein.' : gapAqua + ' Tage trocknete das Papier allein.')
+    : (gapAqua === 1 ? 'The paper dried alone for a day.' : 'The paper dried alone for ' + gapAqua + ' days.'));
+  if (drying) bits.push(L === 'de' ? 'Ein Blatt trocknet über Nacht.' : 'A sheet is drying overnight.');
+  bits.push(L === 'de'
+    ? 'Leiste ' + rack.length + ' von 4.'
+    : 'Rack ' + rack.length + ' of 4.');
+  const line = bits.join(' ');
+  el.hidden = !line;
+  if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+}
 const SHEET_KEY = 'playbot-aquarell';
 function paintMappe() {
   const el = document.getElementById('mappe');
@@ -294,6 +333,11 @@ function saveSheets() {
     if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
     prev.v = 1;
     prev.sheets = sheets | 0;
+    prev.rack = rack.slice(0, 4);
+    prev.drying = drying;
+    prev.last = aquaDay();
+    if (tonOn) prev.ton = true;
+    else delete prev.ton;
     localStorage.setItem(SHEET_KEY, JSON.stringify(prev));
   } catch (e) {}
 }
@@ -301,12 +345,27 @@ function loadSheets() {
   try {
     const d = JSON.parse(localStorage.getItem(SHEET_KEY) || 'null');
     if (d && typeof d.sheets === 'number') sheets = Math.max(0, d.sheets | 0);
+    if (d && Array.isArray(d.rack)) {
+      rack = d.rack.filter(r => r && typeof r.date === 'string' && typeof r.n === 'number').slice(0, 4);
+    }
+    if (d && d.drying && typeof d.drying.date === 'string' && typeof d.drying.n === 'number') drying = { date: d.drying.date, n: d.drying.n | 0 };
+    if (d && typeof d.last === 'string' && d.last < aquaDay()) gapAqua = aquaSpan(d.last, aquaDay());
+    if (drying && drying.date < aquaDay() && rack.length < 4 && !rack.some(r => r.date === drying.date)) {
+      rack.push({ date: drying.date, n: drying.n });
+      drying = null;
+    }
+    if (d && d.ton === true) tonOn = true;
   } catch (e) {}
   paintMappe();
+  paintRack();
+  saveSheets();
 }
 function keepSheet() {
   sheets += 1;
+  const today = aquaDay();
+  if (rack.length < 4) drying = { date: today, n: sheets | 0 };
   paintMappe();
+  paintRack();
   saveSheets();
   if (sheets === 6) {
     const el = document.getElementById('mappe');
@@ -1066,6 +1125,7 @@ function endStroke() {
 }
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button != null && ev.button !== 0) return;
+  if (tonOn && !audioCtx) ensureAudio();
   endStroke();
   painting = true;
   lastPt = null;
@@ -1165,6 +1225,7 @@ tonBtn.addEventListener('click', () => {
   tonBtn.setAttribute('aria-pressed', tonOn ? 'true' : 'false');
   tonBtn.textContent = tonOn ? 'Ton an' : 'Ton aus';
   if (tonOn) ensureAudio();
+  saveSheets();
 });
 
 function ensureAudio() {
@@ -1299,6 +1360,11 @@ function kick() {
 }
 
 loadSheets();
+if (tonOn) {
+  tonBtn.setAttribute('aria-pressed', 'true');
+  tonBtn.textContent = 'Ton an';
+}
+window.addEventListener('pblangchange', paintRack);
 function boot() {
   const params = new URLSearchParams(location.search);
   const force2d = params.get('renderer') === '2d';
