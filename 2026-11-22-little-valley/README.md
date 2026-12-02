@@ -18,6 +18,8 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
   A lasting river or lake washes the seed away, and a meadow fades after about two years unless
   you sow it again. Sowing makes a soft swish of seed (with sound on); it is saved with the valley.
   Butterflies like sown meadows best, and a big one earns the "valley in bloom" wish.
+  In summer honeybees work a sown meadow, and in late summer it seeds itself a little into the
+  open grass around it (see Bees below).
   The meadows change colour through the year: cowslips and daisies in spring, poppies and
   cornflowers in summer (a sown meadow has the most), purple knapweed and scabious in late
   summer, the last mauve heads in autumn and pale brown seed heads in a winter without snow.
@@ -511,6 +513,16 @@ brimstones, sky-blue common blues and orange tortoiseshells. They stay away in r
 night and in late autumn and winter, and where there are no flowers. The more meadow in bloom, the more butterflies,
 and they favour a sown wildflower meadow: each sown flower counts three times when a butterfly picks where to go next.
 (`screenshot-butterflies.png`: butterflies over a summer meadow.)
+
+**Bees**: on sunny days from late spring to late summer (about 9:00 to 17:30), honeybees work your sown
+wildflower meadows. Only the sown ones: the wild flowers are left to the butterflies. Little amber bees with a dark
+band zip in short quick hops from flower to flower, sip at each for a moment and hop on. With sound on you hear a
+soft low hum now and then, and the first time a hint tells you they have come. They stay home in rain, storms and
+strong wind, early and late in the day, at night, in early spring, autumn and winter. When the seed heads ripen in
+late summer, a well-kept meadow seeds itself a little: a ring of young meadow cells appears in the open grass up to
+two cells around it (never into water, woods, fields, paths or gardens) and blooms there the next summer. The
+seedlings fade like any sown meadow, so a meadow still needs sowing again now and then.
+(`screenshot-bees.png`: bees over a sown meadow in summer.)
 
 **Cranes**: on fair autumn days around midday, a loose flock of common cranes glides in high over the valley,
 long necks stretched forward and legs trailing behind. Over the valley they find a thermal and circle in it for a
