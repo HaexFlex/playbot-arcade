@@ -32,6 +32,7 @@ button.t.on{background:#ffe27a;color:#1a1f33;border-color:#ffe27a}
 <body>
 <canvas id="c"></canvas>
 <div id="top"><h1>☀️ Sky Lab</h1><div id="cap"></div><div id="hud"></div></div>
+<span id="t-spec" hidden>Sunlight above the air: outline</span><span id="t-spec2" hidden>What reaches you: bars</span>
 <div id="hint">☝️ Drag the sun across the sky</div>
 <div id="panel">
  <div class="sl"><label id="l-air" for="air">Air</label><input id="air" type="range" min="0" max="40" value="10"></div>
@@ -41,6 +42,7 @@ button.t.on{background:#ffe27a;color:#1a1f33;border-color:#ffe27a}
   <button class="t" id="b-mars" type="button">🔴 Mars</button>
   <button class="t" id="b-sunset" type="button">🌇 Sunset</button>
   <button class="t" id="b-look" type="button">🔄 Turn around</button>
+  <button class="t" id="b-spec" type="button">🌈 Spectrum</button>
  </div>
 </div>
 <script>
@@ -48,22 +50,47 @@ button.t.on{background:#ffe27a;color:#1a1f33;border-color:#ffe27a}
 'use strict';
 const cv=document.getElementById('c'),cx=cv.getContext('2d');
 const $=id=>document.getElementById(id);
-// ---------- physics (per colour channel: red 680 nm, green 550 nm, blue 440 nm) ----------
-const LAM=[680,550,440];
-const RAY_E=[5.8e-6,13.5e-6,33.1e-6]; // Rayleigh scattering of air at sea level, per metre (~1/λ⁴)
-const S={sunAz:18,sunEl:38,air:1,part:0.08,mars:false,photons:true,dirty:true,look:0};
+// ---------- physics ----------
+// The sky is computed at 8 wavelengths (410 … 690 nm) and only then turned into screen colour the way the eye's three
+// colour channels see it. (With just one red, one green and one blue wavelength, ozone's Chappuis band at ~600 nm is
+// missed by the red sample: twilight and Earth's shadow came out brownish instead of blue-grey.)
+const LAM=[680,550,440]; // the three photon colours of the cartoon
+const RAY_E=[5.8e-6,13.5e-6,33.1e-6]; // Rayleigh scattering of air at sea level at those, per metre (~1/λ⁴)
+const WL=[410,450,490,530,570,610,650,690],NW=WL.length;
+// ozone absorption cross-section (Chappuis band, 1e-21 cm²), roughly as measured at room temperature
+const O3=[[400,0.01],[420,0.04],[440,0.13],[460,0.3],[480,0.63],[500,1.1],[520,1.8],[540,2.9],[560,3.9],[580,4.5],[600,5.0],[620,4.6],[640,3.3],[660,2.0],[680,1.25],[700,0.85]];
+function o3(l){for(let i=0;i<O3.length-1;i++)if(l<=O3[i+1][0]){const k=(l-O3[i][0])/(O3[i+1][0]-O3[i][0]);return O3[i][1]+k*(O3[i+1][1]-O3[i][1])}return 0.85}
+const RAYW=WL.map(l=>13.5e-6*Math.pow(550/l,4));
+const OZW=WL.map(l=>o3(l)*0.538e-6); // per metre at the ozone peak; 300 Dobson units in a 15 km-thick tent layer
+// spectrum -> linear sRGB: CIE 1931 colour matching (Wyman-Sloan-Shirley fit) times sunlight (5778 K), so that unfiltered
+// sunlight comes out exactly white (1,1,1)
+const WRGB=(()=>{const gs=(x,m,a,b)=>{const t=(x-m)*(x<m?a:b);return Math.exp(-t*t/2)};
+ const xyz=l=>[1.056*gs(l,599.8,0.0264,0.0323)+0.362*gs(l,442,0.0624,0.0374)-0.065*gs(l,501.1,0.049,0.0382),0.821*gs(l,568.8,0.0213,0.0247)+0.286*gs(l,530.9,0.0613,0.0322),1.217*gs(l,437,0.0845,0.0278)+0.681*gs(l,459,0.0385,0.0725)];
+ const M=[[3.2406,-1.5372,-0.4986],[-0.9689,1.8758,0.0415],[0.0557,-0.204,1.057]],sun=l=>{const L=l*1e-9;return 1/(L**5*(Math.exp(1.4388e-2/(L*5778))-1))};
+ const w=[0,1,2].map(c=>WL.map(l=>{const q=xyz(l);return (M[c][0]*q[0]+M[c][1]*q[1]+M[c][2]*q[2])*sun(l)}));
+ return w.map(r=>{const t=r.reduce((x,y)=>x+y,0);return r.map(v=>v/t)})})();
+function toRGB(sp,out){for(let c=0;c<3;c++){let v=0;for(let k=0;k<NW;k++)v+=WRGB[c][k]*sp[k];out[c]=Math.max(0,v)}return out}
+// a value known at 680/550/440 nm, spread over all wavelengths (straight lines between, flat beyond)
+// Mars dust per wavelength (410 … 690 nm): single-scattering albedo (iron oxides swallow blue and green, red is kept)
+// and forward-scattering g (blue is thrown forward into a narrow cone, red spreads wide)
+const MARS_ALB=[0.6,0.66,0.74,0.81,0.88,0.94,0.97,0.975],MARS_G=[0.85,0.9,0.82,0.68,0.57,0.5,0.46,0.45];
+const lerp3=(v,l)=>l>=680?v[0]:l>=550?v[1]+(v[0]-v[1])*(l-550)/130:l>=440?v[2]+(v[1]-v[2])*(l-440)/110:v[2];
+const S={sunAz:18,sunEl:38,air:1,part:0.08,mars:false,photons:true,dirty:true,look:0,spec:false};
 function planet(){
  if(!S.mars){
   const v=S.part; // 0 = only molecules, 0.5 = haze, 1 = cloud droplets
   const amt=1.5e-6+260e-6*Math.pow(v,2.4);
   const alpha=4*Math.pow(1-v,1.6); // Ångström exponent: 4 = like molecules (tiny), 0 = all colours alike (big)
   const bm=LAM.map(l=>amt*Math.pow(550/l,alpha));
-  return {R:6360e3,top:80e3,HR:8000,HM:v>0.6?1500:1200,bR:RAY_E.map(b=>b*S.air),bM:bm,alb:[0.95,0.95,0.95],g:[0.55+0.32*v,0.55+0.32*v,0.55+0.32*v],sun:22,mie:v,oz:[0.65e-6*S.air,1.881e-6*S.air,0.085e-6*S.air]};
+  const gv=0.55+0.32*v;
+  return {R:6360e3,top:80e3,HR:8000,HM:v>0.6?1500:1200,bR:RAY_E.map(b=>b*S.air),bM:bm,alb:[0.95,0.95,0.95],g:[gv,gv,gv],sun:22,mie:v,
+   w:{bR:RAYW.map(b=>b*S.air),bM:WL.map(l=>amt*Math.pow(550/l,alpha)),alb:WL.map(()=>0.95),g:WL.map(()=>gv),oz:OZW.map(k=>k*S.air)}};
  }
  // Mars: thin CO2 air (about 1/100 of Earth's blue scattering) + fine red dust that swallows some blue
  // and throws blue light forward, into a narrow cone around the sun
  const d=0.6+S.part*1.6;
- return {R:3390e3,top:80e3,HR:11100,HM:11100,bR:RAY_E.map(b=>b*S.air*0.012),bM:[40e-6*d,38e-6*d,36e-6*d],alb:[0.97,0.88,0.7],g:[0.45,0.55,0.92],sun:12,mie:0.5,oz:[0,0,0]};
+ return {R:3390e3,top:80e3,HR:11100,HM:11100,bR:RAY_E.map(b=>b*S.air*0.012),bM:[40e-6*d,38e-6*d,36e-6*d],alb:[0.97,0.88,0.7],g:[0.45,0.55,0.92],sun:12,mie:0.5,oz:[0,0,0],
+  w:{bR:RAYW.map(b=>b*S.air*0.012),bM:WL.map(l=>lerp3([40e-6*d,38e-6*d,36e-6*d],l)),alb:MARS_ALB.slice(),g:MARS_G.slice(),oz:WL.map(()=>0)}};
 }
 function rsph(oy,dx,dy,dz,R){ // ray from (0,oy,0) dir d vs sphere radius R centred at origin -> far t or -1
  const b=oy*dy,c=oy*oy-R*R,disc=b*b-c;if(disc<0)return -1;const s=Math.sqrt(disc);return [-b-s,-b+s];}
@@ -80,32 +107,41 @@ function phR(mu){return 3/(16*Math.PI)*(1+mu*mu)}
 function phM(mu,g){const g2=g*g;return 3/(8*Math.PI)*((1-g2)*(1+mu*mu))/((2+g2)*Math.pow(1+g2-2*g*mu,1.5))}
 const LD=[0,0,0];const ozD=h=>Math.max(0,1-Math.abs(h-25e3)/15e3);
 function dirOf(az,el){const a=az*Math.PI/180,e=el*Math.PI/180;return [Math.cos(e)*Math.sin(a),Math.sin(e),Math.cos(e)*Math.cos(a)]}
-function skyRadiance(P,d,s,out){
- const oy=P.R+2,hit=rsph(oy,d[0],d[1],d[2],P.R+P.top);let tmax=hit[1];
+const SP=new Float64Array(NW);
+function skyRadiance(P,d,s,out){ // -> out: linear RGB; SP: the spectrum
+ const Q=P.w,oy=P.R+2,hit=rsph(oy,d[0],d[1],d[2],P.R+P.top);let tmax=hit[1];
  const g=rsph(oy,d[0],d[1],d[2],P.R);if(g!==-1&&g[0]>0)tmax=g[0];
- const ds=tmax/NV;let oR=0,oM=0,oO=0;const sR=[0,0,0],sM=[0,0,0],s2=[0,0,0];
- const ext=[0,1,2].map(c=>P.bM[c]/P.alb[c]);
+ const ds=tmax/NV;let oR=0,oM=0,oO=0;const sR=SR,sM=SM,s2=S2,w=WW;sR.fill(0);sM.fill(0);s2.fill(0);
  for(let i=0;i<NV;i++){
   const t=(i+0.5)*ds,x=d[0]*t,y=oy+d[1]*t,z=d[2]*t,h=Math.sqrt(x*x+y*y+z*z)-P.R;
-  const dR=Math.exp(-h/P.HR)*ds,dM=Math.exp(-h/P.HM)*ds;oR+=dR;oM+=dM;oO+=ozD(h)*ds;
-  if(L2)for(let c=0;c<3;c++)s2[c]+=Math.exp(-(P.bR[c]*oR+ext[c]*oM+P.oz[c]*oO))*(P.bR[c]*dR+P.bM[c]*dM);
+  const dR=Math.exp(-h/P.HR)*ds,dM=Math.exp(-h/P.HM)*ds,dO=ozD(h)*ds;
+  // light scattered inside this step is dimmed by the air in front of the step plus, on average, part of the step
+  // itself: exact for a uniform step, (1-e^-dτ)/dτ. (Using the whole step's dimming starved low skies of blue.)
+  for(let c=0;c<NW;c++){const ex=Q.bM[c]/Q.alb[c],dt=Q.bR[c]*dR+ex*dM+Q.oz[c]*dO;w[c]=Math.exp(-(Q.bR[c]*oR+ex*oM+Q.oz[c]*oO))*(dt>1e-6?(1-Math.exp(-dt))/dt:1)}
+  oR+=dR;oM+=dM;oO+=dO;
+  if(L2)for(let c=0;c<NW;c++)s2[c]+=w[c]*(Q.bR[c]*dR+Q.bM[c]*dM);
   if(!lightDepth(P,y,x,z,s[0],s[1],s[2],LD))continue;
-  for(let c=0;c<3;c++){const T=Math.exp(-(P.bR[c]*(oR+LD[0])+ext[c]*(oM+LD[1])+P.oz[c]*(oO+LD[2])));sR[c]+=T*dR;sM[c]+=T*dM}
+  for(let c=0;c<NW;c++){const T=w[c]*Math.exp(-(Q.bR[c]*LD[0]+Q.bM[c]/Q.alb[c]*LD[1]+Q.oz[c]*LD[2]));sR[c]+=T*dR;sM[c]+=T*dM}
  }
  const mu=d[0]*s[0]+d[1]*s[1]+d[2]*s[2],pr=phR(mu);
- for(let c=0;c<3;c++)out[c]=P.sun*(sR[c]*P.bR[c]*pr+sM[c]*P.bM[c]*phM(mu,P.g[c]))+(L2?s2[c]*L2[c]:0);
- return out}
+ for(let c=0;c<NW;c++)SP[c]=P.sun*(sR[c]*Q.bR[c]*pr+sM[c]*Q.bM[c]*phM(mu,Q.g[c]))+(L2?s2[c]*L2[c]:0);
+ return toRGB(SP,out)}
+const SR=new Float64Array(NW),SM=new Float64Array(NW),S2=new Float64Array(NW),WW=new Float64Array(NW);
 // 2nd order (cheap, isotropic): light already scattered once lights the air again. L2 = mean once-scattered radiance
 // arriving at a point (sky above + a little from the ground), scattered evenly in all directions.
 let L2=null;
-function sunTrans(P,s){ // transmittance observer -> sun, and optical air path relative to straight up
- const out=[0,0,0],tau=[50,50,50];if(!lightDepth(P,P.R+2,0,0,s[0],s[1],s[2],LD)){return {T:out,am:Infinity,tau}}
+function sunTrans(P,s){ // transmittance observer -> sun (RGB as the eye sees it, + spectrum), and air path relative to straight up
+ const out=[0,0,0],tau=[50,50,50],Q=P.w,sp=new Array(NW).fill(0);if(!lightDepth(P,P.R+2,0,0,s[0],s[1],s[2],LD)){return {T:out,am:Infinity,tau,sp}}
  const oR=LD[0],oM=LD[1],oO=LD[2];lightDepth(P,P.R+2,0,0,0,1,0,LD);
- for(let c=0;c<3;c++){tau[c]=P.bR[c]*oR+P.bM[c]/P.alb[c]*oM+P.oz[c]*oO;out[c]=Math.exp(-tau[c])}
- return {T:out,am:oR/LD[0],tau}}
+ for(let c=0;c<NW;c++)sp[c]=Math.exp(-(Q.bR[c]*oR+Q.bM[c]/Q.alb[c]*oM+Q.oz[c]*oO));
+ toRGB(sp,out);for(let c=0;c<3;c++)tau[c]=Math.min(50,-Math.log(Math.max(1e-22,out[c])));
+ return {T:out,am:oR/LD[0],tau,sp}}
 let EXPO=1.6;const tone=v=>255*Math.pow(1-Math.exp(-v*EXPO),1/2.2);
 // bright patches: squeeze the brightness, keep the colour (a bright blue glow stays blue instead of bleaching to white)
-function toneRGB(o,out,k){const m=Math.max(o[0],o[1],o[2])*EXPO+1e-9,f=(1-Math.exp(-m))/m;for(let c=0;c<3;c++)out[k+c]=255*Math.pow(Math.min(1,o[c]*EXPO*f),1/2.2)}
+// ...but a patch far brighter than the eye is set for dazzles it to white (the noon sun's halo)
+function toneRGB(o,out,k){const m=Math.max(o[0],o[1],o[2])*EXPO+1e-9,f=(1-Math.exp(-m))/m,q=Math.min(0.85,Math.max(0,(m-DZ)/25));
+ for(let c=0;c<3;c++){const v=o[c]*EXPO;out[k+c]=255*Math.pow(Math.min(1,(1-q)*v*f+q*(1-Math.exp(-v))),1/2.2)}}
+const DZ=5;
 // ---------- view ----------
 let W=0,H=0,DPR=1,hy=0,ppd=1,BW=96,BH=60;const buf=document.createElement('canvas'),bx=buf.getContext('2d');let img=null;
 function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR|0;cv.height=H*DPR|0;cx.setTransform(DPR,0,0,DPR,0,0);
@@ -121,9 +157,13 @@ function renderSky(){
  P=planet();const s=dirOf(S.sunAz,S.sunEl),o=[0,0,0];const data=img.data;let ar=0,ag=0,ab=0,n=0;
  // eyes adapt: a quick low-res pass for the average brightness sets the exposure
  // mean once-scattered sky radiance over the whole upper hemisphere (all azimuths, rings of equal solid angle) -> L2
- L2=null;const Lb=[0,0,0];let wsum=0;for(let j=0;j<5;j++){const el=Math.asin((j+0.5)/5)*180/Math.PI;for(let i=0;i<8;i++){skyRadiance(P,dirOf(S.sunAz+i*45+22.5,el),s,o);for(let c=0;c<3;c++)Lb[c]+=o[c];wsum++}}
- const gUp=Math.max(0,s[1]),Ts=sunTrans(P,s).T,alb=S.mars?0.25:0.12;
- L2=Lb.map((v,c)=>{const sky=v/wsum;return 0.5*sky+0.5*alb*(sky+P.sun*Ts[c]*gUp/Math.PI)}); // upper half: sky; lower half: ground lit by sun + sky
+ L2=null;const Lb=new Array(NW).fill(0),Tm=new Array(NW).fill(0),Q=P.w;let wsum=0;for(let j=0;j<5;j++){const el=Math.asin((j+0.5)/5)*180/Math.PI;for(let i=0;i<8;i++){const dd=dirOf(S.sunAz+i*45+22.5,el);skyRadiance(P,dd,s,o);for(let c=0;c<NW;c++)Lb[c]+=SP[c];
+  lightDepth(P,P.R+2,0,0,dd[0],dd[1],dd[2],LD);for(let c=0;c<NW;c++)Tm[c]+=Math.exp(-(Q.bR[c]*LD[0]+Q.bM[c]*LD[1]));wsum++}}
+ // higher orders (3rd, 4th, ...): of the light scattered again, the share f that scatters once more instead of escaping
+ // (upper half: 1 - mean transmittance to space; lower half: ground) -> geometric series 1/(1-f). Blue scatters more often.
+ const fms=Tm.map(v=>0.5*(1-v/wsum));
+ const gUp=Math.max(0,s[1]),Ts=sunTrans(P,s).sp,alb=S.mars?0.25:0.12;
+ L2=Lb.map((v,c)=>{const sky=v/wsum;return (0.5*sky+0.5*alb*(sky+P.sun*Ts[c]*gUp/Math.PI))/(1-fms[c])}); // upper half: sky; lower half: ground lit by sun + sky
  let lum=0,m=0;for(let j=0;j<6;j++)for(let i=0;i<8;i++){skyRadiance(P,dirOf(((i+0.5)/8-0.5)*W/ppd+S.look,Math.max(0.5,(1-(j+0.5)/6)*hy/ppd)),s,o);lum+=0.3*o[0]+0.5*o[1]+0.2*o[2];m++}
  EXPO=Math.max(1.2,Math.min(9,0.55/(lum/m+1e-4)));
  for(let j=0;j<BH;j++){const y=(j+0.5)/BH*hy;for(let i=0;i<BW;i++){const x=(i+0.5)/BW*W;const q=scr2dir(x,y);const el=Math.max(0.3,Math.min(89.5,q.el));
@@ -173,6 +213,14 @@ function draw(t){
  const sunUp=Math.max(0,Math.sin(S.sunEl*Math.PI/180)),gl=[0,1,2].map(c=>sunInfo.T[c]*sunUp*0.5+amb[c]*0.45);
  const base=S.mars?[[0.62,0.36,0.22],[0.5,0.28,0.17]]:[[0.25,0.42,0.2],[0.2,0.34,0.17]];
  for(let L=0;L<2;L++){const pts=hills[L];cx.fillStyle=rgb(gl.map((v,c)=>v*base[L][c]),1);cx.beginPath();cx.moveTo(-10,H);const fl=S.look?0.3:1;for(const p of pts)cx.lineTo(p[0],hy+(p[1]-hy)*fl);cx.lineTo(W+20,H);cx.fill()}
+ // pocket spectrum: the sun's light at the top of the air (outline) and what is left of it when it reaches you (bars)
+ if(S.spec){const land=H<=500,bw=Math.min(190,W*0.44),bh=90,x0=W-bw-10-(land?246:0),y0=Math.max(8,hy-bh-14);
+  S.specBox=[x0,y0,bw,bh];cx.fillStyle='rgba(8,14,30,.72)';cx.beginPath();cx.roundRect?cx.roundRect(x0,y0,bw,bh,9):cx.rect(x0,y0,bw,bh);cx.fill();
+  const sp=sunInfo.sp||[],pl=WL.map(l=>{const L=l*1e-9;return 1/(L**5*(Math.exp(1.4388e-2/(L*5778))-1))}),mx=Math.max(...pl),gw=(bw-16)/NW,top=y0+32,hh=bh-46;
+  cx.fillStyle='#f4f7ff';cx.font='600 10.5px system-ui,sans-serif';cx.textBaseline='top';cx.fillText(TXT.spec,x0+8,y0+5,bw-16);cx.font='10.5px system-ui,sans-serif';cx.fillText(TXT.spec2,x0+8,y0+18,bw-16);
+  for(let k=0;k<NW;k++){const c=[0,1,2].map(i=>Math.max(0,WRGB[i][k])),m=Math.max(...c),col='rgb('+c.map(v=>Math.round(60+195*v/m)).join(',')+')';
+   const h1=hh*pl[k]/mx,h2=h1*(sp[k]||0),x=x0+8+k*gw;cx.fillStyle=col;cx.fillRect(x+1,top+hh-h2,gw-2,h2);cx.strokeStyle='rgba(255,255,255,.55)';cx.lineWidth=1;cx.strokeRect(x+1.5,top+hh-h1+0.5,gw-3,h1-1)}
+  cx.fillStyle='rgba(244,247,255,.75)';cx.font='9.5px system-ui,sans-serif';cx.fillText('400',x0+6,y0+bh-12);cx.textAlign='right';cx.fillText('700 nm',x0+bw-6,y0+bh-12);cx.textAlign='left'}
  // the watcher (you)
  const [px,py]=person();cx.fillStyle=rgb(gl.map(v=>v*0.15),1);cx.beginPath();cx.arc(px,py-22,6,0,7);cx.fill();cx.fillRect(px-4,py-16,8,16);
  cx.strokeStyle='rgba(255,255,255,.35)';cx.lineWidth=1;cx.beginPath();cx.arc(px,py-16,18,0,7);cx.stroke();
@@ -187,7 +235,7 @@ function updateText(){
  const am=sunInfo.am,v=S.part;let c;
  const more=t=>' <span class="more" role="button">'+t+'</span>';
  if(S.note)c='<b>Why not violet?</b> Violet light scatters even more than blue. But sunlight brings less violet than blue, ozone high up swallows the shortest waves, and our eyes are weak at violet. The sky sends a mix of all colours with extra blue and violet, and our eyes add that mix up to sky blue.'+more('‹ back');
- else if(S.look&&!S.mars&&S.sunEl<4&&S.sunEl>-9)c=S.sunEl<-0.5?'<b>Earth\'s shadow.</b> Opposite the sun a dark greyish band rises from the horizon: that is the shadow of the Earth itself, cast on the air. Above it glows a pink band, the Belt of Venus: air that is still lit by the reddened sunset light.':'<b>Facing away from the sunset.</b> The air opposite the sun is lit by reddened light and glows pink. Move the sun just below the horizon and watch Earth\'s own shadow rise as a dark band.';
+ else if(S.look&&!S.mars&&S.sunEl<4&&S.sunEl>-9)c=S.sunEl<-0.5?'<b>Earth\'s shadow.</b> Opposite the sun a dark blue-grey band rises from the horizon: that is the shadow of the Earth itself, cast on the air. Only the blue sky above lights it (ozone high up has swallowed the orange). Above it glows a pink band, the Belt of Venus: air that is still lit by the reddened sunset light.':'<b>Facing away from the sunset.</b> The air opposite the sun is lit by reddened light and glows pink. Move the sun just below the horizon and watch Earth\'s own shadow rise as a dark band.';
  else if(S.look)c='<b>Facing away from the sun.</b> This side of the sky is blue too: the scattered blue comes from everywhere. It is a little darker, because air molecules scatter less light sideways than forwards and backwards.';
  else if(S.sunEl<-1.5)c=S.mars?'<b>After sunset on Mars.</b> The dust still catches sunlight high up, so the sky keeps a soft blue glow where the sun went down.':'<b>Twilight.</b> The sun is below the horizon, but sunlight still reaches the air high above you. It has crossed so much air that mostly red and orange are left, and the sky slowly fades to deep blue.';
  else if(S.air<0.05&&(!S.mars?v<0.15:false))c='<b>No air, no scattering.</b> Light flies straight from the sun into your eyes and nothing else glows: a black sky, even at noon. That is what astronauts see on the Moon.';
@@ -202,7 +250,7 @@ function updateText(){
  $('l-part').textContent=v<0.15?'Particles: only air molecules':v<0.35?'Particles: a little dust':v<0.7?'Particles: haze':'Particles: big droplets (clouds)';
  if(S.mars)$('l-part').textContent=v<0.4?'Dust: light':v<0.75?'Dust: thick':'Dust: dust storm';
 }
-let hudT=0;
+let hudT=0;const TXT={get spec(){return $('t-spec').textContent},get spec2(){return $('t-spec2').textContent}};
 function updateHud(){const p=[0,1,2].map(c=>stat.sent[c]>3?Math.round(100*stat.direct[c]/stat.sent[c]):null);
  $('hud').innerHTML=S.photons?'<span>Straight to you:</span>'+[0,1,2].map(c=>'<span><i style="background:'+COL[c]+'"></i>'+(p[c]==null?'–':Math.min(100,p[c])+' %')+'</span>').join('')+'':'';}
 // HUD: of the photons aimed at you, the share that arrives without being scattered
@@ -216,6 +264,7 @@ cv.addEventListener('pointerup',()=>drag=false);cv.addEventListener('pointercanc
 $('air').addEventListener('input',e=>{S.air=e.target.value/10;S.dirty=true});
 $('part').addEventListener('input',e=>{S.part=e.target.value/100;S.dirty=true});
 $('b-ph').addEventListener('click',e=>{S.photons=!S.photons;e.currentTarget.classList.toggle('on',S.photons);updateHud()});
+$('b-spec').addEventListener('click',e=>{S.spec=!S.spec;e.currentTarget.classList.toggle('on',S.spec)});
 $('b-look').addEventListener('click',e=>{S.look=S.look?0:180;e.currentTarget.classList.toggle('on',!!S.look);S.dirty=true;lastCap=''});
 $('cap').addEventListener('click',e=>{if(e.target.closest('.more')){S.note=!S.note;lastCap='';updateText()}});
 $('b-mars').addEventListener('click',e=>{S.mars=!S.mars;e.currentTarget.classList.toggle('on',S.mars);S.part=S.mars?0.2:0.08;$('part').value=S.part*100;S.dirty=true;resetStat()});
@@ -227,12 +276,12 @@ window.addEventListener('pblangchange',()=>{lastCap='';updateText();updateHud()}
 resize();
 function frame(t){const dt=Math.min(0.05,(t-(last||t))/1000);last=t;if(anim)anim(t);stepPhotons(dt);draw(t);if((hudT+=dt)>0.4){hudT=0;updateHud()}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
-window.SKY={rad:(az,el,two=true)=>{const keep=L2;if(!two)L2=null;const o=skyRadiance(P,dirOf(az,el),dirOf(S.sunAz,S.sunEl),[0,0,0]);L2=keep;return o},L2:()=>L2,expo:()=>EXPO,tone,S,P:()=>P,sun:()=>sunInfo,amb:()=>amb,stat,render:renderSky,setSun:(az,el)=>{S.sunAz=az;S.sunEl=el;S.dirty=true}};
+window.SKY={toneRGB:o=>{const a=[0,0,0];toneRGB(o,a,0);return a.map(Math.round)},rad:(az,el,two=true)=>{const keep=L2;if(!two)L2=null;const o=skyRadiance(P,dirOf(az,el),dirOf(S.sunAz,S.sunEl),[0,0,0]);L2=keep;return o},L2:()=>L2,expo:()=>EXPO,tone,S,P:()=>P,sun:()=>sunInfo,amb:()=>amb,stat,render:renderSky,setSun:(az,el)=>{S.sunAz=az;S.sunEl=el;S.dirty=true}};
 })();
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'en'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Sky Lab: why is the sky blue?":"Himmelslabor: Warum ist der Himmel blau?","☀️ Sky Lab":"☀️ Himmelslabor","☝️ Drag the sun across the sky":"☝️ Zieh die Sonne über den Himmel","✨ Photons":"✨ Photonen","🔴 Mars":"🔴 Mars","🌇 Sunset":"🌇 Sonnenuntergang","Straight to you:":"Direkt zu dir:","Air: none":"Luft: keine","Air: # × Earth":"Luft: # × Erde","Particles: only air molecules":"Teilchen: nur Luftmoleküle","Particles: a little dust":"Teilchen: etwas Staub","Particles: haze":"Teilchen: Dunst","Particles: big droplets (clouds)":"Teilchen: grosse Tröpfchen (Wolken)","Dust: light":"Staub: wenig","Dust: thick":"Staub: dicht","Dust: dust storm":"Staub: Staubsturm","Air":"Luft","Particles":"Teilchen","After sunset on Mars.":"Nach Sonnenuntergang auf dem Mars.","The dust still catches sunlight high up, so the sky keeps a soft blue glow where the sun went down.":"Der Staub hoch oben fängt noch Sonnenlicht ein, darum leuchtet der Himmel dort, wo die Sonne unterging, noch sanft blau.","Twilight.":"Dämmerung.","The sun is below the horizon, but sunlight still reaches the air high above you. It has crossed so much air that mostly red and orange are left, and the sky slowly fades to deep blue.":"Die Sonne ist unter dem Horizont, aber ihr Licht erreicht noch die Luft hoch über dir. Es hat so viel Luft durchquert, dass vor allem Rot und Orange übrig sind, und der Himmel wird langsam tiefblau.","No air, no scattering.":"Keine Luft, keine Streuung.","Light flies straight from the sun into your eyes and nothing else glows: a black sky, even at noon. That is what astronauts see on the Moon.":"Das Licht fliegt direkt von der Sonne in deine Augen, und sonst leuchtet nichts: ein schwarzer Himmel, sogar am Mittag. So sehen es Astronautinnen und Astronauten auf dem Mond.","A blue sunset on Mars!":"Ein blauer Sonnenuntergang auf dem Mars!","Mars dust throws blue light forward, into a narrow cone around the sun. Near the setting sun you see that blue glow, the rest of the sky stays rusty.":"Marsstaub wirft blaues Licht nach vorne, in einen schmalen Kegel um die Sonne. Nahe der untergehenden Sonne siehst du dieses blaue Leuchten, der Rest des Himmels bleibt rostig.","Mars:":"Mars:","the air is almost 100 times thinner than ours, so there is little blue scattering. Fine red dust floats everywhere instead and swallows some blue: a butterscotch sky.":"Die Luft ist fast 100-mal dünner als bei uns, darum wird wenig Blau gestreut. Dafür schwebt überall feiner roter Staub und schluckt etwas Blau: ein karamellfarbener Himmel.","Big droplets":"Grosse Tröpfchen","(clouds, fog) are much bigger than the waves of light. They scatter all colours about equally, so the sky turns white and grey.":"(Wolken, Nebel) sind viel grösser als die Lichtwellen. Sie streuen alle Farben etwa gleich stark, darum wird der Himmel weiss und grau.","Haze:":"Dunst:","dust and tiny droplets are bigger than air molecules. They scatter all colours more evenly, so the blue gets milky and pale, and the sun gets a bright white halo.":"Staub und winzige Tröpfchen sind grösser als Luftmoleküle. Sie streuen alle Farben gleichmässiger, darum wird das Blau milchig und blass, und die Sonne bekommt einen hellen weissen Hof.","Sunset:":"Sonnenuntergang:","the sunlight now crosses about # times as much air as from straight above. On that long way most of the blue is scattered off to the side, so the light that is left glows orange and red.":"Das Sonnenlicht durchquert jetzt etwa #-mal so viel Luft wie von senkrecht oben. Auf diesem langen Weg wird das meiste Blau zur Seite gestreut, darum leuchtet das übrige Licht orange und rot.","Thick air:":"Dicke Luft:","with this much air even the midday sun crosses enough of it to lose blue: the sun looks yellow-orange and the sky turns pale near the horizon.":"Bei so viel Luft verliert sogar die Mittagssonne unterwegs Blau: Die Sonne wirkt gelborange, und der Himmel wird am Horizont blass.","Why blue?":"Warum blau?","Air molecules scatter blue light about 5 times more than red (1/λ⁴: shorter waves scatter much more). That scattered blue comes at you from every part of the sky, so the whole sky glows blue.":"Luftmoleküle streuen blaues Licht etwa 5-mal stärker als rotes (1/λ⁴: kürzere Wellen werden viel stärker gestreut). Dieses gestreute Blau kommt aus allen Richtungen des Himmels zu dir, darum leuchtet der ganze Himmel blau.","🔄 Turn around":"🔄 Umdrehen","Why not violet? ›":"Warum nicht violett? ›","‹ back":"‹ zurück","Why not violet?":"Warum nicht violett?","Violet light scatters even more than blue. But sunlight brings less violet than blue, ozone high up swallows the shortest waves, and our eyes are weak at violet. The sky sends a mix of all colours with extra blue and violet, and our eyes add that mix up to sky blue.":"Violettes Licht wird sogar noch stärker gestreut als blaues. Aber im Sonnenlicht steckt weniger Violett als Blau, das Ozon hoch oben schluckt die kürzesten Wellen, und unsere Augen sind für Violett wenig empfindlich. Der Himmel schickt eine Mischung aus allen Farben mit extra viel Blau und Violett, und unsere Augen zählen diese Mischung zu Himmelblau zusammen.","Earth's shadow.":"Der Erdschatten.","Facing away from the sunset.":"Mit dem Rücken zum Sonnenuntergang.","Facing away from the sun.":"Mit dem Rücken zur Sonne.","This side of the sky is blue too: the scattered blue comes from everywhere. It is a little darker, because air molecules scatter less light sideways than forwards and backwards.":"Auch diese Seite des Himmels ist blau: Das gestreute Blau kommt von überall her. Sie ist etwas dunkler, weil Luftmoleküle weniger Licht zur Seite streuen als nach vorne und nach hinten.","Opposite the sun a dark greyish band rises from the horizon: that is the shadow of the Earth itself, cast on the air. Above it glows a pink band, the Belt of Venus: air that is still lit by the reddened sunset light.":"Gegenüber der Sonne steigt ein dunkles, gräuliches Band vom Horizont auf: Das ist der Schatten der Erde selbst, geworfen auf die Luft. Darüber leuchtet ein rosa Band, der Venusgürtel: Luft, die noch vom geröteten Abendlicht beleuchtet wird.","The air opposite the sun is lit by reddened light and glows pink. Move the sun just below the horizon and watch Earth's own shadow rise as a dark band.":"Die Luft gegenüber der Sonne wird von gerötetem Licht beleuchtet und leuchtet rosa. Schieb die Sonne knapp unter den Horizont und schau, wie der Schatten der Erde als dunkles Band aufsteigt."}/*DICT*/;
+var SRC=/*SRC*/'en'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Sky Lab: why is the sky blue?":"Himmelslabor: Warum ist der Himmel blau?","☀️ Sky Lab":"☀️ Himmelslabor","☝️ Drag the sun across the sky":"☝️ Zieh die Sonne über den Himmel","✨ Photons":"✨ Photonen","🔴 Mars":"🔴 Mars","🌇 Sunset":"🌇 Sonnenuntergang","Straight to you:":"Direkt zu dir:","Air: none":"Luft: keine","Air: # × Earth":"Luft: # × Erde","Particles: only air molecules":"Teilchen: nur Luftmoleküle","Particles: a little dust":"Teilchen: etwas Staub","Particles: haze":"Teilchen: Dunst","Particles: big droplets (clouds)":"Teilchen: grosse Tröpfchen (Wolken)","Dust: light":"Staub: wenig","Dust: thick":"Staub: dicht","Dust: dust storm":"Staub: Staubsturm","Air":"Luft","Particles":"Teilchen","After sunset on Mars.":"Nach Sonnenuntergang auf dem Mars.","The dust still catches sunlight high up, so the sky keeps a soft blue glow where the sun went down.":"Der Staub hoch oben fängt noch Sonnenlicht ein, darum leuchtet der Himmel dort, wo die Sonne unterging, noch sanft blau.","Twilight.":"Dämmerung.","The sun is below the horizon, but sunlight still reaches the air high above you. It has crossed so much air that mostly red and orange are left, and the sky slowly fades to deep blue.":"Die Sonne ist unter dem Horizont, aber ihr Licht erreicht noch die Luft hoch über dir. Es hat so viel Luft durchquert, dass vor allem Rot und Orange übrig sind, und der Himmel wird langsam tiefblau.","No air, no scattering.":"Keine Luft, keine Streuung.","Light flies straight from the sun into your eyes and nothing else glows: a black sky, even at noon. That is what astronauts see on the Moon.":"Das Licht fliegt direkt von der Sonne in deine Augen, und sonst leuchtet nichts: ein schwarzer Himmel, sogar am Mittag. So sehen es Astronautinnen und Astronauten auf dem Mond.","A blue sunset on Mars!":"Ein blauer Sonnenuntergang auf dem Mars!","Mars dust throws blue light forward, into a narrow cone around the sun. Near the setting sun you see that blue glow, the rest of the sky stays rusty.":"Marsstaub wirft blaues Licht nach vorne, in einen schmalen Kegel um die Sonne. Nahe der untergehenden Sonne siehst du dieses blaue Leuchten, der Rest des Himmels bleibt rostig.","Mars:":"Mars:","the air is almost 100 times thinner than ours, so there is little blue scattering. Fine red dust floats everywhere instead and swallows some blue: a butterscotch sky.":"Die Luft ist fast 100-mal dünner als bei uns, darum wird wenig Blau gestreut. Dafür schwebt überall feiner roter Staub und schluckt etwas Blau: ein karamellfarbener Himmel.","Big droplets":"Grosse Tröpfchen","(clouds, fog) are much bigger than the waves of light. They scatter all colours about equally, so the sky turns white and grey.":"(Wolken, Nebel) sind viel grösser als die Lichtwellen. Sie streuen alle Farben etwa gleich stark, darum wird der Himmel weiss und grau.","Haze:":"Dunst:","dust and tiny droplets are bigger than air molecules. They scatter all colours more evenly, so the blue gets milky and pale, and the sun gets a bright white halo.":"Staub und winzige Tröpfchen sind grösser als Luftmoleküle. Sie streuen alle Farben gleichmässiger, darum wird das Blau milchig und blass, und die Sonne bekommt einen hellen weissen Hof.","Sunset:":"Sonnenuntergang:","the sunlight now crosses about # times as much air as from straight above. On that long way most of the blue is scattered off to the side, so the light that is left glows orange and red.":"Das Sonnenlicht durchquert jetzt etwa #-mal so viel Luft wie von senkrecht oben. Auf diesem langen Weg wird das meiste Blau zur Seite gestreut, darum leuchtet das übrige Licht orange und rot.","Thick air:":"Dicke Luft:","with this much air even the midday sun crosses enough of it to lose blue: the sun looks yellow-orange and the sky turns pale near the horizon.":"Bei so viel Luft verliert sogar die Mittagssonne unterwegs Blau: Die Sonne wirkt gelborange, und der Himmel wird am Horizont blass.","Why blue?":"Warum blau?","Air molecules scatter blue light about 5 times more than red (1/λ⁴: shorter waves scatter much more). That scattered blue comes at you from every part of the sky, so the whole sky glows blue.":"Luftmoleküle streuen blaues Licht etwa 5-mal stärker als rotes (1/λ⁴: kürzere Wellen werden viel stärker gestreut). Dieses gestreute Blau kommt aus allen Richtungen des Himmels zu dir, darum leuchtet der ganze Himmel blau.","🔄 Turn around":"🔄 Umdrehen","Why not violet? ›":"Warum nicht violett? ›","‹ back":"‹ zurück","Why not violet?":"Warum nicht violett?","Violet light scatters even more than blue. But sunlight brings less violet than blue, ozone high up swallows the shortest waves, and our eyes are weak at violet. The sky sends a mix of all colours with extra blue and violet, and our eyes add that mix up to sky blue.":"Violettes Licht wird sogar noch stärker gestreut als blaues. Aber im Sonnenlicht steckt weniger Violett als Blau, das Ozon hoch oben schluckt die kürzesten Wellen, und unsere Augen sind für Violett wenig empfindlich. Der Himmel schickt eine Mischung aus allen Farben mit extra viel Blau und Violett, und unsere Augen zählen diese Mischung zu Himmelblau zusammen.","Earth's shadow.":"Der Erdschatten.","Facing away from the sunset.":"Mit dem Rücken zum Sonnenuntergang.","Facing away from the sun.":"Mit dem Rücken zur Sonne.","This side of the sky is blue too: the scattered blue comes from everywhere. It is a little darker, because air molecules scatter less light sideways than forwards and backwards.":"Auch diese Seite des Himmels ist blau: Das gestreute Blau kommt von überall her. Sie ist etwas dunkler, weil Luftmoleküle weniger Licht zur Seite streuen als nach vorne und nach hinten.","The air opposite the sun is lit by reddened light and glows pink. Move the sun just below the horizon and watch Earth's own shadow rise as a dark band.":"Die Luft gegenüber der Sonne wird von gerötetem Licht beleuchtet und leuchtet rosa. Schieb die Sonne knapp unter den Horizont und schau, wie der Schatten der Erde als dunkles Band aufsteigt.","Opposite the sun a dark blue-grey band rises from the horizon: that is the shadow of the Earth itself, cast on the air. Only the blue sky above lights it (ozone high up has swallowed the orange). Above it glows a pink band, the Belt of Venus: air that is still lit by the reddened sunset light.":"Gegenüber der Sonne steigt ein dunkles, blaugraues Band vom Horizont auf: Das ist der Schatten der Erde selbst, geworfen auf die Luft. Nur der blaue Himmel darüber beleuchtet es (das Ozon hoch oben hat das Orange verschluckt). Darüber leuchtet ein rosa Band, der Venusgürtel: Luft, die noch vom geröteten Abendlicht beleuchtet wird.","🌈 Spectrum":"🌈 Spektrum","Sunlight above the air: outline":"Sonnenlicht über der Luft: Umriss","What reaches you: bars":"Was bei dir ankommt: Balken"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
