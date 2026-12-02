@@ -11,11 +11,16 @@ A small, playful sky simulator in one self-contained `index.html` (canvas, no li
 - **Photons** (✨) are a slowed-down cartoon of the same rule: coloured dots fly from the sun towards you, and an unscattered dot meets exactly the optical depth computed for the real sunbeam, so the "Straight to you" percentages are the real transmittance per colour. Scattered dots fly off in new directions and leave a little ring.
 - **Air** slider: from no air (black sky, like on the Moon) to 4× Earth (yellow-orange midday sun).
 - **Particles** slider: only molecules → dust → haze → big droplets. Bigger particles scatter all colours more evenly (Rayleigh → Mie), so haze and clouds go white.
+- A gentle **second bounce**: light that was already scattered once lights the air again (a cheap, honest isotropic 2nd-order term from the mean once-scattered sky), so the sunset zenith keeps about a quarter more blue instead of turning grey.
 - **🔴 Mars:** thin CO₂ air plus fine red dust that swallows some blue and throws blue light forward: a butterscotch day sky and a blue glow around the setting sun.
+
+- **🔄 Turn around:** look away from the sun. After sunset you see the **Earth's shadow** low over the horizon with the pink **Belt of Venus** above it, from the same simulation (the planet blocks the sunbeam for low air).
+- **Why not violet? ›** under the blue-sky caption: less violet in sunlight, ozone, and our eyes.
+- Pulsing rings on the sun show it can be dragged (only until your first drag, remembered); the "Straight to you" numbers restart when the sun or the air jumps.
 
 Short captions (EN and de-CH) say what you see and why.
 
-Check: `node tools/build.js && node tools/check.js` (desktop 1280×800, phone 390×844, phone landscape 844×390: sky colours, sunset reddening, droplets, Mars, German texts, no overflow, 0 console errors).
+Check: `node tools/build.js && node tools/check.js` (desktop 1280×800, phone 390×844, phone landscape 844×390: sky colours, sunset reddening, droplets, Mars, blue Mars glow, 2nd-order blue, Earth's shadow + Belt of Venus, HUD restart, drag hint, violet note, German texts, no overflow, 0 console errors).
 
 Playbot project, started 2026-12-02. See [PLAN.md](PLAN.md).
 
