@@ -9,7 +9,8 @@
 <style>
 html,body{margin:0;height:100%;background:#87b4d4;overflow:hidden;font-family:Palatino,"Palatino Linotype",Georgia,serif;color:#3a2a1c;-webkit-user-select:none;user-select:none;touch-action:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
-#top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));
+#back{position:fixed;z-index:8;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:0 10px;color:#3a2a1c;font:700 13px/1 system-ui,sans-serif;text-decoration:none;background:rgba(255,248,236,.94);border:2px solid rgba(90,58,36,.4);border-radius:999px}
+#top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);
   display:flex;flex-direction:column;gap:6px;max-width:min(460px,calc(100vw - 72px));pointer-events:none}
 #hud{background:rgba(255,248,236,.9);border:2px solid rgba(90,58,36,.35);border-radius:14px;
   padding:7px 12px 8px;box-shadow:0 2px 0 rgba(90,58,36,.12);line-height:1.35;pointer-events:none}
@@ -52,6 +53,7 @@ button:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
+<a id="back" href="../">Zurück</a>
 <canvas id="view" aria-label="Bergbahn. Tippe ins Tal für die Talstation, dann Masten den Hang hinauf, und die Bergstation auf den Gipfel."></canvas>
 <div id="top">
   <div id="hud" aria-live="polite">
@@ -204,7 +206,7 @@ button:disabled{opacity:.45;cursor:default}
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let viewW = 800, viewH = 600, scale = 1, originX = 0, originY = 0;
   let simT = 0, winterAmt = 0, winterTarget = 0, nightAmt = 0, nightTarget = 0;
-  let running = false, carried = 0, active = 0, dirty = false, saveT = 0;
+  let running = false, carried = 0, active = 0, dirty = false, saveT = 0, trips = 0;
   let lastReason = '', lastToast = '', hover = null, ptr = null, resetArm = 0;
   let windSlowTold = false, sheetOpen = false;
   const frameDts = [];
@@ -495,7 +497,7 @@ button:disabled{opacity:.45;cursor:default}
   function updateLabels() {
     const w = windAt(simT);
     const slow = w > 0.66 && running;
-    const stat = 'Fahrgäste ' + carried + ' · Wind ' + windWord(w) + (slow ? ' · langsam' : '');
+    const stat = 'Fahrgäste ' + carried + ' · Fahrten ' + trips + ' · Wind ' + windWord(w) + (slow ? ' · langsam' : '');
     if ($('stat').textContent !== stat) $('stat').textContent = stat;
     const ls = lineLabel(lines[active], active);
     if ($('lineStat').textContent !== ls) $('lineStat').textContent = ls;
@@ -650,7 +652,7 @@ button:disabled{opacity:.45;cursor:default}
     dirty = false; saveT = 0;
     try {
       const data = {
-        v: 1, carried: carried | 0, winter: winterTarget > 0.5, night: nightTarget > 0.5,
+        v: 1, carried: carried | 0, trips: trips | 0, sound: !!soundOn, winter: winterTarget > 0.5, night: nightTarget > 0.5,
         running: !!running, active: active,
         lines: lines.map(line => ({
           valley: line.valley, summit: line.summit, pylons: line.pylons.slice(),
@@ -668,6 +670,11 @@ button:disabled{opacity:.45;cursor:default}
     try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { raw = null; }
     if (!raw || raw.v !== 1) return;
     carried = Math.max(0, raw.carried | 0);
+    trips = Math.max(0, raw.trips | 0);
+    if (raw.sound === true) soundOn = true;
+    else if (raw.sound == null) {
+      try { if (localStorage.getItem(KEY + '-mute') === '0') soundOn = true; } catch (e2) {}
+    }
     winterTarget = winterAmt = raw.winter ? 1 : 0;
     nightTarget = nightAmt = raw.night ? 1 : 0;
     const built = [];
@@ -716,9 +723,8 @@ button:disabled{opacity:.45;cursor:default}
     return true;
   }
 
-  let soundOn = false, userChoseMute = false, ac = null, master = null, windGain = null, windFilter = null, humGain = null, humFilter = null;
+  let soundOn = false, ac = null, master = null, windGain = null, windFilter = null, humGain = null, humFilter = null;
   let bellNext = 0, clackNext = 0;
-  try { userChoseMute = localStorage.getItem(KEY + '-mute') === '1'; } catch (e) {}
   function startAudio() {
     if (ac) {
       if (ac.state === 'suspended') ac.resume().catch(function () {});
@@ -817,13 +823,11 @@ button:disabled{opacity:.45;cursor:default}
     soundOn = !!on;
     if (soundOn) startAudio();
     paintSound();
-    try { localStorage.setItem(KEY + '-mute', soundOn ? '0' : '1'); } catch (e) {}
+    save();
     syncAudio();
   }
   function unlock() {
-    if (!userChoseMute && !soundOn) setSound(true);
-    else if (ac && ac.state === 'suspended') ac.resume().catch(function () {});
-    else if (soundOn) startAudio();
+    if (soundOn) startAudio();
   }
 
   function openSheet() {
@@ -884,6 +888,7 @@ button:disabled{opacity:.45;cursor:default}
     if (!lines.some(l => l.phase === 'done')) { toast('Noch keine fertige Linie.'); return; }
     running = !running;
     if (running) {
+      trips += 1;
       for (let i = 0; i < lines.length; i++) {
         if (lines[i].phase === 'done' && !lines[i].cabins.length) bootCabins(lines[i]);
       }
@@ -1621,7 +1626,6 @@ button:disabled{opacity:.45;cursor:default}
   view.addEventListener('pointercancel', function () { ptr = null; });
   $('sound').addEventListener('pointerdown', function (e) {
     e.stopPropagation(); e.preventDefault();
-    userChoseMute = soundOn;
     setSound(!soundOn);
   });
   $('season').addEventListener('click', function () {
@@ -1644,7 +1648,7 @@ button:disabled{opacity:.45;cursor:default}
     if (e.key === 'Escape') { closeSheet(); return; }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.key === 'm' || e.key === 'M') { userChoseMute = soundOn; setSound(!soundOn); }
+    if (e.key === 'm' || e.key === 'M') { setSound(!soundOn); }
     else if (e.key === 'n' || e.key === 'N') { nightTarget = nightTarget > 0.5 ? 0 : 1; dirty = true; }
     else if (e.key === 'w' || e.key === 'W') { winterTarget = winterTarget > 0.5 ? 0 : 1; dirty = true; }
     else if (e.key === 'p' || e.key === 'P') openSheet();
@@ -1761,7 +1765,7 @@ button:disabled{opacity:.45;cursor:default}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or","· bereit":"· ready","bereit":"ready","· fährt":"· moving","fährt":"moving","· langsam":"· slow","langsam":"slow","· Talstation setzen":"· Set the base station","Talstation setzen":"Set the base station","Bauprüfung":"Build check","Bergbahn":"Cable Car","Bergbahn. Tippe ins Tal für die Talstation, dann Masten den Hang hinauf, und die Bergstation auf den Gipfel.":"Cable car. Tap in the valley for the base station, then pylons up the slope, and the top station on the summit.","Bergstation steht. Gute Fahrt.":"Top station is up. Have a good ride.","Das Seil streift den Hang.":"The cable scrapes the slope.","Das Seil streift die Bäume.":"The cable scrapes the trees.","Der Masten muss bergwärts stehen.":"The pylon has to stand uphill.","Die Bergstation gehört auf den Gipfel.":"The top station belongs on the summit.","Die Linie steht. Fahren schickt die Gondeln los.":"The line is set. Ride sends the gondolas off.","Die Talstation gehört ins Tal.":"The base station belongs in the valley.","Diese Linie ist schon fertig.":"This line is already finished.","Fahren":"Ride","Fahrgäste":"Passengers","Fahrgäste 0 · Wind leicht":"Passengers 0 · Light wind","Fahrgäste # · Wind leicht":"Passengers # · Light wind","Fahrt":"Journey","genügend":"sufficient","gewählt.":"selected.","Gondeln unterwegs. Gäste fahren hinauf und steigen zu Fuss oder auf Ski ab.":"Gondolas on the way. Guests ride up and descend on foot or on skis.","Grad":"Degree","Grösste Neigung":"Steepest slope","Grösster Durchhang":"Greatest sag","Halt":"Stop","Hier":"Here","Hier ist es zu steil für einen Masten.":"It is too steep for a pylon here.","Komfort":"Comfort","Kosten":"Cost","Linie":"Line","Linie 1 · Talstation setzen":"Line 1 · Set the base station","Linie # · Talstation setzen":"Line # · Set the base station","Linie 1 gewählt.":"Line 1 selected.","Linie # gewählt.":"Line # selected.","Linie 2":"Line 2","Linie #":"Line #","Linie 2 gewählt.":"Line 2 selected.","Linien gelöscht. Die Fahrgäste bleiben gezählt.":"Lines cleared. The passengers stay counted.","Löschen":"Delete","mässig":"moderate","Mast steht.":"Pylon is up.","Masten":"Pylons","Nacht":"Night","Neu":"New","Noch keine fertige Linie.":"No finished line yet.","Nochmal":"Again","Nochmals Neu zum Löschen.":"Tap New again to delete.","Prüfung":"Inspection","Schliessen":"Close","sehr gut":"very good","Setze Masten den Hang hinauf. Das Seil hängt als Kettenlinie.":"Place pylons up the slope. The cable hangs as a catenary.","Sommer":"Summer","stürmisch":"stormy","Tag":"Day","Talstation steht.":"Base station is up.","Tipp":"Hint","Tippe auf den Hang.":"Tap the slope.","Tippe ins Tal für die Talstation.":"Tap in the valley for the base station.","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton aus. Tippen zum Einschalten.":"Sound off. Tap to switch on.","Ton ein. Tippen zum Ausschalten.":"Sound on. Tap to switch off.","Weite":"Distance","Weiter":"Next","Weiter bergwärts, dann die Bergstation auf den Gipfel.":"Further uphill, then the top station on the summit.","Wind stark — die Bahn fährt langsamer.":"Strong wind — the cable car runs slower.","Zu nah am letzten Masten.":"Too close to the last pylon.","Zu weit vom letzten Masten.":"Too far from the last pylon.","Zuerst die erste Linie fertigbauen.":"Finish building the first line first.","Zweite Linie: Tippe ins Tal.":"Second line: Tap into the valley.","Ton (M)":"Sound (M)","leicht":"light","lang":"long","langsamer":"slower"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Fahrten":"rides","von":"of","und":"and","oder":"or","· bereit":"· ready","bereit":"ready","· fährt":"· moving","fährt":"moving","· langsam":"· slow","langsam":"slow","· Talstation setzen":"· Set the base station","Talstation setzen":"Set the base station","Bauprüfung":"Build check","Bergbahn":"Cable Car","Bergbahn. Tippe ins Tal für die Talstation, dann Masten den Hang hinauf, und die Bergstation auf den Gipfel.":"Cable car. Tap in the valley for the base station, then pylons up the slope, and the top station on the summit.","Bergstation steht. Gute Fahrt.":"Top station is up. Have a good ride.","Das Seil streift den Hang.":"The cable scrapes the slope.","Das Seil streift die Bäume.":"The cable scrapes the trees.","Der Masten muss bergwärts stehen.":"The pylon has to stand uphill.","Die Bergstation gehört auf den Gipfel.":"The top station belongs on the summit.","Die Linie steht. Fahren schickt die Gondeln los.":"The line is set. Ride sends the gondolas off.","Die Talstation gehört ins Tal.":"The base station belongs in the valley.","Diese Linie ist schon fertig.":"This line is already finished.","Fahren":"Ride","Fahrgäste":"Passengers","Fahrgäste 0 · Wind leicht":"Passengers 0 · Light wind","Fahrgäste # · Wind leicht":"Passengers # · Light wind","Fahrt":"Journey","genügend":"sufficient","gewählt.":"selected.","Gondeln unterwegs. Gäste fahren hinauf und steigen zu Fuss oder auf Ski ab.":"Gondolas on the way. Guests ride up and descend on foot or on skis.","Grad":"Degree","Grösste Neigung":"Steepest slope","Grösster Durchhang":"Greatest sag","Halt":"Stop","Hier":"Here","Hier ist es zu steil für einen Masten.":"It is too steep for a pylon here.","Komfort":"Comfort","Kosten":"Cost","Linie":"Line","Linie 1 · Talstation setzen":"Line 1 · Set the base station","Linie # · Talstation setzen":"Line # · Set the base station","Linie 1 gewählt.":"Line 1 selected.","Linie # gewählt.":"Line # selected.","Linie 2":"Line 2","Linie #":"Line #","Linie 2 gewählt.":"Line 2 selected.","Linien gelöscht. Die Fahrgäste bleiben gezählt.":"Lines cleared. The passengers stay counted.","Löschen":"Delete","mässig":"moderate","Mast steht.":"Pylon is up.","Masten":"Pylons","Nacht":"Night","Neu":"New","Noch keine fertige Linie.":"No finished line yet.","Nochmal":"Again","Nochmals Neu zum Löschen.":"Tap New again to delete.","Prüfung":"Inspection","Schliessen":"Close","sehr gut":"very good","Setze Masten den Hang hinauf. Das Seil hängt als Kettenlinie.":"Place pylons up the slope. The cable hangs as a catenary.","Sommer":"Summer","stürmisch":"stormy","Tag":"Day","Talstation steht.":"Base station is up.","Tipp":"Hint","Tippe auf den Hang.":"Tap the slope.","Tippe ins Tal für die Talstation.":"Tap in the valley for the base station.","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton aus. Tippen zum Einschalten.":"Sound off. Tap to switch on.","Ton ein. Tippen zum Ausschalten.":"Sound on. Tap to switch off.","Weite":"Distance","Weiter":"Next","Weiter bergwärts, dann die Bergstation auf den Gipfel.":"Further uphill, then the top station on the summit.","Wind stark — die Bahn fährt langsamer.":"Strong wind — the cable car runs slower.","Zu nah am letzten Masten.":"Too close to the last pylon.","Zu weit vom letzten Masten.":"Too far from the last pylon.","Zuerst die erste Linie fertigbauen.":"Finish building the first line first.","Zweite Linie: Tippe ins Tal.":"Second line: Tap into the valley.","Ton (M)":"Sound (M)","leicht":"light","lang":"long","langsamer":"slower"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
