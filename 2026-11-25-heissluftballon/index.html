@@ -18,7 +18,8 @@ button{font:inherit;color:#3e3428;background:#fff8ee;border:2px solid rgba(120,7
 button:focus-visible{outline:3px solid #d4653a;outline-offset:2px}
 button:active,button.held{background:#e36a32;color:#fffaf6;border-color:#b84e22}
 #ventil:active,#ventil.held{background:#3d7ea8;border-color:#2a6286;color:#fff}
-#hud{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));
+#back{position:fixed;z-index:8;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:0 10px;color:#3e3428;font:700 13px/1 system-ui,sans-serif;text-decoration:none;background:#fff8ee;border:2px solid rgba(120,72,40,.4);border-radius:999px}
+#hud{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);
   max-width:min(420px,calc(100vw - 86px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   background:rgba(255,248,238,.9);border:2px solid rgba(120,72,40,.32);border-radius:16px;
   padding:8px 10px 8px;box-shadow:0 2px 0 rgba(120,72,40,.1);line-height:1.35;font-size:14px;
@@ -32,9 +33,9 @@ button:active,button.held{background:#e36a32;color:#fffaf6;border-color:#b84e22}
 #warm{height:100%;width:30%;background:linear-gradient(90deg,#7eb4d4,#f0b429 45%,#e36a32 75%,#c7373a);border-radius:99px}
 #layers{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 2px}
 .layer{min-width:46px;min-height:32px;padding:2px 5px;border-radius:8px;text-align:center;opacity:.62;font-size:12px;box-sizing:border-box}
-.layer b{display:block;font-weight:500;font-size:10px;letter-spacing:.01em}
+.layer b{display:block;font-weight:500;font-size:12px;letter-spacing:.01em}
 .layer.on{opacity:1;background:rgba(227,106,50,.18);font-weight:750}
-#corner{position:fixed;z-index:4;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));
+#corner{position:fixed;z-index:8;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));
   display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 #ton,#zettel{min-width:48px;min-height:48px;padding:8px 12px}
 #ton[aria-pressed="true"]{background:#e7f6ea;border-color:#3d8a52}
@@ -84,6 +85,7 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
 </style>
 </head>
 <body>
+<a id="back" href="../">Zurück</a>
 <canvas id="view" width="800" height="600" aria-label="Heissluftballon über einer Schweizer Landschaft"></canvas>
 <div id="hud" class="gone">
   <div class="row"><span id="hoehe">Höhe 10 m</span></div>
@@ -136,11 +138,10 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
   var w = 800, h = 600, scale = 2, dpr = 1;
   var time = 0, acc = 0, lastTs = 0, camX = 0, camBase = 0, camReady = false;
   var mode = 'menu', cardOpen = false, celebrated = false, cardTimer = 0;
-  var soundOn = false, userChoseMute = false, welcomed = false;
+  var soundOn = false, welcomed = false;
   var best = 0;
   var ac = null, master = null, windGain = null, flameGain = null, flameFilter = null;
   var BEST_KEY = 'playbot-heissluftballon';
-  var TON_KEY = 'playbot-heissluftballon-ton';
 
   var WORLD_END = 2700;
   var AMB = 15, TMAX = 118, HOVER = 48;
@@ -197,9 +198,22 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
   var layerEls = [];
 
   try {
-    userChoseMute = localStorage.getItem(TON_KEY) === 'aus';
     var saved = JSON.parse(localStorage.getItem(BEST_KEY) || 'null');
     if (saved && isFinite(saved.best) && saved.best > 0) best = saved.best | 0;
+    if (saved && saved.pads && typeof saved.pads === 'object') {
+      for (var pk in saved.pads) if (isFinite(saved.pads[pk])) padScores[pk] = saved.pads[pk] | 0;
+    }
+    if (saved && saved.sound === true) soundOn = true;
+    else if (!saved || saved.sound == null) {
+      try { if (localStorage.getItem('playbot-heissluftballon-ton') === 'ein') soundOn = true; } catch (e2) {}
+    }
+    if (soundOn) {
+      var tb = $('ton');
+      if (tb) {
+        tb.setAttribute('aria-pressed', 'true');
+        tb.setAttribute('aria-label', 'Ton ein. Tippen zum Ausschalten.');
+      }
+    }
   } catch (err) {}
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
@@ -315,7 +329,15 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     return true;
   }
   function persist() {
-    try { localStorage.setItem(BEST_KEY, JSON.stringify({ best: best })); } catch (err) {}
+    var prev = {};
+    try {
+      var d = JSON.parse(localStorage.getItem(BEST_KEY) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+    } catch (err) {}
+    prev.best = best | 0;
+    prev.sound = !!soundOn;
+    prev.pads = padScores;
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(prev)); } catch (err2) {}
   }
   function judge(vy, vx) {
     var impact = Math.abs(vy);
@@ -530,9 +552,9 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     var total = totalScore();
     if (total > best) {
       best = total;
-      persist();
       msg += ' · neuer Rekord';
     }
+    persist();
     toast(msg, 2.8);
     chime();
     if (mode === 'ausflug' && !celebrated && padsDone()) {
@@ -1483,13 +1505,11 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     }
   }
   function toggleSound() {
-    userChoseMute = soundOn;
     setSound(!soundOn);
-    try { localStorage.setItem(TON_KEY, userChoseMute ? 'aus' : 'ein'); } catch (err) {}
+    persist();
   }
   function maybeEnable() {
-    if (!userChoseMute && !soundOn) setSound(true);
-    else if (soundOn) { try { startAudio(); } catch (err) {} }
+    if (soundOn) { try { startAudio(); } catch (err) {} }
   }
   function envTone(freq, when, dur, vol, type) {
     if (!ac || !soundOn || !master) return;
@@ -1704,7 +1724,7 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or","— zu schnell":"— too fast","zu schnell":"too fast","· neuer Rekord":"· new record","neuer Rekord":"new record","· Rekord":"· Record","Rekord":"Record","Ahorn":"Maple","Ahornalp":"Maple Alp","an Bord":"on board","Ausflug":"Excursion","Ausflug 5/5":"Excursion 5/5","Ausflug #/#":"Excursion #/#","Birke":"Birch","Birkenmatte":"Birch mat","Brenner":"Burner","Brenner halten, um zu heizen":"Hold the burner to heat","Der See trägt keinen Korb":"The lake carries no basket","Dorf":"Village","Dörfer":"Villages","Du steuerst nur die Höhe. Der Brenner heizt die Hülle, das Ventil lässt heisse Luft ab. Der Wind dreht mit der Höhe — das siehst du an Wolken, Rauch, Fahnen und der Anzeige. Lande sanft auf einem Landeplatz. Bring die Postkarte nach Bergli. Meide die Stromleitung und den See.":"You only control the altitude. The burner heats the envelope, the valve lets hot air out. The wind turns with altitude — you can see it in the clouds, smoke, flags and the readout. Land gently on a landing site. Bring the postcard to Bergli. Avoid the power line and the lake.","Ein ruhiger Morgen über See, Dorf und Alp.":"A calm morning over lake, village and alp.","Frei":"Free","Freiflug":"Free flight","Freiflug · alle Landeplätze":"Free flight · all landing sites","Geschafft":"Done","Grad":"Degree","Halt":"Stop","Halt den Brenner, um zu steigen":"Hold the burner to climb","Heissluftballon":"Hot-Air Balloon","Heissluftballon über einer Schweizer Landschaft":"Hot-air balloon over a Swiss landscape","Höhe":"Altitude","Höhe 10 m":"Altitude 10 m","Höhe # m":"Altitude # m","Kirchenrain":"Church Bank","Korb":"Basket","Leer":"Empty","Leertaste":"Space","Leertaste heizt · V lässt Luft ab · M schaltet den Ton":"Space heats · V vents air · M toggles sound","Menü":"Menu","Morgen":"Morning","nach Osten ·":"to the east ·","nach Westen ·":"to the west ·","Nächster Landeplatz ·":"Next landing site ·","Noch einmal":"Once more","noch in Seeblick":"still in Seeblick","Nochmal":"Again","Ost":"East","Post":"Mail","Postkarte —":"Postcard —","Postkarte · Bergli ·":"Postcard · Bergli ·","Postkarte · Seeblick ·":"Postcard · Seeblick ·","Postkarte an Bord":"Postcard on board","Postkarte zugestellt":"Postcard delivered","Postkarte zugestellt · neuer Rekord":"Postcard delivered · new record","Punkt":"Dot","Punkte":"Points","Punkte · Rekord":"Points · Record","Punktezettel":"Score sheet","Rauch":"Smoke","Rekord 0":"Record 0","Rekord #":"Record #","Seewiesen":"Lakeside Meadows","Sonne":"Sun","Sonnenhalb":"Sun side","Stromleitung":"Power line","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton aus. Tippen zum Einschalten.":"Sound off. Tap to switch on.","Ton ein. Tippen zum Ausschalten.":"Sound on. Tap to switch off.","unter dir":"below you","Ventil":"Valve","Ventil halten, um Luft abzulassen":"Hold the valve to vent air","von 540 · Rekord":"of 540 · Record","von # · Rekord":"of # · Record","Wärme":"Warmth","Weite":"Distance","Weiter":"Next","Weiterfliegen":"Keep flying","Windstill":"Calm","Wolke":"Cloud","Zettel":"Slip","Zu hart":"Too hard","Zusammen":"Together","lang":"long","frei":"free"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","— zu schnell":"— too fast","zu schnell":"too fast","· neuer Rekord":"· new record","neuer Rekord":"new record","· Rekord":"· Record","Rekord":"Record","Ahorn":"Maple","Ahornalp":"Maple Alp","an Bord":"on board","Ausflug":"Excursion","Ausflug 5/5":"Excursion 5/5","Ausflug #/#":"Excursion #/#","Birke":"Birch","Birkenmatte":"Birch mat","Brenner":"Burner","Brenner halten, um zu heizen":"Hold the burner to heat","Der See trägt keinen Korb":"The lake carries no basket","Dorf":"Village","Dörfer":"Villages","Du steuerst nur die Höhe. Der Brenner heizt die Hülle, das Ventil lässt heisse Luft ab. Der Wind dreht mit der Höhe — das siehst du an Wolken, Rauch, Fahnen und der Anzeige. Lande sanft auf einem Landeplatz. Bring die Postkarte nach Bergli. Meide die Stromleitung und den See.":"You only control the altitude. The burner heats the envelope, the valve lets hot air out. The wind turns with altitude — you can see it in the clouds, smoke, flags and the readout. Land gently on a landing site. Bring the postcard to Bergli. Avoid the power line and the lake.","Ein ruhiger Morgen über See, Dorf und Alp.":"A calm morning over lake, village and alp.","Frei":"Free","Freiflug":"Free flight","Freiflug · alle Landeplätze":"Free flight · all landing sites","Geschafft":"Done","Grad":"Degree","Halt":"Stop","Halt den Brenner, um zu steigen":"Hold the burner to climb","Heissluftballon":"Hot-Air Balloon","Heissluftballon über einer Schweizer Landschaft":"Hot-air balloon over a Swiss landscape","Höhe":"Altitude","Höhe 10 m":"Altitude 10 m","Höhe # m":"Altitude # m","Kirchenrain":"Church Bank","Korb":"Basket","Leer":"Empty","Leertaste":"Space","Leertaste heizt · V lässt Luft ab · M schaltet den Ton":"Space heats · V vents air · M toggles sound","Menü":"Menu","Morgen":"Morning","nach Osten ·":"to the east ·","nach Westen ·":"to the west ·","Nächster Landeplatz ·":"Next landing site ·","Noch einmal":"Once more","noch in Seeblick":"still in Seeblick","Nochmal":"Again","Ost":"East","Post":"Mail","Postkarte —":"Postcard —","Postkarte · Bergli ·":"Postcard · Bergli ·","Postkarte · Seeblick ·":"Postcard · Seeblick ·","Postkarte an Bord":"Postcard on board","Postkarte zugestellt":"Postcard delivered","Postkarte zugestellt · neuer Rekord":"Postcard delivered · new record","Punkt":"Dot","Punkte":"Points","Punkte · Rekord":"Points · Record","Punktezettel":"Score sheet","Rauch":"Smoke","Rekord 0":"Record 0","Rekord #":"Record #","Seewiesen":"Lakeside Meadows","Sonne":"Sun","Sonnenhalb":"Sun side","Stromleitung":"Power line","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton aus.":"Sound off.","Ton aus. Tippen zum Einschalten.":"Sound off. Tap to switch on.","Ton ein. Tippen zum Ausschalten.":"Sound on. Tap to switch off.","unter dir":"below you","Ventil":"Valve","Ventil halten, um Luft abzulassen":"Hold the valve to vent air","von 540 · Rekord":"of 540 · Record","von # · Rekord":"of # · Record","Wärme":"Warmth","Weite":"Distance","Weiter":"Next","Weiterfliegen":"Keep flying","Windstill":"Calm","Wolke":"Cloud","Zettel":"Slip","Zu hart":"Too hard","Zusammen":"Together","lang":"long","frei":"free"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

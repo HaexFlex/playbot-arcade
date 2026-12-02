@@ -15,7 +15,8 @@ html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;backgrou
 button,input{font:inherit}
 button{cursor:pointer;touch-action:manipulation}
 button:focus-visible,input:focus-visible{outline:2px solid #3f6b4a;outline-offset:2px}
-#top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));pointer-events:none;color:#f6f1e6;background:rgba(48,36,26,.78);border:1px solid rgba(255,244,230,.16);border-radius:14px;padding:8px 12px 9px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#back{position:fixed;z-index:8;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:0 10px;color:#f6f1e6;font:700 13px/1 system-ui,sans-serif;text-decoration:none;background:rgba(48,36,26,.82);border:1px solid rgba(255,244,230,.2);border-radius:999px}
+#top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));pointer-events:none;color:#f6f1e6;background:rgba(48,36,26,.78);border:1px solid rgba(255,244,230,.16);border-radius:14px;padding:8px 12px 9px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 #top strong{display:block;font-size:16px;font-weight:650;letter-spacing:.01em}
 #stats,#sub{font-size:14px;margin-top:2px;line-height:1.35;overflow-wrap:anywhere}
 #bar{position:fixed;z-index:4;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:100%;max-width:100%;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));pointer-events:none}
@@ -48,6 +49,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 </style>
 </head>
 <body>
+<a id="back" href="../">Zurück</a>
 <canvas id="c" aria-label="Bonsai. Ein Baum im Topf. Giessen, schneiden oder drahten."></canvas>
 <div id="top">
   <strong>Bonsai</strong>
@@ -142,6 +144,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   let lapse = 35;
   let globalDense = 0;
   let born = Date.now();
+  let care = 0;
+  let careTold = false;
   let tool = 'giessen';
   let soundWanted = false;
   let actx = null;
@@ -526,6 +530,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
         v: 1,
         t: Date.now(),
         born: born,
+        care: care | 0,
+        careTold: careTold ? 1 : 0,
         season: season,
         pot: pot,
         light: lightPos,
@@ -599,6 +605,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     lapse = clamp(data.lapse | 0, 0, 100);
     globalDense = clamp(Number(data.dense) || 0, 0, 8);
     born = Number(data.born) || Date.now();
+    care = Math.max(0, data.care | 0);
+    careTold = data.careTold === 1;
     if (data.rng) rngState = data.rng >>> 0;
     rateEl.value = String(lapse);
     const elapsed = Date.now() - (Number(data.t) || Date.now());
@@ -619,7 +627,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     let n = 0;
     for (let i = 0; i < nodes.length; i++) if (nodes[i].gen > 0) n++;
     statsEl.textContent = n + ' Äste · ' + moistWord() + ' · Licht ' + lightWord();
-    subEl.textContent = ageLabel();
+    subEl.textContent = ageLabel() + (care ? ' · Pflege ' + care : '');
     bSeason.textContent = SEASONS[season];
     bSeason.setAttribute('aria-label', 'Jahreszeit ' + SEASONS[season] + '. Tippen für die nächste.');
     const pots = potsEl.querySelectorAll('button');
@@ -733,12 +741,20 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     showHint(HINTS[name]);
     measure();
   }
+  function noteCare() {
+    care += 1;
+    if (!careTold && care >= 8) {
+      careTold = true;
+      toast('Der Baum kennt deine Hand.');
+    }
+  }
   function water() {
     if (moisture > 0.92) {
       toast('Der Topf ist schon nass.');
     } else {
       moisture = Math.min(1, moisture + 0.55);
       toast('Gewässert.');
+      noteCare();
       const spot = screenOf(0, 6);
       for (let i = 0; i < 14; i++) {
         parts.push({
@@ -824,6 +840,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     hover = -1;
     snipSound();
     toast('Ast geschnitten. Der Baum wird dicker und dichter.');
+    noteCare();
     recount();
     updateHud();
     save();
@@ -1579,7 +1596,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or",". Tippen für die nächste.":". Tap for the next one.","Tippen für die nächste.":"Tap for the next one.","· Licht":"· Light","Licht":"Light","Ast geschnitten. Der Baum wird dicker und dichter.":"Branch cut. The tree grows thicker and denser.","Äste":"Branches","Äste ·":"Branches ·","Baum":"Tree","Bonsai. Ein Baum im Topf. Giessen, schneiden oder drahten.":"Bonsai. A tree in a pot. Water, prune or wire.","Der Baum ist gewachsen, während du weg warst.":"The tree has grown while you were away.","Der Baum ist voll. Schneiden gibt ihm neuen Raum.":"The tree is full. Pruning gives it new room.","Der Stamm bleibt.":"The trunk stays.","Der Topf ist schon nass.":"The pot is already wet.","Draht liegt. Der Ast biegt sich.":"Wire in place. The branch bends.","Drahten":"Wire","Drahten: zieh einen Ast. Er biegt sich langsam.":"Wire: pull a branch. It bends slowly.","Frühling":"Spring","Frühling. Der Baum blüht.":"Spring. The tree is in blossom.","Gewässert.":"Watered.","Giessen":"Water","Giessen, schneiden oder drahten. Der Baum wächst auch zwischen den Besuchen.":"Water, prune or wire. The tree also grows between visits.","Giessen: der Baum trinkt und wächst kräftiger.":"Water: the tree drinks and grows stronger.","Grad":"Degree","halb links":"half left","halb rechts":"half right","Herbst":"Autumn","Herbst. Die Blätter färben sich.":"Autumn. The leaves are changing colour.","Jahreszeit":"Season","Kaskade":"Cascade","Kasten":"Box","Kein Ast unter dem Finger.":"No branch under your finger.","Laub":"Leaves","Licht von halb links.":"Light from the half left.","Licht von halb rechts.":"Light from the half right.","Licht von links.":"Light from the left.","Licht von rechts.":"Light from the right.","Neuer Topf:":"New pot:","Rund":"Round","Schale":"Bowl","Schneiden":"Prune","Schneiden: tippe einen Ast. Er treibt dichter und dicker nach.":"Prune: tap a branch. It regrows denser and thicker.","Sechseck":"Hexagon","Sommer":"Summer","Sommer. Das Laub steht voll.":"Summer. The foliage is full.","Stunde alt":"Hour old","Stunden alt":"Hours old","Tag alt":"Day old","Tage":"Days","Tage alt":"Days old","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton ausschalten":"Turn sound off","Ton einschalten":"Turn sound on","Töpfe":"Pots","Umtopfen":"Repot","Umtopfen: wähle einen Topf.":"Repot: choose a pot.","Werkzeug":"Tool","Werkzeuge":"Tools","Winter. Der Baum steht kahl.":"Winter. The tree stands bare.","Zeit":"Time","Zeitraffer":"Time-lapse","feucht":"moist","jung":"young","lang":"long","nass":"wet","trocken":"dry","wach":"awake"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Der Baum kennt deine Hand.":"The tree knows your hand.","Pflege":"care","von":"of","und":"and","oder":"or",". Tippen für die nächste.":". Tap for the next one.","Tippen für die nächste.":"Tap for the next one.","· Licht":"· Light","Licht":"Light","Ast geschnitten. Der Baum wird dicker und dichter.":"Branch cut. The tree grows thicker and denser.","Äste":"Branches","Äste ·":"Branches ·","Baum":"Tree","Bonsai. Ein Baum im Topf. Giessen, schneiden oder drahten.":"Bonsai. A tree in a pot. Water, prune or wire.","Der Baum ist gewachsen, während du weg warst.":"The tree has grown while you were away.","Der Baum ist voll. Schneiden gibt ihm neuen Raum.":"The tree is full. Pruning gives it new room.","Der Stamm bleibt.":"The trunk stays.","Der Topf ist schon nass.":"The pot is already wet.","Draht liegt. Der Ast biegt sich.":"Wire in place. The branch bends.","Drahten":"Wire","Drahten: zieh einen Ast. Er biegt sich langsam.":"Wire: pull a branch. It bends slowly.","Frühling":"Spring","Frühling. Der Baum blüht.":"Spring. The tree is in blossom.","Gewässert.":"Watered.","Giessen":"Water","Giessen, schneiden oder drahten. Der Baum wächst auch zwischen den Besuchen.":"Water, prune or wire. The tree also grows between visits.","Giessen: der Baum trinkt und wächst kräftiger.":"Water: the tree drinks and grows stronger.","Grad":"Degree","halb links":"half left","halb rechts":"half right","Herbst":"Autumn","Herbst. Die Blätter färben sich.":"Autumn. The leaves are changing colour.","Jahreszeit":"Season","Kaskade":"Cascade","Kasten":"Box","Kein Ast unter dem Finger.":"No branch under your finger.","Laub":"Leaves","Licht von halb links.":"Light from the half left.","Licht von halb rechts.":"Light from the half right.","Licht von links.":"Light from the left.","Licht von rechts.":"Light from the right.","Neuer Topf:":"New pot:","Rund":"Round","Schale":"Bowl","Schneiden":"Prune","Schneiden: tippe einen Ast. Er treibt dichter und dicker nach.":"Prune: tap a branch. It regrows denser and thicker.","Sechseck":"Hexagon","Sommer":"Summer","Sommer. Das Laub steht voll.":"Summer. The foliage is full.","Stunde alt":"Hour old","Stunden alt":"Hours old","Tag alt":"Day old","Tage":"Days","Tage alt":"Days old","Tipp":"Hint","Ton":"Sound","Ton aus":"Sound off","Ton ausschalten":"Turn sound off","Ton einschalten":"Turn sound on","Töpfe":"Pots","Umtopfen":"Repot","Umtopfen: wähle einen Topf.":"Repot: choose a pot.","Werkzeug":"Tool","Werkzeuge":"Tools","Winter. Der Baum steht kahl.":"Winter. The tree stands bare.","Zeit":"Time","Zeitraffer":"Time-lapse","feucht":"moist","jung":"young","lang":"long","nass":"wet","trocken":"dry","wach":"awake"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
