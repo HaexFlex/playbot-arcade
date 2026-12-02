@@ -1,22 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="de-CH">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Kite Day</title>
+<title>Drachenzeit</title>
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-<meta name="description" content="Fly a kite over a hillside meadow. Pull the line, ride the gusts, and stay up until sunset.">
+<meta name="description" content="Ein Drachen über einer Wiese. Zieh an der Schnur, reite die Böen, und bleib oben bis zum Abend.">
 <style>
 html,body{margin:0;height:100%;background:#e7c49a;overflow:hidden;font-family:Palatino,"Palatino Linotype",Georgia,serif;color:#5c3a28;-webkit-user-select:none;user-select:none;touch-action:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-rendering:pixelated;image-rendering:crisp-edges}
-#hud{position:fixed;z-index:2;left:max(10px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));
+#back{position:fixed;z-index:4;left:max(10px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;min-width:32px;display:inline-flex;align-items:center;padding:0 10px;color:#5c3a28;font:700 13px/1 system-ui,sans-serif;text-decoration:none;background:rgba(255,246,226,.92);border:2px solid rgba(120,72,40,.38);border-radius:999px}
+#hud{position:fixed;z-index:2;left:max(10px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);
   background:rgba(255,246,226,.84);border:2px solid rgba(120,72,40,.38);border-radius:14px;
   padding:7px 12px 6px;max-width:min(300px,calc(100vw - 76px));box-shadow:0 2px 0 rgba(120,72,40,.12);
   pointer-events:none;line-height:1.35}
 #hud b{display:block;font-size:18px;font-weight:600;letter-spacing:.2px}
 #hud span{font-variant-numeric:tabular-nums}
 #hud .row{font-size:14px}
-#mute{position:fixed;z-index:3;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));
+#mute{position:fixed;z-index:3;right:max(10px,env(safe-area-inset-right));top:calc(max(8px,env(safe-area-inset-top)) + 48px);
   width:46px;height:46px;border-radius:50%;border:2px solid rgba(120,72,40,.45);
   background:rgba(255,246,226,.92);font-size:20px;line-height:1;cursor:pointer;color:#5c3a28;
   display:flex;align-items:center;justify-content:center;padding:0}
@@ -25,6 +26,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   background:rgba(255,246,226,.88);border:2px solid rgba(120,72,40,.28);border-radius:12px;
   padding:6px 12px;pointer-events:none;max-width:min(440px,92vw)}
 #hint{bottom:max(12px,env(safe-area-inset-bottom));font-size:15px;transition:opacity .8s}
+#hint.coach{box-shadow:0 0 0 3px #c4683a}
 #hint.hide{opacity:0}
 #toast{bottom:max(56px,calc(env(safe-area-inset-bottom) + 48px));font-size:16px;opacity:0;transition:opacity .35s}
 #toast.show{opacity:1}
@@ -41,16 +43,18 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="Kite Day. Hold and drag down to pull the kite line in, drag up to let it out."></canvas>
+<a id="back" href="../">Zurück</a>
+<canvas id="c" aria-label="Drachenzeit. Halte und ziehe nach unten, um die Schnur einzuholen, nach oben, um sie zu lassen."></canvas>
 <div id="hud" aria-live="polite">
-  <b>Kite Day</b>
-  <div class="row">flight <span id="ft">0:00</span> · best <span id="bf">0:00</span></div>
-  <div class="row">height <span id="ht">0</span> m · best <span id="bh">0</span> m</div>
-  <div class="row" id="extra">a quiet breeze</div>
+  <b>Drachenzeit</b>
+  <div class="row" id="rowFlight" data-gen>Flug 0:00 · bester 0:00</div>
+  <div class="row" id="rowHeight" data-gen>Höhe 0 m · bester 0 m</div>
+  <div class="row" id="extra" data-gen>ein stiller Wind</div>
+  <div class="row" id="rowRib" data-gen>Bänder 0 von 5</div>
 </div>
-<button id="mute" type="button" aria-label="Sound is off. Tap to turn on." aria-pressed="false" title="Sound (M)">🔇</button>
-<div id="hint" role="status">Drag down to pull the line in · drag up to let it out</div>
-<div id="toast" role="status"></div>
+<button id="mute" type="button" aria-label="Ton ist aus. Tippe, um ihn einzuschalten." aria-pressed="false" title="Ton (M)">🔇</button>
+<div id="hint" class="coach" role="status">Zieh nach unten, die Schnur wird kürzer. Zieh nach oben, sie wird länger.</div>
+<div id="toast" data-gen role="status"></div>
 <script>
 'use strict';
 (function () {
@@ -124,13 +128,22 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   const input = { script: null, impulse: 0, dragging: false, lastY: 0, pointer: null };
   const keys = new Set();
 
-  let soundOn = false, userChoseMute = false, audioUnlocked = false;
+  let soundOn = false, audioUnlocked = false;
+  const RIBBONS = ['gust', 'loop', 'bird', 'rainbow', 'dusk'];
+  const RIBBON_COLOR = { gust: '#e25b4a', loop: '#3a6ea5', bird: '#f2d35a', rainbow: '#7d9a46', dusk: '#c9a0d4' };
+  const ribbonHave = {};
+  function langEn() { return document.documentElement.getAttribute('data-pb-lang') === 'en'; }
+  function say(de, en) { return langEn() ? en : de; }
   let ac = null, master = null, windGain = null, windFilter = null, creakT = 0, noteT = 0, noteI = 0, peepT = 0;
-  try { userChoseMute = localStorage.getItem('playbot-kite-day-mute') === '1'; } catch (e) {}
   try {
     const s = JSON.parse(localStorage.getItem('playbot-kite-day') || 'null');
     if (s && Number.isFinite(+s.bestFlight)) bestFlight = savedFlight = Math.max(0, +s.bestFlight);
     if (s && Number.isFinite(+s.bestHeight)) bestHeight = savedHeight = Math.max(0, +s.bestHeight | 0);
+    if (s && Array.isArray(s.ribbons)) s.ribbons.forEach(function (id) { if (RIBBON_COLOR[id]) ribbonHave[id] = true; });
+    if (s && s.sound === true) soundOn = true;
+    else if (!s || s.sound == null) {
+      try { if (localStorage.getItem('playbot-kite-day-mute') === '0') soundOn = true; } catch (e2) {}
+    }
   } catch (e) {}
 
   function groundY(x) {
@@ -377,7 +390,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
       const dr = wrap(k.rot - k.lrot); k.lacc += dr; k.lrot = k.rot;
       if (Math.abs(k.lacc) > TAU && alt > 45) {
         k.loops++; k.lacc = 0;
-        if (!sawLoop) { sawLoop = true; toast('A loop!'); }
+        if (!sawLoop) { sawLoop = true; grant('loop', 'Eine Schleife!', 'A loop!'); }
         if (soundOn) whoosh();
       }
     } else {
@@ -404,7 +417,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
       if (u > 12.2) {
         showerOn = false; shower = 0;
         if (phase < 0.78 || phase > 0.985) {
-          rainbow = 1; sawRainbow = true; toast('A rainbow');
+          rainbow = 1; sawRainbow = true; grant('rainbow', 'Ein Regenbogen.', 'A rainbow.');
         }
         nextShower = simT + 68 + hash((simT * 10) | 0) * 18;
       }
@@ -424,7 +437,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
         orbit: hash(simT * 3 | 0) * TAU
       });
       birdCd = 10;
-      if (!sawBird) { sawBird = true; toast('They came to look'); }
+      if (!sawBird) { sawBird = true; grant('bird', 'Sie kommen schauen.', 'They came to look.'); }
     }
     const flap = reduce ? 4 : 10;
     for (const b of birds) {
@@ -484,16 +497,29 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   }
   function windWord() {
     if (pausedUser) return 'paused';
-    if (player.state === 'crash') return 'in the grass';
-    if (player.state === 'run') return 'a little run-up';
-    if (shower > 0.4) return 'a short shower';
-    if (rainbow > 0.35) return 'rainbow weather';
-    if (gustNow < 0.28) return 'a lull';
-    if (gustNow < 0.5) return 'a quiet breeze';
-    if (gustNow < 0.75) return 'a steady wind';
-    return 'a gust';
+    if (player.state === 'crash') return say('im Gras', 'in the grass');
+    if (player.state === 'run') return say('ein kleiner Anlauf', 'a little run-up');
+    if (shower > 0.4) return say('ein kurzer Schauer', 'a short shower');
+    if (rainbow > 0.35) return say('Regenbogenwetter', 'rainbow weather');
+    if (gustNow < 0.28) return say('eine Flaute', 'a lull');
+    if (gustNow < 0.5) return say('ein stiller Wind', 'a quiet breeze');
+    if (gustNow < 0.75) return say('ein stetiger Wind', 'a steady wind');
+    return say('eine Böe', 'a gust');
   }
-  function toast(s) { toasts.push(s); }
+  function ribbonCount() {
+    let n = 0;
+    for (let i = 0; i < RIBBONS.length; i++) if (ribbonHave[RIBBONS[i]]) n++;
+    return n;
+  }
+  function grant(id, de, en) {
+    if (ribbonHave[id]) return;
+    ribbonHave[id] = true;
+    dirty = true;
+    toast(de, en);
+    if (ribbonCount() === RIBBONS.length) toast('Ein ganzer Tag an der Schnur.', 'A whole day on the line.');
+    save();
+  }
+  function toast(de, en) { toasts.push(say(de, en || de)); }
   function tickToast(dt) {
     const el = $('toast');
     if (!toasts.length) { el.classList.remove('show'); el.style.opacity = ''; el.style.transition = ''; toastHold = null; toastT = 0; return; }
@@ -506,23 +532,38 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     const altM = player.state === 'fly' ? Math.max(0, Math.round((player.hy - player.y) / 5.2)) : 0;
     if (player.state === 'fly' && altM > bestHeight) {
       bestHeight = altM; dirty = true;
-      if (!heightTold && bestHeight > savedHeight && bestHeight >= 12) { heightTold = true; toast('Highest yet'); }
+      if (!heightTold && bestHeight > savedHeight && bestHeight >= 12) { heightTold = true; toast('So hoch wie noch nie.', 'Highest yet.'); }
+      if (altM >= 18) grant('gust', 'Die Böe trägt.', 'The gust holds.');
     }
     if (player.flight > bestFlight) {
       bestFlight = player.flight; dirty = true;
-      if (!flightTold && bestFlight > savedFlight && bestFlight >= 12) { flightTold = true; toast('Longest flight'); }
+      if (!flightTold && bestFlight > savedFlight && bestFlight >= 12) { flightTold = true; toast('Der längste Flug.', 'Longest flight.'); }
     }
-    if (!sawFar && player.flight > 14 && player.state === 'fly') { sawFar = true; toast('A kite on the next hill'); }
-    $('ft').textContent = fmt(player.state === 'fly' ? player.flight : 0);
-    $('bf').textContent = fmt(bestFlight);
-    $('ht').textContent = String(altM);
-    $('bh').textContent = String(bestHeight | 0);
-    const extra = windWord() + (player.loops ? ' · loops ' + player.loops : '');
+    if (!sawFar && player.flight > 14 && player.state === 'fly') { sawFar = true; toast('Ein Drachen auf dem nächsten Hügel.', 'A kite on the next hill.'); }
+    if (player.state === 'fly' && player.flight > 8 && phase > 0.72 && phase < 0.92) grant('dusk', 'Du bleibst bis zum Abend oben.', 'You stay up into the evening.');
+    const flight = fmt(player.state === 'fly' ? player.flight : 0);
+    const bestF = fmt(bestFlight);
+    const rowF = say('Flug ' + flight + ' · bester ' + bestF, 'Flight ' + flight + ' · best ' + bestF);
+    const rowH = say('Höhe ' + altM + ' m · bester ' + (bestHeight | 0) + ' m', 'Height ' + altM + ' m · best ' + (bestHeight | 0) + ' m');
+    const extra = windWord() + (player.loops ? say(' · Schleifen ' + player.loops, ' · loops ' + player.loops) : '');
+    const rib = say('Bänder ' + ribbonCount() + ' von 5', 'Ribbons ' + ribbonCount() + ' of 5');
+    if ($('rowFlight').textContent !== rowF) $('rowFlight').textContent = rowF;
+    if ($('rowHeight').textContent !== rowH) $('rowHeight').textContent = rowH;
     if ($('extra').textContent !== extra) $('extra').textContent = extra;
+    if ($('rowRib').textContent !== rib) $('rowRib').textContent = rib;
   }
   function save() {
     dirty = false; saveT = 0;
-    try { localStorage.setItem('playbot-kite-day', JSON.stringify({ bestFlight: +bestFlight.toFixed(1), bestHeight: bestHeight | 0 })); } catch (e) {}
+    let prev = {};
+    try {
+      const d = JSON.parse(localStorage.getItem('playbot-kite-day') || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+    } catch (e) {}
+    prev.bestFlight = +bestFlight.toFixed(1);
+    prev.bestHeight = bestHeight | 0;
+    prev.sound = !!soundOn;
+    prev.ribbons = RIBBONS.filter(function (id) { return ribbonHave[id]; });
+    try { localStorage.setItem('playbot-kite-day', JSON.stringify(prev)); } catch (e2) {}
   }
 
   function reelRate(dt) {
@@ -562,12 +603,12 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     if (hudT > 0.15) { hudT = 0; updateHud(); }
     if (dirty) { saveT += dt; if (saveT > 2) save(); }
     tickToast(dt);
-    if (!hintGone) { hintT += dt; if (hintT > 7.5) hideHint(); }
+    if (!hintGone) hintT += dt;
     syncAudio(reel);
     maybeNote(dt);
   }
 
-  function hideHint() { hintGone = true; $('hint').classList.add('hide'); }
+  function hideHint() { hintGone = true; $('hint').classList.add('hide'); $('hint').classList.remove('coach'); }
 
   // ---------- sound (quiet until the first tap) ----------
   const PHRASE = [0, 2, 4, 2, 3, 4, 2, 1, 0, 2, 3, 4, 2, 1, 0];
@@ -644,26 +685,24 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     const btn = $('mute');
     btn.textContent = soundOn ? '🔊' : '🔇';
     btn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-    btn.setAttribute('aria-label', soundOn ? 'Sound is on. Tap to mute.' : 'Sound is off. Tap to turn on.');
+    btn.setAttribute('aria-label', soundOn ? 'Ton ist an. Tippe, um ihn auszuschalten.' : 'Ton ist aus. Tippe, um ihn einzuschalten.');
+    btn.title = say('Ton (M)', 'Sound (M)');
   }
   function setSound(on) {
     soundOn = !!on;
     if (soundOn) startAudio();
     paintMute();
     if (ac && master) master.gain.setTargetAtTime(soundOn && !document.hidden ? 0.8 : 0, ac.currentTime, 0.05);
-    try { localStorage.setItem('playbot-kite-day-mute', soundOn ? '0' : '1'); } catch (e) {}
+    save();
   }
   function unlockFromPlay() {
     audioUnlocked = true;
-    if (!userChoseMute && !soundOn) setSound(true);
-    else if (soundOn) startAudio();
-    else startAudio();
+    if (soundOn) startAudio();
   }
   function onMute(e) {
     if (e) { e.stopPropagation(); e.preventDefault(); }
     audioUnlocked = true;
-    if (soundOn) { userChoseMute = true; setSound(false); }
-    else { userChoseMute = false; setSound(true); }
+    setSound(!soundOn);
   }
 
   // ---------- draw ----------
@@ -825,11 +864,12 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.stroke();
-    const bows = ['#e25b4a', '#fff6e4', '#e2b14a', '#fff6e4'];
+    const earned = k === player ? RIBBONS.filter(function (id) { return ribbonHave[id]; }) : [];
     for (let i = 1; i < pts.length; i++) {
-      ctx.fillStyle = bows[i % bows.length];
+      ctx.fillStyle = earned[i - 1] ? RIBBON_COLOR[earned[i - 1]] : (i % 2 ? '#fff6e4' : '#e7d3b0');
       const bx = pts[i][0], by = pts[i][1];
-      ctx.fillRect((bx - 1) | 0, (by - 1) | 0, 4, 3);
+      const s = earned[i - 1] ? 5 : 3;
+      ctx.fillRect((bx - 1) | 0, (by - 1) | 0, s, 3);
     }
   }
 
@@ -1124,6 +1164,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     if (ac && master) master.gain.setTargetAtTime(!document.hidden && soundOn && !pausedUser ? 0.8 : 0, ac.currentTime, 0.05);
   });
   window.addEventListener('pagehide', save);
+  window.addEventListener('pblangchange', function () { updateHud(); paintMute(); });
 
   let last = performance.now();
   function frame(now) {
@@ -1159,5 +1200,72 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   };
 })();
 </script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC='de',CORNER='tr',D={
+"Drachenzeit": "Kite Day",
+"Zurück": "Back",
+"Ein Drachen über einer Wiese. Zieh an der Schnur, reite die Böen, und bleib oben bis zum Abend.": "A kite over a meadow. Pull the line, ride the gusts, and stay up into the evening.",
+"Drachenzeit. Halte und ziehe nach unten, um die Schnur einzuholen, nach oben, um sie zu lassen.": "Kite Day. Hold and drag down to reel the line in, up to let it out.",
+"Ton ist aus. Tippe, um ihn einzuschalten.": "Sound is off. Tap to turn it on.",
+"Ton ist an. Tippe, um ihn auszuschalten.": "Sound is on. Tap to turn it off.",
+"Ton (M)": "Sound (M)",
+"Zieh nach unten, die Schnur wird kürzer. Zieh nach oben, sie wird länger.": "Drag down to shorten the line. Drag up to let it out."
+};
+var KEY='playbot-lang',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&(p.closest('#pb-lang')||p.closest('[data-gen]')))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&(el.closest('#pb-lang')||el.closest('[data-gen]'))))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),mem=attrRec.get(el)||{};if(mem[a]&&mem[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,mem);attrEls.push(el)}mem[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],mem=attrRec.get(el)||{};for(var a in mem)if(el.getAttribute(a)===mem[a].out)el.setAttribute(a,mem[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var Ww=innerWidth,Hh=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:Ww-8-w,y=c.charAt(0)==='t'?8:Hh-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();apply(pref())}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+
 </body>
 </html>
