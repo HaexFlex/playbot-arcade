@@ -21,7 +21,8 @@ Controls: mouse, touch (pointer events), or keyboard: `1`…`6` lanterns, `Space
 - **Endless night:** a procedurally generated, deterministic level per night number that gets harder over time. It is built in a Web Worker created from the inlined engine, and the next night is prefetched while you play.
 - Undo, reset, and a **hint** (a BFS from your current state gives the next optimal move, or tells you the position is lost).
 - Level select with stars. Progress, endless record and mute are saved in `localStorage` (`mothlight.v1`). The next 3 unsolved levels are always open.
-- Synthesized WebAudio sound effects (lantern on/off, wait tick, wing flutter, jar chime, web thud, win arpeggio, undo, hint), with mute.
+- Synthesized WebAudio sound effects (lantern on/off, wait tick, wing flutter, jar chime, web thud, win arpeggio, pin, a cabinet chord, undo, hint), with mute. With no saved choice, sound stays quiet. A stored `mute: false` stays unmuted.
+- **Specimen cabinet:** each solved night pins a named moth in the same `mothlight.v1` save. All 30 nights fill the cabinet. The first night shows two short hints under the buttons instead of opening the full help.
 - Canvas visuals: night sky with moon and twinkling stars, a treeline, glowing light pools, flickering lanterns, flapping moths, pines, webs with spiders, glass jars that glow when filled, particles. It scales to any screen (HiDPI aware).
 
 ## Design notes

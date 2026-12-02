@@ -26,6 +26,9 @@ A generative music and visual toy set in the same night forest as Firefly Night,
 - **⤓ WAV 30s:** renders 30 s offline (OfflineAudioContext, faster than real time) into a 16-bit stereo WAV download. It uses the same composer and synth, including your fireflies and filter.
 - Keys: Space play/pause, 1–4 stations, F/L add firefly/lantern, Backspace removes the last item, C clears, ←/→ tempo, ↑/↓ volume, [ ] density, - = reverb, M mute, R new seed, S copy share, E export, **H hides/shows the controls** (also the ◱ / ☰ button top right, remembered), ? help. Touch works too (tap to place, drag to filter). On a phone in portrait, hide the controls to see the whole scene (pond, frogs, owl) and keep tapping it to play.
 
+## Night shelf
+Stay with a station for 40 seconds and that hour is kept, with its seed and a short field note, inside `nightforestradio.prefs.v1` (the same object as volume and mute). All four stations open the shelf, and the sky brightens a little. The first visit shows three hints. With no saved choice, sound stays quiet until the speaker is tapped. A stored `muted: false` stays unmuted. Hiding the controls is still `nfr.clean`.
+
 ## The scene reacts to the music
 Stars flare on lead notes and motes rise from the horizon. The moon halo pulses on chord changes and the pond ripples on bass notes. Frogs puff their throat sacs when they croak, the owl's eyes glow while it hoots, and grass sparkles on crickets and hats. Grass sways harder in the wind. Your fireflies pulse and show the note name each time they play. An analyser draws a faint spectrum aurora behind the hills. Colours fade between station palettes.
 

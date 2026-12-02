@@ -12,6 +12,9 @@ A single-file browser arcade game. Open `index.html` in any browser (desktop, ta
 - **Daily challenge**: a seed from today's date (Europe/Rome local date of the device), so everyone gets the same starting layout and spawn sequence. It keeps its own best score per day.
 - Keys: P / Esc to pause (the game also auto-pauses when the tab loses focus), M to mute (remembered), Enter to play, D for daily, N for free flight, T for the title.
 
+## Meadow journal
+Silver motes show up a few seconds into a flight. Catch one and its line is kept in the meadow journal (`firefly-night.v1`), and it is still there after a reload. Eight lines open a dawn screen; you can keep flying. The first flight shows three short hints above the meadow. Best scores stay in `fireflyBest` and `fireflyDaily_YYYY-MM-DD`. With no saved choice, sound stays quiet until the speaker is tapped. A stored `fireflyMuted` of `0` stays unmuted.
+
 ## What's new in v2 (same day, afternoon)
 - WebAudio sound: SFX for eating (pitch climbs with the combo), gold, combo milestones, flare, web, moth bump, chase-off, frog croak, tongue, dazzle, new night, game over, and new best. Also a soft generative ambient loop (slow detuned pad chords Am-F-G-Em, random high twinkles, panned cricket chirps) that gets a bit busier on later nights. Mute button plus the M key, saved in localStorage.
 - Frog enemy with a telegraph (glowing eyes, puffing throat, "!", dashed aim line that turns red when locked) and a tongue strike.
