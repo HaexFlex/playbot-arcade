@@ -12,7 +12,7 @@ Come back after a day, or open `?days=1`, and one quiet line says what actually 
 
 Add `?days=7` to the address to treat this visit as seven days later. Growth and drying from a single visit stop at seven days, so `?days=14` does not pile on more than a week. The notebook keeps the day each surprise first appeared.
 
-The jar is stored in this browser under `moosglas-v1`.
+The jar is stored in this browser under `moosglas-v1`. A guest that has already written itself into the notebook can be pressed into the herbarium on a later day, four cards at most. **Pressen** appears when one is ready. The press is silent until **Ton** is on.
 
 The page is written in Swiss German (de-CH): umlauts are fine, and the eszett is not used. The EN/DE switch follows `playbot-lang`.
 

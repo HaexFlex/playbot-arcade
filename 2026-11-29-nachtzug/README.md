@@ -8,7 +8,7 @@ If this browser already has islands from Today's Island, the train sometimes sto
 
 The stars outside the window are the same date-seeded sky as Your Own Sky. If you have named a figure there, and it is above the horizon, it may show faintly in the glass. Once in a journey someone may say its name. The train only reads that sky. It never writes it.
 
-You can open the window, switch the reading lamp, or offer someone a piece of chocolate. If you do, they may leave something in a little box when they get off: a ticket, a pressed flower, a note. The box and the regulars stay in this browser.
+You can open the window, switch the reading lamp, or offer someone a piece of chocolate. If you do, they may leave something in a little box when they get off: a ticket, a pressed flower, a note. The box and the regulars stay in this browser. Each calendar day, the first new station the train actually stops at is kept in the route book inside that same box, up to six. Gifts stay at the front. A full book is the end of that collection, and the ding only sounds when **Ton** is on.
 
 The night has a shape. Dusk, deep night, a long quiet stretch, the first grey, then a sunrise station. After that, another night can begin.
 

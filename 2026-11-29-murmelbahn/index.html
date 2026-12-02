@@ -12,7 +12,7 @@
 html,body{margin:0;height:100%;background:#e7d3b0;color:#2a1c12;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
 header{flex:0 0 auto;padding:max(6px,env(safe-area-inset-top)) 96px 2px 12px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#6b4423;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#6b4423;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
 #stage{flex:1;min-height:0;position:relative}
@@ -20,7 +20,7 @@ canvas{width:100%;height:100%;display:block;touch-action:none;background:#d7b98a
 #tray{flex:0 0 auto;display:flex;gap:6px;align-items:center;overflow-x:auto;padding:6px 10px 0;touch-action:pan-x}
 #tray button,#bin{flex:0 0 auto}
 footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom))}
-button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 12px;border:1px solid #6b4423;background:#f6efe2;color:#2a1c12;cursor:pointer;touch-action:manipulation}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;border-radius:999px;padding:8px 12px;border:1px solid #6b4423;background:#f6efe2;color:#2a1c12;cursor:pointer;touch-action:manipulation}
 button.on{background:#6b4423;color:#f6efe2}
 button.red{background:#c4483a;color:#fffaf2;border-color:#8a2e24}
 button.blue{background:#3a6ea5;color:#fffaf2;border-color:#244868}
@@ -28,6 +28,9 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
 #bin{border-style:dashed}
 #status,#note{margin:0;font:600 13px/1.3 system-ui,sans-serif;min-height:1.2em}
 #note{flex-basis:100%;font-weight:500;opacity:.8}
+#rail{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:22px;margin:0;font:600 13px/1.3 system-ui,sans-serif;min-width:0}
+#rail span{overflow-wrap:anywhere}
+#rail i{display:inline-block;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(42,28,18,.35)}
 #bDrop.coach{box-shadow:0 0 0 3px #6b4423}
 </style>
 </head>
@@ -68,6 +71,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     <button type="button" id="s4">5</button>
     <p id="status" data-gen></p>
     <p id="note" data-gen></p>
+    <p id="rail" data-gen></p>
   </footer>
 </div>
 <script>
@@ -101,7 +105,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
   const dayCache = {};
 
   function blank() {
-    return { v: 1, slot: 0, boards: [null, null, null, null, null], streak: 0, lastSolved: '', solved: [], sound: false, met: false };
+    return { v: 1, slot: 0, boards: [null, null, null, null, null], streak: 0, lastSolved: '', solved: [], rail: [], sound: false, met: false };
   }
   function $(id) { return document.getElementById(id); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -538,6 +542,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       const boards = d.boards.slice(0, 5);
       while (boards.length < 5) boards.push(null);
       const solved = Array.isArray(d.solved) ? d.solved.filter(x => typeof x === 'string').slice(-60) : [];
+      const rail = Array.isArray(d.rail) ? d.rail.filter(r => r && typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && (r.colour === 'red' || r.colour === 'blue' || r.colour === 'gold')).slice(-7) : [];
       return {
         v: 1,
         slot: clamp(d.slot | 0, 0, 4),
@@ -545,20 +550,35 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
         streak: typeof d.streak === 'number' && d.streak >= 0 ? d.streak : 0,
         lastSolved: typeof d.lastSolved === 'string' ? d.lastSolved : '',
         solved: solved,
+        rail: rail,
         sound: d.sound === true,
         met: !!d.met
       };
     } catch (e) { return blank(); }
   }
+  function railColour() {
+    if (!puzzle || !Array.isArray(puzzle.drops) || !puzzle.drops.length) return 'gold';
+    const c = puzzle.drops[0].color;
+    return c === 'red' || c === 'blue' || c === 'gold' ? c : 'gold';
+  }
   function markSolved() {
-    if (!puzzle) return;
+    if (!puzzle) return false;
     const day = puzzle.date;
-    if (state.solved.indexOf(day) >= 0) return;
+    if (!Array.isArray(state.rail)) state.rail = [];
+    if (state.solved.indexOf(day) >= 0) return false;
     state.streak = state.lastSolved === prevDate(day) ? (state.streak || 0) + 1 : 1;
     state.lastSolved = day;
     state.solved.push(day);
     if (state.solved.length > 60) state.solved = state.solved.slice(-60);
+    let filled = false;
+    if (!state.rail.some(r => r && r.date === day)) {
+      const before = state.rail.length;
+      state.rail.push({ date: day, colour: railColour() });
+      if (state.rail.length > 7) state.rail = state.rail.slice(-7);
+      filled = before < 7 && state.rail.length >= 7;
+    }
     writeState();
+    return filled;
   }
 
   function ensureAudio() {
@@ -774,11 +794,15 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
     const flying = marbles.some(m => m.alive) || queue.length;
     const bellOk = !puzzle.bell || rings >= 1;
     if (!flying && each && escaped === 0 && bellOk && used <= puzzle.n && used > 0) {
-      markSolved();
+      const filled = markSolved();
       const streak = state.streak || 0;
       note = lang === 'en'
         ? 'Solved in ' + used + (used === 1 ? ' piece.' : ' pieces.') + ' Streak: ' + streak + '.'
         : 'Gelöst mit ' + used + (used === 1 ? ' Teil.' : ' Teilen.') + ' Serie: ' + streak + '.';
+      if (filled) {
+        note += lang === 'en' ? ' The week rail is full.' : ' Die Leiste der Woche ist voll.';
+        ding(3);
+      }
     } else if (used > puzzle.n) {
       note = lang === 'en' ? 'Too many pieces.' : 'Zu viele Teile.';
     }
@@ -810,6 +834,19 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
       $('status').textContent = L ? 'In the cup: ' + delivered : 'Im Becher: ' + delivered;
     }
     $('note').textContent = note;
+    const rail = $('rail');
+    rail.replaceChildren();
+    const label = document.createElement('span');
+    const beads = Array.isArray(state.rail) ? state.rail : [];
+    label.textContent = beads.length >= 7
+      ? (L ? 'The week rail is full.' : 'Die Leiste der Woche ist voll.')
+      : (L ? 'Week rail' : 'Leiste der Woche');
+    rail.appendChild(label);
+    beads.forEach(r => {
+      const bead = document.createElement('i');
+      bead.style.background = COLOURS[r.colour] || COLOURS.gold;
+      rail.appendChild(bead);
+    });
   }
 
   function round(x, y, w, h, r) {
@@ -1123,6 +1160,7 @@ button.gold{background:#e0a030;color:#2a1c12;border-color:#a07018}
         mode: mode,
         note: note,
         streak: state.streak || 0,
+        rail: (state.rail || []).map(r => ({ date: r.date, colour: r.colour })),
         rings: rings,
         marbles: marbles.map(m => ({ x: +m.x.toFixed(3), y: +m.y.toFixed(3), alive: m.alive, captured: !!m.captured, cup: m.cup || '', color: m.color }))
       };

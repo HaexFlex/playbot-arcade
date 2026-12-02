@@ -12,7 +12,7 @@
 html,body{margin:0;height:100%;background:#e7d7be;color:#2c2418;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden;position:relative}
 header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#6b5438;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#6b5438;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(20px,2.8vw,30px);font-weight:650;line-height:1.05}
 #sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.8}
 #hint{margin:2px 0 0;font:600 13.5px/1.35 system-ui,sans-serif;color:#6b5438;min-height:1.3em;overflow-wrap:anywhere}
@@ -25,10 +25,10 @@ canvas.crease{filter:contrast(1.08) brightness(1.05)}
 #write label{display:flex;flex:1 1 180px;min-width:0;align-items:center;gap:6px;font:700 13px/1 system-ui,sans-serif}
 #note{flex:1;min-width:0;width:100%;font:16px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;padding:8px 10px;border-radius:10px;border:1px solid #c8b89a;background:#fffdf8;color:#2c2418}
 #swatches{display:flex;flex-wrap:wrap;gap:6px}
-#swatches button{min-height:36px;border-color:#b7a484}
+#swatches button{min-height:44px;border-color:#b7a484}
 #swatches button[aria-pressed="true"]{outline:2px solid #6b5438}
 footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
-button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#f7f1e6;color:#2c2418;cursor:pointer;touch-action:manipulation}
+button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#f7f1e6;color:#2c2418;cursor:pointer;touch-action:manipulation}
 button.on{background:#6b5438;color:#f7f1e6}
 button[hidden]{display:none}
 #line{flex:1 0 100%;margin:0;font:600 14px/1.35 Georgia,serif;overflow-wrap:anywhere}
@@ -67,6 +67,7 @@ button[hidden]{display:none}
   </footer>
   <aside id="fleet" hidden>
     <h2>Flotte</h2>
+    <p id="home" data-gen hidden></p>
     <p id="empty">Noch kein Schiff in der Flotte.</p>
     <ul id="fleetList" data-gen></ul>
   </aside>
@@ -123,6 +124,8 @@ button[hidden]{display:none}
   let boat = null;
   let voyage = null;
   let boats = [];
+  let homeDay = '';
+  let homeChime = false;
   let swatchKey = '';
   let audio = null;
   let audioFailed = false;
@@ -218,21 +221,44 @@ button[hidden]{display:none}
 
   function loadFleet() {
     boats = [];
+    homeDay = '';
     const data = readJson(KEY);
     if (data && data.sound === true) muted = false;
+    if (data && typeof data.homeDay === 'string') homeDay = data.homeDay.slice(0, 10);
     if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.boats)) return;
     data.boats.forEach(function (b) {
       if (!b || typeof b.colour !== 'string' || !colourBy(b.colour) || colourBy(b.colour).id !== b.colour) return;
-      boats.push({
+      const next = {
         colour: b.colour,
         note: typeof b.note === 'string' ? cleanNote(b.note) : '',
         date: typeof b.date === 'string' ? b.date.slice(0, 10) : '',
         crooked: typeof b.crooked === 'number' && isFinite(b.crooked) ? clamp(b.crooked, 0, 1) : 0,
         de: typeof b.de === 'string' ? b.de.slice(0, 180) : '',
         en: typeof b.en === 'string' ? b.en.slice(0, 180) : ''
-      });
+      };
+      if (b.back && typeof b.back === 'object' && typeof b.back.de === 'string' && typeof b.back.en === 'string' && b.back.de && b.back.en) {
+        next.back = { de: b.back.de.slice(0, 180), en: b.back.en.slice(0, 180) };
+      }
+      boats.push(next);
     });
     boats = boats.slice(-30);
+    settleHome();
+  }
+  function settleHome() {
+    const day = today();
+    if (homeDay === day) return;
+    const waiting = boats.filter(function (b) { return b.date && b.date < day && !b.back; });
+    if (!waiting.length) return;
+    waiting.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    const b = waiting[0];
+    const note = b.note || '';
+    b.back = {
+      de: 'Zurück am Ufer: «' + (note || 'ohne Zettel') + '». Die Tinte ist weich.',
+      en: 'Back on the bank: «' + (note || 'no note') + '». The ink has gone soft.'
+    };
+    homeDay = day;
+    homeChime = true;
+    persist();
   }
   function persist() {
     let prev = {};
@@ -241,9 +267,38 @@ button[hidden]{display:none}
       if (data && typeof data === 'object' && !Array.isArray(data)) prev = data;
     } catch (e) { prev = {}; }
     prev.v = 1;
-    prev.boats = boats.slice(-30);
+    prev.homeDay = homeDay;
+    prev.boats = boats.slice(-30).map(function (b) {
+      const o = {
+        colour: b.colour,
+        note: b.note,
+        date: b.date,
+        crooked: b.crooked,
+        de: b.de,
+        en: b.en
+      };
+      if (b.back && b.back.de && b.back.en) o.back = { de: b.back.de.slice(0, 180), en: b.back.en.slice(0, 180) };
+      return o;
+    });
     prev.sound = !muted;
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
+  }
+  function homeTone() {
+    if (!audio || muted || !homeChime) return;
+    homeChime = false;
+    const actx = audio.ctx;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.value = 392;
+    const t0 = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.03, t0 + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    o.connect(g);
+    g.connect(audio.master);
+    o.start(t0);
+    o.stop(t0 + 0.5);
   }
 
   function ensureAudio() {
@@ -736,7 +791,8 @@ button[hidden]{display:none}
       const note = b.note ? b.note : (L() ? 'No note' : 'Ohne Zettel');
       const where = L() ? (b.en || '') : (b.de || '');
       const lean = b.crooked > 0.12 ? (L() ? ' Crooked.' : ' Schief.') : '';
-      text.textContent = note + ' · ' + (b.date || '') + '. ' + where + lean;
+      const back = b.back ? (L() ? ' Back.' : ' Zurück.') : '';
+      text.textContent = note + ' · ' + (b.date || '') + '. ' + where + lean + back;
       li.append(sw, text);
       list.appendChild(li);
     });
@@ -762,8 +818,25 @@ button[hidden]{display:none}
     $('bAgain').hidden = phase !== 'done';
     $('bBlow').classList.toggle('on', blowing);
     $('bBlow').setAttribute('aria-pressed', blowing ? 'true' : 'false');
-    const line = phase === 'done' && voyage ? (L() ? voyage.wash.en : voyage.wash.de) : '';
+    const line = phase === 'done' && voyage
+      ? (L() ? voyage.wash.en : voyage.wash.de)
+      : (function () {
+        for (let i = boats.length - 1; i >= 0; i--) {
+          if (boats[i].back) return L() ? boats[i].back.en : boats[i].back.de;
+        }
+        return '';
+      })();
     $('line').textContent = line;
+    const home = $('home');
+    const backs = boats.filter(function (b) { return b.back; });
+    if (backs.length) {
+      home.hidden = false;
+      const latest = backs[backs.length - 1];
+      home.textContent = L() ? latest.back.en : latest.back.de;
+    } else {
+      home.hidden = true;
+      home.textContent = '';
+    }
     const soundOn = !muted;
     $('bMute').textContent = soundOn ? 'Ton an' : 'Ton aus';
     $('bMute').setAttribute('aria-pressed', soundOn ? 'true' : 'false');
@@ -844,6 +917,7 @@ button[hidden]{display:none}
     const box = $('fleet');
     box.hidden = !box.hidden;
     $('bFleet').setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
+    if (!box.hidden) homeTone();
     paintFleet();
   });
   $('bAgain').addEventListener('click', function () { ensureAudio(); again(); });
@@ -943,6 +1017,7 @@ button[hidden]{display:none}
         boat: boat ? { x: +boat.x.toFixed(3), y: +boat.y.toFixed(3), rot: +boat.rot.toFixed(3) } : null,
         wash: voyage ? voyage.wash : null,
         fleet: boats.length,
+        home: boats.filter(function (b) { return !!b.back; }).length,
         scenes: ['reeds', 'frog', 'bridge', 'mill'].concat(rain ? ['rain'] : []),
         lang: lang
       };
