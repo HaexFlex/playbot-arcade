@@ -544,6 +544,15 @@ no honey, and by deep winter the jars are gone (eaten); the skep wears a little 
 The first time you see the skep and the first time there is honey, a hint tells you (once per valley each).
 (`screenshot-skep.png`: the skep beside a cottage next to a sown meadow, bees flying home at dusk; `screenshot-honey.png`, zoomed in: honey jars on the sill in autumn.)
 
+**Bumblebees on the first blossoms**: in early spring, while the leafy trees are white and pink with blossom and before
+the honeybees are out, a few big fuzzy bumblebee queens visit the blossoming crowns on mild, dry, calm days (about 9:30
+to 16:30): two to four on a computer, one or two on a phone. Each sits on a blossom for a few seconds, crawling about a
+little, then lumbers off in a slow, heavy, wobbly flight, sagging and swaying, to another blossom on the same tree or a
+tree nearby. They are black with a yellow collar and a yellow band, a white tail and a blur of small wings. With the
+sound on you hear a soft, deep buzz now and then (rarer than the honeybees' hum). None in rain, a strong wind, at night,
+in the map view or behind a ridge; the first time you see them, a hint tells you (once per valley).
+(`screenshot-bumble.png`, zoomed in: bumblebees on the spring blossom.)
+
 **Cranes**: on fair autumn days around midday, a loose flock of common cranes glides in high over the valley,
 long necks stretched forward and legs trailing behind. Over the valley they find a thermal and circle in it for a
 while, a slow turning wheel of birds that rises bit by bit, and then they stream off south in a ragged line. In
