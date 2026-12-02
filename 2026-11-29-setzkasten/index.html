@@ -43,6 +43,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
 #case{flex:1 1 auto;min-height:72px;min-width:0;overflow:auto;padding:6px 12px;background:#8a643c;-webkit-overflow-scrolling:touch}
 #sorts{display:grid;grid-template-columns:repeat(13,minmax(34px,1fr));gap:4px;min-width:520px}
 #sorts button{min-height:34px;padding:2px 0;border-radius:4px;background:#2a2118;color:#f3e6c8;font-family:Georgia,"Iowan Old Style",Palatino,serif}
+#sorts.coach button:first-child{box-shadow:0 0 0 3px #e6b15a}
 #board{flex:0 0 auto;min-width:0;max-height:16vh;overflow:auto;display:flex;gap:8px;align-items:center;padding:4px 12px max(6px,env(safe-area-inset-bottom));background:#d9c7a6}
 #pins{display:flex;gap:8px;min-width:0}
 #pins button{padding:3px;border-radius:3px;background:#efe6d4;min-height:0}
@@ -145,7 +146,8 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
   let paper = 'creme';
   let cover = blankCover();
   let prints = [];
-  let muted = false;
+  let muted = true;
+  let met = false;
   let audio = null;
   let audioFailed = false;
   let lastRoll = 0;
@@ -196,6 +198,10 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
   function load() {
     prints = [];
     const data = readJson(KEY);
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      if (data.sound === true) muted = false;
+      met = !!data.met;
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.prints)) return;
     data.prints.forEach(function (p) {
       if (!p || !Array.isArray(p.lines)) return;
@@ -232,6 +238,8 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
       if (data && typeof data === 'object' && !Array.isArray(data)) prev = data;
     } catch (e) { prev = {}; }
     prev.v = 1;
+    prev.sound = !muted;
+    prev.met = met;
     prev.prints = prints.slice(-24).map(function (p) {
       return { lines: p.lines.slice(0, 4), ink: p.ink, paper: p.paper, date: p.date, seed: p.seed, cover: p.cover };
     });
@@ -365,7 +373,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
   }
 
   function ensureAudio() {
-    if (audio || audioFailed) return;
+    if (muted || audio || audioFailed) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) { audioFailed = true; return; }
     try {
@@ -447,6 +455,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
       row += 1;
     }
     lines[row] += ch;
+    if (!met) { met = true; $('sorts').classList.remove('coach'); save(); }
     clack();
     paint();
   }
@@ -725,8 +734,9 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     $('bPreview').setAttribute('aria-pressed', preview ? 'true' : 'false');
     $('bPreview').textContent = preview ? 'Bleisatz' : 'Vorschau';
     $('bLock').textContent = locked ? 'Forme auf' : 'Forme zu';
-    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
-    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const soundOn = !muted;
+    $('bMute').textContent = soundOn ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     Object.keys(INK_BTN).forEach(function (id) {
       $(INK_BTN[id]).classList.toggle('on', ink === id);
     });
@@ -839,10 +849,11 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     });
     $('bPress').addEventListener('click', function () { press(); });
     $('bMute').addEventListener('click', function () {
-      ensureAudio();
       muted = !muted;
+      ensureAudio();
       if (audio) audio.master.gain.value = muted ? 0 : 0.5;
       paint();
+      save();
     });
     Object.keys(INK_BTN).forEach(function (id) {
       $(INK_BTN[id]).addEventListener('click', function () { chooseInk(id); });
@@ -935,6 +946,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     if (stored === 'en' || stored === 'de') lang = stored;
   } catch (e) {}
   load();
+  if (!met) $('sorts').classList.add('coach');
   readJob();
   buildCase();
   bind();

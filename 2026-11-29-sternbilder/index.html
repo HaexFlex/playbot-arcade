@@ -19,6 +19,7 @@ h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #stage{flex:1;min-height:0;position:relative}
 canvas#sky{width:100%;height:100%;display:block;touch-action:none;background:#120e0c}
 #help{flex:0 0 auto;margin:0;padding:4px 14px;font:600 12.5px/1.35 system-ui,sans-serif;opacity:.8}
+#help.coach{box-shadow:inset 3px 0 0 #e2b15a}
 #list{flex:0 0 auto;max-height:22vh;margin:0;padding:0 12px 4px;overflow:auto;list-style:none}
 #list li{font:600 13px/1.35 system-ui,sans-serif;padding:3px 0;border-top:1px solid rgba(240,212,138,.18)}
 #list b{font-family:Georgia,serif;font-weight:650}
@@ -59,7 +60,7 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
       <div id="cards"></div>
     </div>
   </div>
-  <p id="help">Tippe einen Stern an, dann noch einen. Ein Tipp in den leeren Himmel beendet die Figur. Tippe den ersten Stern noch einmal, wenn die Figur geschlossen sein soll.</p>
+  <p id="help" class="coach">Tippe einen Stern an, dann noch einen. Ein Tipp in den leeren Himmel beendet die Figur. Tippe den ersten Stern noch einmal, wenn die Figur geschlossen sein soll.</p>
   <ul id="list"></ul>
   <footer>
     <button type="button" id="bAtlas">Sternatlas</button>
@@ -283,22 +284,27 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
   function esc(s) {
     return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
+  let met = false;
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (!d || !Array.isArray(d.items)) return;
-      items = d.items.filter(it => it && typeof it.name === 'string' && Array.isArray(it.ids)).slice(0, 80);
+      if (!d || typeof d !== 'object') return;
+      if (Array.isArray(d.items)) items = d.items.filter(it => it && typeof it.name === 'string' && Array.isArray(it.ids)).slice(0, 80);
+      met = !!d.met || items.length > 0;
     } catch (e) {}
   }
   function save() {
+    let prev = {};
     try {
-      localStorage.setItem(KEY, JSON.stringify({
-        items: items.map(it => ({
-          id: it.id, name: it.name, date: it.date, ids: it.ids, closed: !!it.closed,
-          mythDe: it.mythDe, mythEn: it.mythEn, pts: it.pts
-        }))
-      }));
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
     } catch (e) {}
+    prev.items = items.map(it => ({
+      id: it.id, name: it.name, date: it.date, ids: it.ids, closed: !!it.closed,
+      mythDe: it.mythDe, mythEn: it.mythEn, pts: it.pts
+    }));
+    prev.met = met || items.length > 0;
+    try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
   function paintList(now) {
     const L = lang();
@@ -530,6 +536,7 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
   }
   function pointerDown(e) {
     if (e.button && e.button !== 0) return;
+    if (!met) { met = true; $('help').classList.remove('coach'); save(); }
     const pt = localPoint(e);
     const tptr = performance.now();
     if (tptr - lastPtr < 45 && Math.hypot(pt.x - lastX, pt.y - lastY) < 4) return;
@@ -596,6 +603,7 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
   window.addEventListener('pblangchange', () => { listStamp = ''; $('cards').dataset.stamp = ''; paintList(new Date()); });
 
   load();
+  if (met) $('help').classList.remove('coach');
   fit();
   buildSky(new Date());
   paintList(new Date());
