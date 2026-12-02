@@ -27,6 +27,10 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - Every few minutes a shower passes (key W calls one): the far rain thickens, the hiss swells, and by day a faint rainbow follows.
 - English and Swiss German: the EN/DE switch in the corner.
 
+## v1.11 (2026-12-02)
+- Easier to see on an upright phone: the field is drawn at about a third of its size there, so leaves were thin lines and drops tiny dots. Now leaves, drops, splashes and spray are drawn up to about twice as thick when the field is small, and clouds up to 1.5 times as big (and you can tap them as far out as they are drawn). Nothing changes on a computer screen, and the music is the same (only the drawing grows).
+- Checks: `node tools/phone-size-check.js` measures the drawn leaf and cloud on desk, 844 landscape, 390 and 360 phones.
+
 ## v1.10 (2026-12-02)
 - 🪟 Behind glass you now see it too: the window mists over (thicker at the edges, clearer in the middle), a few beads of condensation sit on the pane and now and then a slow trickle runs down (no trickles with reduced motion). It fades in and out in about a second; leaves and drops stay easy to read.
 - The far rain hiss is stereo now: two separate rain loops, panned a little apart in the small room and dry, wide in the ⛪ big hall, almost together behind glass. Same loudness as before.
