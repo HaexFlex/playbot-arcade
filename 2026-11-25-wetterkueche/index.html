@@ -17,6 +17,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #f0d59a;outline-offse
 button.on{background:#f0d59a;color:#24180c;border-color:#f0d59a}
 button#bFoehn.on{background:#f0b07a;border-color:#f0b07a;color:#24180c}
 #back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(20,28,40,.82);color:#f6efe4;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
+#buch{margin:2px 0 0;font:600 12px/1.3 system-ui,sans-serif;color:#f0d59a;max-width:100%}
 #top{position:fixed;z-index:4;top:calc(max(6px,env(safe-area-inset-top)) + 40px);left:max(6px,env(safe-area-inset-left));right:max(6px,env(safe-area-inset-right));display:flex;gap:8px;align-items:flex-start;pointer-events:none}
 #title{min-width:0;flex:1 1 auto}
 h1{margin:0;font-family:Georgia,Palatino,"Iowan Old Style",serif;font-size:22px;font-weight:600;letter-spacing:.01em;color:#fff8ea;text-shadow:0 1px 2px rgba(0,0,0,.35)}
@@ -65,6 +66,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   <div id="title">
     <h1>Wetterküche <span id="phase">Morgen</span></h1>
     <p id="narr">Die Sonne wärmt die Hänge.</p>
+    <p id="buch"></p>
   </div>
   <div id="meters">
     <div class="meter" id="thermo">
@@ -265,6 +267,41 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
       const len = Math.hypot(nx, ny) || 1;
       facing[c] = Math.max(0, (nx / len) * sunX + (ny / len) * sunAlt);
     }
+  }
+
+  let almanac = [];
+  let valleySince = Date.now();
+
+  function seasonName() {
+    const m = new Date().getMonth();
+    if (m === 11 || m < 2) return 'Winter';
+    if (m < 5) return 'Frühling';
+    if (m < 8) return 'Sommer';
+    return 'Herbst';
+  }
+
+  function paintBuch() {
+    const el = document.getElementById('buch');
+    if (!el) return;
+    const days = Math.max(0, Math.floor((Date.now() - valleySince) / 86400000));
+    let text = seasonName();
+    if (days > 0) text += ' · Tag ' + days;
+    if (almanac.length) text += ' · ' + almanac.join(' · ');
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function noteSky(line) {
+    let key = '';
+    if (line.indexOf('Föhn') === 0) key = 'Föhn';
+    else if (line.indexOf('Blitz') === 0) key = 'Blitz';
+    else if (line.indexOf('Sonne und Regen') === 0) key = 'Regenbogen';
+    else if (line.indexOf('Schnee') === 0) key = 'Schnee';
+    else if (line.indexOf('Regen fällt') === 0) key = 'Regen';
+    else if (line.indexOf('Ein Amboss') === 0) key = 'Amboss';
+    if (!key || almanac.indexOf(key) >= 0) return;
+    if (almanac.length >= 6) almanac.shift();
+    almanac.push(key);
+    paintBuch();
   }
 
   function phaseName() {
@@ -1195,6 +1232,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     const ph = phaseName();
     if (elPhase.textContent !== ph) elPhase.textContent = ph;
     const line = narration();
+    noteSky(line);
     if (elNarr.textContent !== line) elNarr.textContent = line;
     const windName = windU > 1.2 ? 'Wind →' : windU < -1.2 ? 'Wind ←' : 'Wind';
     if (elWindLab.textContent !== windName) elWindLab.textContent = windName;
@@ -1218,9 +1256,16 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     elHum.setAttribute('aria-valuenow', elHum.value);
     elWind.setAttribute('aria-valuenow', elWind.value);
     try {
-      localStorage.setItem('wetterkueche-v1', JSON.stringify({
-        sun: elSun.value, hum: elHum.value, wind: elWind.value, foehn: foehn ? 1 : 0
-      }));
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem('wetterkueche-v1') || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object') prev = {};
+      prev.sun = elSun.value;
+      prev.hum = elHum.value;
+      prev.wind = elWind.value;
+      prev.foehn = foehn ? 1 : 0;
+      prev.almanac = almanac.slice(0, 6);
+      prev.since = valleySince;
+      localStorage.setItem('wetterkueche-v1', JSON.stringify(prev));
     } catch (e) { /* private mode */ }
   }
 
@@ -1444,6 +1489,11 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
       if (s.hum != null) elHum.value = s.hum;
       if (s.wind != null) elWind.value = s.wind;
       if (s.foehn) foehn = true;
+      if (Array.isArray(s.almanac)) {
+        almanac = s.almanac.filter(function (x) { return typeof x === 'string'; }).slice(0, 6);
+      }
+      if (s.since) valleySince = +s.since || valleySince;
+      paintBuch();
     } catch (e) { /* ignore */ }
   }
 
@@ -1499,6 +1549,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   setTimeout(function () { elHint.classList.add('gone'); }, 7000);
 
   loadStore();
+  paintBuch();
   readKnobs();
   syncFoehn();
   syncTools();
@@ -1558,7 +1609,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","° · Feuchte":"° · Humidity","Abend":"Evening","Blitz":"Lightning","Blitz über dem Tal.":"Lightning over the valley.","Boden.":"Ground.","Dämmerung":"Dusk","Die Sonne wärmt die Hänge.":"The sun warms the slopes.","Dorf":"Village","Ein Amboss breitet sich aus.":"An anvil spreads out.","Feuchte Luft wird zu Wolken.":"Moist air turns into clouds.","Feuchtigkeit":"Humidity","Föhn":"Foehn","Föhn einschalten. Wolkenmauer im Luv, klares warmes Lee.":"Switch on the foehn. Wall of cloud on the windward side, clear warm lee.","Föhn ist an. Wolkenmauer im Luv, klares warmes Lee.":"Foehn is on. Wall of cloud on the windward side, clear warm lee.","Föhn: feuchte Luft staut sich im Luv, im Lee wird sie warm und trocken.":"Foehn: moist air banks up on the windward side and turns warm and dry in the lee.","Föhn: Wolkenmauer im Luv, klares warmes Lee.":"Foehn: wall of cloud on the windward side, clear warm lee.","Grad":"Degree","Hier":"Here","Höhe":"Altitude","Kalte, stille Nacht.":"Cold, still night.","Kaltluft":"Cold air","kühl":"cool","Luv":"Windward","Mittag":"Noon","Morgen":"Morning","Morgenrot":"Sunrise glow","nach links":"to the left","nach rechts":"to the right","Nachmittag":"Afternoon","Nacht":"Night","Regen":"Rain","Regen fällt ins Tal.":"Rain falls into the valley.","Schnee":"Snow","Schnee auf den Höhen.":"Snow on the heights.","Seite":"Side","Seitenansicht eines Alpentals mit See, Dorf und Bergen. Temperatur, Feuchtigkeit und Wind rechnen die Wolken aus.":"Side view of an Alpine valley with lake, village and mountains. Temperature, humidity and wind work out the clouds.","Sonne":"Sun","Sonne und Regen: ein Regenbogen.":"Sun and rain: a rainbow.","Sonne, Feuchtigkeit, Wind. Tippe mit Warmluft, Kaltluft oder Wolke in den Himmel.":"Sun, humidity, wind. Tap into the sky with warm air, cold air or cloud.","Temperatur":"Temperature","Tipp":"Hint","Ton":"Sound","Ton an":"Sound on","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Warme Luft steigt und kühlt ab.":"Warm air rises and cools.","Warmluft":"Warm air","Wetterküche":"Weather Kitchen","Wetterregler":"Weather controls","Wind. Links weht er nach links, rechts nach rechts.":"Wind. On the left it blows left, on the right it blows right.","Wolke":"Cloud","feucht":"moist","breit":"wide","lang":"long","trocken":"dry"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","° · Feuchte":"° · Humidity","Abend":"Evening","Blitz":"Lightning","Blitz über dem Tal.":"Lightning over the valley.","Boden.":"Ground.","Dämmerung":"Dusk","Die Sonne wärmt die Hänge.":"The sun warms the slopes.","Dorf":"Village","Ein Amboss breitet sich aus.":"An anvil spreads out.","Feuchte Luft wird zu Wolken.":"Moist air turns into clouds.","Feuchtigkeit":"Humidity","Föhn":"Foehn","Föhn einschalten. Wolkenmauer im Luv, klares warmes Lee.":"Switch on the foehn. Wall of cloud on the windward side, clear warm lee.","Föhn ist an. Wolkenmauer im Luv, klares warmes Lee.":"Foehn is on. Wall of cloud on the windward side, clear warm lee.","Föhn: feuchte Luft staut sich im Luv, im Lee wird sie warm und trocken.":"Foehn: moist air banks up on the windward side and turns warm and dry in the lee.","Föhn: Wolkenmauer im Luv, klares warmes Lee.":"Foehn: wall of cloud on the windward side, clear warm lee.","Grad":"Degree","Hier":"Here","Höhe":"Altitude","Kalte, stille Nacht.":"Cold, still night.","Kaltluft":"Cold air","kühl":"cool","Luv":"Windward","Mittag":"Noon","Morgen":"Morning","Morgenrot":"Sunrise glow","nach links":"to the left","nach rechts":"to the right","Nachmittag":"Afternoon","Nacht":"Night","Regen":"Rain","Regen fällt ins Tal.":"Rain falls into the valley.","Schnee":"Snow","Schnee auf den Höhen.":"Snow on the heights.","Seite":"Side","Seitenansicht eines Alpentals mit See, Dorf und Bergen. Temperatur, Feuchtigkeit und Wind rechnen die Wolken aus.":"Side view of an Alpine valley with lake, village and mountains. Temperature, humidity and wind work out the clouds.","Sonne":"Sun","Sonne und Regen: ein Regenbogen.":"Sun and rain: a rainbow.","Sonne, Feuchtigkeit, Wind. Tippe mit Warmluft, Kaltluft oder Wolke in den Himmel.":"Sun, humidity, wind. Tap into the sky with warm air, cold air or cloud.","Temperatur":"Temperature","Tipp":"Hint","Ton":"Sound","Ton an":"Sound on","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Warme Luft steigt und kühlt ab.":"Warm air rises and cools.","Warmluft":"Warm air","Wetterküche":"Weather Kitchen","Wetterregler":"Weather controls","Wind. Links weht er nach links, rechts nach rechts.":"Wind. On the left it blows left, on the right it blows right.","Wolke":"Cloud","feucht":"moist","breit":"wide","lang":"long","trocken":"dry","Winter":"Winter","Frühling":"Spring","Sommer":"Summer","Herbst":"Autumn","Regenbogen":"Rainbow","Amboss":"Anvil","Tag":"Day"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

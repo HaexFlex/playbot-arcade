@@ -199,6 +199,8 @@
     .tools button, .actions button, #sym { padding-left: 10px; padding-right: 10px; }
   }
 #back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(20,12,8,.82);color:#f6efe4;font:600 13px/1 system-ui,sans-serif;text-decoration:none;pointer-events:auto}
+#regal{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;min-height:0}
+#regal button{min-width:32px;min-height:32px;padding:4px 8px;border-radius:999px;border:1px solid rgba(246,239,228,.35);background:rgba(20,12,8,.45);color:#f6efe4;font:600 12px/1 system-ui,sans-serif}
 </style>
 </head>
 <body>
@@ -208,6 +210,7 @@
     <header>
       <h1>Sandmandala</h1>
       <p id="status">Farbiger Sand auf einem runden Brett.</p>
+      <div id="regal" aria-label="Regal"></div>
     </header>
     <main>
       <canvas id="brett" aria-label="Rundes Sandbrett"></canvas>
@@ -227,6 +230,7 @@
     </label>
     <div class="palette" role="radiogroup" aria-label="Pigmente"></div>
     <div class="actions">
+      <button type="button" id="ablegen">Ablegen</button>
       <button type="button" id="weg">Wegwischen</button>
       <button type="button" id="foto">Foto</button>
       <button type="button" id="ton" aria-pressed="false">Ton</button>
@@ -270,6 +274,7 @@
   var view = canvas.getContext("2d");
   var statusEl = document.getElementById("status");
   var symBtn = document.getElementById("sym");
+  var ablegenBtn = document.getElementById("ablegen");
   var wegBtn = document.getElementById("weg");
   var fotoBtn = document.getElementById("foto");
   var tonBtn = document.getElementById("ton");
@@ -285,6 +290,7 @@
   var pigment = 3;
   var menge = 2;
   var tonOn = false;
+  var shelf = [];
   var gestured = false;
   var ready = false;
   var armed = false;
@@ -379,20 +385,27 @@
     return out;
   }
 
+  function packBoard() {
+    var packed = new Uint8Array(N);
+    for (var i = 0; i < N; i++) packed[i] = (h[i] & 7) | ((c[i] & 15) << 3);
+    return u8ToB64(packed);
+  }
+
   function persist() {
     if (!ready) return;
     try {
-      var packed = new Uint8Array(N);
-      for (var i = 0; i < N; i++) packed[i] = (h[i] & 7) | ((c[i] & 15) << 3);
-      localStorage.setItem(KEY, JSON.stringify({
-        v: 1,
-        sym: sym,
-        tool: tool,
-        pigment: pigment,
-        menge: menge,
-        ton: tonOn,
-        g: u8ToB64(packed)
-      }));
+      var prev = {};
+      try { prev = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { prev = {}; }
+      if (!prev || typeof prev !== "object") prev = {};
+      prev.v = 1;
+      prev.sym = sym;
+      prev.tool = tool;
+      prev.pigment = pigment;
+      prev.menge = menge;
+      prev.ton = tonOn;
+      prev.g = packBoard();
+      prev.shelf = shelf.slice(0, 6);
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (err) { /* private mode or a full store */ }
   }
 
@@ -413,6 +426,13 @@
       if (data.pigment >= 0 && data.pigment < PIGMENTS.length) pigment = data.pigment | 0;
       if (data.menge >= 1 && data.menge <= 3) menge = data.menge | 0;
       tonOn = !!data.ton;
+      if (Array.isArray(data.shelf)) {
+        shelf = [];
+        for (var s = 0; s < data.shelf.length && shelf.length < 6; s++) {
+          var item = data.shelf[s];
+          if (item && typeof item.g === "string" && SYM_ORDER.indexOf(item.sym) >= 0) shelf.push({ sym: item.sym, g: item.g });
+        }
+      }
       if (data.g) {
         var packed = b64ToU8(data.g);
         if (packed.length === N) {
@@ -432,6 +452,71 @@
         }
       }
     } catch (err) { /* ignore a broken save */ }
+  }
+
+  function applyBoard(g) {
+    var packed = b64ToU8(g);
+    if (packed.length !== N) return false;
+    grains = 0;
+    for (var i = 0; i < N; i++) {
+      var hh = packed[i] & 7;
+      var cc = (packed[i] >> 3) & 15;
+      if (!hh || cc < 1 || cc > PIGMENTS.length) {
+        h[i] = 0;
+        c[i] = 0;
+      } else {
+        h[i] = hh;
+        c[i] = cc;
+        grains += hh;
+      }
+    }
+    return true;
+  }
+
+  function paintRegal() {
+    var el = document.getElementById("regal");
+    if (!el) return;
+    el.textContent = "";
+    if (!shelf.length) return;
+    for (var i = 0; i < shelf.length; i++) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = String(i + 1);
+      b.setAttribute("aria-label", "Mandala " + (i + 1) + " holen");
+      b.dataset.ix = String(i);
+      el.appendChild(b);
+    }
+  }
+
+  function offerMandala() {
+    if (grains < 40) {
+      say("Noch zu wenig Sand fürs Regal.");
+      return;
+    }
+    if (shelf.length >= 6) shelf.shift();
+    shelf.push({ sym: sym, g: packBoard() });
+    for (var i = 0; i < N; i++) { h[i] = 0; c[i] = 0; }
+    grains = 0;
+    particles = [];
+    say("Mandala " + shelf.length + " liegt im Regal.");
+    paintRegal();
+    persist();
+    frameDirty = true;
+  }
+
+  function recallMandala(ix) {
+    var item = shelf[ix];
+    if (!item) return;
+    if (!applyBoard(item.g)) return;
+    sym = item.sym;
+    var symBtn = document.getElementById("sym");
+    if (symBtn) {
+      symBtn.textContent = "Symmetrie · " + sym;
+      symBtn.setAttribute("aria-label", "Symmetrie, " + SYM_NAME[sym] + " Felder");
+    }
+    say("Mandala " + (ix + 1) + " liegt wieder auf dem Brett.");
+    persist();
+    frameDirty = true;
   }
 
   function buildPalette() {
@@ -1404,6 +1489,7 @@
   buildPalette();
   buildBase();
   load();
+  paintRegal();
   syncSym();
   syncTool(true);
   syncPigment();
@@ -1421,6 +1507,16 @@
   symBtn.addEventListener("click", function () {
     noteGesture();
     cycleSym();
+  });
+  ablegenBtn.addEventListener("click", function () {
+    noteGesture();
+    offerMandala();
+  });
+  document.getElementById("regal").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || b.dataset.ix == null) return;
+    noteGesture();
+    recallMandala(b.dataset.ix | 0);
   });
   wegBtn.addEventListener("click", function () {
     noteGesture();
@@ -1496,7 +1592,7 @@
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","Das Brett ist leer.":"The board is empty.","Das Brett ist schon leer.":"The board is already empty.","Der Sand fliesst zur Mitte.":"The sand flows to the centre.","Farbiger Sand auf einem runden Brett.":"Coloured sand on a round board.","Felder":"Sectors","Felder.":"sectors.","Foto":"Photo","Foto gespeichert":"Photo saved","Foto gespeichert.":"Photo saved.","Foto hat nicht geklappt.":"The photo didn't work.","Grad":"Degree","ist leer.":"is empty.","Kohle":"Charcoal","Krapplack":"Madder lake","Kreide":"Chalk","Linie":"Line","Malachit":"Malachite","Menge":"Amount","Nochmal":"Again","Nochmals tippen, dann wird der Sand zur Mitte gewischt.":"Tap again, then the sand is swept to the centre.","Ocker":"Ochre","Pigmente":"Pigments","Punkt":"Dot","Rechen":"Rake","Rund":"Round","Rundes Sandbrett":"Round sand board","Safran":"Saffron","Sandmandala":"Sand Mandala","Setze einen Punkt.":"Place a dot.","Sicher?":"Sure?","Spuren":"Trails","Streu":"Sprinkle","Streue los. Der Sand rieselt mit.":"Start sprinkling. The sand trickles along.","Streuen":"Sprinkle","Symmetrie ·":"Symmetry ·","Symmetrie · 8":"Symmetry · 8","Symmetrie · #":"Symmetry · #","Symmetrie,":"Symmetry,","Symmetrie, acht Felder":"Symmetry, eight sectors","Ton":"Sound","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Umbra":"Umber","Wegwischen":"Wipe away","Werkzeug":"Tool","Zieh den Rechen. Die Zinken legen Spuren.":"Pull the rake. The tines leave tracks.","Zieh eine Linie. Sie wiederholt sich in jedem Feld.":"Draw a line. It repeats in every sector.","Zieh über das Brett":"Drag across the board","Zinnober":"Vermilion","zwölf":"twelve","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","Das Brett ist leer.":"The board is empty.","Das Brett ist schon leer.":"The board is already empty.","Der Sand fliesst zur Mitte.":"The sand flows to the centre.","Farbiger Sand auf einem runden Brett.":"Coloured sand on a round board.","Felder":"Sectors","Felder.":"sectors.","Foto":"Photo","Foto gespeichert":"Photo saved","Foto gespeichert.":"Photo saved.","Foto hat nicht geklappt.":"The photo didn't work.","Grad":"Degree","ist leer.":"is empty.","Kohle":"Charcoal","Krapplack":"Madder lake","Kreide":"Chalk","Linie":"Line","Malachit":"Malachite","Menge":"Amount","Nochmal":"Again","Nochmals tippen, dann wird der Sand zur Mitte gewischt.":"Tap again, then the sand is swept to the centre.","Ocker":"Ochre","Pigmente":"Pigments","Punkt":"Dot","Rechen":"Rake","Rund":"Round","Rundes Sandbrett":"Round sand board","Safran":"Saffron","Sandmandala":"Sand Mandala","Setze einen Punkt.":"Place a dot.","Sicher?":"Sure?","Spuren":"Trails","Streu":"Sprinkle","Streue los. Der Sand rieselt mit.":"Start sprinkling. The sand trickles along.","Streuen":"Sprinkle","Symmetrie ·":"Symmetry ·","Symmetrie · 8":"Symmetry · 8","Symmetrie · #":"Symmetry · #","Symmetrie,":"Symmetry,","Symmetrie, acht Felder":"Symmetry, eight sectors","Ton":"Sound","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Umbra":"Umber","Wegwischen":"Wipe away","Werkzeug":"Tool","Zieh den Rechen. Die Zinken legen Spuren.":"Pull the rake. The tines leave tracks.","Zieh eine Linie. Sie wiederholt sich in jedem Feld.":"Draw a line. It repeats in every sector.","Zieh über das Brett":"Drag across the board","Zinnober":"Vermilion","zwölf":"twelve","lang":"long","Ablegen":"Set aside","Noch zu wenig Sand fürs Regal.":"Not enough sand for the shelf yet.","Mandala # liegt im Regal.":"Mandala # is on the shelf.","Mandala # liegt wieder auf dem Brett.":"Mandala # is back on the board.","Regal":"Shelf"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

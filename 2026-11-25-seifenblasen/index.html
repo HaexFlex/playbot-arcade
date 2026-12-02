@@ -148,9 +148,23 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
 
   let actx = null, master = null, noiseBuf = null, blowGain = null, blowFilter = null;
 
+  let kept = [];
+
   function loadRecord() {
     try {
-      const n = parseFloat(localStorage.getItem(KEY) || '');
+      const raw = localStorage.getItem(KEY) || '';
+      if (raw.charAt(0) === '{') {
+        const d = JSON.parse(raw);
+        if (d && Array.isArray(d.kept)) {
+          kept = d.kept.filter(function (k) {
+            return k && isFinite(+k.t) && isFinite(+k.hue);
+          }).slice(0, 8);
+        }
+        const n = d && +d.s;
+        if (isFinite(n) && n > 0 && n < 86400) return n;
+        return 0;
+      }
+      const n = parseFloat(raw);
       if (n > 0 && n < 86400) return n;
     } catch (err) { /* private mode */ }
     return 0;
@@ -158,8 +172,15 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
   record = loadRecord();
 
   function persistRecord() {
-    try { localStorage.setItem(KEY, String(Math.round(record * 10) / 10)); }
-    catch (err) { /* ignore */ }
+    try {
+      let prev = {};
+      const raw = localStorage.getItem(KEY);
+      if (raw && raw.charAt(0) === '{') prev = JSON.parse(raw) || {};
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      prev.s = Math.round(record * 10) / 10;
+      prev.kept = kept.slice(0, 8);
+      localStorage.setItem(KEY, JSON.stringify(prev));
+    } catch (err) { /* ignore */ }
   }
 
   function fmt(s) {
@@ -352,6 +373,10 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
     for (let i = 0; i < links.length; i++) removeLink(links[i], b);
     b.links.length = 0;
     noteAge(b.age);
+    if (b.age > 1.6 && kept.length < 8) {
+      kept.push({ t: Math.round(b.age * 10) / 10, hue: Math.round(((b.swirl % 1) + 1) % 1 * 360) });
+      recordDirty = true;
+    }
     if (noisy) {
       burst(b.x, b.y, b.r);
       popSound(b.r);
@@ -856,6 +881,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
       if (b.alive && !b.wand && b.age > oldest) oldest = b.age;
     }
     let text = 'Rekord ' + fmt(record) + ' s';
+    if (kept.length) text += ' · Album ' + kept.length;
     if (oldest > 0.15) text += ' · Älteste ' + fmt(oldest) + ' s';
     if (text !== statusText) {
       statusText = text;
@@ -1018,16 +1044,43 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
     ctx.stroke();
   }
 
+  function skyStops() {
+    const h = new Date().getHours();
+    if (h < 5 || h >= 21) return ['#1c2744', '#3a4d78', '#6d5b78'];
+    if (h < 9) return ['#f0b48a', '#f6d7a8', '#8ec4ef'];
+    if (h >= 17) return ['#c46a4a', '#e8a06a', '#6ea0d4'];
+    return ['#6eb6ef', '#b9ddf7', '#e7f4ff'];
+  }
+
+  function drawAlbum() {
+    if (!kept.length) return;
+    const y = groundY() - 36;
+    for (let i = 0; i < kept.length; i++) {
+      const k = kept[i];
+      const x = 22 + i * 28;
+      const r = 8 + Math.min(10, k.t);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fillStyle = 'hsla(' + (k.hue | 0) + ',70%,72%,0.55)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
   function drawGarden(br) {
     const gy = groundY();
+    const stops = skyStops();
     const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#6eb6ef');
-    sky.addColorStop(0.42, '#b9e4fb');
-    sky.addColorStop(0.7, '#fff3d4');
+    sky.addColorStop(0, stops[0]);
+    sky.addColorStop(0.42, stops[1]);
+    sky.addColorStop(0.7, stops[2]);
     sky.addColorStop(0.86, '#d7ef9a');
     sky.addColorStop(1, '#7fbf55');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
+    drawAlbum();
 
     const sx = W * 0.8;
     const sy = Math.max(36, H * 0.14);
@@ -1571,7 +1624,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","· Älteste":"· Oldest","Älteste":"Oldest","Garten":"Garden","Grad":"Degree","Halt":"Stop","Halten für eine grosse Blase, schnell ziehen für viele kleine.":"Hold for a big bubble, pull quickly for many small ones.","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord 0,0 s":"Record 0.0 s","Schaumbad":"Bubble bath","Seifenblasen":"Soap Bubbles","Seifenblasen im Garten. Halten oder ziehen, um zu blasen.":"Soap bubbles in the garden. Hold or pull to blow.","Seifenmischung":"Soap mix","Sonne":"Sun","Steuerung":"Controls","Ton":"Sound","Werkzeug":"Tool","Werkzeuge":"Tools","leicht":"light","lang":"long","mittel":"medium"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","von":"of","und":"and","oder":"or","· Älteste":"· Oldest","Älteste":"Oldest","Garten":"Garden","Grad":"Degree","Halt":"Stop","Halten für eine grosse Blase, schnell ziehen für viele kleine.":"Hold for a big bubble, pull quickly for many small ones.","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord 0,0 s":"Record 0.0 s","Schaumbad":"Bubble bath","Seifenblasen":"Soap Bubbles","Seifenblasen im Garten. Halten oder ziehen, um zu blasen.":"Soap bubbles in the garden. Hold or pull to blow.","Seifenmischung":"Soap mix","Sonne":"Sun","Steuerung":"Controls","Ton":"Sound","Werkzeug":"Tool","Werkzeuge":"Tools","leicht":"light","lang":"long","mittel":"medium","Album":"album"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
