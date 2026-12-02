@@ -137,7 +137,8 @@
   function langEn() { return document.documentElement.getAttribute("data-pb-lang") === "en"; }
   function say(de, en) { return langEn() ? en : de; }
   function shapeWord(shape) { return say(SHAPE_DE[shape] || shape, SHAPE_LABEL[shape] || shape); }
-  const season = { nights: 0, shapes: [], yearTold: false };
+  const season = { nights: 0, shapes: [], yearTold: false, embers: 0 };
+  let skyAway = 0;
 
   // Hand-written German, de-CH spelling (ss, never the eszett). {name} is always a nominative with Der/Die/Das.
   const ADJ = ["silberne","stille","ferne","blasse","klare","tiefe","sanfte","kleine","alte","zarte","einsame","helle","dunkle","langsame","goldene","leise","wilde","treue","milde","warme","kühle","schmale","hohe","nahe","lichte","ruhige","feine","späte","frühe","freie","grosse","fremde"];
@@ -1006,7 +1007,7 @@
     elHint.classList.toggle("soft", figs.length > 0 && !weaving);
     elHint.classList.toggle("coach", !weaving && !figs.length);
     const mi = state.moon | 0;
-    elPhase.textContent = say(PHASES_DE[mi] || PHASES_DE[1], PHASES[mi] || PHASES[1]) + say(" · Nächte " + season.nights + " · Formen " + season.shapes.length, " · nights " + season.nights + " · shapes " + season.shapes.length);
+    elPhase.textContent = say(PHASES_DE[mi] || PHASES_DE[1], PHASES[mi] || PHASES[1]) + say(" · Nächte " + season.nights + " · Formen " + season.shapes.length, " · nights " + season.nights + " · shapes " + season.shapes.length) + (season.yearTold ? say(" · Ein Jahr am Feuer.", " · A year by the fire.") : "");
     if (!elBook.hidden) renderBook();
   }
   function openCard(i, play) {
@@ -1152,7 +1153,7 @@
     } catch (e) {}
     const snap = snapshotStore();
     Object.keys(snap).forEach(function (k) { prev[k] = snap[k]; });
-    prev.season = { nights: season.nights | 0, shapes: season.shapes.slice(), yearTold: !!season.yearTold };
+    prev.season = { nights: season.nights | 0, shapes: season.shapes.slice(), yearTold: !!season.yearTold, embers: season.embers | 0 };
     prev.seenAt = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
@@ -1374,6 +1375,22 @@
     ctx.ellipse(x, y - 10, 5.5, 11, 0, 0, TAU);
     ctx.fillStyle = "#fff4c8";
     ctx.fill();
+    const embers = Math.max(0, Math.min(7, season.embers | 0));
+    for (let e = 0; e < embers; e++) {
+      ctx.fillStyle = "#ffd27a";
+      ctx.beginPath();
+      ctx.arc(x - 18 + e * 6, y + 14, 2.2, 0, TAU);
+      ctx.fill();
+    }
+    if (season.yearTold) {
+      for (let e = 0; e < 8; e++) {
+        const a = e / 8 * TAU;
+        ctx.fillStyle = "#f0d48a";
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(a) * 28, y - 6 + Math.sin(a) * 10, 3, 0, TAU);
+        ctx.fill();
+      }
+    }
   }
   function roundRect(g, x, y, w, h, r) {
     g.beginPath();
@@ -1587,6 +1604,7 @@
       season.nights = stored.season.nights | 0;
       season.shapes = Array.isArray(stored.season.shapes) ? stored.season.shapes.slice() : [];
       season.yearTold = !!stored.season.yearTold;
+      season.embers = Math.max(0, Math.min(7, stored.season.embers | 0));
     }
     if (hashed) {
       if (stored && stored.sound === "on") state.sound = "on";
@@ -1598,8 +1616,11 @@
       const away = typeof stored.seenAt === "number" ? (Date.now() - stored.seenAt) / 1000 : 0;
       let moon = stored.moon | 0;
       if (away > 45) {
-        moon = (moon + 1) % 8;
-        season.nights += 1;
+        const steps = away > 180 ? 2 : 1;
+        moon = (moon + steps) % 8;
+        season.nights += steps;
+        season.embers = Math.min(7, (season.embers | 0) + steps);
+        skyAway = steps;
       }
       adopt({
         seed: stored.seed >>> 0,
@@ -1619,8 +1640,10 @@
     }
     figs.forEach(function (f) { if (season.shapes.indexOf(f.shape) < 0) season.shapes.push(f.shape); });
     if (season.nights < figs.length) season.nights = figs.length;
+    if (!season.yearTold && season.nights >= 8 && season.shapes.length >= 5) season.yearTold = true;
     syncUI();
     syncSound();
+    if (skyAway) toast(skyAway === 1 ? "Der Himmel ist eine Nacht weiter." : "Der Himmel ist zwei Nächte weiter.", skyAway === 1 ? "The sky moved on one night." : "The sky moved on two nights.");
     save();
     shotAt = performance.now() + 7000 + Math.random() * 8000;
     crackAt = performance.now() + 1500;
@@ -1825,7 +1848,10 @@ var SRC='de',CORNER='tr',D={
 "Ton ist aus": "Sound is off",
 "Ton ist an": "Sound is on",
 "Ton an oder aus (M)": "Sound on or off (M)",
-"Ton": "Sound"
+"Ton": "Sound",
+"Der Himmel ist eine Nacht weiter.": "The sky moved on one night.",
+"Der Himmel ist zwei Nächte weiter.": "The sky moved on two nights.",
+"Ein Jahr am Feuer.": "A year by the fire."
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}

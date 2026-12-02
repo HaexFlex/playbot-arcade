@@ -39,6 +39,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   #hint{bottom:6px;font-size:12px}
   #toast{bottom:36px}
 }
+#pips{display:flex;gap:4px;margin-top:5px}
+#pips i{width:12px;height:12px;border-radius:2px;background:rgba(92,58,40,.28);display:block}
 @media (prefers-reduced-motion:reduce){#hint,#toast{transition:none}}
 </style>
 </head>
@@ -51,6 +53,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   <div class="row" id="rowHeight" data-gen>Höhe 0 m · bester 0 m</div>
   <div class="row" id="extra" data-gen>ein stiller Wind</div>
   <div class="row" id="rowRib" data-gen>Bänder 0 von 5</div>
+  <div id="pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
 </div>
 <button id="mute" type="button" aria-label="Ton ist aus. Tippe, um ihn einzuschalten." aria-pressed="false" title="Ton (M)">🔇</button>
 <div id="hint" class="coach" role="status">Zieh nach unten, die Schnur wird kürzer. Zieh nach oben, sie wird länger.</div>
@@ -129,6 +132,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   const keys = new Set();
 
   let soundOn = false, audioUnlocked = false;
+  let kiteDays = 0, kiteSeen = 0, kiteAway = false;
   const RIBBONS = ['gust', 'loop', 'bird', 'rainbow', 'dusk'];
   const RIBBON_COLOR = { gust: '#e25b4a', loop: '#3a6ea5', bird: '#f2d35a', rainbow: '#7d9a46', dusk: '#c9a0d4' };
   const ribbonHave = {};
@@ -140,6 +144,12 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     if (s && Number.isFinite(+s.bestFlight)) bestFlight = savedFlight = Math.max(0, +s.bestFlight);
     if (s && Number.isFinite(+s.bestHeight)) bestHeight = savedHeight = Math.max(0, +s.bestHeight | 0);
     if (s && Array.isArray(s.ribbons)) s.ribbons.forEach(function (id) { if (RIBBON_COLOR[id]) ribbonHave[id] = true; });
+    if (s && typeof s.days === 'number' && s.days >= 0) kiteDays = Math.min(7, s.days | 0);
+    if (s && typeof s.seen === 'number') kiteSeen = s.seen;
+    if (kiteSeen && Date.now() - kiteSeen > 45000) {
+      kiteDays = Math.min(7, kiteDays + 1);
+      kiteAway = true;
+    }
     if (s && s.sound === true) soundOn = true;
     else if (!s || s.sound == null) {
       try { if (localStorage.getItem('playbot-kite-day-mute') === '0') soundOn = true; } catch (e2) {}
@@ -519,14 +529,22 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     if (ribbonCount() === RIBBONS.length) toast('Ein ganzer Tag an der Schnur.', 'A whole day on the line.');
     save();
   }
-  function toast(de, en) { toasts.push(say(de, en || de)); }
+  const toastSrc = [];
+  function toast(de, en) { toastSrc.push([de, en || de]); toasts.push(say(de, en || de)); }
+  function retell() {
+    for (let i = 0; i < toasts.length; i++) {
+      const s = toastSrc[i];
+      if (s) toasts[i] = say(s[0], s[1]);
+    }
+    if (toasts.length && toastHold) { toastHold = toasts[0]; const el = $('toast'); if (el) el.textContent = toasts[0]; }
+  }
   function tickToast(dt) {
     const el = $('toast');
     if (!toasts.length) { el.classList.remove('show'); el.style.opacity = ''; el.style.transition = ''; toastHold = null; toastT = 0; return; }
     el.style.opacity = ''; el.style.transition = '';
     if (toastHold !== toasts[0]) { toastHold = toasts[0]; toastT = 0; el.textContent = toasts[0]; el.classList.add('show'); }
     toastT += dt;
-    if (toastT > 2.5) { toasts.shift(); toastHold = null; }
+    if (toastT > 2.5) { toasts.shift(); toastSrc.shift(); toastHold = null; }
   }
   function updateHud() {
     const altM = player.state === 'fly' ? Math.max(0, Math.round((player.hy - player.y) / 5.2)) : 0;
@@ -546,11 +564,19 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     const rowF = say('Flug ' + flight + ' · bester ' + bestF, 'Flight ' + flight + ' · best ' + bestF);
     const rowH = say('Höhe ' + altM + ' m · bester ' + (bestHeight | 0) + ' m', 'Height ' + altM + ' m · best ' + (bestHeight | 0) + ' m');
     const extra = windWord() + (player.loops ? say(' · Schleifen ' + player.loops, ' · loops ' + player.loops) : '');
-    const rib = say('Bänder ' + ribbonCount() + ' von 5', 'Ribbons ' + ribbonCount() + ' of 5');
+    const rib = ribbonCount() === 5
+      ? say('Ein ganzer Tag an der Schnur.', 'A whole day on the line.')
+      : say('Bänder ' + ribbonCount() + ' von 5', 'Ribbons ' + ribbonCount() + ' of 5');
+    const dayBit = kiteDays ? say(' · Tag ' + kiteDays, ' · day ' + kiteDays) : '';
     if ($('rowFlight').textContent !== rowF) $('rowFlight').textContent = rowF;
     if ($('rowHeight').textContent !== rowH) $('rowHeight').textContent = rowH;
     if ($('extra').textContent !== extra) $('extra').textContent = extra;
-    if ($('rowRib').textContent !== rib) $('rowRib').textContent = rib;
+    if ($('rowRib').textContent !== rib + dayBit) $('rowRib').textContent = rib + dayBit;
+    const pips = $('pips').children;
+    for (let i = 0; i < RIBBONS.length; i++) {
+      const on = ribbonHave[RIBBONS[i]];
+      pips[i].style.background = on ? RIBBON_COLOR[RIBBONS[i]] : 'rgba(92,58,40,.28)';
+    }
   }
   function save() {
     dirty = false; saveT = 0;
@@ -563,6 +589,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     prev.bestHeight = bestHeight | 0;
     prev.sound = !!soundOn;
     prev.ribbons = RIBBONS.filter(function (id) { return ribbonHave[id]; });
+    prev.days = kiteDays | 0;
+    prev.seen = Date.now();
     try { localStorage.setItem('playbot-kite-day', JSON.stringify(prev)); } catch (e2) {}
   }
 
@@ -1164,7 +1192,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
     if (ac && master) master.gain.setTargetAtTime(!document.hidden && soundOn && !pausedUser ? 0.8 : 0, ac.currentTime, 0.05);
   });
   window.addEventListener('pagehide', save);
-  window.addEventListener('pblangchange', function () { updateHud(); paintMute(); });
+  window.addEventListener('pblangchange', function () { updateHud(); paintMute(); retell(); });
 
   let last = performance.now();
   function frame(now) {
@@ -1177,7 +1205,11 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;image-ren
   }
 
   reset();
+  if (kiteDays) phase = Math.min(0.9, 0.34 + kiteDays * 0.08);
+  if (kiteAway) toast('Der Wind hat einen Tag weitergeweht. Tag ' + kiteDays + '.', 'The wind moved on a day. Day ' + kiteDays + '.');
+  if (kiteAway && kiteDays >= 7 && ribbonCount() === 5) toast('Sieben Tage Wind. Die Schnur ist eingezogen.', 'Seven days of wind. The line is wound in.');
   paintMute();
+  if (kiteAway) save();
   updateHud();
   draw();
   ready = true;
