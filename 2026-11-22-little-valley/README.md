@@ -18,8 +18,8 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
   A lasting river or lake washes the seed away, and a meadow fades after about two years unless
   you sow it again. Sowing makes a soft swish of seed (with sound on); it is saved with the valley.
   Butterflies like sown meadows best, and a big one earns the "valley in bloom" wish.
-  In summer honeybees work a sown meadow, and in late summer it seeds itself a little into the
-  open grass around it (see Bees below).
+  In summer honeybees work a sown meadow, village children pick posies from it, and in late summer it
+  seeds itself a little into the open grass around it (see Bees and A posy for home below).
   The meadows change colour through the year: cowslips and daisies in spring, poppies and
   cornflowers in summer (a sown meadow has the most), purple knapweed and scabious in late
   summer, the last mauve heads in autumn and pale brown seed heads in a winter without snow.
@@ -523,6 +523,15 @@ late summer, a well-kept meadow seeds itself a little: a ring of young meadow ce
 two cells around it (never into water, woods, fields, paths or gardens) and blooms there the next summer. The
 seedlings fade like any sown meadow, so a meadow still needs sowing again now and then.
 (`screenshot-bees.png`: bees over a sown meadow in summer.)
+
+**A posy for home**: on fine summer days (about 10:00 to 17:00), now and then a village child steps out of a cottage
+door near one of your sown wildflower meadows, walks over and stoops three times to pick flowers: poppies,
+cornflowers, daisies, buttercups and clover, two at a time, and the same meadow always gives the same posy. The child
+sniffs it, carries it home held out in front and holds it up at the door before going in. With sound on each pick
+makes a tiny soft tick; the first time a hint tells you. Nobody goes picking in rain, strong wind, early or late in
+the day, outside summer or without a sown meadow in bloom near a door; if the weather turns, the child walks home with
+what it has. It only picks for show: the meadow stays as it is.
+(`screenshot-posy.png`: a child sniffing its posy at the edge of a sown meadow, bees about; the child is tiny, best seen zoomed in.)
 
 **Cranes**: on fair autumn days around midday, a loose flock of common cranes glides in high over the valley,
 long necks stretched forward and legs trailing behind. Over the valley they find a thermal and circle in it for a
