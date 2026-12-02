@@ -1084,6 +1084,26 @@ function weatherStep(S) {
 const YEAR_START = 0.06, SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 const SNOW_EVERY = 6, SNOW_FALL = 0.0006, SNOW_MELT = 0.006, SNOW_GLACIER = 0.0004, SNOW_MAX = 0.8, SUMMER_GAP = 2.2, LINE_HIGH = 0.64, LINE_LOW = 0.14;
 function yearLen(S) { return (S.P.dayLen || 720) * (S.P.yearDays || 4); }
+// wildflower colours through the year (drawn by app.js): 5 colour slots per cell (flowerC), one palette for the valley's own
+// wild flowers and a richer one for sown meadows (tool 'flowers'). Spring: cowslips, daisies, lady's smock; early summer:
+// buttercups, poppies, cornflowers; late summer: knapweed, scabious, yarrow; autumn: the last mauve and ochre heads;
+// winter (when no snow lies): pale brown seed heads. Palettes blend smoothly at the edges, so a meadow changes colour slowly.
+const FLOWER_PAL = [ // [yearFrac at which this palette is at full strength, wild palette, sown palette]
+  [0.06, [[248, 222, 80], [252, 250, 240], [236, 196, 226], [250, 236, 140], [252, 250, 240]], [[248, 222, 80], [252, 250, 240], [236, 196, 226], [200, 160, 236], [250, 236, 140]]],
+  [0.28, [[255, 214, 60], [252, 250, 240], [238, 120, 172], [84, 120, 236], [232, 72, 58]], [[232, 52, 44], [84, 120, 236], [255, 214, 60], [232, 52, 44], [252, 250, 240]]],
+  [0.46, [[178, 102, 196], [246, 242, 232], [150, 140, 226], [255, 204, 70], [212, 92, 164]], [[178, 102, 196], [150, 140, 226], [232, 60, 50], [246, 242, 232], [84, 120, 236]]],
+  [0.64, [[190, 140, 190], [214, 170, 80], [226, 214, 196], [196, 120, 92], [214, 170, 80]], [[190, 120, 200], [214, 170, 80], [226, 214, 196], [176, 110, 196], [204, 92, 70]]],
+  [0.86, [[176, 150, 116], [200, 186, 160], [160, 132, 104], [190, 170, 136], [200, 186, 160]], [[176, 150, 116], [200, 186, 160], [160, 132, 104], [190, 170, 136], [200, 186, 160]]],
+];
+function flowerPalette(yf) { // -> { wild: [5][rgb], sown: [5][rgb], k: index of the nearest palette, wither: 0..1 (winter seed heads) }
+  const P = FLOWER_PAL, n = P.length; yf = ((yf % 1) + 1) % 1;
+  let a = n - 1; for (let j = 0; j < n; j++) if (P[j][0] <= yf) a = j; const b = (a + 1) % n;
+  let span = P[b][0] - P[a][0], off = yf - P[a][0]; if (span <= 0) span += 1; if (off < 0) off += 1;
+  let t = off / span; t = t * t * (3 - 2 * t);
+  const mix = (A, B) => A.map((c, i) => [0, 1, 2].map(q => Math.round(c[q] + (B[i][q] - c[q]) * t)));
+  const wi = (j) => j === n - 1 ? 1 : 0;
+  return { wild: mix(P[a][1], P[b][1]), sown: mix(P[a][2], P[b][2]), k: t < 0.5 ? a : b, wither: wi(a) + (wi(b) - wi(a)) * t };
+}
 function yearFracAt(S, t) { const f = t / yearLen(S) + YEAR_START + (S.yearOff || 0); return f - Math.floor(f); }
 function yearFrac(S) { return yearFracAt(S, S.time); }
 function yearNum(S) { return Math.max(1, Math.floor(S.time / yearLen(S) + YEAR_START + (S.yearOff || 0)) + 1); } // Year 1, 2, … for the calendar strip
@@ -1541,7 +1561,7 @@ function unpackShare(bytes, seed, opts) {
   if (hasNaN(S)) throw new Error('share link has broken numbers');
   return S;
 }
-const API = { WORLD, MAP_V, SHARE_MAGIC, bridges, BRIDGE_MAX, BRIDGE_TROD, DRINK_D, drinkSpot, SPRING_LOW, springFlow, HOUSE_MOSS_Y, HOUSE_TROUGH_Y, houseAge, houseMoss, SOWN_YEARS, SOWN_SCYTHE, pondCells, POND_DEEP, WEIR_H, findRoute, ROUTE_CLIMB, waterfalls, FALL_DROP, FALL_Q, FALL_M, longRiver, RIVER_Q, packState, unpackState, packShare, unpackShare, initLife,  iceStep, iceJam, totalIce, ICE_HOLD, JAM_MIN, JAM_Y, FLOE_PTS, eventRain, droughtOf, droughtAt, weatherEvent, STORM_AMP, yearFrac, yearFracAt, yearLen, yearNum, season, snowLine, snowFalling, leafState, snowStep, totalSnow, SEASONS, clockHour, dayFrac, planRain, rainCell, weatherStep, mulberry32, hashStr, makeNoise, randomSeedName, generateTerrain, create, seedLife, step, applyTool, totalWater, totalTerrain, resample, lifeStep, countTrees, countLife, leafy, treeHappy, cottageMood, cottageCell, countVillage, waterNear, wellYield, WELL_MIN, WELL_HIGH, MILL_T, MILL_RIPEN, raceCells, raceR, RACE_T, RACE_DIG, RACE_SP, FLOOD_RUIN, GROW_MAX, KIDS_MAX, GROW_T, plotSize, plotOf, plotCrop, hasNaN, DEFAULTS };
+const API = { FLOWER_PAL, flowerPalette, WORLD, MAP_V, SHARE_MAGIC, bridges, BRIDGE_MAX, BRIDGE_TROD, DRINK_D, drinkSpot, SPRING_LOW, springFlow, HOUSE_MOSS_Y, HOUSE_TROUGH_Y, houseAge, houseMoss, SOWN_YEARS, SOWN_SCYTHE, pondCells, POND_DEEP, WEIR_H, findRoute, ROUTE_CLIMB, waterfalls, FALL_DROP, FALL_Q, FALL_M, longRiver, RIVER_Q, packState, unpackState, packShare, unpackShare, initLife,  iceStep, iceJam, totalIce, ICE_HOLD, JAM_MIN, JAM_Y, FLOE_PTS, eventRain, droughtOf, droughtAt, weatherEvent, STORM_AMP, yearFrac, yearFracAt, yearLen, yearNum, season, snowLine, snowFalling, leafState, snowStep, totalSnow, SEASONS, clockHour, dayFrac, planRain, rainCell, weatherStep, mulberry32, hashStr, makeNoise, randomSeedName, generateTerrain, create, seedLife, step, applyTool, totalWater, totalTerrain, resample, lifeStep, countTrees, countLife, leafy, treeHappy, cottageMood, cottageCell, countVillage, waterNear, wellYield, WELL_MIN, WELL_HIGH, MILL_T, MILL_RIPEN, raceCells, raceR, RACE_T, RACE_DIG, RACE_SP, FLOOD_RUIN, GROW_MAX, KIDS_MAX, GROW_T, plotSize, plotOf, plotCrop, hasNaN, DEFAULTS };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.LV = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -1683,6 +1703,11 @@ let colR, colG, colB, baseR, baseG, baseB, difA, sh0A, gmA, rowBl, rowFr, rowLit
 const CROPS = [[[156, 196, 64], [236, 178, 56]], [[170, 200, 96], [240, 218, 140]], [[84, 150, 96], [250, 226, 36]], [[84, 150, 140], [150, 186, 170]]];
 // meadow flowers: buttercup, daisy, clover pink, gentian blue, poppy red
 const FLOWERS = [[255, 214, 60], [252, 250, 240], [238, 120, 172], [84, 120, 236], [232, 72, 58]];
+// wildflower colours follow the year (LV.flowerPalette: spring cowslips and daisies, summer poppies and cornflowers, late-summer
+// knapweed and scabious, autumn mauve and ochre, winter seed heads); sown meadows get the richer mix. Cached per 1/200 year.
+let flowerPalC = null, flowerPalY = -1;
+function flowerPal(S) { const y = S.P.seasons ? Math.round(LV.yearFrac(S) * 200) / 200 : 0.28;
+  if (y !== flowerPalY || !flowerPalC) { flowerPalY = y; flowerPalC = LV.flowerPalette(y); st.flowerPalK = flowerPalC.k; st.flowerPalY = y; } return flowerPalC; }
 // leafy share and mood (1 = happy, 0 = thirsty or drowning: the crown turns yellow-brown) per tree cell
 let moodK = null;
 function updLeafy() { const S = st.S, n = S.N * S.N; if (!leafK || leafK.length !== n) { leafK = new Float32Array(n); moodK = new Float32Array(n).fill(1); } for (let i = 0; i < n; i++) { if (S.tree[i] > 0.05) { leafK[i] = LV.leafy(S, i); moodK[i] += (LV.treeHappy(S, i) - moodK[i]) * 0.5; } else { leafK[i] = 0; moodK[i] = 1; } } 
@@ -1738,6 +1763,7 @@ function autumnC(i) { const g = grain[i + 3] || 0; return AUTUMN[Math.abs(Math.f
 function computeColours(t) {
   const S = st.S, N = S.N, h = S.h, d = S.d, s = S.s, u = S.u, v = S.v, wet = S.wet, dep = S.dep, veg = S.veg, tree = S.tree, bloom = S.bloom, field = S.field, ripe = S.ripe, path = S.path, tend = S.tend, noVil = !!st.noVillage;
   if (!(st.frames % 15) || !leafK) updLeafy();
+  const fpal0 = flowerPal(S), fpW = fpal0.wild, fpS = fpal0.sown;
   const H = N * 0.27, ex = 1.6, tiltView = st.view === 'tilt';
   // sun: from the west, a little from the viewer side in 3D view
   let Lx = LT.Lx, Ly = tiltView ? 0.28 : -0.42, Lz = LT.Lz; const Ll = Math.hypot(Lx, Ly, Lz); Lx /= Ll; Ly /= Ll; Lz /= Ll;
@@ -1792,7 +1818,7 @@ function computeColours(t) {
       if (lq > 0.01 && litK[i] > 0.02 && d[i] < 0.02) { const L = LIT_C[(grain[i + 5] * 13 | 0) & 3], k = lq * litK[i] * (0.36 + 0.22 * (grain[i + 2] + 0.5)); r += (L[0] - r) * k; g += (L[1] - g) * k; b += (L[2] - b) * k; nLit++; }
       // flowers: speckles of colour in rich meadows
       const fb = bloom[i];
-      if (fb > 0.3 && flowerH[i] < (fb - 0.3) * 0.9) { const c = FLOWERS[flowerC[i]], k = 0.55; r += (c[0] - r) * k; g += (c[1] - g) * k; b += (c[2] - b) * k; }
+      if (fb > 0.3 && flowerH[i] < (fb - 0.3) * 0.9) { const c = (S.sown && S.sown[i] > 0.2 ? fpS : fpW)[flowerC[i]], k = 0.55; r += (c[0] - r) * k; g += (c[1] - g) * k; b += (c[2] - b) * k; }
       // steep = rock
       const rk = smooth(0.9, 1.9, slope);
       if (rk > 0) { const rr = 148 + grain[i] * 14; r += (rr - r) * rk; g += (rr * 0.93 - g) * rk; b += (rr * 0.84 - b) * rk; }
@@ -2174,12 +2200,12 @@ function rasterPuddles(T, data) {
 function rasterTrees(T, data) {
   const S = st.S, N = S.N, tree = S.tree, bloom = S.bloom, ow = T.ow, oh = T.oh, pick = T.pick, cp = T.cp;
   // flowers first (trees are drawn over them): a few bright dots per blooming cell
-  let nf = 0;
+  let nf = 0; const fpal = flowerPal(S), fdW = fpal.wild, fdS = fpal.sown, sownA = S.sown;
   if (cp >= 1.6) {
     const dots = cp >= 4 ? 3 : cp >= 2.6 ? 2 : 1, big = cp >= 5 ? 1 : 0;
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
       const i = y * N + x, fb = bloom[i]; if (fb < 0.35 || S.d[i] > 0.03 || S.snow[i] > 0.02 || tree[i] > 0.35 || flowerH[i] > fb * 0.9) continue;
-      const sc = persp(y, N), hz = 0.22 * (1 - y / N) * (1 - y / N), c = FLOWERS[flowerC[i]];
+      const sc = persp(y, N), hz = 0.22 * (1 - y / N) * (1 - y / N), c = (sownA && sownA[i] > 0.2 ? fdS : fdW)[flowerC[i]];
       const cr = c[0] + (215 - c[0]) * hz, cg = c[1] + (232 - c[1]) * hz, cb = c[2] + (245 - c[2]) * hz;
       const nd = Math.min(dots, 1 + ((fb - 0.35) * 4 * dots) | 0);
       for (let k = 0; k < nd; k++) {

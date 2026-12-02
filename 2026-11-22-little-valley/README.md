@@ -13,11 +13,14 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
 - **Plant**: sow a little forest with your finger; saplings thrive on moist ground below the
   snow and wither on the dry alp or under a lake
 - **Flowers** (key 0): sow a wildflower meadow with your finger. The cottagers scythe it once
-  a year, so saplings don't take: it blooms pink, blue and white wherever the ground isn't bone dry,
+  a year, so saplings don't take: it blooms in many colours wherever the ground isn't bone dry,
   soggy or up on the alp, and it keeps the forest out (sow into a wood and the trees thin away).
   A lasting river or lake washes the seed away, and a meadow fades after about two years unless
   you sow it again. Sowing makes a soft swish of seed (with sound on); it is saved with the valley.
   Butterflies like sown meadows best, and a big one earns the "valley in bloom" wish.
+  The meadows change colour through the year: cowslips and daisies in spring, poppies and
+  cornflowers in summer (a sown meadow has the most), purple knapweed and scabious in late
+  summer, the last mauve heads in autumn and pale brown seed heads in a winter without snow.
   (`screenshot-flowers.png`: a sown meadow in bloom beside a little village.)
 - **Cottage**: tap on land to build a little cottage. It is **happy** (heart) on dry ground
   with a lake or stream within a short walk, **sad** (thirsty drop) when it is dry and far from
