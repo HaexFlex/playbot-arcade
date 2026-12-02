@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sky Lab: why is the sky blue?</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233a8fd8'/%3E%3Ccircle cx='40' cy='26' r='11' fill='%23ffd56a'/%3E%3Crect y='44' width='64' height='20' fill='%233d6b3a'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f4f7ff;font:15px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#top{position:fixed;left:8px;top:8px;right:92px;pointer-events:none}
+#top h1{margin:0 0 6px;font-size:18px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#cap{background:rgba(8,14,30,.62);border-radius:10px;padding:8px 10px;max-width:440px;font-size:14px;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+#cap b{color:#ffe27a;font-weight:600}
+#hud{margin-top:6px;display:inline-flex;gap:8px;align-items:center;background:rgba(8,14,30,.55);border-radius:8px;padding:5px 8px;font-size:12px}
+#hud i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:-1px}
+#panel{position:fixed;left:8px;right:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:rgba(8,14,30,.7);border-radius:12px;padding:8px 10px;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.sl{display:flex;flex-direction:column;flex:1 1 180px;min-width:150px}
+.sl label{font-size:12px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+input[type=range]{width:100%;height:28px;margin:0;accent-color:#ffe27a}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+button.t{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#f4f7ff;font:600 13px system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+button.t.on{background:#ffe27a;color:#1a1f33;border-color:#ffe27a}
+#hint{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);background:rgba(8,14,30,.7);padding:8px 14px;border-radius:20px;font-size:14px;pointer-events:none;transition:opacity .8s;white-space:nowrap}
+@media (max-height:500px){#top h1{font-size:15px;margin-bottom:3px}#cap{font-size:12.5px;padding:5px 8px;max-width:360px}#hud{font-size:11px;padding:3px 6px;margin-top:4px}
+ #panel{left:auto;right:8px;top:52px;bottom:8px;width:230px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:4px;overflow:auto;padding:6px 8px}.sl{flex:0 0 auto;min-width:0}button.t{min-height:32px;padding:0 9px;font-size:12px}#top{right:250px}}
+@media (max-width:500px) and (min-height:501px){#cap{font-size:13px}.sl{flex:1 1 100%}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top"><h1>☀️ Sky Lab</h1><div id="cap"></div><div id="hud"></div></div>
+<div id="hint">☝️ Drag the sun across the sky</div>
+<div id="panel">
+ <div class="sl"><label id="l-air" for="air">Air</label><input id="air" type="range" min="0" max="40" value="10"></div>
+ <div class="sl"><label id="l-part" for="part">Particles</label><input id="part" type="range" min="0" max="100" value="8"></div>
+ <div class="btns">
+  <button class="t on" id="b-ph" type="button">✨ Photons</button>
+  <button class="t" id="b-mars" type="button">🔴 Mars</button>
+  <button class="t" id="b-sunset" type="button">🌇 Sunset</button>
+ </div>
+</div>
+<script>
+(function(){
+'use strict';
+const cv=document.getElementById('c'),cx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+// ---------- physics (per colour channel: red 680 nm, green 550 nm, blue 440 nm) ----------
+const LAM=[680,550,440];
+const RAY_E=[5.8e-6,13.5e-6,33.1e-6]; // Rayleigh scattering of air at sea level, per metre (~1/λ⁴)
+const S={sunAz:18,sunEl:38,air:1,part:0.08,mars:false,photons:true,dirty:true};
+function planet(){
+ if(!S.mars){
+  const v=S.part; // 0 = only molecules, 0.5 = haze, 1 = cloud droplets
+  const amt=1.5e-6+260e-6*Math.pow(v,2.4);
+  const alpha=4*Math.pow(1-v,1.6); // Ångström exponent: 4 = like molecules (tiny), 0 = all colours alike (big)
+  const bm=LAM.map(l=>amt*Math.pow(550/l,alpha));
+  return {R:6360e3,top:80e3,HR:8000,HM:v>0.6?1500:1200,bR:RAY_E.map(b=>b*S.air),bM:bm,alb:[0.95,0.95,0.95],g:[0.55+0.32*v,0.55+0.32*v,0.55+0.32*v],sun:22,mie:v,oz:[0.65e-6*S.air,1.881e-6*S.air,0.085e-6*S.air]};
+ }
+ // Mars: thin CO2 air (about 1/100 of Earth's blue scattering) + fine red dust that swallows some blue
+ // and throws blue light forward, into a narrow cone around the sun
+ const d=0.6+S.part*1.6;
+ return {R:3390e3,top:80e3,HR:11100,HM:11100,bR:RAY_E.map(b=>b*S.air*0.012),bM:[40e-6*d,38e-6*d,36e-6*d],alb:[0.97,0.88,0.7],g:[0.4,0.65,0.92],sun:12,mie:0.5,oz:[0,0,0]};
+}
+function rsph(oy,dx,dy,dz,R){ // ray from (0,oy,0) dir d vs sphere radius R centred at origin -> far t or -1
+ const b=oy*dy,c=oy*oy-R*R,disc=b*b-c;if(disc<0)return -1;const s=Math.sqrt(disc);return [-b-s,-b+s];}
+const NV=14,NL=5;
+function lightDepth(P,y,x,z,sx,sy,sz,out){ // optical depth (R, M) from point to space along sun dir; false if planet blocks
+ const h0=Math.sqrt(x*x+y*y+z*z);
+ // intersect with top sphere from arbitrary point
+ const b=x*sx+y*sy+z*sz,c=h0*h0-(P.R+P.top)*(P.R+P.top),t=-b+Math.sqrt(Math.max(0,b*b-c));
+ const ds=t/NL;let oR=0,oM=0,oO=0;
+ for(let i=0;i<NL;i++){const tt=(i+0.5)*ds,px=x+sx*tt,py=y+sy*tt,pz=z+sz*tt;const h=Math.sqrt(px*px+py*py+pz*pz)-P.R;if(h<0)return false;oR+=Math.exp(-h/P.HR)*ds;oM+=Math.exp(-h/P.HM)*ds;oO+=Math.max(0,1-Math.abs(h-25e3)/15e3)*ds}
+ out[0]=oR;out[1]=oM;out[2]=oO;return true}
+function phR(mu){return 3/(16*Math.PI)*(1+mu*mu)}
+function phM(mu,g){const g2=g*g;return 3/(8*Math.PI)*((1-g2)*(1+mu*mu))/((2+g2)*Math.pow(1+g2-2*g*mu,1.5))}
+const LD=[0,0,0];const ozD=h=>Math.max(0,1-Math.abs(h-25e3)/15e3);
+function dirOf(az,el){const a=az*Math.PI/180,e=el*Math.PI/180;return [Math.cos(e)*Math.sin(a),Math.sin(e),Math.cos(e)*Math.cos(a)]}
+function skyRadiance(P,d,s,out){
+ const oy=P.R+2,hit=rsph(oy,d[0],d[1],d[2],P.R+P.top);let tmax=hit[1];
+ const g=rsph(oy,d[0],d[1],d[2],P.R);if(g!==-1&&g[0]>0)tmax=g[0];
+ const ds=tmax/NV;let oR=0,oM=0,oO=0;const sR=[0,0,0],sM=[0,0,0];
+ const ext=[0,1,2].map(c=>P.bM[c]/P.alb[c]);
+ for(let i=0;i<NV;i++){
+  const t=(i+0.5)*ds,x=d[0]*t,y=oy+d[1]*t,z=d[2]*t,h=Math.sqrt(x*x+y*y+z*z)-P.R;
+  const dR=Math.exp(-h/P.HR)*ds,dM=Math.exp(-h/P.HM)*ds;oR+=dR;oM+=dM;oO+=ozD(h)*ds;
+  if(!lightDepth(P,y,x,z,s[0],s[1],s[2],LD))continue;
+  for(let c=0;c<3;c++){const T=Math.exp(-(P.bR[c]*(oR+LD[0])+ext[c]*(oM+LD[1])+P.oz[c]*(oO+LD[2])));sR[c]+=T*dR;sM[c]+=T*dM}
+ }
+ const mu=d[0]*s[0]+d[1]*s[1]+d[2]*s[2],pr=phR(mu);
+ for(let c=0;c<3;c++)out[c]=P.sun*(sR[c]*P.bR[c]*pr+sM[c]*P.bM[c]*phM(mu,P.g[c]));
+ return out}
+function sunTrans(P,s){ // transmittance observer -> sun, and optical air path relative to straight up
+ const out=[0,0,0],tau=[50,50,50];if(!lightDepth(P,P.R+2,0,0,s[0],s[1],s[2],LD)){return {T:out,am:Infinity,tau}}
+ const oR=LD[0],oM=LD[1],oO=LD[2];lightDepth(P,P.R+2,0,0,0,1,0,LD);
+ for(let c=0;c<3;c++){tau[c]=P.bR[c]*oR+P.bM[c]/P.alb[c]*oM+P.oz[c]*oO;out[c]=Math.exp(-tau[c])}
+ return {T:out,am:oR/LD[0],tau}}
+let EXPO=1.6;const tone=v=>255*Math.pow(1-Math.exp(-v*EXPO),1/2.2);
+// ---------- view ----------
+let W=0,H=0,DPR=1,hy=0,ppd=1,BW=96,BH=60;const buf=document.createElement('canvas'),bx=buf.getContext('2d');let img=null;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR|0;cv.height=H*DPR|0;cx.setTransform(DPR,0,0,DPR,0,0);
+ const land=H<=500;hy=Math.round(H*(land?0.74:0.66));ppd=Math.max(W/120,hy/80);
+ BW=Math.max(48,Math.min(120,Math.round(W/10)));BH=Math.max(30,Math.round(BW*hy/W));buf.width=BW;buf.height=BH;img=bx.createImageData(BW,BH);makeHills();S.dirty=true}
+function scr2dir(x,y){return {az:(x-W/2)/ppd,el:(hy-y)/ppd}}
+function dir2scr(az,el){return [W/2+az*ppd,hy-el*ppd]}
+let hills=[];
+function makeHills(){hills=[];let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ for(let L=0;L<2;L++){const pts=[];const amp=L?H*0.03:H*0.035,base=hy+(L?H*0.04:0);for(let x=-10;x<=W+20;x+=20){pts.push([x,base-amp*(0.4+0.6*Math.abs(Math.sin(x*0.004+L*2+rnd()*0.3)))-(L?0:H*0.01)])}hills.push(pts)}}
+let P=planet(),sunInfo={T:[1,1,1],am:1,tau:[0,0,0]},amb=[0.3,0.4,0.6],last=0;
+function renderSky(){
+ P=planet();const s=dirOf(S.sunAz,S.sunEl),o=[0,0,0];const data=img.data;let ar=0,ag=0,ab=0,n=0;
+ // eyes adapt: a quick low-res pass for the average brightness sets the exposure
+ let lum=0,m=0;for(let j=0;j<6;j++)for(let i=0;i<8;i++){skyRadiance(P,dirOf(((i+0.5)/8-0.5)*W/ppd,Math.max(0.5,(1-(j+0.5)/6)*hy/ppd)),s,o);lum+=0.3*o[0]+0.5*o[1]+0.2*o[2];m++}
+ EXPO=Math.max(1.2,Math.min(9,0.55/(lum/m+1e-4)));
+ for(let j=0;j<BH;j++){const y=(j+0.5)/BH*hy;for(let i=0;i<BW;i++){const x=(i+0.5)/BW*W;const q=scr2dir(x,y);const el=Math.max(0.3,Math.min(89.5,q.el));
+  skyRadiance(P,dirOf(q.az,el),s,o);const k=(j*BW+i)*4;data[k]=tone(o[0]);data[k+1]=tone(o[1]);data[k+2]=tone(o[2]);data[k+3]=255;if(j<BH*0.8){ar+=o[0];ag+=o[1];ab+=o[2];n++}}}
+ bx.putImageData(img,0,0);amb=[ar/n,ag/n,ab/n];sunInfo=sunTrans(P,s);S.dirty=false;updateText()}
+// ---------- photons (a cartoon of the same rule: slowed down, a few hundred instead of trillions) ----------
+const PH=[],COL=['#ff5a4a','#5dff6a','#4f8bff'],stat={sent:[0,0,0],direct:[0,0,0]};
+const VIS=1; // 1 = the photons meet exactly the optical depth computed for the sky
+function relScatter(c){return (P.bR[c]+P.bM[c])/RAY_E[1]}
+function person(){return [W*0.5,hy+(H-hy)*0.18]}
+function spawn(){const sp=dir2scr(S.sunAz,Math.max(S.sunEl,-6)),pp=person();const c=(Math.random()*3)|0;
+ const a=Math.atan2(pp[1]-sp[1],pp[0]-sp[0])+(Math.random()-0.5)*0.012;
+ const Lp=Math.max(40,Math.hypot(pp[0]-sp[0],pp[1]-sp[1]));PH.push({x:sp[0],y:sp[1],vx:Math.cos(a),vy:Math.sin(a),c,sc:0,age:0,k:Math.min(60,sunInfo.tau[c]*VIS)/Lp});stat.sent[c]++}
+const FL=[];
+function stepPhotons(dt){
+ if(!S.photons){PH.length=0;FL.length=0;return}
+ const rate=Math.min(220,W*0.12);let k=rate*dt;while(k>0){if(Math.random()<k)spawn();k--}
+ const pp=person(),Hs=hy*0.3,sp=170,kS=0.5/hy;
+ for(let i=PH.length-1;i>=0;i--){const p=PH[i];const st=sp*dt;p.x+=p.vx*st;p.y+=p.vy*st;p.age+=dt;
+  const rho=p.y>=hy?1:Math.exp(-(hy-p.y)/Hs);
+  const pr=p.sc?st*kS*rho*relScatter(p.c):st*p.k;
+  if(Math.random()<pr){const fromM=Math.random()<P.bM[p.c]/(P.bR[p.c]+P.bM[p.c]);
+   if(fromM&&Math.random()>P.alb[p.c]){FL.push({x:p.x,y:p.y,c:-1,t:0});PH.splice(i,1);continue} // swallowed by dust
+   let a=Math.atan2(p.vy,p.vx);a+=fromM?(Math.random()-0.5)*(1-P.g[p.c])*3.2:(Math.random()*Math.PI*2);p.vx=Math.cos(a);p.vy=Math.sin(a);p.sc++;FL.push({x:p.x,y:p.y,c:p.c,t:0})}
+  const dx=p.x-pp[0],dy=p.y-pp[1];
+  if(dx*dx+dy*dy<18*18){if(!p.sc)stat.direct[p.c]++;PH.splice(i,1);continue}
+  if(p.x<-30||p.x>W+30||p.y<-60||(p.sc&&p.y>hy+H*0.03)||p.y>H+10||p.age>12)PH.splice(i,1)}
+ for(let i=FL.length-1;i>=0;i--){FL[i].t+=dt;if(FL[i].t>0.7)FL.splice(i,1)}
+ const decay=Math.pow(0.5,dt/4);for(let c=0;c<3;c++){stat.sent[c]*=decay;stat.direct[c]*=decay}}
+// ---------- drawing ----------
+function rgb(a,m){return 'rgb('+a.map(v=>Math.round(tone(v*m))).join(',')+')'}
+function draw(t){
+ if(S.dirty)renderSky();
+ cx.imageSmoothingEnabled=true;cx.drawImage(buf,0,0,W,hy+2);
+ // sun
+ const [sx,sy]=dir2scr(S.sunAz,S.sunEl);
+ if(S.sunEl>-1.5&&sunInfo.am<Infinity){const T=sunInfo.T,L=T.map(v=>v*6);
+  const gr=cx.createRadialGradient(sx,sy,2,sx,sy,90);const mx=Math.max(...T,1e-6),br=Math.min(1,0.35+mx*3),col=T.map(v=>Math.round(255*br*Math.pow(v/mx,0.6)));
+  gr.addColorStop(0,'rgba('+col+',0.55)');gr.addColorStop(1,'rgba('+col+',0)');cx.fillStyle=gr;cx.beginPath();cx.arc(sx,sy,90,0,7);cx.fill();
+  cx.fillStyle='rgb('+col+')';cx.beginPath();cx.arc(sx,sy,Math.max(11,ppd*1.4),0,7);cx.fill();void L}
+ // ground: lit by the light that is left of the sunbeam + the sky's glow
+ const sunUp=Math.max(0,Math.sin(S.sunEl*Math.PI/180)),gl=[0,1,2].map(c=>sunInfo.T[c]*sunUp*0.5+amb[c]*0.45);
+ const base=S.mars?[[0.62,0.36,0.22],[0.5,0.28,0.17]]:[[0.25,0.42,0.2],[0.2,0.34,0.17]];
+ for(let L=0;L<2;L++){const pts=hills[L];cx.fillStyle=rgb(gl.map((v,c)=>v*base[L][c]),1);cx.beginPath();cx.moveTo(-10,H);for(const p of pts)cx.lineTo(p[0],p[1]);cx.lineTo(W+20,H);cx.fill()}
+ // the watcher (you)
+ const [px,py]=person();cx.fillStyle=rgb(gl.map(v=>v*0.15),1);cx.beginPath();cx.arc(px,py-22,6,0,7);cx.fill();cx.fillRect(px-4,py-16,8,16);
+ cx.strokeStyle='rgba(255,255,255,.35)';cx.lineWidth=1;cx.beginPath();cx.arc(px,py-16,18,0,7);cx.stroke();
+ // photons
+ if(S.photons){for(const f of FL){const a=1-f.t/0.7;if(f.c<0){cx.fillStyle='rgba(40,20,10,'+a*0.6+')';cx.beginPath();cx.arc(f.x,f.y,3,0,7);cx.fill();continue}
+   cx.strokeStyle=COL[f.c];cx.globalAlpha=a*0.7;cx.lineWidth=1.5;cx.beginPath();cx.arc(f.x,f.y,2+f.t*16,0,7);cx.stroke();cx.globalAlpha=1}
+  for(const p of PH){cx.fillStyle=COL[p.c];cx.globalAlpha=p.sc?0.65:1;cx.beginPath();cx.arc(p.x,p.y,p.sc?1.8:2.4,0,7);cx.fill()}cx.globalAlpha=1}
+}
+// ---------- captions (plain words for what the numbers say) ----------
+let lastCap='';
+function updateText(){
+ const am=sunInfo.am,v=S.part;let c;
+ if(S.sunEl<-1.5)c=S.mars?'<b>After sunset on Mars.</b> The dust still catches sunlight high up, so the sky keeps a soft blue glow where the sun went down.':'<b>Twilight.</b> The sun is below the horizon, but sunlight still reaches the air high above you. It has crossed so much air that mostly red and orange are left, and the sky slowly fades to deep blue.';
+ else if(S.air<0.05&&(!S.mars?v<0.15:false))c='<b>No air, no scattering.</b> Light flies straight from the sun into your eyes and nothing else glows: a black sky, even at noon. That is what astronauts see on the Moon.';
+ else if(S.mars)c=S.sunEl<12?'<b>A blue sunset on Mars!</b> Mars dust throws blue light forward, into a narrow cone around the sun. Near the setting sun you see that blue glow, the rest of the sky stays rusty.':'<b>Mars:</b> the air is almost 100 times thinner than ours, so there is little blue scattering. Fine red dust floats everywhere instead and swallows some blue: a butterscotch sky.';
+ else if(v>0.7)c='<b>Big droplets</b> (clouds, fog) are much bigger than the waves of light. They scatter all colours about equally, so the sky turns white and grey.';
+ else if(v>0.35)c='<b>Haze:</b> dust and tiny droplets are bigger than air molecules. They scatter all colours more evenly, so the blue gets milky and pale, and the sun gets a bright white halo.';
+ else if(am>6)c='<b>Sunset:</b> the sunlight now crosses about '+Math.round(am)+' times as much air as from straight above. On that long way most of the blue is scattered off to the side, so the light that is left glows orange and red.';
+ else if(S.air>2.2)c='<b>Thick air:</b> with this much air even the midday sun crosses enough of it to lose blue: the sun looks yellow-orange and the sky turns pale near the horizon.';
+ else c='<b>Why blue?</b> Air molecules scatter blue light about 5 times more than red (1/λ⁴: shorter waves scatter much more). That scattered blue comes at you from every part of the sky, so the whole sky glows blue.';
+ if(c!==lastCap){$('cap').innerHTML=c;lastCap=c}
+ $('l-air').textContent=S.air<0.05?'Air: none':'Air: '+S.air.toFixed(1)+' × Earth';
+ $('l-part').textContent=v<0.15?'Particles: only air molecules':v<0.35?'Particles: a little dust':v<0.7?'Particles: haze':'Particles: big droplets (clouds)';
+ if(S.mars)$('l-part').textContent=v<0.4?'Dust: light':v<0.75?'Dust: thick':'Dust: dust storm';
+}
+let hudT=0;
+function updateHud(){const p=[0,1,2].map(c=>stat.sent[c]>3?Math.round(100*stat.direct[c]/stat.sent[c]):null);
+ $('hud').innerHTML=S.photons?'<span>Straight to you:</span>'+[0,1,2].map(c=>'<span><i style="background:'+COL[c]+'"></i>'+(p[c]==null?'–':Math.min(100,p[c])+' %')+'</span>').join('')+'':'';}
+// HUD: of the photons aimed at you, the share that arrives without being scattered
+// ---------- input ----------
+let drag=false;
+function setSun(x,y){const q=scr2dir(x,y);S.sunAz=Math.max(-W/2/ppd+2,Math.min(W/2/ppd-2,q.az));S.sunEl=Math.max(-8,Math.min(85,q.el));S.dirty=true;$('hint').style.opacity=0}
+cv.addEventListener('pointerdown',e=>{drag=true;cv.setPointerCapture(e.pointerId);setSun(e.clientX,e.clientY)});
+cv.addEventListener('pointermove',e=>{if(drag)setSun(e.clientX,e.clientY)});
+cv.addEventListener('pointerup',()=>drag=false);cv.addEventListener('pointercancel',()=>drag=false);
+$('air').addEventListener('input',e=>{S.air=e.target.value/10;S.dirty=true});
+$('part').addEventListener('input',e=>{S.part=e.target.value/100;S.dirty=true});
+$('b-ph').addEventListener('click',e=>{S.photons=!S.photons;e.currentTarget.classList.toggle('on',S.photons);updateHud()});
+$('b-mars').addEventListener('click',e=>{S.mars=!S.mars;e.currentTarget.classList.toggle('on',S.mars);S.part=S.mars?0.2:0.08;$('part').value=S.part*100;S.dirty=true;stat.sent=[0,0,0];stat.direct=[0,0,0]});
+let anim=null;
+$('b-sunset').addEventListener('click',()=>{const from=S.sunEl,t0=performance.now();anim=t=>{const k=Math.min(1,(t-t0)/9000);S.sunEl=from+(-5-from)*(1-Math.pow(1-k,2));S.dirty=true;if(k>=1)anim=null};$('hint').style.opacity=0});
+window.addEventListener('keydown',e=>{if(e.key==='ArrowUp'){S.sunEl=Math.min(85,S.sunEl+2);S.dirty=true}if(e.key==='ArrowDown'){S.sunEl=Math.max(-8,S.sunEl-2);S.dirty=true}if(e.key==='ArrowLeft'){S.sunAz-=3;S.dirty=true}if(e.key==='ArrowRight'){S.sunAz+=3;S.dirty=true}});
+window.addEventListener('resize',resize);
+window.addEventListener('pblangchange',()=>{lastCap='';updateText();updateHud()});
+resize();
+function frame(t){const dt=Math.min(0.05,(t-(last||t))/1000);last=t;if(anim)anim(t);stepPhotons(dt);draw(t);if((hudT+=dt)>0.4){hudT=0;updateHud()}requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+window.SKY={S,P:()=>P,sun:()=>sunInfo,amb:()=>amb,stat,render:renderSky,setSun:(az,el)=>{S.sunAz=az;S.sunEl=el;S.dirty=true}};
+})();
+</script>
+<!-- pb-i18n:begin --><script>
+(function(){
+var SRC=/*SRC*/'en'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Sky Lab: why is the sky blue?":"Himmelslabor: Warum ist der Himmel blau?","☀️ Sky Lab":"☀️ Himmelslabor","☝️ Drag the sun across the sky":"☝️ Zieh die Sonne über den Himmel","✨ Photons":"✨ Photonen","🔴 Mars":"🔴 Mars","🌇 Sunset":"🌇 Sonnenuntergang","Straight to you:":"Direkt zu dir:","Air: none":"Luft: keine","Air: # × Earth":"Luft: # × Erde","Particles: only air molecules":"Teilchen: nur Luftmoleküle","Particles: a little dust":"Teilchen: etwas Staub","Particles: haze":"Teilchen: Dunst","Particles: big droplets (clouds)":"Teilchen: grosse Tröpfchen (Wolken)","Dust: light":"Staub: wenig","Dust: thick":"Staub: dicht","Dust: dust storm":"Staub: Staubsturm","Air":"Luft","Particles":"Teilchen","After sunset on Mars.":"Nach Sonnenuntergang auf dem Mars.","The dust still catches sunlight high up, so the sky keeps a soft blue glow where the sun went down.":"Der Staub hoch oben fängt noch Sonnenlicht ein, darum leuchtet der Himmel dort, wo die Sonne unterging, noch sanft blau.","Twilight.":"Dämmerung.","The sun is below the horizon, but sunlight still reaches the air high above you. It has crossed so much air that mostly red and orange are left, and the sky slowly fades to deep blue.":"Die Sonne ist unter dem Horizont, aber ihr Licht erreicht noch die Luft hoch über dir. Es hat so viel Luft durchquert, dass vor allem Rot und Orange übrig sind, und der Himmel wird langsam tiefblau.","No air, no scattering.":"Keine Luft, keine Streuung.","Light flies straight from the sun into your eyes and nothing else glows: a black sky, even at noon. That is what astronauts see on the Moon.":"Das Licht fliegt direkt von der Sonne in deine Augen, und sonst leuchtet nichts: ein schwarzer Himmel, sogar am Mittag. So sehen es Astronautinnen und Astronauten auf dem Mond.","A blue sunset on Mars!":"Ein blauer Sonnenuntergang auf dem Mars!","Mars dust throws blue light forward, into a narrow cone around the sun. Near the setting sun you see that blue glow, the rest of the sky stays rusty.":"Marsstaub wirft blaues Licht nach vorne, in einen schmalen Kegel um die Sonne. Nahe der untergehenden Sonne siehst du dieses blaue Leuchten, der Rest des Himmels bleibt rostig.","Mars:":"Mars:","the air is almost 100 times thinner than ours, so there is little blue scattering. Fine red dust floats everywhere instead and swallows some blue: a butterscotch sky.":"Die Luft ist fast 100-mal dünner als bei uns, darum wird wenig Blau gestreut. Dafür schwebt überall feiner roter Staub und schluckt etwas Blau: ein karamellfarbener Himmel.","Big droplets":"Grosse Tröpfchen","(clouds, fog) are much bigger than the waves of light. They scatter all colours about equally, so the sky turns white and grey.":"(Wolken, Nebel) sind viel grösser als die Lichtwellen. Sie streuen alle Farben etwa gleich stark, darum wird der Himmel weiss und grau.","Haze:":"Dunst:","dust and tiny droplets are bigger than air molecules. They scatter all colours more evenly, so the blue gets milky and pale, and the sun gets a bright white halo.":"Staub und winzige Tröpfchen sind grösser als Luftmoleküle. Sie streuen alle Farben gleichmässiger, darum wird das Blau milchig und blass, und die Sonne bekommt einen hellen weissen Hof.","Sunset:":"Sonnenuntergang:","the sunlight now crosses about # times as much air as from straight above. On that long way most of the blue is scattered off to the side, so the light that is left glows orange and red.":"Das Sonnenlicht durchquert jetzt etwa #-mal so viel Luft wie von senkrecht oben. Auf diesem langen Weg wird das meiste Blau zur Seite gestreut, darum leuchtet das übrige Licht orange und rot.","Thick air:":"Dicke Luft:","with this much air even the midday sun crosses enough of it to lose blue: the sun looks yellow-orange and the sky turns pale near the horizon.":"Bei so viel Luft verliert sogar die Mittagssonne unterwegs Blau: Die Sonne wirkt gelborange, und der Himmel wird am Horizont blass.","Why blue?":"Warum blau?","Air molecules scatter blue light about 5 times more than red (1/λ⁴: shorter waves scatter much more). That scattered blue comes at you from every part of the sky, so the whole sky glows blue.":"Luftmoleküle streuen blaues Licht etwa 5-mal stärker als rotes (1/λ⁴: kürzere Wellen werden viel stärker gestreut). Dieses gestreute Blau kommt aus allen Richtungen des Himmels zu dir, darum leuchtet der ganze Himmel blau."}/*DICT*/;
+var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
+function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
+var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
+var keys=Object.keys(D).filter(function(k){return k.length>=3&&k.indexOf('#')<0}).sort(function(a,b){return b.length-a.length});
+var FR=null;
+if(keys.length){try{FR=new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu')}catch(e){FR=null}}
+function tr(raw){
+ var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(raw),s=m[2].replace(/\s+/g,' ');if(!s)return raw;
+ var t=D[s];
+ if(t==null){var nums=s.match(NUM);if(nums){var ns=s.replace(NUM,'#');t=D[ns];if(t!=null){var i=0;t=t.replace(/#/g,function(){return nums[i++]!=null?nums[i-1]:'#'})}}}
+ if(t==null&&FR&&s.length<500){var c=s.replace(FR,function(x){return D[x]});if(c!==s)t=c}
+ return t==null?raw:m[1]+t+m[3]}
+var cc=new Map();function ctr(t){if(lang===SRC||typeof t!=='string'||t.length<2||t.length>300)return t;var r=cc.get(t);if(r===undefined){r=tr(t);if(cc.size>2000)cc.clear();cc.set(t,r)}return r}
+try{var P2=CanvasRenderingContext2D.prototype;['fillText','strokeText'].forEach(function(n){var o=P2[n];P2[n]=function(t){arguments[0]=ctr(t);return o.apply(this,arguments)}});var mt=P2.measureText;P2.measureText=function(t){return mt.call(this,ctr(t))}}catch(e){}
+var ATTR=['title','aria-label','placeholder','alt'];
+function skip(n){var p=n.parentNode;return !p||p.nodeName==='SCRIPT'||p.nodeName==='STYLE'||p.nodeName==='TEXTAREA'||(p.closest&&p.closest('#pb-lang'))}
+function doText(n){if(skip(n))return;var v=n.nodeValue,r=rec.get(n);if(r&&v===r.out)return;var t=tr(v);if(t!==v){if(!r)nodes.push(n);rec.set(n,{orig:v,out:t});n.nodeValue=t}else if(r){rec.delete(n)}}
+function doAttrs(el){if(el.id==='pb-lang'||(el.closest&&el.closest('#pb-lang')))return;for(var i=0;i<ATTR.length;i++){var a=ATTR[i];if(!el.hasAttribute(a))continue;var v=el.getAttribute(a),m=attrRec.get(el)||{};if(m[a]&&m[a].out===v)continue;var t=tr(v);if(t!==v){if(!attrRec.has(el)){attrRec.set(el,m);attrEls.push(el)}m[a]={orig:v,out:t};el.setAttribute(a,t)}}}
+function walk(root){
+ if(root.nodeType===3){doText(root);return}
+ if(root.nodeType!==1)return;
+ doAttrs(root);
+ var w=document.createTreeWalker(root,5,null),n;while((n=w.nextNode())){if(n.nodeType===3)doText(n);else doAttrs(n)}}
+var obs=new MutationObserver(function(ms){if(lang===SRC)return;obs.disconnect();try{for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')doText(m.target);else if(m.type==='attributes')doAttrs(m.target);else for(var j=0;j<m.addedNodes.length;j++)walk(m.addedNodes[j])}}finally{watch()}});
+function watch(){obs.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTR})}
+var titleOrig=document.title;
+function setTitle(){if(lang===SRC){if(document.title!==titleOrig&&titleOrig===document.title)return;document.title=titleOrig}else{var t=tr(titleOrig);document.title=t}}
+function restore(){obs.disconnect();for(var i=0;i<nodes.length;i++){var n=nodes[i],r=rec.get(n);if(r&&n.nodeValue===r.out)n.nodeValue=r.orig;rec.delete(n)}nodes=[];
+ for(var k=0;k<attrEls.length;k++){var el=attrEls[k],m=attrRec.get(el)||{};for(var a in m)if(el.getAttribute(a)===m[a].out)el.setAttribute(a,m[a].orig);attrRec.delete(el)}attrEls=[];watch()}
+function apply(l){
+ lang=l;cc.clear();document.documentElement.setAttribute('data-pb-lang',l);window.PB_LANG=l;
+ if(l===SRC){restore();document.title=titleOrig}else{obs.disconnect();walk(document.body);document.title=tr(titleOrig);watch()}
+ var b=document.getElementById('pb-lang');if(b){b.querySelector('[data-l=en]').className=l==='en'?'on':'';b.querySelector('[data-l=de]').className=l==='de'?'on':'';b.setAttribute('aria-label',l==='de'?'Sprache wechseln (Deutsch aktiv)':'Switch language (English active)');b.title=b.getAttribute('aria-label')}
+ try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
+function ui(){
+ var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ document.head.appendChild(st);
+ var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
+ b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});b.addEventListener('keydown',function(e){e.stopPropagation()});
+ document.body.appendChild(b);
+ var cur=CORNER,INTER='button,a[href],input,select,textarea,summary,[role=button],[onclick],[tabindex]',pend=0;
+ function rectFor(c){var W=innerWidth,H=innerHeight,w=b.offsetWidth||72,h=b.offsetHeight||36;var x=c.charAt(1)==='l'?8:W-8-w,y=c.charAt(0)==='t'?8:H-8-h;return{x:x,y:y,w:w,h:h}}
+ function blocked(c){var r=rectFor(c),xs=[.1,.5,.9],ys=[.2,.8];for(var i=0;i<3;i++)for(var j=0;j<2;j++){var px=r.x+r.w*xs[i],py=r.y+r.h*ys[j];if(px<0||py<0||px>=innerWidth||py>=innerHeight)continue;var l=document.elementsFromPoint(px,py);for(var k=0;k<l.length;k++){var e=l[k];if(e===b||b.contains(e))continue;if(e.closest&&e.closest(INTER))return true}}return false}
+ function put(c){cur=c;var s=b.style;s.top=c.charAt(0)==='t'?'8px':'auto';s.bottom=c.charAt(0)==='b'?'8px':'auto';s.left=c.charAt(1)==='l'?'8px':'auto';s.right=c.charAt(1)==='r'?'8px':'auto'}
+ function place(){pend=0;if(!blocked(cur))return;var o=[CORNER,'tr','tl','br','bl'];for(var i=0;i<o.length;i++){if(o[i]!==cur&&!blocked(o[i])){put(o[i]);return}}}
+ function sched(){if(!pend){pend=1;requestAnimationFrame(place)}}
+ try{new MutationObserver(sched).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']})}catch(_){}
+ addEventListener('resize',sched);setInterval(place,400);sched()}
+function init(){ui();watch();var p=pref();apply(p)}
+addEventListener('storage',function(e){if(e.key===KEY&&(e.newValue==='en'||e.newValue==='de'))apply(e.newValue)});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script><!-- pb-i18n:end -->
+</body>
+</html>
