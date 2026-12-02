@@ -18,6 +18,8 @@ body{overflow:hidden;max-width:100%;-webkit-user-select:none;user-select:none;-w
 #top{position:absolute;z-index:2;left:0;top:0;max-width:min(460px,92%);padding:max(8px,env(safe-area-inset-top)) 12px 10px;pointer-events:none}
 h1{margin:0;font-family:Georgia,Palatino,"Iowan Old Style",serif;font-weight:600;font-size:clamp(20px,4.2vw,28px);letter-spacing:.01em;color:#4a2e22;text-shadow:0 1px 0 rgba(255,248,236,.8)}
 #status{margin:2px 0 0;font-size:14px;line-height:1.35;color:#5c3b28;text-shadow:0 1px 0 rgba(255,248,236,.75)}
+#wait{margin:2px 0 0;font:italic 13px/1.3 Georgia,serif;color:#6a4632;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #hint{position:absolute;z-index:2;left:50%;bottom:10px;transform:translateX(-50%);width:min(460px,92%);margin:0;text-align:center;pointer-events:none;color:#4a2e22;text-shadow:0 1px 0 rgba(255,248,236,.8);font-size:14px;line-height:1.35;transition:opacity .6s}
 #hint.gone{opacity:0}
 #foot{flex:0 1 auto;min-width:0;max-width:100%;max-height:48%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:rgba(255,246,234,.96);border-top:1px solid rgba(120,80,40,.18);box-sizing:border-box}
@@ -54,6 +56,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
       <a id="back" href="../">Zurück</a>
       <h1>Glasbläserei</h1>
       <p id="status" role="status" aria-live="polite">Ofen bereit. Hol Glas an die Pfeife.</p>
+      <p id="wait" data-gen hidden></p>
     </header>
     <p id="hint">Hol Glas, dreh die Pfeife, blas auf. Fritte für Farbe, dann ablegen.</p>
   </div>
@@ -106,6 +109,42 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
   let time = 0;
   let piece = null;
   let shelf = [];
+  let gapGlas = 0;
+  function glasDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function glasSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function glasLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function paintGlas() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = glasLang();
+    const warm = shelf.filter(function (p) { return p.warm && !p.clear; }).length;
+    const clearN = shelf.filter(function (p) { return p.clear; }).length;
+    const bits = [];
+    if (gapGlas > 0) bits.push(L === 'de'
+      ? (gapGlas === 1 ? 'Ein Tag kühlte der Ofen ohne dich.' : gapGlas + ' Tage kühlte der Ofen ohne dich.')
+      : (gapGlas === 1 ? 'The furnace cooled for a day without you.' : 'The furnace cooled for ' + gapGlas + ' days without you.'));
+    if (warm) bits.push(L === 'de' ? 'Ein Stück ist noch warm. Es wird über Nacht klar.' : 'A piece is still warm. It clears overnight.');
+    bits.push(L === 'de'
+      ? 'Klar geworden: ' + clearN + '.'
+      : 'Cleared: ' + clearN + '.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   let vitrineTold = false;
   let anim = null;
   let place = null;
@@ -243,7 +282,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
             dots.push({ t: Number(d[0]) || 0, a: Number(d[1]) || 0, s: Number(d[2]) || 0.5, col: d[3] });
           });
         }
-        shelf.push({
+        const piece = {
           pts: pts,
           len: clamp(Number(item.len) || 2, LEN_MIN, LEN_MAX),
           heat: 0,
@@ -255,7 +294,15 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
           milk: clamp(Number(item.milk) || 0, 0, 1),
           dots: dots,
           name: typeof item.name === 'string' ? item.name : 'Stück'
-        });
+        };
+        if (typeof item.warm === 'string' && item.warm < glasDay()) {
+          piece.clear = 1;
+          piece.milk = clamp(piece.milk * 0.4, 0, 1);
+        } else if (typeof item.warm === 'string') piece.warm = item.warm;
+        if (item.clear) piece.clear = 1;
+        if (item.ton === 1) tonOn = true;
+        if (typeof item.seen === 'string' && item.seen < glasDay()) gapGlas = Math.max(gapGlas, glasSpan(item.seen, glasDay()));
+        shelf.push(piece);
       });
       if (shelf.length > 8) shelf.length = 8;
       if (shelf.length >= 6) vitrineTold = true;
@@ -272,6 +319,10 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
           tintW: Math.round(p.tintW * 1000) / 1000,
           milk: Math.round(p.milk * 1000) / 1000,
           name: p.name,
+          warm: p.warm || undefined,
+          clear: p.clear ? 1 : undefined,
+          seen: glasDay(),
+          ton: tonOn ? 1 : undefined,
           dots: p.dots.slice(0, 24).map(function (d) {
             return [Math.round(d.t * 100) / 100, Math.round(d.a * 100) / 100, Math.round(d.s * 100) / 100, d.col];
           })
@@ -583,6 +634,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
     const made = clonePiece(piece, true);
     made.name = classify(piece);
     made.heat = piece.heat;
+    made.warm = glasDay();
     const f = frame();
     const slot = Math.min(shelf.length, 7);
     place = {
@@ -608,6 +660,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
     }
     place = null;
     saveShelf();
+    paintGlas();
     if (!vitrineTold && shelf.length >= 6) {
       vitrineTold = true;
       say('Sechs Stücke stehen in der Sonne.');
@@ -1081,6 +1134,8 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
       const y = geom.shelf.y + geom.shelf.h - 14;
       const g = ctx.createRadialGradient(entry.x, y, 2, entry.x, y, Math.max(22, entry.gap * 0.46));
       g.addColorStop(0, 'rgba(' + (rgb[0] | 0) + ',' + (rgb[1] | 0) + ',' + (rgb[2] | 0) + ',' + amt + ')');
+      if (entry.piece.clear) g.addColorStop(0.25, 'rgba(255,255,255,.5)');
+      else if (entry.piece.warm) g.addColorStop(0.35, 'rgba(255,150,60,.55)');
       g.addColorStop(1, 'rgba(' + (rgb[0] | 0) + ',' + (rgb[1] | 0) + ',' + (rgb[2] | 0) + ',0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -1466,6 +1521,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
     bTon.setAttribute('aria-pressed', tonOn ? 'true' : 'false');
     bTon.setAttribute('aria-label', tonOn ? 'Ton an' : 'Ton aus');
     unlock();
+    if (shelf.length) saveShelf();
     if (tonOn) {
       ensureAudio();
       if (ac && ac.state === 'suspended') ac.resume().catch(function () {});
@@ -1496,6 +1552,7 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
   c.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0) return;
     unlock();
+    if (tonOn) ensureAudio();
     hideHint();
     pointerId = ev.pointerId;
     c.setPointerCapture(ev.pointerId);
@@ -1643,6 +1700,13 @@ button[aria-pressed="true"]{background:#f0c14a;border-color:#c88820}
   };
 
   loadShelf();
+  if (tonOn) {
+    bTon.setAttribute('aria-pressed', 'true');
+    bTon.setAttribute('aria-label', 'Ton an');
+  }
+  if (shelf.length) saveShelf();
+  paintGlas();
+  window.addEventListener('pblangchange', paintGlas);
   makeGrain();
   resize();
   if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);

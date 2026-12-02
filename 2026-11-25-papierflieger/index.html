@@ -103,6 +103,8 @@
     accent-color: var(--board);
   }
   .note { margin: 6px 0 0; font-size: 14px; line-height: 1.35; color: #4c433a; }
+  #wait { margin: 4px 0 0; font: italic 13px/1.35 Georgia, serif; color: #6a5344; overflow-wrap: anywhere; }
+  #wait[hidden] { display: none; }
   .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
   .stats b { font-variant-numeric: tabular-nums; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -153,6 +155,7 @@
         <label class="sl" for="slClip"><span>Gewicht <small>Büroklammer</small> <b id="vClip"></b></span><input id="slClip" type="range" min="0" max="100" value="24"></label>
       </div>
       <p class="note" id="stable"></p>
+      <p id="wait" data-gen hidden></p>
     </div>
     <div id="throwDock" hidden>
       <div class="stats">
@@ -220,6 +223,24 @@
   };
 
   let audioCtx = null;
+  let gapPf = 0;
+  function pfDay() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+  function pfSpan(a, b) {
+    const pa = a.split("-").map(Number);
+    const pb = b.split("-").map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function pfLang() {
+    try {
+      const v = localStorage.getItem("playbot-lang");
+      if (v === "en" || v === "de") return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute("data-pb-lang") === "en" ? "en" : "de";
+  }
   let simulating = false;
   let rustleAt = 0;
 
@@ -237,7 +258,9 @@
       },
       ch: { bin: false, pult: false, door: false },
       design: "gleiter",
-      allFour: false
+      allFour: false,
+      cards: [],
+      days: []
     };
   }
 
@@ -262,12 +285,57 @@
       }
       if (p && DESIGNS[p.design]) base.design = p.design;
       if (p && p.allFour) base.allFour = true;
+      if (p && Array.isArray(p.cards)) {
+        base.cards = p.cards.filter(function (c) { return c && typeof c.date === "string" && DESIGNS[c.design]; }).slice(0, 4);
+      }
+      if (p && Array.isArray(p.days)) {
+        base.days = p.days.filter(function (s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+      }
+      if (p && typeof p.last === "string" && p.last < pfDay()) gapPf = pfSpan(p.last, pfDay());
+      if (p && p.ton === true) base.ton = true;
     } catch (err) { /* keep defaults */ }
     return base;
   }
 
   function persist() {
+    if (!S.save) return;
+    const today = pfDay();
+    if (S.save.days.indexOf(today) < 0) {
+      S.save.days.push(today);
+      if (S.save.days.length > 8) S.save.days = S.save.days.slice(-8);
+    }
+    S.save.last = today;
+    if (S.soundOn) S.save.ton = true;
+    else delete S.save.ton;
     try { localStorage.setItem(KEY, JSON.stringify(S.save)); } catch (err) { /* private mode */ }
+  }
+  function notePlane() {
+    if (!S.save || !Array.isArray(S.save.cards)) S.save.cards = [];
+    const today = pfDay();
+    if (S.save.cards.length >= 4 || S.save.cards.some(function (c) { return c.date === today; })) return;
+    if (!DESIGNS[S.design]) return;
+    S.save.cards.push({ date: today, design: S.design });
+  }
+  function paintSill() {
+    const el = document.getElementById("wait");
+    if (!el || !S.save) return;
+    const L = pfLang();
+    const n = S.save.cards.length;
+    const bits = [];
+    if (gapPf > 0) bits.push(L === "de"
+      ? (gapPf === 1 ? "Ein Tag lag das Zimmer still." : gapPf + " Tage lag das Zimmer still.")
+      : (gapPf === 1 ? "The room lay still for a day." : "The room lay still for " + gapPf + " days."));
+    const names = S.save.cards.map(function (c) {
+      const nm = DESIGNS[c.design] ? DESIGNS[c.design].name : c.design;
+      if (L === "en") return { Pfeil: "Dart", Gleiter: "Glider", Stuntflieger: "Stunt plane", Haifisch: "Shark" }[nm] || nm;
+      return nm;
+    });
+    bits.push(L === "de"
+      ? "Fensterbank " + n + " von 4." + (names.length ? " " + names.join(", ") + "." : " Ein Flug am Tag.")
+      : "Sill " + n + " of 4." + (names.length ? " " + names.join(", ") + "." : " One flight a day."));
+    const line = bits.join(" ");
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
   }
 
   function design() { return DESIGNS[S.design]; }
@@ -341,7 +409,9 @@
     const flown = Object.keys(S.save.rec).every(function (id) { return S.save.rec[id] && S.save.rec[id].d > 0; });
     const justAll = flown && !S.save.allFour;
     if (justAll) S.save.allFour = true;
+    notePlane();
     persist();
+    paintSill();
     let msg = "";
     if (f.caught) msg = "Im Papierkorb.";
     else if (reason === "pult") msg = "Auf dem Lehrerpult.";
@@ -657,6 +727,7 @@
     if (S.msg) hint.textContent = S.msg;
     else if (S.flight && S.flight.phase === "fly") hint.textContent = "Unterwegs…";
     else hint.textContent = "Wische, um zu werfen. Fenster auf gibt Durchzug.";
+    paintSill();
   }
 
   function fitCanvas() {
@@ -1425,6 +1496,8 @@
   document.getElementById("btnTon").addEventListener("click", function () {
     S.soundOn = !S.soundOn;
     if (S.soundOn) { unlock(); rustle(); }
+    persist();
+    paintSill();
     syncControls();
   });
   document.getElementById("btnAgain").addEventListener("click", function () {
@@ -1460,6 +1533,7 @@
     else if (e.key === "m" || e.key === "M") {
       S.soundOn = !S.soundOn;
       if (S.soundOn) rustle();
+      persist();
       syncControls();
     } else if (e.key === "n" || e.key === "N") { setMode("werfen"); resetThrow(); }
     else if (e.key === "o" || e.key === "O") { S.windowOpen = !S.windowOpen; syncControls(); }
@@ -1491,8 +1565,13 @@
   window.addEventListener("resize", render);
 
   S.save = loadSave();
+  const wantTon = !!S.save.ton;
   if (DESIGNS[S.save.design]) setDesign(S.save.design);
   else syncControls();
+  if (wantTon) S.soundOn = true;
+  persist();
+  paintSill();
+  window.addEventListener("pblangchange", paintSill);
 
   let last = performance.now();
   function frame(now) {

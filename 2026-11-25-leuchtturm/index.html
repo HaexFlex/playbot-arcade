@@ -61,6 +61,8 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
 .tally{display:flex;justify-content:space-between;gap:12px;font-size:18px}
 .tally b{font-variant-numeric:tabular-nums}
 #recLine,#tRec{color:#f0d7a2}
+#wait{margin:6px 0 0;font:italic 14px/1.35 Georgia,serif;color:#f0d7a2;overflow-wrap:anywhere}
+#wait[hidden],#bWache[hidden]{display:none}
 .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
 @media (max-height:420px){
   #card{padding:8px 12px}
@@ -112,6 +114,8 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
         <button type="button" class="primary" id="btnEndlos">Endlos</button>
       </div>
       <p id="recLine">Rekord Nacht 0 · Endlos 0</p>
+      <p id="wait" data-gen hidden></p>
+      <button type="button" id="bWache" hidden>Wache schliessen</button>
       <p class="sub">Tasten: Pfeile, N, F, M</p>
     </section>
     <section id="viewPause" hidden>
@@ -311,16 +315,50 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   const keys = { left: false, right: false };
   let pointing = false;
   const records = { nacht: 0, endlos: 0, naechte: 0 };
+  let watch = [];
+  let ltDays = [];
+  let ltBook = null;
+  let gapLt = 0;
+  let wantSound = false;
+  function ltDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function ltSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function ltLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (saved && Number.isFinite(+saved.nacht)) records.nacht = Math.max(0, +saved.nacht | 0);
     if (saved && Number.isFinite(+saved.endlos)) records.endlos = Math.max(0, +saved.endlos | 0);
     if (saved && Number.isFinite(+saved.naechte)) records.naechte = Math.max(0, +saved.naechte | 0);
+    if (saved && Array.isArray(saved.watch)) {
+      watch = saved.watch.filter(function (w) { return w && typeof w.date === 'string' && Number.isFinite(+w.n); }).slice(0, 8).map(function (w) { return { date: w.date, n: w.n | 0 }; });
+    }
+    if (saved && Array.isArray(saved.days)) {
+      ltDays = saved.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (saved && saved.book && typeof saved.book.from === 'string') {
+      ltBook = { from: saved.book.from, to: String(saved.book.to || ''), best: saved.book.best | 0, nights: saved.book.nights | 0 };
+    }
+    if (saved && typeof saved.last === 'string' && saved.last < ltDay()) gapLt = ltSpan(saved.last, ltDay());
+    if (saved && saved.sound === true) wantSound = true;
   } catch (err) { /* ignore */ }
 
   let ac = null, master = null, seaGain = null, windGain = null;
   let soundOn = false;
+  soundOn = wantSound;
 
   function persist() {
     let prev = {};
@@ -331,7 +369,53 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
     prev.nacht = records.nacht | 0;
     prev.endlos = records.endlos | 0;
     prev.naechte = records.naechte | 0;
+    prev.watch = watch.slice(0, 8);
+    prev.days = ltDays.slice(0, 8);
+    prev.last = ltDay();
+    prev.book = ltBook;
+    if (soundOn) prev.sound = true;
+    else delete prev.sound;
     try { localStorage.setItem(STORE, JSON.stringify(prev)); } catch (err) { /* ignore */ }
+  }
+  function noteLtDay() {
+    const today = ltDay();
+    if (ltDays.indexOf(today) < 0) {
+      ltDays.push(today);
+      if (ltDays.length > 8) ltDays = ltDays.slice(-8);
+    }
+  }
+  function bindWatch() {
+    if (watch.length < 4) return;
+    const sorted = watch.map(function (w) { return w.date; }).sort();
+    ltBook = { from: sorted[0], to: sorted[sorted.length - 1], best: records.nacht | 0, nights: records.naechte | 0 };
+    persist();
+    paintWatch();
+  }
+  function paintWatch() {
+    const el = document.getElementById('wait');
+    const btn = document.getElementById('bWache');
+    if (!el || !btn) return;
+    const L = ltLang();
+    const ready = watch.length >= 4;
+    btn.hidden = !ready && !ltBook;
+    const label = ltBook ? 'Wache neu schliessen' : 'Wache schliessen';
+    if (btn.dataset.keep !== label) { btn.dataset.keep = label; btn.textContent = label; }
+    const bits = [];
+    if (gapLt > 0) bits.push(L === 'de'
+      ? (gapLt === 1 ? 'Eine Nacht blieb das Licht aus.' : gapLt + ' Nächte blieb das Licht aus.')
+      : (gapLt === 1 ? 'The light stayed out for a night.' : 'The light stayed out for ' + gapLt + ' nights.'));
+    if (ltBook) bits.push(L === 'de'
+      ? 'Wache von ' + ltBook.from + ' bis ' + ltBook.to + '. Beste Nacht ' + ltBook.best + '.'
+      : 'Watch from ' + ltBook.from + ' to ' + ltBook.to + '. Best night ' + ltBook.best + '.');
+    else if (watch.length >= 4) bits.push(L === 'de'
+      ? 'Die Wache kann geschlossen werden.'
+      : 'The watch can be closed.');
+    else bits.push(L === 'de'
+      ? 'Logbuch ' + watch.length + ' von 4. Eine Nacht am Tag.'
+      : 'Log ' + watch.length + ' of 4. One night a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
   }
   function ensureAudio() {
     if (ac) {
@@ -674,11 +758,17 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   function enterTally(title, lede) {
     if (mode === 'nacht' && title === 'Morgengrauen') {
       records.naechte++;
+      const today = ltDay();
+      if (!watch.some(function (w) { return w.date === today; })) {
+        watch.push({ date: today, n: gerettet | 0 });
+        if (watch.length > 8) watch = watch.slice(-8);
+      }
       if (gerettet > records.nacht) {
         records.nacht = gerettet;
         fresh = true;
       }
       persist();
+      paintWatch();
     }
     if (mode === 'endlos' && gerettet > records.endlos) {
       records.endlos = gerettet;
@@ -738,6 +828,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   function toggleSound() {
     soundOn = !soundOn;
     if (soundOn) ensureAudio();
+    persist();
     applySound();
     tonBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     tonBtn.setAttribute('aria-label', soundOn ? 'Ton an' : 'Ton aus');
@@ -1608,8 +1699,26 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   hornBtn.addEventListener('click', doHorn);
   barrelBtn.addEventListener('click', refill);
   tonBtn.addEventListener('click', toggleSound);
+  document.getElementById('bWache').addEventListener('click', function () {
+    if (!ltBook || watch.some(function (w) { return w.date > ltBook.to; })) bindWatch();
+    else paintWatch();
+  });
+  window.addEventListener('pointerdown', function (ev) {
+    if (ev.target && ev.target.id === 'ton') return;
+    if (soundOn && !ac) ensureAudio();
+  }, true);
+  window.addEventListener('pblangchange', paintWatch);
 
   applyPhase();
+  noteLtDay();
+  persist();
+  if (soundOn) {
+    tonBtn.setAttribute('aria-pressed', 'true');
+    tonBtn.setAttribute('aria-label', 'Ton an');
+    tonBtn.textContent = 'Ton an';
+    tonBtn.classList.add('on');
+  }
+  paintWatch();
   recLine.textContent = 'Rekord Nacht ' + records.nacht + ' · Endlos ' + records.endlos + ' · Nächte ' + records.naechte;
 
   let last = performance.now();
@@ -1686,7 +1795,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Rekord Nacht # · Endlos # · Nächte #":"Record night # · Endless # · Nights #","von":"of","und":"and","oder":"or","· Endlos":"· Endless","Endlos":"Endless","· Gestrandet":"· Stranded","Gestrandet":"Stranded","· Neuer Rekord":"· New record","Neuer Rekord":"New record","Beenden":"Quit","Blitz":"Lightning","Das Fass ist frei. Tippe es an.":"The barrel is free. Tap it.","Das Öl brennt herunter. Tippe das Fass, wenn die Welle weg ist. Das Nebelhorn bremst Schiffe in der Nähe.":"The oil burns down. Tap the barrel when the wave is gone. The foghorn slows ships nearby.","Die Lampe ist still.":"The lamp is quiet.","Die See wird ruhig.":"The sea is going calm.","Fass":"Barrel","Fass. Öl nachfüllen, wenn die Welle weg ist.":"Barrel. Refill the oil when the wave is gone.","Fels":"Rock","Gerettet":"Saved","Gerettet 0":"Saved 0","Gerettet #":"Saved #","Gerettet 0 · Gestrandet 0":"Saved 0 · Stranded 0","Gerettet # · Gestrandet #":"Saved # · Stranded #","Gestrandet 0":"Stranded 0","Gestrandet #":"Stranded #","Grad":"Degree","Hafen":"Harbour","Halt":"Stop","Halte den Strahl auf das seitliche Schiff.":"Hold the beam on the ship at the side.","Leuchtturm":"Lighthouse","Leuchtturm. Ziehe über die See, um den Strahl zu richten.":"Lighthouse. Drag across the sea to aim the beam.","Licht":"Light","Menü":"Menu","Morgen":"Morning","Morgengrauen":"Dawn","Morgengrauen. Die See wird ruhig.":"Dawn. The sea is going calm.","Nacht":"Night","Nachtwache an der Felsenküste":"Night watch on the rocky coast","Nebel":"Fog","Nebelhorn":"Foghorn","Nebelhorn. Bremst Schiffe in der Nähe.":"Foghorn. Slows ships nearby.","Nochmal":"Again","Öl":"Oil","Öl leer. Warte auf die nächste Welle.":"Oil empty. Wait for the next wave.","Öl nachgefüllt":"Oil refilled","Pfeil":"Dart","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord Nacht":"Record Night","Rekord Nacht 0 · Endlos 0":"Record Night 0 · Endless 0","Rekord Nacht # · Endlos #":"Record Night # · Endless #","Richte den Strahl auf die Schiffe. Im Licht sehen sie die Riffe und steuern in den Hafen. Im Dunkeln treiben sie auf die Felsen.":"Aim the beam at the ships. In the light they see the reefs and steer into the harbour. In the dark they drift onto the rocks.","Schiff":"Ship","Sturm":"Storm","Sturm. Blitze zeigen die Riffe, die Strömung zieht stärker.":"Storm. Lightning shows the reefs, the current pulls harder.","Tasten: Pfeile, N, F, M":"Keys: arrows, N, F, M","Tipp":"Hint","Ton an":"Sound on","Ton aus":"Sound off","Wache beendet":"Watch over","Weite":"Distance","Weiter":"Next","Ziehen":"Drag","Ziehen oder tippen, um den Strahl zu richten.":"Drag or tap to aim the beam.","lang":"long","wach":"awake","frei":"free"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Wache schliessen":"Close the watch","Wache neu schliessen":"Close the watch again","Rekord Nacht # · Endlos # · Nächte #":"Record night # · Endless # · Nights #","von":"of","und":"and","oder":"or","· Endlos":"· Endless","Endlos":"Endless","· Gestrandet":"· Stranded","Gestrandet":"Stranded","· Neuer Rekord":"· New record","Neuer Rekord":"New record","Beenden":"Quit","Blitz":"Lightning","Das Fass ist frei. Tippe es an.":"The barrel is free. Tap it.","Das Öl brennt herunter. Tippe das Fass, wenn die Welle weg ist. Das Nebelhorn bremst Schiffe in der Nähe.":"The oil burns down. Tap the barrel when the wave is gone. The foghorn slows ships nearby.","Die Lampe ist still.":"The lamp is quiet.","Die See wird ruhig.":"The sea is going calm.","Fass":"Barrel","Fass. Öl nachfüllen, wenn die Welle weg ist.":"Barrel. Refill the oil when the wave is gone.","Fels":"Rock","Gerettet":"Saved","Gerettet 0":"Saved 0","Gerettet #":"Saved #","Gerettet 0 · Gestrandet 0":"Saved 0 · Stranded 0","Gerettet # · Gestrandet #":"Saved # · Stranded #","Gestrandet 0":"Stranded 0","Gestrandet #":"Stranded #","Grad":"Degree","Hafen":"Harbour","Halt":"Stop","Halte den Strahl auf das seitliche Schiff.":"Hold the beam on the ship at the side.","Leuchtturm":"Lighthouse","Leuchtturm. Ziehe über die See, um den Strahl zu richten.":"Lighthouse. Drag across the sea to aim the beam.","Licht":"Light","Menü":"Menu","Morgen":"Morning","Morgengrauen":"Dawn","Morgengrauen. Die See wird ruhig.":"Dawn. The sea is going calm.","Nacht":"Night","Nachtwache an der Felsenküste":"Night watch on the rocky coast","Nebel":"Fog","Nebelhorn":"Foghorn","Nebelhorn. Bremst Schiffe in der Nähe.":"Foghorn. Slows ships nearby.","Nochmal":"Again","Öl":"Oil","Öl leer. Warte auf die nächste Welle.":"Oil empty. Wait for the next wave.","Öl nachgefüllt":"Oil refilled","Pfeil":"Dart","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord Nacht":"Record Night","Rekord Nacht 0 · Endlos 0":"Record Night 0 · Endless 0","Rekord Nacht # · Endlos #":"Record Night # · Endless #","Richte den Strahl auf die Schiffe. Im Licht sehen sie die Riffe und steuern in den Hafen. Im Dunkeln treiben sie auf die Felsen.":"Aim the beam at the ships. In the light they see the reefs and steer into the harbour. In the dark they drift onto the rocks.","Schiff":"Ship","Sturm":"Storm","Sturm. Blitze zeigen die Riffe, die Strömung zieht stärker.":"Storm. Lightning shows the reefs, the current pulls harder.","Tasten: Pfeile, N, F, M":"Keys: arrows, N, F, M","Tipp":"Hint","Ton an":"Sound on","Ton aus":"Sound off","Wache beendet":"Watch over","Weite":"Distance","Weiter":"Next","Ziehen":"Drag","Ziehen oder tippen, um den Strahl zu richten.":"Drag or tap to aim the beam.","lang":"long","wach":"awake","frei":"free"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

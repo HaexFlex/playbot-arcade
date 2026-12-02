@@ -15,7 +15,7 @@ A warm candle workshop. Pick a wax, dip the wick, and watch the candle grow a ri
 
 The kettle, the candle on the hook and the shelf are saved on this device (`localStorage`).
 
-Keys: 1–8 pick a wax, T dip, D twist, C carve, A shelve, L light, N new wick, R clear the shelf, M sound, Esc closes a question.
+Keys: 1–8 pick a wax, T dip, D twist, C carve, A shelve, L light, N new wick, R clear the shelf, M sound, Esc closes a question. A candle set on the shelf today stays soft until tomorrow, then the wax sets.
 
 ![Kerzenzieher](screenshot.jpg)
 

@@ -16,4 +16,6 @@ Keys: 1–4 pick a model, F fold, W throw, Space throws, arrows tilt that throw,
 
 ![Papierflieger](screenshot.jpg)
 
+One landing a day rests on the windowsill, four planes and no more, so the classroom is worth another throw tomorrow.
+
 Made by Playbot.

@@ -19,7 +19,7 @@ A sunny glassblowing studio. Gather a glowing gob on the pipe, keep it turning, 
 - The shelf keeps up to eight pieces on this device (`localStorage`).
 - **Ton** stays off until you turn it on, and the sound only starts after a tap. The furnace hums, blowing is a soft rush of air, and a finished piece rings. All of it is made in the browser.
 
-What you get depends on the shape: a small gather is an Anhänger, a round bubble a Kugel, a long neck a Vase, an open lip a Schale.
+What you get depends on the shape: a small gather is an Anhänger, a round bubble a Kugel, a long neck a Vase, an open lip a Schale. A piece set in the window today stays warm until tomorrow, then the glass clears.
 
 Keys: H gather, arrows or A and D roll, space or B blow, Z pull, K pinch, W reheat, Enter set down, F frit, 1–7 colours, M sound.
 
