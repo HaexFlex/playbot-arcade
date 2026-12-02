@@ -19,7 +19,7 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
   you sow it again. Sowing makes a soft swish of seed (with sound on); it is saved with the valley.
   Butterflies like sown meadows best, and a big one earns the "valley in bloom" wish.
   In summer honeybees work a sown meadow, village children pick posies from it, and in late summer it
-  seeds itself a little into the open grass around it (see Bees and A posy for home below).
+  seeds itself a little into the open grass around it (see Bees, A posy for home and A straw skep and honey below).
   The meadows change colour through the year: cowslips and daisies in spring, poppies and
   cornflowers in summer (a sown meadow has the most), purple knapweed and scabious in late
   summer, the last mauve heads in autumn and pale brown seed heads in a winter without snow.
@@ -531,7 +531,18 @@ sniffs it, carries it home held out in front and holds it up at the door before 
 makes a tiny soft tick; the first time a hint tells you. Nobody goes picking in rain, strong wind, early or late in
 the day, outside summer or without a sown meadow in bloom near a door; if the weather turns, the child walks home with
 what it has. It only picks for show: the meadow stays as it is.
-(`screenshot-posy.png`: a child sniffing its posy at the edge of a sown meadow, bees about; the child is tiny, best seen zoomed in.)
+(`screenshot-posy.png`, zoomed in: a child sniffing its posy at the edge of a sown meadow, bees about, the straw skep beside the cottage.)
+
+**A straw skep and honey**: a cottage with a sown wildflower meadow near it keeps a straw skep, a coiled straw
+beehive on a little wooden stand beside the house (one per valley, at the cottage with the most sown meadow around
+it). In the day two or three bees hover at its entrance while the others work the meadows. From about 17:00 the bees
+fly home to it, low and straight over the grass, and go in at the dark entrance; around 9:40 the next morning they
+come out of it again. With seasons on, the hours of good bee weather near the skep add up over the summer (bees out
+on a meadow in bloom). After a good bee summer, golden honey jars with cloth lids stand on the cottage's window sill
+from late summer into early winter: one jar, two after a better summer, three after a great one. A poor summer gives
+no honey, and by deep winter the jars are gone (eaten); the skep wears a little snow cap. No sown meadow, no skep.
+The first time you see the skep and the first time there is honey, a hint tells you (once per valley each).
+(`screenshot-skep.png`: the skep beside a cottage next to a sown meadow, bees flying home at dusk; `screenshot-honey.png`, zoomed in: honey jars on the sill in autumn.)
 
 **Cranes**: on fair autumn days around midday, a loose flock of common cranes glides in high over the valley,
 long necks stretched forward and legs trailing behind. Over the valley they find a thermal and circle in it for a
