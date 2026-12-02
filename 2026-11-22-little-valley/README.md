@@ -53,6 +53,7 @@ find its way: lakes fill, rivers spill over ridges, carve gullies and drop sand.
   named world, **Reset** restarts the same one, the speaker turns the sound on or off. Keys 1–9 pick tools, Space pauses.
 - **Close-up** (the magnifier button beside EN | DE, or key M) shows a round 4x lens under the mouse or just above your finger (scroll zooms 2–8x, the tools wait until you close it), so tiny things like the window cat can be seen (`screenshot-loupe.png`: the lens at 6x over the star singers at a door).
 - **Zoom** (the [+] [1×] [−] buttons after Close-up, or the mouse wheel at the cursor) shows the whole view at 2x or 3x: drag with the right mouse button, the arrow keys or two fingers to look around, pinch to zoom on a phone; the view never gets lost off the valley and taps still hit the right spot (`screenshot-zoom.png`: 2x over the spring blossom by the lake).
+- **A bigger valley** (2026-12-02): the valley is 1.4x wider and longer than before, with a winding side valley and its own little tarn (desktop 224² cells, phone 192²); springs, forest, meadows and villages spread into the new space. Old saves and links open a fresh valley instead.
 
 ## Day, night and weather
 The valley has its own clock (in the title pill, e.g. "☀️ 14:20"). One day lasts about 100 s at
