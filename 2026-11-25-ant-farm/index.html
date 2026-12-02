@@ -38,7 +38,10 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   #bar button .tx{display:none}
   #bar button{padding:8px 0;width:46px;justify-content:center}
   #pill strong{font-size:15px}
+  #wait{font-size:12px}
 }
+#wait{margin:2px 0 0;font-size:12.5px;font-style:italic;line-height:1.35;max-width:16rem;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 @media (max-height:430px){
   #hint{display:none}
   #pill{padding:4px 8px}
@@ -54,6 +57,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   <strong>Ameisenfarm</strong>
   <div id="dayText">Tag 1 · Tag</div>
   <div id="popText">16 Ameisen</div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="bar" role="toolbar" aria-label="Ameisenfarm Werkzeuge">
   <button id="bSound" type="button" aria-pressed="false" aria-label="Ton ist aus. Tippe, um ihn einzuschalten" title="Ton (M)">
@@ -151,6 +155,9 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   let tool = 'light';
   let showTrails = false;
   let soundOn = false;
+  let kept = [];
+  let antDays = [];
+  let gapAnt = 0;
   let paused = params.has('pause');
   let fast = false;
   let shake = 0;
@@ -1006,8 +1013,75 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   }
   function q1(v) { return Math.round(v * 10) / 10; }
   function q2(v) { return Math.round(v * 100) / 100; }
+  function antDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function antSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function antLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteAntDay() {
+    const today = antDay();
+    if (antDays.indexOf(today) < 0) {
+      antDays.push(today);
+      if (antDays.length > 8) antDays = antDays.slice(-8);
+    }
+  }
+  function noteCrumb() {
+    const today = antDay();
+    if (kept.length >= 4 || kept.some(function (c) { return c.date === today; })) return false;
+    kept.push({ date: today });
+    paintAnt();
+    return true;
+  }
+  function paintAnt() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = antLang();
+    const bits = [];
+    if (gapAnt > 0) bits.push(L === 'de'
+      ? (gapAnt === 1 ? 'Ein Tag lag der Bau still.' : gapAnt + ' Tage lag der Bau still.')
+      : (gapAnt === 1 ? 'The nest lay still for a day.' : 'The nest lay still for ' + gapAnt + ' days.'));
+    bits.push(L === 'de'
+      ? 'Krümelglas ' + kept.length + ' von 4. Ein Krümel am Tag.'
+      : 'Crumb jar ' + kept.length + ' of 4. One crumb a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
+  function drawCrumbJar() {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const x = Math.max(8, viewW - 46);
+    const y = Math.max(8, viewH - 86);
+    ctx.fillStyle = 'rgba(255,248,236,0.55)';
+    ctx.strokeStyle = 'rgba(255,248,236,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.rect(x, y, 22, 30);
+    ctx.fill();
+    ctx.stroke();
+    for (let i = 0; i < kept.length; i++) {
+      ctx.fillStyle = i % 2 ? '#e07040' : '#c45a2a';
+      ctx.beginPath();
+      ctx.arc(x + 11, y + 23 - i * 6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   function buildSave() {
-    return {
+    noteAntDay();
+    const data = {
       v: 1, gw: GW, gh: GH,
       sim: q2(simTime),
       seen: Date.now(),
@@ -1021,11 +1095,17 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
         return [q1(a.x), q1(a.y), a.kind, a.state, a.carry, Math.round(a.carryAmt), a.dir < 0 ? -1 : 1];
       }),
       brood: brood.map(function (b) { return [q1(b.x), q1(b.y), b.stage, q2(b.prog)]; }),
-      food: foods.map(function (f) { return [q1(f.x), q1(f.y), f.kind, Math.round(f.amount), f.home ? 1 : 0]; })
+      food: foods.map(function (f) { return [q1(f.x), q1(f.y), f.kind, Math.round(f.amount), f.home ? 1 : 0]; }),
+      crumbs: kept.slice(0, 4),
+      days: antDays.slice(0, 8),
+      last: antDay()
     };
+    if (soundOn) data.sound = true;
+    return data;
   }
   function applySave(data) {
     if (!data || data.v !== 1 || data.gw !== GW || data.gh !== GH) throw new Error('save');
+    if (data.sound === true) soundOn = true;
     const next = unrle(un64(data.soil), GW * GH);
     if (next.length !== soil.length) throw new Error('soil');
     soil.set(next);
@@ -1067,6 +1147,17 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     for (let i = 0; i < fs.length && foods.length < 46; i++) {
       foods.push({ x: fs[i][0], y: fs[i][1], kind: fs[i][2] | 0, amount: Math.max(0, fs[i][3] | 0), home: !!fs[i][4], age: 0 });
     }
+    if (Array.isArray(data.crumbs)) {
+      kept = data.crumbs.filter(function (c) { return c && typeof c.date === 'string'; }).slice(0, 4);
+    }
+    if (Array.isArray(data.days)) {
+      antDays = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof data.last === 'string' && data.last < antDay()) gapAnt = antSpan(data.last, antDay());
+    if (gapAnt > 0 && kept.length < 4 && !kept.some(function (c) { return c.date === antDay(); }) && (foodGathered > 0 || foods.length)) {
+      kept.push({ date: antDay() });
+    }
+    noteAntDay();
     paintAll();
     if (typeof data.seen === 'number' && Date.now() - data.seen > 45000) {
       simTime += DAY * 0.2;
@@ -1422,6 +1513,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     if (queen) drawAnt(queen);
     drawRain();
     drawFrame();
+    drawCrumbJar();
   }
 
   let toastHide = 0;
@@ -1521,7 +1613,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
       else fy = (SURF - 1) + 0.5;
     }
     addFood(fx, fy, kind, amount, home);
-    if (home) foodGathered += amount;
+    if (home) { foodGathered += amount; noteCrumb(); }
     toast(kind === 2 ? 'Ein Apfelschnitz.' : kind === 1 ? 'Ein Samen für die Kolonie.' : 'Zuckerkrümel auf der Wiese.');
     blip(660, 440, 0.1, 0.04);
   }
@@ -1695,6 +1787,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     updateSoundButton();
     toast(soundOn ? 'Ton ist an.' : 'Ton ist aus.');
     updateAmb();
+    persist();
   }
 
   let acc = 0;
@@ -1720,7 +1813,15 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     requestAnimationFrame(frame);
   }
   function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify(buildSave())); } catch (e) { /* full or blocked */ }
+    let prev = {};
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+    } catch (e) { /* ignore */ }
+    const next = buildSave();
+    Object.keys(next).forEach(function (k) { prev[k] = next[k]; });
+    if (!soundOn) delete prev.sound;
+    try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e) { /* full or blocked */ }
   }
   function broodCounts() {
     let eggs = 0, larvae = 0, pupae = 0;
@@ -1832,6 +1933,19 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   finalize();
   updateHud();
   if (awayNote) toast('Während du weg warst, hat die Kolonie weitergegraben.');
+  if (soundOn) updateSoundButton();
+  paintAnt();
+  window.addEventListener('pblangchange', paintAnt);
+  window.addEventListener('pointerdown', function (ev) {
+    const t = ev.target;
+    if (t && t.closest && t.closest('#bSound')) return;
+    if (soundOn && !audio) {
+      try {
+        setupAudio();
+        if (audio && audio.ac.state === 'suspended') audio.ac.resume();
+      } catch (e) { /* ignore */ }
+    }
+  }, true);
   setTool('light');
 
   window.__antfarm = {

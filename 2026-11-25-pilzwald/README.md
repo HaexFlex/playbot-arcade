@@ -18,4 +18,6 @@ Keys: M sound, 1 spores, 2 leaves, 3 wood, R rain, S season, Esc closes a note.
 
 ![Pilzwald](screenshot.jpg)
 
+One mushroom a day goes into a basket of four, and a fruiting body keeps growing while the wood is quiet.
+
 Made by Playbot.

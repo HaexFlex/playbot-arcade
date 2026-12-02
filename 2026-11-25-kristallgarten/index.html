@@ -18,6 +18,8 @@ body{overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highl
 #top{position:absolute;z-index:2;left:0;right:0;top:0;padding:calc(max(8px,env(safe-area-inset-top)) + 40px) 12px 0;pointer-events:none;max-width:100%}
 h1{margin:0;font-family:Georgia,Palatino,"Iowan Old Style",serif;font-weight:650;font-size:clamp(18px,4.4vw,28px);letter-spacing:.01em;color:#143044;text-shadow:0 1px 0 rgba(255,255,255,.65);max-width:100%}
 #status{margin:2px 0 0;font-size:13.5px;line-height:1.35;color:#24384a;text-shadow:0 1px 0 rgba(255,255,255,.55);max-width:min(640px,100%)}
+#wait{margin:2px 0 0;font-size:13px;font-style:italic;line-height:1.35;max-width:min(28rem,100%);overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #hint{position:absolute;z-index:2;left:12px;right:88px;bottom:10px;margin:0;text-align:center;pointer-events:none;color:#1c3344;text-shadow:0 1px 0 rgba(255,255,255,.75);font-size:15px;line-height:1.35}
 #hint[hidden]{display:none}
 #bar{flex:0 0 auto;min-width:0;max-width:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#f7f1e4;border-top:1px solid #e3d5bc;box-sizing:border-box;overflow-x:hidden}
@@ -66,6 +68,7 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
     <header id="top">
       <h1>Kristallgarten</h1>
       <p id="status" role="status" aria-live="polite"></p>
+      <p id="wait" data-gen hidden></p>
     </header>
     <p id="hint">Tippe ins Glas, um einen Keim fallen zu lassen.</p>
   </div>
@@ -196,6 +199,64 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
   let nextId = 1;
   let gesture = false;
   let soundOn = false, gardenTold = false;
+  let morns = [];
+  let jarDays = [];
+  let gapJar = 0;
+  function jarDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function jarSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function jarLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteJarDay() {
+    const today = jarDay();
+    if (jarDays.indexOf(today) < 0) {
+      jarDays.push(today);
+      if (jarDays.length > 8) jarDays = jarDays.slice(-8);
+    }
+  }
+  function noteMorn() {
+    const today = jarDay();
+    if (!state.crystals.length || morns.length >= 4 || morns.some(function (m) { return m.date === today; })) return;
+    morns.push({ date: today });
+    paintJar();
+  }
+  function paintJar() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = jarLang();
+    const bits = [];
+    if (gapJar > 0) bits.push(L === 'de'
+      ? (gapJar === 1 ? 'Ein Tag ruhte die Lösung.' : gapJar + ' Tage ruhte die Lösung.')
+      : (gapJar === 1 ? 'The solution rested for a day.' : 'The solution rested for ' + gapJar + ' days.'));
+    bits.push(L === 'de'
+      ? 'Morgen im Glas ' + morns.length + ' von 4. Ein Morgen am Tag.'
+      : 'Mornings in the jar ' + morns.length + ' of 4. One morning a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
+  function drawRest(c) {
+    if (!c.rested) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   let actx = null;
   let lastTink = 0;
   let arm = 0;
@@ -431,6 +492,7 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
   }
   function save() {
     if (closed) return;
+    noteJarDay();
     const data = {
       v: 1,
       salt: state.salt,
@@ -438,17 +500,29 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
       conc: state.conc,
       sound: soundOn ? 1 : 0,
       garden: gardenTold ? 1 : 0,
+      morns: morns.slice(0, 4),
+      days: jarDays.slice(0, 8),
+      last: jarDay(),
       crystals: state.crystals.map(function (c) {
         const item = {
           salt: c.salt, nx: +c.nx.toFixed(4), ny: +c.ny.toFixed(4),
           r: +c.r.toFixed(2), rot: +c.rot.toFixed(4), seed: c.seed,
-          settled: c.settled ? 1 : 0, onString: c.onString ? 1 : 0
+          settled: c.settled ? 1 : 0, onString: c.onString ? 1 : 0,
+          rested: c.rested ? 1 : 0
         };
         if (c.cells) item.cells = packCells(c);
         return item;
       })
     };
-    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (err) { /* full or blocked */ }
+    try {
+      let prev = {};
+      try {
+        const old = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (old && typeof old === 'object' && !Array.isArray(old)) prev = old;
+      } catch (e2) { /* ignore */ }
+      Object.keys(data).forEach(function (k) { prev[k] = data[k]; });
+      localStorage.setItem(KEY, JSON.stringify(prev));
+    } catch (err) { /* full or blocked */ }
   }
   function saveSoon() { saveAt = performance.now() + 350; }
   function load() {
@@ -476,13 +550,32 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
       c.rot = +item.rot || 0;
       c.settled = !!item.settled;
       c.onString = !!item.onString;
+      c.rested = item.rested ? 1 : 0;
       c.vy = c.settled ? 0 : 30;
       applyNorm(c);
       if (item.salt === 'schneeflocke' && Array.isArray(item.cells)) restoreDla(c, item.cells);
       else if (item.salt === 'schneeflocke' && c.settled) initDla(c);
       state.crystals.push(c);
     });
+    if (Array.isArray(data.morns)) {
+      morns = data.morns.filter(function (m) { return m && typeof m.date === 'string'; }).slice(0, 4);
+    }
+    if (Array.isArray(data.days)) {
+      jarDays = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof data.last === 'string' && data.last < jarDay()) gapJar = jarSpan(data.last, jarDay());
+    if (gapJar > 0) {
+      const add = Math.min(gapJar, 3) * 0.8;
+      state.crystals.forEach(function (c) {
+        if (!c.settled) return;
+        c.r = clamp(c.r + add, 4, 160);
+        c.rested = 1;
+      });
+      noteMorn();
+    }
     if (state.crystals.length) hintEl.hidden = true;
+    paintJar();
+    save();
   }
 
   function makeCrystal(salt, seed) {
@@ -1019,6 +1112,7 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
     });
   }
   function drawFaceted(c, e) {
+    drawRest(c);
     const shape = shapeOf(c.salt, e);
     const rgb = PAL[c.salt];
     const origin = { x: c.x, y: c.y };
@@ -1096,6 +1190,7 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
     c.dirty = false;
   }
   function drawSnow(c) {
+    drawRest(c);
     if (!c.sprite) return;
     if (c.dirty) paintSprite(c);
     const size = c.sprite.width;
@@ -1529,6 +1624,7 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
   }
   canvas.addEventListener('pointerdown', function (ev) {
     noteGesture();
+    if (soundOn) ensureAudio();
     if (!g()) return;
     const p = cssPoint(ev);
     pointer = true;
@@ -1646,6 +1742,8 @@ button[aria-pressed="true"]{background:#1e4d72;color:#fff;border-color:#1e4d72}
 
   layout();
   load();
+  paintJar();
+  window.addEventListener('pblangchange', paintJar);
   syncSalt();
   syncOutputs();
   syncToggles();

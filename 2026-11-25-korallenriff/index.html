@@ -21,6 +21,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #f2e2b0;outline-offse
 #stats,#phase{font-size:14px;line-height:1.35}
 #stats{margin-top:2px}
 #phase{opacity:.92}
+#wait{margin:2px 0 0;font-size:13px;font-style:italic;line-height:1.35;max-width:16rem;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #bar{position:fixed;z-index:3;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;max-width:100%;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:linear-gradient(to top,rgba(6,28,38,.55),rgba(6,28,38,0));overflow:hidden}
 #bar button{min-width:40px;min-height:40px;padding:6px 8px;font-size:14px;line-height:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:rgba(244,251,252,.94);color:#16323a;border:1px solid rgba(14,50,60,.28);border-radius:12px;box-shadow:0 1px 2px rgba(4,20,30,.18)}
 #bar button.on{background:#f0c36a;border-color:#b1842e;color:#2a1c08}
@@ -62,6 +64,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   <strong>Korallenriff</strong>
   <div id="stats">Korallen 0 · Fische 0</div>
   <div id="phase">25° · klar</div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="bar" role="toolbar" aria-label="Korallenriff">
   <button id="bSound" type="button" aria-pressed="false" aria-label="Ton einschalten" title="Ton (M)">Ton</button>
@@ -156,6 +159,54 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   let day = 1;
   let nightOn = false;
   let soundOn = false;
+  let nights = [];
+  let reefDays = [];
+  let gapReef = 0;
+  function reefDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function reefSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function reefLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteReefDay() {
+    const today = reefDay();
+    if (reefDays.indexOf(today) < 0) {
+      reefDays.push(today);
+      if (reefDays.length > 8) reefDays = reefDays.slice(-8);
+    }
+  }
+  function noteNight() {
+    const today = reefDay();
+    if (nights.length >= 4 || nights.some(function (n) { return n.date === today; })) return;
+    nights.push({ date: today });
+    paintReef();
+  }
+  function paintReef() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = reefLang();
+    const bits = [];
+    if (gapReef > 0) bits.push(L === 'de'
+      ? (gapReef === 1 ? 'Ein Tag wuchs das Riff ohne dich.' : gapReef + ' Tage wuchs das Riff ohne dich.')
+      : (gapReef === 1 ? 'The reef grew for a day without you.' : 'The reef grew for ' + gapReef + ' days without you.'));
+    bits.push(L === 'de'
+      ? 'Nachtbuch ' + nights.length + ' von 4. Eine Nacht am Tag.'
+      : 'Night book ' + nights.length + ' of 4. One night a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   let primed = false;
   let nextId = 1;
   let dirty = false;
@@ -254,6 +305,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
   function setNight(on) {
     nightOn = on;
+    if (on) noteNight();
     bNight.classList.toggle('on', on);
     bNight.setAttribute('aria-pressed', on ? 'true' : 'false');
     dirty = true;
@@ -1242,9 +1294,22 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
         reef: reefTold ? 1 : 0,
         corals: corals.map(function (c) {
           return { t: c.type, xf: Math.round(c.xf * 10000) / 10000, seed: c.seed, age: Math.round(c.age * 100) / 100 };
-        })
+        }),
+        nights: nights.slice(0, 4),
+        days: reefDays.slice(0, 8),
+        last: reefDay()
       };
-      localStorage.setItem(KEY, JSON.stringify(data));
+      noteReefDay();
+      data.days = reefDays.slice(0, 8);
+      if (soundOn) data.sound = true;
+      let prev = {};
+      try {
+        const old = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (old && typeof old === 'object' && !Array.isArray(old)) prev = old;
+      } catch (e2) { /* ignore */ }
+      Object.keys(data).forEach(function (k) { prev[k] = data[k]; });
+      if (!soundOn) delete prev.sound;
+      localStorage.setItem(KEY, JSON.stringify(prev));
       dirty = false;
     } catch (e) { /* private mode */ }
   }
@@ -1266,6 +1331,20 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     setTemp(typeof data.temp === 'number' ? data.temp : 25);
     setNight(!!data.night);
     if (TOOLS.indexOf(data.tool) >= 0) setTool(data.tool);
+    if (Array.isArray(data.nights)) {
+      nights = data.nights.filter(function (n) { return n && typeof n.date === 'string'; }).slice(0, 4);
+    }
+    if (Array.isArray(data.days)) {
+      reefDays = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof data.last === 'string' && data.last < reefDay()) gapReef = reefSpan(data.last, reefDay());
+    const grew = Math.min(gapReef, 3) * 4;
+    if (data.sound === true) {
+      soundOn = true;
+      bSound.classList.add('on');
+      bSound.setAttribute('aria-pressed', 'true');
+    }
+    if (nightOn) noteNight();
     bleach = temp <= 28.5 ? 0 : Math.min(1, (temp - 28.5) / 4.5);
     day = nightOn ? 0 : 1;
     for (let i = 0; i < data.corals.length && i < MAX_CORALS; i++) {
@@ -1273,7 +1352,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
       if (TOOLS.indexOf(c.t) < 0) continue;
       const xf = Math.max(0.04, Math.min(0.96, +c.xf || 0.5));
       const seed = c.seed | 0;
-      createCoral(c.t, xf, seed, Math.max(0, +c.age || 0));
+      createCoral(c.t, xf, seed, Math.max(0, (+c.age || 0) + grew));
     }
     if (corals.length) {
       hideHint();
@@ -1799,6 +1878,16 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
+    for (let i = 0; i < nights.length; i++) {
+      ctx.fillStyle = 'rgba(255, 244, 210, 0.9)';
+      ctx.beginPath();
+      ctx.arc(18 + i * 16, 22, 5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = day > 0.5 ? 'rgba(16, 40, 64, 0.55)' : 'rgba(8, 16, 32, 0.35)';
+      ctx.beginPath();
+      ctx.arc(20 + i * 16, 21, 4, 0, TAU);
+      ctx.fill();
+    }
   }
 
   /* ---------- simulation ---------- */
@@ -2041,6 +2130,13 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   if (!params.has('leer')) load();
   resize();
   updateUI();
+  paintReef();
+  window.addEventListener('pblangchange', paintReef);
+  window.addEventListener('pointerdown', function (ev) {
+    const t = ev.target;
+    if (t && t.closest && t.closest('#bSound')) return;
+    if (soundOn) prime();
+  }, true);
   requestAnimationFrame(frame);
 
   window.__riff = {

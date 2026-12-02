@@ -19,4 +19,6 @@ A model railway on a wooden table, seen from above with a slight tilt. Lay track
 
 Keys: 1–9 pick a tool, R rotate, space pause, M sound, F fit the table, Esc back to the pointer.
 
+One run a day is entered in the book, and a morning you missed leaves the layout in a warmer light.
+
 Made by Playbot.

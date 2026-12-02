@@ -18,4 +18,6 @@ Keys: 1–8 flowers, W comb, M sound.
 
 ![Bienenstock](screenshot.png)
 
+Honey that rests overnight is sealed in a jar, four jars and no more, so the meadow is worth another day.
+
 Made by Playbot.

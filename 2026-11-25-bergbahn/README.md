@@ -22,4 +22,6 @@ M sound, N day/night, W season, F run, P Bauprüfung, L second line, R clear, Es
 
 ![Bergbahn](screenshot.png)
 
+One run a day is written in the summit book, so the valley is worth another morning.
+
 Made by Playbot.

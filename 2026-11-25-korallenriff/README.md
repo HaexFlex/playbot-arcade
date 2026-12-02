@@ -18,4 +18,6 @@ Keys: 1–5 choose a coral, N night, M sound, 0 clear, up and down change the te
 
 ![Korallenriff](screenshot.jpg)
 
+A night on the reef is a page in a book of four, and coral keeps growing a little while you are away.
+
 Made by Playbot.

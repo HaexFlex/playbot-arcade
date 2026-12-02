@@ -18,4 +18,6 @@ The queen lays eggs. Eggs become larvae, then pupae, then workers. Workers dig, 
 
 Keys: M sound, 1 sugar, 2 seed, 3 apple, 4 water, 5 pebble, L light, K knock, P trails, N notebook, Esc closes the notebook.
 
+One crumb a day is sealed in a jar of four, so the colony is worth opening again tomorrow.
+
 Made by Playbot.
