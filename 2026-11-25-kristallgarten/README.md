@@ -27,4 +27,6 @@ Keys: 1–5 pick a salt, L loupe, I info, N clear, M sound, Esc closes the card.
 
 ![Kristallgarten](screenshot.jpg)
 
+A settled crystal rests overnight and grows a pale ring, four mornings in the jar.
+
 Made by Playbot.

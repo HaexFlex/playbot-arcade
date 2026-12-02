@@ -17,6 +17,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:b
 #hud b{display:block;font-size:18px;font-weight:600;letter-spacing:.2px}
 #hud .row{font-size:14px;font-variant-numeric:tabular-nums}
 #hud .hint{font-size:13px;opacity:.85;margin-top:2px}
+#wait{margin:3px 0 0;font-size:13px;font-style:italic;line-height:1.35;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #tools{display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto}
 button{font:600 14px/1 Palatino,Georgia,serif;color:#3a2a1c;background:rgba(255,248,236,.94);
   border:2px solid rgba(90,58,36,.4);border-radius:999px;min-height:40px;padding:0 12px;cursor:pointer}
@@ -61,6 +63,7 @@ button:disabled{opacity:.45;cursor:default}
     <div class="row" id="stat">Fahrgäste 0 · Wind leicht</div>
     <div class="row" id="lineStat">Linie 1 · Talstation setzen</div>
     <div class="hint" id="hint">Tippe ins Tal für die Talstation.</div>
+    <p id="wait" data-gen hidden></p>
   </div>
   <div id="tools">
     <button type="button" id="season">Sommer</button>
@@ -207,6 +210,54 @@ button:disabled{opacity:.45;cursor:default}
   let viewW = 800, viewH = 600, scale = 1, originX = 0, originY = 0;
   let simT = 0, winterAmt = 0, winterTarget = 0, nightAmt = 0, nightTarget = 0;
   let running = false, carried = 0, active = 0, dirty = false, saveT = 0, trips = 0;
+  let book = [];
+  let bergDays = [];
+  let gapBerg = 0;
+  function bergDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function bergSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function bergLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteBergDay() {
+    const today = bergDay();
+    if (bergDays.indexOf(today) < 0) {
+      bergDays.push(today);
+      if (bergDays.length > 8) bergDays = bergDays.slice(-8);
+    }
+  }
+  function noteSummit() {
+    const today = bergDay();
+    if (book.length >= 6 || book.some(function (b) { return b.date === today; })) return;
+    book.push({ date: today });
+    paintBerg();
+  }
+  function paintBerg() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = bergLang();
+    const bits = [];
+    if (gapBerg > 0) bits.push(L === 'de'
+      ? (gapBerg === 1 ? 'Ein Tag stand die Bahn still.' : gapBerg + ' Tage stand die Bahn still.')
+      : (gapBerg === 1 ? 'The line stood still for a day.' : 'The line stood still for ' + gapBerg + ' days.'));
+    bits.push(L === 'de'
+      ? 'Gipfelbuch ' + book.length + ' von 6. Eine Fahrt am Tag.'
+      : 'Summit book ' + book.length + ' of 6. One run a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   let lastReason = '', lastToast = '', hover = null, ptr = null, resetArm = 0;
   let windSlowTold = false, sheetOpen = false;
   const frameDts = [];
@@ -650,7 +701,13 @@ button:disabled{opacity:.45;cursor:default}
 
   function save() {
     dirty = false; saveT = 0;
+    noteBergDay();
     try {
+      let prev = {};
+      try {
+        const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+      } catch (e2) { /* ignore */ }
       const data = {
         v: 1, carried: carried | 0, trips: trips | 0, sound: !!soundOn, winter: winterTarget > 0.5, night: nightTarget > 0.5,
         running: !!running, active: active,
@@ -660,9 +717,13 @@ button:disabled{opacity:.45;cursor:default}
           cabins: line.cabins.map(c => ({
             s: +c.s.toFixed(2), dir: c.dir, at: c.at, wait: +c.wait.toFixed(2), passengers: c.passengers | 0
           }))
-        }))
+        })),
+        book: book.slice(0, 6),
+        days: bergDays.slice(0, 8),
+        last: bergDay()
       };
-      localStorage.setItem(KEY, JSON.stringify(data));
+      Object.keys(data).forEach(function (k) { prev[k] = data[k]; });
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (e) {}
   }
   function load() {
@@ -671,6 +732,13 @@ button:disabled{opacity:.45;cursor:default}
     if (!raw || raw.v !== 1) return;
     carried = Math.max(0, raw.carried | 0);
     trips = Math.max(0, raw.trips | 0);
+    if (Array.isArray(raw.book)) {
+      book = raw.book.filter(function (b) { return b && typeof b.date === 'string'; }).slice(0, 6);
+    }
+    if (Array.isArray(raw.days)) {
+      bergDays = raw.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof raw.last === 'string' && raw.last < bergDay()) gapBerg = bergSpan(raw.last, bergDay());
     if (raw.sound === true) soundOn = true;
     else if (raw.sound == null) {
       try { if (localStorage.getItem(KEY + '-mute') === '0') soundOn = true; } catch (e2) {}
@@ -889,6 +957,7 @@ button:disabled{opacity:.45;cursor:default}
     running = !running;
     if (running) {
       trips += 1;
+      noteSummit();
       for (let i = 0; i < lines.length; i++) {
         if (lines[i].phase === 'done' && !lines[i].cabins.length) bootCabins(lines[i]);
       }
@@ -959,6 +1028,20 @@ button:disabled{opacity:.45;cursor:default}
     drawTrain();
     if (winterAmt > 0.12) drawFlakes();
     if (nightAmt > 0.25) drawLights();
+    if (book.length || gapBerg > 0) {
+      for (let i = 0; i < book.length; i++) {
+        ctx.fillStyle = '#f4e2a8';
+        ctx.fillRect(16 + i * 12, 86, 8, 11);
+        ctx.fillStyle = '#8a3a2a';
+        ctx.fillRect(16 + i * 12, 86, 8, 3);
+      }
+      if (gapBerg > 0) {
+        ctx.fillStyle = 'rgba(255, 214, 120, 0.95)';
+        ctx.beginPath();
+        ctx.arc(22, viewH - 28, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
   function ridge(points, col, alpha) {
     ctx.beginPath();
@@ -1707,6 +1790,8 @@ button:disabled{opacity:.45;cursor:default}
   }
 
   load();
+  paintBerg();
+  window.addEventListener('pblangchange', paintBerg);
   // Replay toasts the build; clear that so a fresh visit stays quiet.
   lastToast = '';
   toastOn = false;

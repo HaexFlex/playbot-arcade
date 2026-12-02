@@ -23,4 +23,6 @@ Keys: G giessen, S schneiden, D drahten, U umtopfen, L light, J season, T sound.
 
 ![Bonsai](screenshot.jpg)
 
+One leaf a day is pressed, six leaves, so the tree is worth watering again tomorrow.
+
 Made by Playbot.

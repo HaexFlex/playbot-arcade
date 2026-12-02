@@ -53,6 +53,8 @@
     color: #6d5640;
     overflow-wrap: anywhere;
   }
+  #wait { margin: 2px 0 0; font-size: 12.5px; font-style: italic; line-height: 1.35; max-width: 36rem; overflow-wrap: anywhere; color: #6d5640; flex-basis: 100%; }
+  #wait[hidden] { display: none; }
   #view { flex: 1; min-height: 120px; position: relative; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; touch-action: none; }
   #toast {
@@ -126,6 +128,7 @@
       <div><em>Pünktlichkeit</em> <b id="pun">100%</b></div>
     </div>
     <p id="hint">Ziehen legt Gleise. Eine Weiche antippen stellt sie. Zeiger verschiebt die Ansicht, das Mausrad zoomt.</p>
+    <p id="wait" data-gen hidden></p>
   </header>
   <div id="view">
     <canvas id="c"></canvas>
@@ -232,6 +235,55 @@ let cam = {x: 9, y: 6, z: 48};
 let paused = false;
 let soundOn = false;
 let dayMode = 'tag';
+let runs = [];
+let bahnDays = [];
+let gapBahn = 0;
+let homeLight = false;
+function bahnDay() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function bahnSpan(a, b) {
+  const pa = a.split('-').map(Number);
+  const pb = b.split('-').map(Number);
+  return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+}
+function bahnLang() {
+  try {
+    const v = localStorage.getItem('playbot-lang');
+    if (v === 'en' || v === 'de') return v;
+  } catch (e) {}
+  return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+}
+function noteBahnDay() {
+  const today = bahnDay();
+  if (bahnDays.indexOf(today) < 0) {
+    bahnDays.push(today);
+    if (bahnDays.length > 8) bahnDays = bahnDays.slice(-8);
+  }
+}
+function noteRun() {
+  const today = bahnDay();
+  if (runs.length >= 6 || runs.some((r) => r.date === today)) return;
+  runs.push({ date: today });
+  paintBahn();
+}
+function paintBahn() {
+  const el = document.getElementById('wait');
+  if (!el) return;
+  const L = bahnLang();
+  const bits = [];
+  if (gapBahn > 0) bits.push(L === 'de'
+    ? (gapBahn === 1 ? 'Ein Tag stand die Anlage still.' : gapBahn + ' Tage stand die Anlage still.')
+    : (gapBahn === 1 ? 'The layout stood still for a day.' : 'The layout stood still for ' + gapBahn + ' days.'));
+  bits.push(L === 'de'
+    ? 'Fahrtenbuch ' + runs.length + ' von 6. Eine Fahrt am Tag.'
+    : 'Run book ' + runs.length + ' of 6. One run a day.');
+  const line = bits.join(' ');
+  el.hidden = !line;
+  if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+}
 let tod = 0.15;
 let modelMin = 6 * 60;
 let paxN = 0, onN = 0, lateN = 0, paxNoted = false;
@@ -1055,11 +1107,15 @@ function exportState() {
     t.type, t.loc.tx, t.loc.ty, t.loc.entry, Math.round(t.loc.s * 1000) / 1000, t.dir,
     t.pax | 0, t.state, Math.round(t.dwell * 100) / 100, t.served || '', Math.round(t.redTime * 10) / 10
   ]);
-  return {
+  noteBahnDay();
+  const data = {
     v: 1, track, water: waterA, deco: decoA, trains: tr,
     pax: paxN | 0, on: onN | 0, late: lateN | 0, dozen: paxNoted ? 1 : 0,
-    day: dayMode, tod: Math.round(tod * 1000) / 1000, min: Math.round(modelMin)
+    day: dayMode, tod: Math.round(tod * 1000) / 1000, min: Math.round(modelMin),
+    runs: runs.slice(0, 6), days: bahnDays.slice(0, 8), last: bahnDay()
   };
+  if (soundOn) data.sound = 1;
+  return data;
 }
 function applyState(s) {
   clearWorld();
@@ -1087,11 +1143,27 @@ function applyState(s) {
   dayMode = s.day === 'nacht' || s.day === 'verlauf' ? s.day : 'tag';
   tod = s.tod || 0;
   modelMin = s.min || 6 * 60;
+  if (Array.isArray(s.runs)) runs = s.runs.filter((r) => r && typeof r.date === 'string').slice(0, 6);
+  if (Array.isArray(s.days)) bahnDays = s.days.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 8);
+  if (typeof s.last === 'string' && s.last < bahnDay()) gapBahn = bahnSpan(s.last, bahnDay());
+  if (s.sound === 1) soundOn = true;
+  if (gapBahn > 0) {
+    homeLight = true;
+    modelMin = Math.round(modelMin + Math.min(gapBahn, 2) * 40);
+  }
   rebuildOcc();
   syncTools();
 }
 function persist() {
-  try { localStorage.setItem(STORE, JSON.stringify(exportState())); } catch (e) { /* voll */ }
+  let prev = {};
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+  } catch (e) { /* ignore */ }
+  const next = exportState();
+  Object.keys(next).forEach((k) => { prev[k] = next[k]; });
+  if (!soundOn) delete prev.sound;
+  try { localStorage.setItem(STORE, JSON.stringify(prev)); } catch (e) { /* voll */ }
 }
 function persistSoon() {
   clearTimeout(saveTimer);
@@ -1133,7 +1205,11 @@ function boot() {
     } catch (e) { loaded = false; }
   }
   if (!loaded || trains.length === 0 && ![...cells.values()].some((c) => c.k)) loadExample('kreis');
+  if ([...cells.values()].some((c) => c.k)) noteRun();
   syncTools();
+  paintBahn();
+  window.addEventListener('pblangchange', paintBahn);
+  canvas.addEventListener('pointerdown', () => { if (soundOn && !audio) armAudio(); });
   requestAnimationFrame(fit);
 }
 
@@ -1757,6 +1833,10 @@ function draw() {
   else { sky.addColorStop(0, '#f0d7a4'); sky.addColorStop(1, '#e4c48a'); }
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, S.w, S.h);
+  if (homeLight) {
+    ctx.fillStyle = 'rgba(255, 214, 140, 0.28)';
+    ctx.fillRect(0, 0, S.w, S.h);
+  }
   applyWorld(S);
   roundRect(-0.7, -0.55, GW + 1.4, GH + 1.15, 0.35);
   ctx.fillStyle = '#8b5a32';

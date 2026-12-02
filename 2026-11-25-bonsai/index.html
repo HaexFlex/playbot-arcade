@@ -19,6 +19,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #3f6b4a;outline-offse
 #top{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));pointer-events:none;color:#f6f1e6;background:rgba(48,36,26,.78);border:1px solid rgba(255,244,230,.16);border-radius:14px;padding:8px 12px 9px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 #top strong{display:block;font-size:16px;font-weight:650;letter-spacing:.01em}
 #stats,#sub{font-size:14px;margin-top:2px;line-height:1.35;overflow-wrap:anywhere}
+#wait{margin:2px 0 0;font-size:13px;font-style:italic;line-height:1.35;max-width:18rem;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #bar{position:fixed;z-index:4;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:100%;max-width:100%;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));pointer-events:none}
 #bar button,#pots button{pointer-events:auto;min-width:36px;min-height:36px;padding:6px 10px;font-size:15px;font-weight:600;line-height:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,248,240,.95);color:#2c2416;border:1px solid rgba(60,42,28,.28);border-radius:12px;box-shadow:0 1px 2px rgba(40,30,10,.16);max-width:calc(100vw - 20px)}
 #bar button.on,#pots button.on{background:#d7ecdf;border-color:#3f6b4a;color:#1c3424}
@@ -55,6 +57,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   <strong>Bonsai</strong>
   <div id="stats">Äste</div>
   <div id="sub">jung</div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="pots" hidden role="group" aria-label="Töpfe">
   <button type="button" id="pot0">Rund</button>
@@ -148,6 +151,64 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   let careTold = false;
   let tool = 'giessen';
   let soundWanted = false;
+  let leaves = [];
+  let treeDays = [];
+  let gapTree = 0;
+  function treeDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function treeSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function treeLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteTreeDay() {
+    const today = treeDay();
+    if (treeDays.indexOf(today) < 0) {
+      treeDays.push(today);
+      if (treeDays.length > 8) treeDays = treeDays.slice(-8);
+    }
+  }
+  function noteLeaf() {
+    const today = treeDay();
+    if (leaves.length >= 6 || leaves.some(function (l) { return l.date === today; })) return;
+    leaves.push({ date: today, season: season | 0 });
+    paintTree();
+  }
+  function paintTree() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = treeLang();
+    const bits = [];
+    if (gapTree > 0) bits.push(L === 'de'
+      ? (gapTree === 1 ? 'Ein Tag wuchs der Baum allein.' : gapTree + ' Tage wuchs der Baum allein.')
+      : (gapTree === 1 ? 'The tree grew alone for a day.' : 'The tree grew alone for ' + gapTree + ' days.'));
+    bits.push(L === 'de'
+      ? 'Blattpresse ' + leaves.length + ' von 6. Ein Blatt am Tag.'
+      : 'Leaf press ' + leaves.length + ' of 6. One leaf a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
+  function drawPress() {
+    if (!leaves.length) return;
+    const y = H - 28;
+    for (let i = 0; i < leaves.length; i++) {
+      ctx.fillStyle = leaves[i].season === 2 ? '#c45a2a' : leaves[i].season === 3 ? '#d8d2c4' : '#3f8a45';
+      ctx.beginPath();
+      ctx.ellipse(18 + i * 16, y, 6, 3.2, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   let actx = null;
   let master = null;
   let audioStarted = false;
@@ -540,9 +601,21 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
         dense: Math.round(globalDense * 100) / 100,
         rng: rngState >>> 0,
         next: nextId,
-        nodes: out
+        nodes: out,
+        leaves: leaves.slice(0, 6),
+        days: treeDays.slice(0, 8),
+        last: treeDay(),
+        sound: soundWanted ? 1 : 0
       };
-      localStorage.setItem(KEY, JSON.stringify(data));
+      noteTreeDay();
+      data.days = treeDays.slice(0, 8);
+      let prev = {};
+      try {
+        const old = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (old && typeof old === 'object' && !Array.isArray(old)) prev = old;
+      } catch (e2) { /* ignore */ }
+      Object.keys(data).forEach(function (k) { prev[k] = data[k]; });
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (err) { /* storage off */ }
   }
   function saveSoon() {
@@ -609,9 +682,20 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     careTold = data.careTold === 1;
     if (data.rng) rngState = data.rng >>> 0;
     rateEl.value = String(lapse);
+    if (Array.isArray(data.leaves)) {
+      leaves = data.leaves.filter(function (l) { return l && typeof l.date === 'string'; }).slice(0, 6).map(function (l) {
+        return { date: l.date, season: l.season | 0 };
+      });
+    }
+    if (Array.isArray(data.days)) {
+      treeDays = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof data.last === 'string' && data.last < treeDay()) gapTree = treeSpan(data.last, treeDay());
+    if (data.sound === 1) soundWanted = true;
     const elapsed = Date.now() - (Number(data.t) || Date.now());
     seedAttractors(true);
     const away = catchUp(elapsed);
+    if (gapTree > 0 && nodes.length > 1) noteLeaf();
     save();
     if (away) toast('Der Baum ist gewachsen, während du weg warst.');
     return true;
@@ -755,6 +839,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
       moisture = Math.min(1, moisture + 0.55);
       toast('Gewässert.');
       noteCare();
+      noteLeaf();
       const spot = screenOf(0, 6);
       for (let i = 0; i < 14; i++) {
         parts.push({
@@ -1374,10 +1459,12 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     drawSoilFront();
     drawFoliage();
     drawHover();
+    drawPress();
   }
 
   canvas.addEventListener('pointerdown', function (e) {
     if (e.button != null && e.button !== 0) return;
+    if (soundWanted) { try { ensureAudio(); } catch (err) { /* ignore */ } }
     dismissHint();
     const x = e.clientX, y = e.clientY;
     if (tool === 'giessen') { water(); return; }
@@ -1589,6 +1676,13 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   }
   setTool('giessen');
   updateHud();
+  paintTree();
+  if (soundWanted) {
+    bSound.classList.add('on');
+    bSound.setAttribute('aria-pressed', 'true');
+    bSound.setAttribute('aria-label', 'Ton ausschalten');
+  }
+  window.addEventListener('pblangchange', paintTree);
   render();
   window.__bonsai.ready = true;
   requestAnimationFrame(stepLoop);

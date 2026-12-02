@@ -16,6 +16,8 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
 #pill{position:fixed;z-index:2;top:calc(max(8px,env(safe-area-inset-top)) + 40px);left:max(8px,env(safe-area-inset-left));background:rgba(28,18,12,.88);border:1px solid rgba(255,236,210,.14);border-radius:14px;padding:8px 12px 9px;max-width:min(280px,calc(100vw - 16px));box-sizing:border-box;pointer-events:none}
 #pill strong{display:block;font-size:16px;letter-spacing:.01em}
 #when,#net{font-size:13px;opacity:.92;margin-top:2px}
+#wait{margin:2px 0 0;font-size:12.5px;font-style:italic;line-height:1.35;max-width:16rem;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #dock{position:fixed;z-index:3;left:0;right:0;bottom:max(8px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;padding:0 6px;box-sizing:border-box}
 #hint{pointer-events:none;background:rgba(28,18,12,.72);border-radius:12px;padding:8px 12px;font-size:14px;line-height:1.35;max-width:min(540px,calc(100vw - 20px));text-align:center;box-sizing:border-box}
 #hint.gone{display:none}
@@ -59,6 +61,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   <strong>Pilzwald</strong>
   <div id="when">Herbst · Dämmerung</div>
   <div id="net">Myzel sucht die Wurzeln</div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="dock">
   <div id="hint">Tippe in die Erde und setze Sporen. Das Myzel sucht Laub und Holz. Nach dem Regen spriessen die Pilze.</div>
@@ -209,6 +212,9 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     chimed: false,
     seen: [],
     seenTold: false,
+    basket: [],
+    days: [],
+    gap: 0,
     planted: 0,
     fruitAcc: 0,
     birdAcc: 0,
@@ -920,6 +926,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
       if (Math.abs(mushrooms[i].x - x) < 0.055) x = clamp(x + 0.07, 0.06, 0.94);
     }
     mushrooms.push({ kind: kind, x: x, life: 150, grow: 0.18, wilt: 0 });
+    noteBasket(kind);
     if (S.seen.indexOf(kind) < 0) {
       S.seen.push(kind);
       if (S.seen.length >= 4 && !S.seenTold) {
@@ -1957,6 +1964,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     vg.addColorStop(1, 'rgba(0,0,0,' + (0.18 + sky.nite * 0.22) + ')');
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, W, H);
+    drawBasket();
   }
 
   function loop(now) {
@@ -2122,7 +2130,65 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     }
   }
 
+  function woodDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function woodSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function woodLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteWoodDay() {
+    const today = woodDay();
+    if (S.days.indexOf(today) < 0) {
+      S.days.push(today);
+      if (S.days.length > 8) S.days = S.days.slice(-8);
+    }
+  }
+  function noteBasket(kind) {
+    const today = woodDay();
+    if (S.basket.length >= 4 || S.basket.some(function (b) { return b.date === today; })) return;
+    S.basket.push({ date: today, kind: kind || 'pilz' });
+    paintWood();
+  }
+  function paintWood() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = woodLang();
+    const bits = [];
+    if (S.gap > 0) bits.push(L === 'de'
+      ? (S.gap === 1 ? 'Ein Tag lag der Wald still.' : S.gap + ' Tage lag der Wald still.')
+      : (S.gap === 1 ? 'The wood lay still for a day.' : 'The wood lay still for ' + S.gap + ' days.'));
+    bits.push(L === 'de'
+      ? 'Korb ' + S.basket.length + ' von 4. Ein Pilz am Tag.'
+      : 'Basket ' + S.basket.length + ' of 4. One mushroom a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
+  function drawBasket() {
+    if (!S.basket.length) return;
+    const y = 28;
+    for (let i = 0; i < S.basket.length; i++) {
+      ctx.fillStyle = S.basket[i].kind === 'fliegenpilz' ? '#c4372f' : '#e0b15a';
+      ctx.beginPath();
+      ctx.ellipse(W - 24 - i * 14, y, 6, 3.5, 0, Math.PI, 0, true);
+      ctx.fill();
+      ctx.fillStyle = '#f4efe4';
+      ctx.fillRect(W - 26 - i * 14, y, 4, 5);
+    }
+  }
   function save() {
+    noteWoodDay();
     try {
       const data = {
         v: 1,
@@ -2135,6 +2201,9 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
         chimed: S.chimed,
         seen: S.seen.slice(),
         seenTold: S.seenTold ? 1 : 0,
+        basket: S.basket.slice(0, 4),
+        days: S.days.slice(0, 8),
+        last: woodDay(),
         planted: S.planted,
         hedge: [S.hedge.x, S.hedge.dir],
         nodes: nodes.map(function (n) { return [Math.round(n.x * 10000), Math.round(n.y * 10000), n.p]; }),
@@ -2146,7 +2215,13 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
         mushrooms: mushrooms.map(function (m) { return [m.kind, Math.round(m.x * 10000), Math.round(m.life), Math.round(m.grow * 100)]; }),
         trees: trees.map(function (t) { return [t.id, Math.round(t.stress * 1000), t.thanked ? 1 : 0]; })
       };
-      localStorage.setItem(KEY, JSON.stringify(data));
+      let prev = {};
+      try {
+        const old = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (old && typeof old === 'object' && !Array.isArray(old)) prev = old;
+      } catch (e2) { /* ignore */ }
+      Object.keys(data).forEach(function (k) { prev[k] = data[k]; });
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (err) { /* private mode */ }
   }
 
@@ -2168,6 +2243,13 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     if (data.tool === 'leaf' || data.tool === 'wood' || data.tool === 'spore') S.tool = data.tool;
     S.chimed = !!data.chimed;
     if (Array.isArray(data.seen)) S.seen = data.seen.filter(function (k) { return typeof k === 'string'; }).slice(0, 8);
+    if (Array.isArray(data.basket)) {
+      S.basket = data.basket.filter(function (b) { return b && typeof b.date === 'string'; }).slice(0, 4);
+    }
+    if (Array.isArray(data.days)) {
+      S.days = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (typeof data.last === 'string' && data.last < woodDay()) S.gap = woodSpan(data.last, woodDay());
     S.seenTold = !!data.seenTold || S.seen.length >= 4;
     S.planted = data.planted | 0;
     if (Array.isArray(data.hedge)) {
@@ -2246,6 +2328,10 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
         });
       }
     }
+    if (S.gap > 0 && mushrooms.length) {
+      mushrooms[0].grow = clamp(mushrooms[0].grow + 0.35 * Math.min(S.gap, 3), 0.2, 1);
+      noteBasket(mushrooms[0].kind);
+    }
     if (Array.isArray(data.trees)) {
       for (let i = 0; i < data.trees.length; i++) {
         const row = data.trees[i];
@@ -2315,7 +2401,9 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     }
   };
 
-  document.addEventListener('pointerdown', function () {
+  document.addEventListener('pointerdown', function (ev) {
+    const t = ev.target;
+    if (t && t.closest && t.closest('#bSound')) return;
     S.unlocked = true;
     if (S.sound) ensureAudio();
   }, true);
@@ -2355,6 +2443,8 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   resize();
   refreshTopology();
   syncHud(true);
+  paintWood();
+  window.addEventListener('pblangchange', paintWood);
   requestAnimationFrame(loop);
 })();
 </script>
