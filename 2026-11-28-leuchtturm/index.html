@@ -13,7 +13,7 @@ html,body{margin:0;height:100%;background:#070b18;color:#f3e7d6;font-family:Geor
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
 header{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:max(8px,env(safe-area-inset-top)) 96px 6px 16px}
 h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.04em;line-height:1.05}
-#hint{margin:4px 0 0;max-width:42rem;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.42}
+#hint{margin:4px 0 0;max-width:42rem;font:500 13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.88}
 #bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 14px;border-radius:999px;border:1px solid #6d6048;background:#16141c;color:#f6ecdf;touch-action:manipulation;cursor:pointer}
 #bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#8fd0b0}
 #body{flex:1;min-height:0;display:flex}
@@ -23,6 +23,8 @@ aside{width:220px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;paddi
 aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.55}
 #log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 #log li{display:flex;flex-direction:column;gap:2px}
+#log li.fresh{animation:arrive .7s ease}
+@keyframes arrive{from{background:rgba(230,194,122,.38)}to{background:transparent}}
 .marks{color:#e6c27a;letter-spacing:.12em;font:600 14px/1.2 system-ui,sans-serif}
 .nm{font:600 13px/1.2 system-ui,sans-serif;opacity:.8}
 @media (max-width:720px){
@@ -44,7 +46,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   <header>
     <div>
       <h1>Leuchtturmcode</h1>
-      <p id="hint">Halt den Strahl. Die Schiffe antworten auf ihre Art.</p>
+      <p id="hint">Halt den Strahl kurz oder lang. Die Schiffe antworten auf ihre Art.</p>
     </div>
     <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
   </header>
@@ -93,7 +95,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   let gapTimer = 0;
   let beamUntil = 0;
   let blinks = [];
-  let audioOn = false, userMuted = false;
+  let audioOn = false, userMuted = false, preferSound = false;
   const AU = {};
 
   function weatherIndex(now) {
@@ -113,29 +115,38 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   }
 
   function load() {
-    try {
-      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
-      if (!d || typeof d.phase !== 'number' || typeof d.phaseAt !== 'number') return;
-      phase = ((d.phase % 4) + 4) % 4;
-      phaseAt = d.phaseAt;
-      known = Array.isArray(d.known) ? d.known.filter(x => typeof x === 'string').slice(0, 16) : [];
-      invertSeen = Math.max(0, d.invertSeen | 0);
-      answers = d.answers && typeof d.answers === 'object' ? d.answers : {};
-      log = Array.isArray(d.log) ? d.log.filter(e => e && e.p && e.name && e.id).slice(0, 24) : [];
-    } catch (e) {}
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { d = null; }
+    if (d && d.signalSound === true) preferSound = true;
+    if (!d || typeof d.phase !== 'number' || typeof d.phaseAt !== 'number') return;
+    phase = ((d.phase % 4) + 4) % 4;
+    phaseAt = d.phaseAt;
+    known = Array.isArray(d.known) ? d.known.filter(x => typeof x === 'string').slice(0, 16) : [];
+    invertSeen = Math.max(0, d.invertSeen | 0);
+    answers = d.answers && typeof d.answers === 'object' ? d.answers : {};
+    log = Array.isArray(d.log) ? d.log.filter(e => e && e.p && e.name && e.id).slice(0, 24) : [];
   }
   function save() {
+    let prev = {};
     try {
-      localStorage.setItem(STORE, JSON.stringify({
-        phase, phaseAt, known, invertSeen, answers, log
-      }));
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
     } catch (e) {}
+    prev.phase = phase;
+    prev.phaseAt = phaseAt;
+    prev.known = known;
+    prev.invertSeen = invertSeen;
+    prev.answers = answers;
+    prev.log = log;
+    prev.signalSound = !!preferSound;
+    try { localStorage.setItem(STORE, JSON.stringify(prev)); } catch (e2) {}
   }
   function renderLog() {
     const ul = $('log');
     ul.replaceChildren();
-    log.forEach(e => {
+    log.forEach((e, i) => {
       const li = document.createElement('li');
+      if (i === log.length - 1) li.className = 'fresh';
       const marks = document.createElement('span');
       marks.className = 'marks';
       marks.textContent = e.p.replace(/s/g, '• ').replace(/l/g, '— ');
@@ -285,7 +296,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     tone(f, 0.09, 0.02);
   }
   function worldGesture() {
-    if (userMuted || audioOn) return;
+    if (!preferSound || userMuted || audioOn) return;
     audioOn = true;
     startAudio();
     syncSound();
@@ -294,7 +305,9 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
     else if (!userMuted) { userMuted = true; audioOn = false; }
     else { userMuted = false; audioOn = true; startAudio(); }
+    preferSound = audioOn && !userMuted;
     syncSound();
+    save();
   }
 
   function fit() {
@@ -512,7 +525,7 @@ var SRC='de',CORNER='tr',D={
 "Der Leuchtturmcode":"The Lighthouse Keeper's Code",
 "Leuchtturmcode":"Lighthouse Code",
 "Der Leuchtturmcode: ein Nachtmeer, Schiffe und ein Logbuch.":"The Lighthouse Keeper's Code: a night sea, ships, and a logbook.",
-"Halt den Strahl. Die Schiffe antworten auf ihre Art.":"Hold the beam. The ships answer in their own way.",
+"Halt den Strahl kurz oder lang. Die Schiffe antworten auf ihre Art.":"Hold the beam, short or long. The ships answer in their own way.",
 "Nachtmeer vom Leuchtturm":"Night sea from the lighthouse",
 "Logbuch":"Logbook",
 "Ton aus":"Sound off",

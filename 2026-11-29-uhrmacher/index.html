@@ -33,7 +33,7 @@ input[type=range]{width:140px;min-height:40px}
 #drawer[hidden]{display:none}
 .job{flex:0 0 auto;min-width:180px;max-width:260px;padding:6px 8px;border:1px solid #8a6a3a;border-radius:8px;background:#2a1c14}
 .job b{display:block;font:700 13px/1.3 Georgia,serif}
-.job i{display:inline-block;margin-top:4px;font:700 11px/1 system-ui,sans-serif;font-style:normal;letter-spacing:.08em;text-transform:uppercase;opacity:.7}
+.job i{display:inline-block;margin-top:4px;font:700 12px/1 system-ui,sans-serif;font-style:normal;letter-spacing:.08em;text-transform:uppercase;opacity:.7}
 .job.done{border-color:#e2b15a}
 .job.done i{opacity:1;color:#f0d48a}
 #bar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
@@ -141,7 +141,7 @@ input[type=range]{width:140px;min-height:40px}
   let selected = -1;
   let drag = null;
   let sim = { gears: [], tau: 0, drift: null, reason: 'empty', minute: 0, bells: [] };
-  let audioOn = false, actx = null, tickAcc = 0, saveT = 0, muted = false;
+  let audioOn = false, actx = null, tickAcc = 0, saveT = 0, muted = true;
   let drawerOpen = false;
   let ghost = null;
   let past = [];
@@ -187,16 +187,25 @@ input[type=range]{width:140px;min-height:40px}
         stamps.bell = !!d.stamps.bell;
       }
       hintSeen = !!d.hintSeen;
+      if (d.sound === true) muted = false;
     } catch (e) {}
   }
   function save() {
+    let prev = {};
     try {
-      localStorage.setItem(KEY, JSON.stringify({
-        parts: parts.map(p => ({ kind: p.kind, x: Math.round(p.x), y: Math.round(p.y), teeth: p.teeth, len: p.len, every: p.every })),
-        stamps: stamps,
-        hintSeen: hintSeen
-      }));
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
     } catch (e) {}
+    prev.parts = parts.map(p => ({ kind: p.kind, x: Math.round(p.x), y: Math.round(p.y), teeth: p.teeth, len: p.len, every: p.every }));
+    prev.stamps = stamps;
+    prev.hintSeen = hintSeen;
+    prev.sound = !muted;
+    try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
+  }
+  function paintMute() {
+    const on = !muted;
+    $('bMute').textContent = on ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', on ? 'true' : 'false');
   }
   function remember() {
     past.push(JSON.stringify(parts.map(p => ({ id: p.id, kind: p.kind, x: p.x, y: p.y, teeth: p.teeth, len: p.len, every: p.every }))));
@@ -384,7 +393,7 @@ input[type=range]{width:140px;min-height:40px}
   }
 
   function ensureAudio() {
-    if (audioOn) return;
+    if (muted || audioOn) return;
     audioOn = true;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -439,7 +448,7 @@ input[type=range]{width:140px;min-height:40px}
     ctx.fillStyle = '#4a3418';
     ctx.fill();
     ctx.fillStyle = '#2a1c10';
-    ctx.font = '700 11px system-ui,sans-serif';
+    ctx.font = '700 12px system-ui,sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(String(p.teeth), 0, 4);
     ctx.restore();
@@ -542,7 +551,7 @@ input[type=range]{width:140px;min-height:40px}
         ctx.lineTo(-10, 4);
         ctx.fill();
         ctx.fillStyle = '#2a1c10';
-        ctx.font = '700 10px system-ui,sans-serif';
+        ctx.font = '700 12px system-ui,sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(String(p.every), 0, 2);
       }
@@ -797,9 +806,9 @@ input[type=range]{width:140px;min-height:40px}
     });
     $('bMute').addEventListener('click', () => {
       muted = !muted;
-      $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
-      $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
       if (!muted) ensureAudio();
+      paintMute();
+      save();
     });
     $('bNo').addEventListener('click', () => { $('confirm').hidden = true; });
     $('bYes').addEventListener('click', () => {
@@ -829,6 +838,7 @@ input[type=range]{width:140px;min-height:40px}
   }
 
   load();
+  paintMute();
   bootUI();
   solve();
   fit();

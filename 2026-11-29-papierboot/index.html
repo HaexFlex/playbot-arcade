@@ -17,7 +17,8 @@ h1{margin:0;font-size:clamp(20px,2.8vw,30px);font-weight:650;line-height:1.05}
 #sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.8}
 #hint{margin:2px 0 0;font:600 13.5px/1.35 system-ui,sans-serif;color:#6b5438;min-height:1.3em;overflow-wrap:anywhere}
 #stage{flex:1;min-height:0;position:relative}
-canvas{width:100%;height:100%;display:block;touch-action:none;background:#e7d7be}
+canvas{width:100%;height:100%;display:block;touch-action:none;background:#e7d7be;transition:filter .2s ease}
+canvas.crease{filter:contrast(1.08) brightness(1.05)}
 #write{position:absolute;left:0;right:0;bottom:0;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px 10px;background:rgba(255,250,242,.94)}
 #write[hidden]{display:none}
 #write:not([hidden]){display:flex}
@@ -112,7 +113,7 @@ button[hidden]{display:none}
   let anim = null;
   let drag = null;
   let blowing = false;
-  let muted = false;
+  let muted = true;
   let rain = false;
   let breeze = 0.34;
   let breezeFromHarp = false;
@@ -218,6 +219,7 @@ button[hidden]{display:none}
   function loadFleet() {
     boats = [];
     const data = readJson(KEY);
+    if (data && data.sound === true) muted = false;
     if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.boats)) return;
     data.boats.forEach(function (b) {
       if (!b || typeof b.colour !== 'string' || !colourBy(b.colour) || colourBy(b.colour).id !== b.colour) return;
@@ -240,11 +242,12 @@ button[hidden]{display:none}
     } catch (e) { prev = {}; }
     prev.v = 1;
     prev.boats = boats.slice(-30);
+    prev.sound = !muted;
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
 
   function ensureAudio() {
-    if (audio || audioFailed) return;
+    if (muted || audio || audioFailed) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) { audioFailed = true; return; }
     try {
@@ -385,6 +388,8 @@ button[hidden]{display:none}
     }
     drag = null;
     anim = { p: start };
+    $('table').classList.add('crease');
+    setTimeout(function () { $('table').classList.remove('crease'); }, 220);
     paperSound();
   }
   function launch() {
@@ -759,8 +764,9 @@ button[hidden]{display:none}
     $('bBlow').setAttribute('aria-pressed', blowing ? 'true' : 'false');
     const line = phase === 'done' && voyage ? (L() ? voyage.wash.en : voyage.wash.de) : '';
     $('line').textContent = line;
-    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
-    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const soundOn = !muted;
+    $('bMute').textContent = soundOn ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     const key = colour + ':' + lang;
     if (swatchKey !== key) {
       swatchKey = key;
@@ -842,12 +848,13 @@ button[hidden]{display:none}
   });
   $('bAgain').addEventListener('click', function () { ensureAudio(); again(); });
   $('bMute').addEventListener('click', function () {
-    ensureAudio();
     muted = !muted;
+    ensureAudio();
     if (audio) audio.master.gain.value = muted ? 0 : 0.5;
     if (!muted && (phase === 'sail' || phase === 'done')) ensureWater();
     if (water) water.gain.gain.value = muted ? 0 : 0.08;
     paint();
+    persist();
   });
   window.addEventListener('keydown', function (e) {
     if (e.code !== 'Space' && e.code !== 'Enter') return;
