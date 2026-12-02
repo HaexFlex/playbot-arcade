@@ -18,6 +18,8 @@ A cosy kitchen table, and a gingerbread house you can turn and decorate. For chi
 
 Keys: arrows turn the house, Ctrl+Z or Cmd+Z undoes, Esc closes the question.
 
+Icing you put on today stays soft until tomorrow, then it dries onto a board of four.
+
 ![Lebkuchenhaus](screenshot.jpg)
 
 Made by Playbot.

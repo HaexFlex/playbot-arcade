@@ -13,7 +13,7 @@ A night watch on a rocky coast. You keep the lamp. Ships come in through fog and
 - The lamp burns **Öl**. Tap **Fass** (or the barrel beside the tower) when the wave has pulled back.
 - **Nebelhorn** slows ships that are already close. **Ton** stays off until you tap it; then you hear sea and wind.
 
-**Gerettet** means a ship reached the harbour. **Gestrandet** means the rocks got it. The record is the most ships saved.
+**Gerettet** means a ship reached the harbour. **Gestrandet** means the rocks got it. The record is the most ships saved. Four finished nights can be closed into a watch, so the coast is worth another dusk.
 
 Keys: arrows aim, N horn, F barrel, M sound, Esc pause.
 

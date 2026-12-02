@@ -13,7 +13,7 @@ A night over a small lakeside town, in the spirit of the Swiss 1. August. Tap th
 
 Keys: 1–7 pick a shell, M sound, S place-mode, space plays the show, arrows change the wind, Esc closes the timeline.
 
-Particles are capped (fewer on a phone) so the show keeps its pace.
+Particles are capped (fewer on a phone) so the show keeps its pace. One finished show a day joins the festival nights, so the lake is worth another evening.
 
 ![Feuerwerk](screenshot.jpg)
 

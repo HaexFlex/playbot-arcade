@@ -66,6 +66,8 @@
     line-height: 1.15;
   }
   #sub { margin: 0; font-size: 12px; letter-spacing: 0.04em; color: #e7c98a; }
+  #wait { margin: 2px 0 0; max-width: 16rem; font: italic 13px/1.3 Georgia, serif; color: #f0d7a4; overflow-wrap: anywhere; }
+  #wait[hidden] { display: none; }
   button, .wind {
     font: 14px/1.2 "DejaVu Sans", "Segoe UI", system-ui, sans-serif;
   }
@@ -198,6 +200,7 @@
       <a id="back" href="../">Zurück</a>
       <h1>Feuerwerk</h1>
       <p id="sub">1. August am See</p>
+      <p id="wait" data-gen hidden></p>
     </div>
     <button type="button" class="shell" data-shell="chrys" style="--c:#ffd27a" aria-pressed="true">Chrysantheme</button>
     <button type="button" class="shell" data-shell="palme" style="--c:#7dffb3">Palme</button>
@@ -311,6 +314,9 @@
   let shell = 'chrys';
   let tonOn = false;
   let nights = 0;
+  let fwDates = [];
+  let fwDays = [];
+  let gapFw = 0;
   let hadGesture = false;
   let setzen = false;
   let playing = false;
@@ -866,8 +872,10 @@
       playing = false;
       if (cues.length) {
         nights += 1;
+        noteFest();
         save();
         sub.textContent = '1. August am See · Nächte ' + nights;
+        paintFest();
       }
       playBtn.textContent = 'Abspielen';
       playBtn.setAttribute('aria-pressed', 'false');
@@ -1488,22 +1496,78 @@
     save();
   }
 
+  function fwDay() {
+    const d = new Date();
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function fwSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function fwLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteFest() {
+    const today = fwDay();
+    if (fwDates.indexOf(today) >= 0 || fwDates.length >= 4) return;
+    fwDates.push(today);
+  }
+  function noteFwDay() {
+    const today = fwDay();
+    if (fwDays.indexOf(today) < 0) {
+      fwDays.push(today);
+      if (fwDays.length > 8) fwDays = fwDays.slice(-8);
+    }
+  }
+  function paintFest() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = fwLang();
+    const bits = [];
+    if (gapFw > 0) bits.push(L === 'de'
+      ? (gapFw === 1 ? 'Eine Nacht lag der See dunkel.' : gapFw + ' Nächte lag der See dunkel.')
+      : (gapFw === 1 ? 'The lake lay dark for a night.' : 'The lake lay dark for ' + gapFw + ' nights.'));
+    bits.push(L === 'de'
+      ? 'Festnächte ' + fwDates.length + ' von 4. Eine Show am Tag.'
+      : 'Festival nights ' + fwDates.length + ' of 4. One show a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   function save() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({
-        v: 1,
-        shell: shell,
-        wind: Math.round(wind * 100),
-        nights: nights | 0,
-        cues: cues.map(function (c) { return { t: c.t, type: c.type, x: c.x, y: c.y }; })
-      }));
+      let prev = {};
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (d && typeof d === 'object' && !Array.isArray(d)) prev = d;
+      prev.v = 1;
+      prev.shell = shell;
+      prev.wind = Math.round(wind * 100);
+      prev.nights = nights | 0;
+      prev.cues = cues.map(function (c) { return { t: c.t, type: c.type, x: c.x, y: c.y }; });
+      prev.dates = fwDates.slice(0, 4);
+      prev.days = fwDays.slice(0, 8);
+      prev.last = fwDay();
+      if (tonOn) prev.sound = true;
+      else delete prev.sound;
+      localStorage.setItem(STORE, JSON.stringify(prev));
     } catch (e) { /* private mode */ }
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(STORE);
-      if (!raw) return;
+      if (!raw) {
+        noteFwDay();
+        save();
+        paintFest();
+        return;
+      }
       const data = JSON.parse(raw);
       if (data && SHELLS[data.shell]) setShell(data.shell);
       if (data && typeof data.nights === 'number') {
@@ -1531,7 +1595,21 @@
         }
         renderMarkers();
       }
+      if (data && Array.isArray(data.dates)) {
+        fwDates = data.dates.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 4);
+      }
+      if (data && Array.isArray(data.days)) {
+        fwDays = data.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+      }
+      if (data && typeof data.last === 'string' && data.last < fwDay()) gapFw = fwSpan(data.last, fwDay());
+      if (data && data.sound === true) {
+        tonOn = true;
+        tonBtn.setAttribute('aria-pressed', 'true');
+      }
     } catch (e) { /* ignore broken storage */ }
+    noteFwDay();
+    save();
+    paintFest();
   }
 
   function setShell(id) {
@@ -1548,6 +1626,7 @@
     tonBtn.setAttribute('aria-pressed', tonOn ? 'true' : 'false');
     if (tonOn) ensureAudio();
     else stopAudio();
+    save();
   }
 
   function toggleShow(force) {
@@ -1751,6 +1830,7 @@
   chint.textContent = composerText();
   fit();
   load();
+  window.addEventListener('pblangchange', paintFest);
   window.addEventListener('resize', fit);
   requestAnimationFrame(frame);
 

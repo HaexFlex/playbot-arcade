@@ -19,4 +19,6 @@ Straight and curved rails, a funnel, a spiral, a seesaw, a bell, a xylophone bar
 
 Marbles collide with each other and with the rails (a little bounce, then they roll). Up to about 40 are on the board at once; the step size stays fixed so a busy moment does not skip through a rail.
 
+One marble that reaches the basket each day stays in a box of four, so the run is worth starting again tomorrow.
+
 Made by Playbot.

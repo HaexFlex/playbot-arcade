@@ -14,7 +14,9 @@ button{font:inherit;color:#f6efe4;background:rgba(255,236,210,.08);border:1px so
 button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
 button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
 #back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(42,24,16,.88);color:#f6efe4;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
-#top{position:fixed;z-index:3;top:calc(max(8px,env(safe-area-inset-top)) + 40px);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:16px;background:rgba(42,24,16,.78);border:1px solid rgba(255,220,180,.14);backdrop-filter:blur(8px);box-sizing:border-box}
+#top{position:fixed;z-index:3;top:calc(max(8px,env(safe-area-inset-top)) + 40px);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:16px;background:rgba(42,24,16,.78);border:1px solid rgba(255,220,180,.14);backdrop-filter:blur(8px);box-sizing:border-box}
+#wait{flex:1 0 100%;margin:0;font:italic 13px/1.3 Georgia,serif;color:#f0d7a4;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #top strong{font-size:17px;letter-spacing:.01em;padding:0 4px}
 #count{margin-left:auto;font-size:13px;opacity:.9;white-space:nowrap}
 #top button{min-height:40px;padding:6px 10px;font-size:15px}
@@ -60,6 +62,7 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
   <button id="bPlay" type="button" aria-pressed="true">Spielen</button>
   <button id="bSound" type="button" aria-pressed="false" aria-label="Ton ist aus. Tippen zum Einschalten" title="Ton (M)">Ton</button>
   <div id="count"><span id="korb">Im Korb 0</span> · <span id="weg">unterwegs 0</span></div>
+  <p id="wait" data-gen hidden></p>
 </div>
 <div id="dock">
   <div id="pal" role="toolbar" aria-label="Teile"></div>
@@ -137,6 +140,54 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
   let rate = 1;
   let soundOn = false;
   let basket = 0, bestBasket = 0, lost = 0, nan = 0, deep = 0, tunnel = 0, spawned = 0;
+  let kept = [];
+  let mbDays = [];
+  let gapMb = 0;
+  function mbDay() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function mbSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function mbLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteMbDay() {
+    const today = mbDay();
+    if (mbDays.indexOf(today) < 0) {
+      mbDays.push(today);
+      if (mbDays.length > 8) mbDays = mbDays.slice(-8);
+    }
+  }
+  function noteMarble() {
+    const today = mbDay();
+    if (kept.length >= 4 || kept.some(k => k.date === today)) return false;
+    kept.push({ date: today });
+    return true;
+  }
+  function paintMb() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = mbLang();
+    const bits = [];
+    if (gapMb > 0) bits.push(L === 'de'
+      ? (gapMb === 1 ? 'Ein Tag rollte keine Kugel.' : gapMb + ' Tage rollte keine Kugel.')
+      : (gapMb === 1 ? 'No marble rolled for a day.' : 'No marble rolled for ' + gapMb + ' days.'));
+    bits.push(L === 'de'
+      ? 'Kugelbüchse ' + kept.length + ' von 4. Eine Kugel am Tag.'
+      : 'Marble box ' + kept.length + ' of 4. One marble a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   let spawnAcc = 0, dispCursor = 0, spawnN = 0;
   let undo = [];
   let cell = 40, originX = 0, originY = 0, panX = 0, panY = 0, fitAll = true;
@@ -532,7 +583,9 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
           }
           if (caught) {
             basket++;
-            if (basket > bestBasket) { bestBasket = basket; save(); }
+            const added = noteMarble();
+            if (basket > bestBasket) bestBasket = basket;
+            if (added) { save(); paintMb(); }
             const arr = pile[caught.id] || (pile[caught.id] = []);
             arr.push(b.col);
             if (arr.length > 10) arr.shift();
@@ -643,6 +696,11 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
       prev.rate = rate;
       prev.parts = slim;
       prev.best = bestBasket | 0;
+      prev.kept = kept.slice(0, 4);
+      prev.days = mbDays.slice(0, 8);
+      prev.last = mbDay();
+      if (soundOn) prev.sound = true;
+      else delete prev.sound;
       localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (e) { /* private mode */ }
   }
@@ -1144,13 +1202,14 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
       pal.appendChild(b);
     }
     $('bBuild').onclick = () => { mode = 'build'; resetRun(); syncUI(); $('hint').textContent = 'Tippe ins Raster, um ein Teil zu setzen. Nochmals tippen wählt es. Drehen, Grösse und Entfernen gelten für die Auswahl.'; armHint(); };
-    $('bPlay').onclick = () => { mode = 'play'; resetRun(); syncUI(); hideHint(); };
+    $('bPlay').onclick = () => { mode = 'play'; resetRun(); if (soundOn && !audio) ensureAudio(); syncUI(); hideHint(); };
     $('bSound').onclick = () => {
       soundOn = !soundOn;
       if (soundOn) {
         ensureAudio();
         if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
       } else if (audio) audio.roll.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.05);
+      save();
       syncUI();
     };
     $('bUndo').onclick = undoAct;
@@ -1251,15 +1310,26 @@ button.on{background:rgba(232,176,96,.38);border-color:rgba(255,214,150,.75)}
 
   function boot() {
     bootUI();
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { stored = null; }
+    if (stored && Number.isFinite(+stored.best)) bestBasket = Math.max(0, stored.best | 0);
+    if (stored && Array.isArray(stored.kept)) {
+      kept = stored.kept.filter(k => k && typeof k.date === 'string').slice(0, 4);
+    }
+    if (stored && Array.isArray(stored.days)) {
+      mbDays = stored.days.filter(s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 8);
+    }
+    if (stored && typeof stored.last === 'string' && stored.last < mbDay()) gapMb = mbSpan(stored.last, mbDay());
+    if (stored && stored.sound === true) soundOn = true;
+    noteMbDay();
     const fromHash = location.hash.length > 2 && loadHash(location.hash);
     if (!fromHash) {
-      let stored = null;
-      try { stored = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { stored = null; }
-      if (stored && Number.isFinite(+stored.best)) bestBasket = Math.max(0, stored.best | 0);
       if (stored && stored.v === 1 && Array.isArray(stored.parts) && stored.parts.length) {
         applyList(stored.parts, stored.rate | 0, false);
       } else loadExample('bach');
     }
+    paintMb();
+    window.addEventListener('pblangchange', paintMb);
     mode = 'play';
     $('hint').textContent = 'Murmeln laufen in den Korb. Bauen ändert die Bahn. Der Rekord bleibt.';
     armHint();

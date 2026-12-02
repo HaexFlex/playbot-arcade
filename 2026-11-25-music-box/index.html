@@ -21,6 +21,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 canvas.hold{cursor:grabbing}
 #side{flex:1 1 66%;min-height:0;display:flex;flex-direction:column;background:linear-gradient(#e7c8a2,#d7b088);border-top:1px solid rgba(80,40,16,.25)}
 #rollHead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 10px 2px;font-family:system-ui,sans-serif;font-size:13px}
+#wait{margin:0 10px 4px;font:italic 13px/1.3 Georgia,serif;color:#6a5344;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 #wind{font-variant-numeric:tabular-nums;opacity:.8}
 #rollWrap{flex:1;min-height:0;overflow:auto;padding:2px 8px 6px;-webkit-overflow-scrolling:touch}
 #roll{--cell:32px;--row:32px;--lab:52px;width:max-content}
@@ -65,6 +67,7 @@ button{touch-action:manipulation}
   </div>
   <div id="side">
     <div id="rollHead"><span>Stifte auf der Walze</span><span id="wind">Feder 0%</span></div>
+    <p id="wait" data-gen hidden></p>
     <div id="rollWrap"><div id="roll" role="grid" aria-label="Stifte der Walze, hohe Töne oben"></div></div>
     <div id="bar" role="toolbar" aria-label="Werkstatt">
       <button type="button" id="bEnt" title="Alle meine Entchen">Entchen</button>
@@ -133,6 +136,55 @@ button{touch-action:manipulation}
   const PIN_POOL = Array.from({ length: STEPS * TEETH }, () => ({ x: 0, y: 0, r: 0, a: 0, z: 0 }));
   const events = [];
   let sparkI = 0, scaleIx = 0, pos = -0.001, crankAngle = 0, keyAngle = 0, wind = 0, springOn = false;
+  let eves = [];
+  let boxDays = [];
+  let gapBox = 0;
+  function boxDay() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function boxSpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function boxLang() {
+    try {
+      const v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteBoxDay() {
+    const today = boxDay();
+    if (boxDays.indexOf(today) < 0) {
+      boxDays.push(today);
+      if (boxDays.length > 8) boxDays = boxDays.slice(-8);
+    }
+  }
+  function noteEve() {
+    const today = boxDay();
+    if (eves.length >= 6 || eves.some(e => e.date === today)) return;
+    eves.push({ date: today });
+    writeStore();
+    paintEves();
+  }
+  function paintEves() {
+    const el = document.getElementById('wait');
+    if (!el) return;
+    const L = boxLang();
+    const bits = [];
+    if (gapBox > 0) bits.push(L === 'de'
+      ? (gapBox === 1 ? 'Ein Abend stand die Dose still.' : gapBox + ' Abende stand die Dose still.')
+      : (gapBox === 1 ? 'The box stood still for an evening.' : 'The box stood still for ' + gapBox + ' evenings.'));
+    bits.push(L === 'de'
+      ? 'Abende ' + eves.length + ' von 6. Ein Walzer am Tag.'
+      : 'Evenings ' + eves.length + ' of 6. One waltz a day.');
+    const line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   let holdingCrank = false, holdingKey = false, saidEnd = false, soundOn = false, userMuted = false, announced = false, trioTold = false;
   let sel = 0, slots = [null, null, null], windShown = 0, head = 0, headReady = false;
   let ac = null, master = null, dry = null, send = null, noiseBuf = null, voices = 0, saveTimer = 0;
@@ -266,6 +318,9 @@ button{touch-action:manipulation}
       prev.cur = encodeHash();
       prev.sound = soundOn ? 1 : 0;
       prev.trio = trioTold ? 1 : 0;
+      prev.eves = eves.slice(0, 6);
+      prev.days = boxDays.slice(0, 8);
+      prev.last = boxDay();
       localStorage.setItem(STORE, JSON.stringify(prev));
     } catch (e) {}
   }
@@ -306,14 +361,22 @@ button{touch-action:manipulation}
 
   function bootStore() {
     const data = readStore();
-    if (data && data.v === 1 && Array.isArray(data.slots)) {
+    const loaded = data && data.v === 1 && Array.isArray(data.slots);
+    if (loaded) {
       slots = [data.slots[0] || null, data.slots[1] || null, data.slots[2] || null];
       sel = clamp(data.sel | 0, 0, 2);
       if (data.sound) soundOn = true;
       if (data.trio) trioTold = true;
+      if (Array.isArray(data.eves)) eves = data.eves.filter(e => e && typeof e.date === 'string').slice(0, 6);
+      if (Array.isArray(data.days)) boxDays = data.days.filter(s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 8);
+      if (typeof data.last === 'string' && data.last < boxDay()) gapBox = boxSpan(data.last, boxDay());
     }
+    if (loaded || !data) noteBoxDay();
     refreshSlots();
     paintSound();
+    paintEves();
+    if (loaded || !data) writeStore();
+    window.addEventListener('pblangchange', paintEves);
     if (applyHash(location.hash)) return;
     if (data && data.cur) applyHash(data.cur);
   }
@@ -453,6 +516,7 @@ button{touch-action:manipulation}
       events.push({ step: step, tooth: t, time: when, pos: pos });
       if (events.length > 6000) events.shift();
       toothAmp[t] = 1;
+      noteEve();
       toothPh[t] = 0;
       ring(t, when);
       if (!reduceMotion) {

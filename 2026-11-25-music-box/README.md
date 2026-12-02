@@ -12,6 +12,6 @@ The comb can be retuned. **Dur**, **Pentatonik**, **Moll**, or a Swiss folk-ish 
 - **Teilen**: copies a link. The hash stores the scale and every pin.
 - **Ton**: sound stays off until the first tap. M toggles it. S changes the scale.
 
-Labels are German as used in Switzerland: double s, and no eszett. One self-contained `index.html`, no libraries and no network requests.
+Labels are German as used in Switzerland: double s, and no eszett. One self-contained `index.html`, no libraries and no network requests. One waltz a day is remembered, six evenings, so the dancer is worth winding again tomorrow.
 
 ![Spieldosen-Werkstatt](screenshot.jpg)
