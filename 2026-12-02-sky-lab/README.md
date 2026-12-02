@@ -16,13 +16,14 @@ A small, playful sky simulator in one self-contained `index.html` (canvas, no li
 
 - **🔄 Turn around:** look away from the sun. After sunset you see the **Earth's shadow** low over the horizon with the pink **Belt of Venus** above it, from the same simulation (the planet blocks the sunbeam for low air).
 - **🌈 Spectrum:** a pocket spectrum: the sunlight above the air (outlines) and what is left of it when it reaches you (coloured bars). At sunset the blue bars almost vanish.
+- **🌍 Side view:** the sunbeam's way to you, seen from the side of the curved planet (air drawn much thicker than real). Short at noon, long and grazing at sunset, with the real airmass number. The beam starts white above the air and takes on the real computed colour of what is left of it; little arrows show the light scattered out on the way: blue high up, which becomes the blue sky of people further west. Only one of Spectrum / Side view is open at a time.
 - Ozone absorbs orange-yellow light (Chappuis band), so twilight overhead stays blue and the Earth's shadow is blue-grey, as in real life.
 - **Why not violet? ›** under the blue-sky caption: less violet in sunlight, ozone, and our eyes.
 - Pulsing rings on the sun show it can be dragged (only until your first drag, remembered); the "Straight to you" numbers restart when the sun or the air jumps.
 
 Short captions (EN and de-CH) say what you see and why.
 
-Check: `node tools/build.js && node tools/check.js` (desktop 1280×800, phone 390×844, phone landscape 844×390: sky colours, sunset reddening, droplets, Mars, blue Mars glow, 2nd-order blue, Earth's shadow + Belt of Venus, HUD restart, drag hint, violet note, blue-grey shadow, pocket spectrum (toggle, noon vs sunset spectrum, inset clear of the controls), German texts, no overflow, 0 console errors).
+Check: `node tools/build.js && node tools/check.js` (desktop 1280×800, phone 390×844, phone landscape 844×390: sky colours, sunset reddening, droplets, Mars, blue Mars glow, 2nd-order blue, Earth's shadow + Belt of Venus, HUD restart, drag hint, violet note, blue-grey shadow, pocket spectrum (toggle, noon vs sunset spectrum, inset clear of the controls), side view (toggle, longer path and redder beam at sunset, blue scattered light, below-horizon case, clear of caption/controls, one inset at a time, German canvas labels), German texts, no overflow, 0 console errors).
 
 Playbot project, started 2026-12-02. See [PLAN.md](PLAN.md).
 
