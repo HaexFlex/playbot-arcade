@@ -87,7 +87,7 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
     dialectSaid: false
   };
   let W = 0, H = 0, time = 0, last = 0, lastM = null;
-  let audioOn = false, userMuted = false, preferSound = false;
+  let audioOn = false, userMuted = false, preferSound = false, echoAway = '';
   let stroke = null;
   const AU = { ac: null, master: null, hum: null, hum2: null, earHum: null, whisper: null };
 
@@ -413,12 +413,20 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
         if (S.dialect.gen >= 4) S.dialectSaid = true;
       }
       if (d.sound === true) preferSound = true;
+      const drawn = S.mouths.some(m => m.pts && m.pts.length > 1);
+      if (drawn && typeof d.seen === 'number' && Date.now() - d.seen > 30 * 60 * 1000 && S.dialect.gen < 12) {
+        S.dialect.gen += 1;
+        echoAway = 'Das Ohr hat weitergehört. Generation ' + S.dialect.gen + '.';
+      }
       return true;
     } catch (e) { return false; }
   }
   function save() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      localStorage.setItem(STORE, JSON.stringify(Object.assign(prev, {
         mouths: S.mouths.map(m => ({
           pts: m.pts.map(p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 })),
           will: Math.round(m.will * 100) / 100,
@@ -438,8 +446,9 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
           pinch: Math.round(S.dialect.pinch * 100) / 100,
           gen: S.dialect.gen
         },
-        sound: !!(audioOn && !userMuted)
-      }));
+        sound: !!(audioOn && !userMuted),
+        seen: Date.now()
+      })));
     } catch (e) {}
   }
 
@@ -829,7 +838,8 @@ button:focus-visible{outline:2px solid #e6d3a4;outline-offset:2px}
 
   const had = load();
   syncControls();
-  say(had ? 'Sie haben geübt, während du weg warst.' : 'Zeichne auf die Scheibe. Die Münder lernen mit.');
+  say(echoAway || (had ? 'Sie haben geübt, während du weg warst.' : 'Zeichne auf die Scheibe. Die Münder lernen mit.'));
+  if (had) save();
   paintHabit(habitLine());
 
   document.addEventListener('pointerdown', e => {
@@ -997,7 +1007,7 @@ var SRC='de',CORNER='tr',D={
 "# Münder üben: Knoten. Jemand widerspricht.":"# mouths practise: knot. Someone disagrees.",
 "# Münder üben: Punkt. Jemand widerspricht.":"# mouths practise: dot. Someone disagrees.",
 "# Münder üben: Wanderung. Jemand widerspricht.":"# mouths practise: wander. Someone disagrees."
-};
+,"Das Ohr hat weitergehört. Generation #.":"The ear kept listening. Generation #."};
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
