@@ -1676,7 +1676,7 @@ function changeN(i) {
 
 // ---------- rendering buffers ----------
 const PPL = []; // grid points of moving villagers this frame (carts), read and cleared by the dawn heron
-let colR, colG, colB, surf, grain, patch, topImg, topCanvas, topCtx, tilt = null, leafK = null, flowerH, flowerC, cropK, rowK;
+let colR, colG, colB, baseR, baseG, baseB, difA, sh0A, gmA, rowBl, rowFr, rowLit, colS = null, colView = null, colFull = true, surf, grain, patch, topImg, topCanvas, topCtx, tilt = null, leafK = null, flowerH, flowerC, cropK, rowK;
 // crops: [young green, ripe colour] for wheat, barley, rapeseed, cabbage (plot crop from LV.plotCrop)
 const CROPS = [[[156, 196, 64], [236, 178, 56]], [[170, 200, 96], [240, 218, 140]], [[84, 150, 96], [250, 226, 36]], [[84, 150, 140], [150, 186, 170]]];
 // meadow flowers: buttercup, daisy, clover pink, gentian blue, poppy red
@@ -1698,6 +1698,7 @@ function litQ(S) { if (!S.P.seasons) return 0; const y = LV.yearFrac(S); return 
 function allocRender() {
   const N = st.S.N, n = N * N;
   colR = new Float32Array(n); colG = new Float32Array(n); colB = new Float32Array(n); surf = new Float32Array(n);
+  baseR = new Float32Array(n); baseG = new Float32Array(n); baseB = new Float32Array(n); difA = new Float32Array(n); sh0A = new Float32Array(n); gmA = new Float32Array(n); rowBl = new Int32Array(N); rowFr = new Int32Array(N); rowLit = new Int32Array(N); colFull = true;
   grain = new Float32Array(n); const r = LV.mulberry32(99); for (let i = 0; i < n; i++) grain[i] = (r() - 0.5);
   patch = new Float32Array(n); const pn = LV.makeNoise(LV.mulberry32(5)); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * 7, v = y / N * 7; const f = pn(u, v) + 0.5 * pn(u * 2.3 + 9, v * 2.3); patch[y * N + x] = Math.max(-0.28, Math.min(0.3, f * 0.55)); }
   flowerH = new Float32Array(n); flowerC = new Uint8Array(n); const fr = LV.mulberry32(31); const fz = LV.makeNoise(LV.mulberry32(77));
@@ -1718,6 +1719,7 @@ function tileNoise(nz, u, v, p) { // tileable by blending
 }
 function cloudAt(x, y) { x = ((x % CS) + CS) % CS; y = ((y % CS) + CS) % CS; const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, x1 = (x0 + 1) % CS, y1 = (y0 + 1) % CS; return (cloudTex[y0 * CS + x0] * (1 - fx) + cloudTex[y0 * CS + x1] * fx) * (1 - fy) + (cloudTex[y1 * CS + x0] * (1 - fx) + cloudTex[y1 * CS + x1] * fx) * fy; }
 
+const COL_K = 3; // the cached ground colour refreshes every 3rd row per frame (computeColours)
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // colour ramp by normalised height
 const RAMP = [[0, [124, 190, 78]], [0.22, [104, 174, 68]], [0.42, [126, 162, 72]], [0.56, [156, 154, 100]], [0.68, [150, 138, 120]], [0.8, [160, 156, 150]], [1.2, [176, 174, 170]]];
@@ -1747,11 +1749,19 @@ function computeColours(t) {
   const gwF = GUST.t0 >= 0 ? (performance.now() / 1000 - GUST.t0) / GUST_DUR : -1, gwK = gwF >= 0 && gwF <= 1 ? Math.pow(Math.sin(Math.PI * gwF), 0.6) * 0.5 : 0;
   const gwX = GUST.dir > 0 ? (-0.15 + 1.3 * gwF) * N : (1.15 - 1.3 * gwF) * N, gwW = Math.max(3, N * 0.07); let nGw = 0; st.grassWaveX = gwK > 0 ? gwX / N : null;
   const RC = LV.rainCell(S), rcx = RC ? RC.x * N : 0, rcy = RC ? RC.y * N : 0, rcR2 = RC ? (RC.r * N * 1.1) ** 2 : 0, rcK = RC ? 0.38 * RC.k : 0;
+  // phone perf (2026-12-02): the slow-changing ground colour (terrain, plants, flowers, fields, snow, sun shading) is
+  // cached per cell and refreshed on every COL_K-th row per frame (interleaved, so a change fades in over COL_K frames
+  // without a seam); everything that moves (cloud shadows, the rain cell, the gust wave, water, ripples, foam, ice) is
+  // still drawn every frame. A full pass while the finger is down, on a new valley / grid / view, or with st.colK = 1.
+  const K = st.colK || COL_K, P0 = st.ptr, full = K <= 1 || colFull || colS !== S || colView !== tiltView || !!(P0 && P0.down), band = st.frames % K;
+  colFull = false; colS = S; colView = tiltView; st.colFullPass = full;
   for (let y = 0; y < N; y++) {
-    const ym = y > 0 ? -N : 0, yp = y < N - 1 ? N : 0;
+    const ym = y > 0 ? -N : 0, yp = y < N - 1 ? N : 0, doBase = full || y % K === band, cy0 = y * 0.22 + cOff * 0.35, cyf = cy0 - Math.floor(cy0), cyi = (cy0 | 0) & 63, cyj = (cyi + 1) & 63, cr0 = cyi * CS, cr1 = cyj * CS;
+    if (doBase) { nBl = 0; nFr = 0; nLit = 0; }
     for (let x = 0; x < N; x++) {
       const i = y * N + x, xm = x > 0 ? -1 : 0, xp = x < N - 1 ? 1 : 0;
       const hi = h[i];
+      if (doBase) {
       const gx = (h[i + xp] - h[i + xm]) * 0.5, gy = (h[i + yp] - h[i + ym]) * 0.5;
       const slope = Math.sqrt(gx * gx + gy * gy);
       let nx = -gx * ex, ny = -gy * ex, nz = 1; const nl = 1 / Math.sqrt(nx * nx + ny * ny + 1); nx *= nl; ny *= nl; nz *= nl;
@@ -1806,11 +1816,16 @@ function computeColours(t) {
       let sn = smooth(snowBase - 0.03, snowBase + 0.05, hn + grain[i] * 0.06 + 0.04 * cloudAt(x * 0.2 + 17, y * 0.2)) * (1 - smooth(1.4, 2.4, slope));
       const sl = snowL[i]; if (sl > 0.006) { const k = smooth(0.006, 0.06, sl + grain[i] * 0.01) * (1 - 0.45 * smooth(1.6, 2.8, slope)); if (k > sn) sn = k; } // the seasonal snow layer
       if (sn > 0) { r += (246 - r) * sn; g += (250 - g) * sn; b += (255 - b) * sn; }
-      if (gwK > 0 && d[i] < 0.01 && sn < 0.3) { const dx = (x - gwX - 5 * Math.sin(y * 0.06)) / gwW, gm = gwK * veg[i] * (1 - Math.min(1, tree[i] * 1.5)) * (1 - smooth(0.55, 0.75, hn)), gk = gm * Math.exp(-dx * dx) * (0.85 + 0.3 * grain[i]), gt = gm * 0.35 * Math.exp(-Math.pow(dx * GUST.dir + 1.6, 2)); if (gt > 0.01) { r *= 1 - gt; g *= 1 - gt * 0.8; b *= 1 - gt; } // a darker trough upwind: the blades just springing back
+      baseR[i] = r; baseG[i] = g; baseB[i] = b; difA[i] = dif; sh0A[i] = (0.5 + 0.72 * dif) * ao * (1 + grain[i] * 0.05);
+      gmA[i] = sn < 0.3 ? veg[i] * (1 - Math.min(1, tree[i] * 1.5)) * (1 - smooth(0.55, 0.75, hn)) : 0;
+      }
+      let r = baseR[i], g = baseG[i], b = baseB[i]; const dif = difA[i];
+      if (gwK > 0 && d[i] < 0.01 && gmA[i] > 0) { const dx = (x - gwX - 5 * Math.sin(y * 0.06)) / gwW, gm = gwK * gmA[i], gk = gm * Math.exp(-dx * dx) * (0.85 + 0.3 * grain[i]), gt = gm * 0.35 * Math.exp(-Math.pow(dx * GUST.dir + 1.6, 2)); if (gt > 0.01) { r *= 1 - gt; g *= 1 - gt * 0.8; b *= 1 - gt; } // a darker trough upwind: the blades just springing back
         if (gk > 0.01) { r += (218 - r) * gk; g += (230 - g) * gk; b += (168 - b) * gk; if (gk > 0.05) nGw++; } } // the grass bending in the gust
-      let sh = (0.5 + 0.72 * dif) * ao * (1 + grain[i] * 0.05);
-      // drifting cloud shadows
-      const cl = cloudAt(x * 0.22 + cOff, y * 0.22 + cOff * 0.35);
+      let sh = sh0A[i];
+      // drifting cloud shadows (cloudAt inlined: the texture is 64 wide, the coordinates are never negative here)
+      const cx0 = x * 0.22 + cOff, cxf = cx0 - Math.floor(cx0), cxi = (cx0 | 0) & 63, cxj = (cxi + 1) & 63;
+      const cl = (cloudTex[cr0 + cxi] * (1 - cxf) + cloudTex[cr0 + cxj] * cxf) * (1 - cyf) + (cloudTex[cr1 + cxi] * (1 - cxf) + cloudTex[cr1 + cxj] * cxf) * cyf;
       sh *= 1 - 0.2 * cl;
       if (rcK) { const r2 = (x - rcx) * (x - rcx) + (y - rcy) * (y - rcy); if (r2 < rcR2) { const w = 1 - r2 / rcR2; sh *= 1 - rcK * w * (2 - w); } }
       r *= sh; g *= sh; b *= sh;
@@ -1848,7 +1863,9 @@ function computeColours(t) {
       }
       colR[i] = r; colG[i] = g; colB[i] = b;
     }
+    if (doBase) { rowBl[y] = nBl; rowFr[y] = nFr; rowLit[y] = nLit; }
   }
+  nBl = 0; nFr = 0; nLit = 0; for (let y = 0; y < N; y++) { nBl += rowBl[y]; nFr += rowFr[y]; nLit += rowLit[y]; }
   st.blossomCells = nBl; st.frostCells = nFr; st.litterPx = nLit; st.grassWave = nGw;
 }
 
@@ -1933,7 +1950,9 @@ function baseY(T, r, N) { const t = r / (N - 1); return T.top + T.ow * T.depthK 
 
 function renderTilt(t) {
   const S = st.S, N = S.N, T = tiltGeom(), ow = T.ow, oh = T.oh, cp = T.cp, data = T.img.data, pick = T.pick;
-  data.fill(0); pick.fill(-1);
+  if (!T.u32 || T.u32.buffer !== data.buffer) T.u32 = new Uint32Array(data.buffer, data.byteOffset, ow * oh); // one 32-bit store per pixel (RGBA, little-endian)
+  const tr0 = performance.now(), u32 = T.u32; u32.fill(0); pick.fill(-1);
+  const pack = (r, g, b) => (255 << 24 | (b < 0 ? 0 : b > 255 ? 255 : (b + 0.5) | 0) << 16 | (g < 0 ? 0 : g > 255 ? 255 : (g + 0.5) | 0) << 8 | (r < 0 ? 0 : r > 255 ? 255 : (r + 0.5) | 0)) >>> 0;
   const hpx = cp * T.hEx;
   const rowSamples = Math.min(N * 2.2, Math.ceil(ow * T.depthK * 1.2));
   const rstep = (N - 1) / rowSamples;
@@ -1941,15 +1960,19 @@ function renderTilt(t) {
   const d = S.d;
   // per-row constants
   const R = Math.ceil(rowSamples) + 1;
-  const rowR = new Float32Array(R), rowS = new Float32Array(R), rowB = new Float32Array(R);
-  for (let k = 0; k < R; k++) { const r = Math.max(0, N - 1 - k * rstep); rowR[k] = r; rowS[k] = persp(r, N); rowB[k] = baseY(T, r, N); }
+  // per-row constants (phone perf 2026-12-02: also the row's grid offset, its fraction, haze and the screen-x scale, so the
+  // inner loop has no division; kept in a reused buffer instead of new arrays every frame)
+  if (!T.rowBuf || T.rowBuf.R !== R) T.rowBuf = { R, rowR: new Float32Array(R), rowS: new Float32Array(R), rowB: new Float32Array(R), rowJ: new Int32Array(R), rowF: new Float64Array(R), rowI: new Float64Array(R), rowH: new Float64Array(R) };
+  const { rowR, rowS, rowB, rowJ, rowF, rowI, rowH } = T.rowBuf;
+  for (let k = 0; k < R; k++) { const r = Math.max(0, N - 1 - k * rstep); rowR[k] = r; rowS[k] = persp(r, N); rowB[k] = baseY(T, r, N); const rr = rowR[k], y0 = Math.min(N - 2, rr | 0); rowJ[k] = y0 * N; rowF[k] = rr - y0; rowI[k] = 1 / (cp * rowS[k]); rowH[k] = 0.22 * (1 - rr / N) * (1 - rr / N); }
+  const gxC = N / 2 - 0.5, gxMax = N - 1;
   for (let sx = 0; sx < ow; sx++) {
-    let ymin = oh; let first = true;
+    let ymin = oh; let first = true; const sxc = sx + 0.5 - ow / 2;
     for (let k = 0; k < R; k++) {
+      const gx = sxc * rowI[k] + gxC;
+      if (gx < 0 || gx > gxMax) continue;
       const r = rowR[k], sc = rowS[k];
-      const gx = (sx + 0.5 - ow / 2) / (cp * sc) + N / 2 - 0.5;
-      if (gx < 0 || gx > N - 1) { if (first) continue; else continue; }
-      const x0 = Math.min(N - 2, gx | 0), y0 = Math.min(N - 2, r | 0), fx = gx - x0, fy = r - y0, j = y0 * N + x0;
+      const x0 = gx < N - 2 ? gx | 0 : N - 2, fx = gx - x0, fy = rowF[k], j = rowJ[k] + x0;
       const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
       const hs = surf[j] * w00 + surf[j + 1] * w10 + surf[j + N] * w01 + surf[j + N + 1] * w11;
       let yy = rowB[k] - hs * hpx * sc;
@@ -1977,7 +2000,7 @@ function renderTilt(t) {
             else { rr = 150 - 40 * f + 14 * band; gg = 112 - 30 * f + 10 * band; bb = 76 - 16 * f + 6 * band; if (f > 0.55) { const s2 = (f - 0.55) * 1.6; rr += (128 - rr) * s2; gg += (122 - gg) * s2; bb += (118 - bb) * s2; } }
             const shade = 1 - 0.25 * f; rr *= shade; gg *= shade; bb *= shade;
           }
-          data[p] = rr; data[p + 1] = gg; data[p + 2] = bb; data[p + 3] = 255; pick[py * ow + sx] = ci;
+          u32[p >> 2] = pack(rr, gg, bb); pick[py * ow + sx] = ci;
         }
         ymin = iy;
         // top surface pixel of the front row
@@ -1990,18 +2013,19 @@ function renderTilt(t) {
         const span = ymin - iy;
         const ci = j + (fx > 0.5 ? 1 : 0) + (fy > 0.5 ? N : 0);
         // aerial haze toward the back
-        const hz = 0.22 * (1 - r / N) * (1 - r / N);
+        const hz = rowH[k];
         cr += (205 - cr) * hz; cg += (228 - cg) * hz; cb += (245 - cb) * hz;
         if (span > 2) { // cliff face: a bit darker, water faces become white falls
           const dw = d[ci];
           if (dw > 0.05) { cr = cr * 0.4 + 150; cg = cg * 0.4 + 152; cb = cb * 0.4 + 153; }
           else { cr *= 0.86; cg *= 0.86; cb *= 0.86; }
         }
-        for (let py = iy; py < ymin; py++) { const p = (py * ow + sx) * 4; data[p] = cr; data[p + 1] = cg; data[p + 2] = cb; data[p + 3] = 255; pick[py * ow + sx] = ci; }
+        const px = pack(cr, cg, cb); for (let py = iy, q = iy * ow + sx; py < ymin; py++, q += ow) { u32[q] = px; pick[q] = ci; }
         ymin = iy;
       }
     }
   }
+  st.tiltMs = (st.tiltMs || 0) * 0.9 + (performance.now() - tr0) * 0.1; // the terrain raster itself (sprites below are timed on their own)
   rasterPuddles(T, data);
   if (st.trees !== false) { const t0 = performance.now(); rasterTrees(T, data); st.treeMs = (st.treeMs || 0) * 0.9 + (performance.now() - t0) * 0.1; }
   rasterCottages(T, data);
@@ -2794,7 +2818,7 @@ function trampleAmt(S, e) { const age = S.time - e.t, day = S.P.dayLen || 720; r
 // map view. Lean: at most FP_MAX prints (48 on a phone), a print landing on an older one just freshens it.
 // Hooks: st.fpCount (prints kept), st.fpDrawn (prints drawn), st.fpPx (pixels tinted), st.fpMax (strongest 0-1),
 // st.fpAdded (prints laid so far), st.fpMs (per-frame cost, smoothed; part of st.trMs), FOOT (FOOT.p: [{ i, x, y, w, t, s0, f }]), footStep(key, gx, gy).
-const FP_MAX = isPhone ? 48 : 120, FP_STEP = 0.45, FOOT = { S: null, p: [], last: new Map(), added: 0 };
+const FP_MAX = isPhone ? 48 : 120, FP_STEP = 0.45, FOOT = { S: null, p: [], last: new Map(), added: 0, steps: 0 };
 function footStep(key, gx, gy) { const S = st.S; if (!S || !S.P.seasons || st.view === 'top') return;
   if (FOOT.S !== S) { FOOT.S = S; FOOT.p = []; FOOT.last = new Map(); }
   let L = FOOT.last.get(key); if (!L || Math.hypot(gx - L[0], gy - L[1]) > 2.5) { FOOT.last.set(key, [gx, gy, 0]); return; } // a new walker (or a jump): start here
@@ -2802,7 +2826,7 @@ function footStep(key, gx, gy) { const S = st.S; if (!S || !S.P.seasons || st.vi
   const sd = L[2] ? 1 : -1, px = -dy / dd * 0.13 * sd, py = dx / dd * 0.13 * sd, x = gx + px, y = gy + py; L[0] = gx; L[1] = gy; L[2] = 1 - L[2];
   const N = S.N, cx = Math.floor(x), cy = Math.floor(y); if (cx < 1 || cy < 1 || cx >= N - 1 || cy >= N - 1) return; const i = cy * N + cx;
   if (!(S.snow[i] > 0.05) || S.d[i] > 0.02 || (S.ice && S.ice[i] > 0.3)) return;
-  const old = FOOT.p.find(e => Math.abs(e.x - x) < 0.2 && Math.abs(e.y - y) < 0.2); if (old) { old.t = S.time; old.w = 1; old.f = 0; old.s0 = S.snow[i]; return; }
+  const old = FOOT.p.find(e => Math.abs(e.x - x) < 0.2 && Math.abs(e.y - y) < 0.2); FOOT.steps++; if (old) { old.t = S.time; old.w = 1; old.f = 0; old.s0 = S.snow[i]; return; } // FOOT.steps: every step into the snow, also into an old print
   if (FOOT.p.length >= FP_MAX) FOOT.p.shift(); FOOT.p.push({ i, x, y, w: 1, t: S.time, s0: S.snow[i], f: 0 }); FOOT.added++; }
 function rasterFoot(T, data, dtR, snowing) { // called from rasterTrample: fade, cover and draw the prints
   const t0 = performance.now(), S = st.S, N = S.N, ow = T.ow, oh = T.oh, pick = T.pick, cp = T.cp, h = S.h, sn = S.snow; let drawn = 0, px = 0, mx = 0;
@@ -6165,7 +6189,12 @@ function sndPfiff(x) { // the grown-up at the door calls the dog home: a short t
 function drawStarSingers(t) { // tilt view, after the kite in the tree
   void t; const t0 = performance.now(), now = t0 / 1000; st.sgOn = false; st.sgPh = ''; st.sgStop = -1; st.sgStops = 0; st.sgKidsPx = null; st.sgStarPx = null; st.sgNotes = 0; st.sgDoorPx = null; st.sgMarks = 0; st.sgAt = null; st.sgAdult = false; st.sgTreatPx = null; st.sgBoxPx = null; st.sgDogPx = null; st.sgDogHome = null; st.sgDogBark = false; st.sgPfiff = false; st.sgCatPx = null; st.sgCatTail = null; st.sgCatUp = 0; st.sgCatUpX = null; st.sgCatEye = false; st.sgCatPaw = 0; st.sgCatPawSide = 0; st.sgCatPawTip = null; st.sgCatTap = false; st.sgUp = 0; st.sgUpK = 0; st.sgUpSide = 0; st.sgUpHold = false; st.sgUpPh = '';
   const S = st.S, T = tilt; if (!S || !T || st.view === 'top') return;
-  if (SG.S !== S || now - SG.last > 1.5) { if (SG.S !== S) { SG.S = S; SG.marks = []; SG.next = now + 20 + Math.random() * 30; } SG.g = null; } // a new valley, or back from the map view / a pause in drawing
+  // a new valley, or back from the map view (a frame without the singers drawn): the round is over. A long frame while they
+  // are drawn every frame (a busy phone, a hidden tab; was: any 1.5 s gap ended the round, a test flake on a busy box) only
+  // pauses the procession: its clock moves on by the stall, so they carry on from where they were.
+  const sgGap = now - SG.last, sgCont = SG.lastF === st.frames - 1; SG.lastF = st.frames;
+  if (SG.S !== S || (sgGap > 1.5 && !sgCont)) { if (SG.S !== S) { SG.S = S; SG.marks = []; SG.next = now + 20 + Math.random() * 30; } SG.g = null; }
+  else if (sgGap > 1.5 && SG.g) { SG.g.t0 += sgGap - 0.05; SG.stalls = (SG.stalls || 0) + 1; }
   SG.last = now;
   const y = S.P.seasons ? LV.yearFrac(S) : 0.5; if (SG.marks.length && (y < 0.72 && y > 0.06)) SG.marks = []; // the chalk washes off when winter is over
   if (SG.g && now - SG.g.t0 > SG.g.end) SG.g = null;
