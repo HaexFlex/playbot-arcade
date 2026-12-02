@@ -12,10 +12,12 @@
 html,body{margin:0;height:100%;background:#070b18;color:#e7eefc;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
 header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 4px 14px}
-#home{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#f0d48a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#home{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#f0d48a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
 #when{margin:1px 0 0;font:600 12px/1.2 system-ui,sans-serif;color:#f0d48a}
+#gap{margin:2px 0 0;font:italic 13px/1.35 Georgia,serif;color:#f0d48a;overflow-wrap:anywhere}
+#gap[hidden]{display:none}
 #stage{flex:1;min-height:0;position:relative}
 canvas#sky{width:100%;height:100%;display:block;touch-action:none;background:#120e0c}
 #help{flex:0 0 auto;margin:0;padding:4px 14px;font:600 12.5px/1.35 system-ui,sans-serif;opacity:.8}
@@ -23,8 +25,9 @@ canvas#sky{width:100%;height:100%;display:block;touch-action:none;background:#12
 #list{flex:0 0 auto;max-height:22vh;margin:0;padding:0 12px 4px;overflow:auto;list-style:none}
 #list li{font:600 13px/1.35 system-ui,sans-serif;padding:3px 0;border-top:1px solid rgba(240,212,138,.18)}
 #list b{font-family:Georgia,serif;font-weight:650}
-footer{flex:0 0 auto;display:flex;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom));background:#0c101c}
-button,input{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px}
+footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom));background:#0c101c}
+button,input{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;border-radius:999px}
+button[hidden]{display:none}
 button{padding:8px 14px;border:1px solid #8a7344;background:#1c2438;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
 input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8;min-width:0;flex:1;border-radius:10px}
 #namer{position:absolute;left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:rgba(8,12,24,.92);border:1px solid #e2b15a;border-radius:12px}
@@ -46,6 +49,7 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
     <h1>Dein eigener Himmel</h1>
     <p id="sub">Derselbe Himmel für alle, an diesem Datum.</p>
     <p id="when" data-gen></p>
+    <p id="gap" data-gen hidden></p>
   </header>
   <div id="stage">
     <canvas id="sky" aria-label="Nachthimmel mit Sternen"></canvas>
@@ -64,6 +68,8 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
   <ul id="list"></ul>
   <footer>
     <button type="button" id="bAtlas">Sternatlas</button>
+    <button type="button" id="bBook" hidden>Das Buch schliessen</button>
+    <button type="button" id="bSound" aria-pressed="false">Ton aus</button>
   </footer>
 </div>
 <script>
@@ -285,13 +291,51 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
     return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
   let met = false;
+  let seen = [];
+  let book = null;
+  let gapDays = 0;
+  let bookOpen = false;
+  let muted = true;
+  let audio = null;
+  const BOOK_NIGHTS = 4;
+  function daySpan(a, b) {
+    const pa = a.split('-').map(Number);
+    const pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
   function load() {
     try {
-      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (!d || typeof d !== 'object') return;
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return true;
+      const d = JSON.parse(raw);
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
       if (Array.isArray(d.items)) items = d.items.filter(it => it && typeof it.name === 'string' && Array.isArray(it.ids)).slice(0, 80);
       met = !!d.met || items.length > 0;
-    } catch (e) {}
+      if (Array.isArray(d.seen)) {
+        seen = d.seen.filter(s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 12);
+      }
+      if (d.book && typeof d.book.from === 'string' && typeof d.book.to === 'string' && Array.isArray(d.book.names)) {
+        book = {
+          from: d.book.from,
+          to: d.book.to,
+          n: d.book.names.length,
+          names: d.book.names.filter(n => typeof n === 'string').slice(0, 24)
+        };
+      }
+      if (typeof d.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.last)) {
+        const today = dateKey(new Date());
+        if (d.last < today) gapDays = daySpan(d.last, today);
+      }
+      if (d.sound === true) muted = false;
+      return true;
+    } catch (e) { return false; }
+  }
+  function noteNight() {
+    const today = dateKey(new Date());
+    if (seen.indexOf(today) < 0) {
+      seen.push(today);
+      if (seen.length > 12) seen = seen.slice(-12);
+    }
   }
   function save() {
     let prev = {};
@@ -304,7 +348,105 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
       mythDe: it.mythDe, mythEn: it.mythEn, pts: it.pts
     }));
     prev.met = met || items.length > 0;
+    prev.seen = seen.slice(0, 12);
+    prev.last = dateKey(new Date());
+    prev.book = book;
+    if (!muted) prev.sound = true;
+    else delete prev.sound;
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
+  }
+  function ensureAudio() {
+    if (muted || audio) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctxA = new AC();
+      const master = ctxA.createGain();
+      master.gain.value = 0.35;
+      master.connect(ctxA.destination);
+      audio = { ctx: ctxA, master: master };
+      const resume = ctxA.resume();
+      if (resume && typeof resume.catch === 'function') resume.catch(function () {});
+    } catch (e) {}
+  }
+  function chime() {
+    if (!audio || muted) return;
+    try {
+    const o = audio.ctx.createOscillator();
+    const g = audio.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = 660;
+    const t0 = audio.ctx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.035, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+    o.connect(g);
+    g.connect(audio.master);
+    o.start(t0);
+    o.stop(t0 + 0.45);
+    } catch (e) {}
+  }
+  function laterNight() {
+    return !!(book && seen.some(d => d > book.to));
+  }
+  function bindBook() {
+    if (seen.length < BOOK_NIGHTS) return;
+    const sorted = seen.slice().sort();
+    const names = [];
+    items.forEach(it => {
+      if (seen.indexOf(it.date) >= 0 && names.indexOf(it.name) < 0) names.push(it.name);
+    });
+    book = { from: sorted[0], to: sorted[sorted.length - 1], n: names.length, names: names.slice(0, 24) };
+    bookOpen = true;
+    if (!muted) { ensureAudio(); chime(); }
+    save();
+  }
+  function paintNight() {
+    const L = lang();
+    const btn = $('bBook');
+    const gap = $('gap');
+    const later = laterNight();
+    if (seen.length < BOOK_NIGHTS && !book) btn.hidden = true;
+    else {
+      btn.hidden = false;
+      const label = !book ? 'Das Buch schliessen' : later ? 'Das Buch neu schliessen' : 'Das geschlossene Buch';
+      if (btn.dataset.keep !== label) { btn.dataset.keep = label; btn.textContent = label; }
+    }
+    const soundLabel = muted ? 'Ton aus' : 'Ton an';
+    if ($('bSound').dataset.keep !== soundLabel) {
+      $('bSound').dataset.keep = soundLabel;
+      $('bSound').textContent = soundLabel;
+    }
+    $('bSound').setAttribute('aria-pressed', muted ? 'false' : 'true');
+    let line = '';
+    if (bookOpen && book) {
+      const names = book.names.length ? book.names.join(', ') : (L === 'de' ? 'keine Figur' : 'no figure');
+      line = L === 'de'
+        ? 'Geschlossen von ' + book.from + ' bis ' + book.to + '. ' + names + '.'
+        : 'Closed from ' + book.from + ' to ' + book.to + '. ' + names + '.';
+    } else {
+      const bits = [];
+      if (gapDays > 0) {
+        bits.push(L === 'de'
+          ? (gapDays === 1 ? 'Eine Nacht ist ohne dich vergangen.' : gapDays + ' Nächte sind ohne dich vergangen.')
+          : (gapDays === 1 ? 'One night passed without you.' : gapDays + ' nights passed without you.'));
+      }
+      if (!book) {
+        const left = BOOK_NIGHTS - seen.length;
+        bits.push(left <= 0
+          ? (L === 'de' ? 'Vier Nächte sind beisammen. Das Buch kann geschlossen werden.' : 'Four nights are together. The book can be closed.')
+          : (L === 'de'
+            ? 'Noch ' + left + (left === 1 ? ' Nacht' : ' Nächte') + ', dann kann das Buch geschlossen werden.'
+            : left + (left === 1 ? ' night remains' : ' nights remain') + ' before the book can be closed.'));
+      } else if (later) {
+        bits.push(L === 'de' ? 'Eine spätere Nacht liegt ausserhalb des Buches.' : 'A later night sits outside the book.');
+      } else if (!gapDays) {
+        bits.push(L === 'de' ? 'Das Nachtbuch ist geschlossen.' : 'The night book is closed.');
+      }
+      line = bits.join(' ');
+    }
+    gap.hidden = !line;
+    if (gap.dataset.keep !== line) { gap.dataset.keep = line; gap.textContent = line; }
   }
   function paintList(now) {
     const L = lang();
@@ -325,6 +467,7 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
       $('list').innerHTML = lines;
     }
     if (atlasOpen) paintAtlas();
+    paintNight();
   }
   function paintAtlas() {
     const L = lang();
@@ -502,6 +645,21 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
     ctx.strokeStyle = 'rgba(240, 212, 138, 0.35)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+    if (book) {
+      ctx.fillStyle = 'rgba(18, 24, 42, 0.92)';
+      ctx.fillRect(14, H - 48, 38, 30);
+      ctx.strokeStyle = '#f0d48a';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(14.5, H - 47.5, 37, 29);
+      ctx.beginPath();
+      ctx.moveTo(33, H - 47);
+      ctx.lineTo(33, H - 19);
+      ctx.moveTo(20, H - 38);
+      ctx.lineTo(28, H - 38);
+      ctx.moveTo(38, H - 38);
+      ctx.lineTo(46, H - 38);
+      ctx.stroke();
+    }
   }
   function fit() {
     const r = canvas.getBoundingClientRect();
@@ -598,11 +756,22 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
     atlasOpen = false;
     $('atlas').hidden = true;
   });
+  $('bBook').addEventListener('click', () => {
+    if (!book || laterNight()) bindBook();
+    else bookOpen = !bookOpen;
+    paintList(new Date());
+  });
+  $('bSound').addEventListener('click', () => {
+    muted = !muted;
+    if (!muted) { ensureAudio(); chime(); }
+    save();
+    paintNight();
+  });
   canvas.addEventListener('pointerdown', pointerDown);
   window.addEventListener('resize', () => { fit(); placeStars(new Date()); });
   window.addEventListener('pblangchange', () => { listStamp = ''; $('cards').dataset.stamp = ''; paintList(new Date()); });
 
-  load();
+  if (load()) { noteNight(); save(); }
   if (met) $('help').classList.remove('coach');
   fit();
   buildSky(new Date());
@@ -633,6 +802,9 @@ input{padding:8px 12px;border:1px solid #8a7344;background:#0c101c;color:#f4ecd8
     ready: true,
     visible() {
       return stars.map((s, i) => ({ id: i, x: s.x, y: s.y, up: s.up, bri: s.bri })).filter(s => s.up);
+    },
+    night() {
+      return { seen: seen.slice(), book: book, gap: gapDays, muted: muted };
     }
   };
 })();
@@ -648,6 +820,11 @@ var SRC='de',CORNER='tr',D={
 "Benennen":"Name it",
 "Abbrechen":"Cancel",
 "Sternatlas":"Star atlas",
+"Das Buch schliessen":"Close the book",
+"Das Buch neu schliessen":"Close the book again",
+"Das geschlossene Buch":"The closed book",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
 "Zurück":"Back",
 "Tippe einen Stern an, dann noch einen. Ein Tipp in den leeren Himmel beendet die Figur. Tippe den ersten Stern noch einmal, wenn die Figur geschlossen sein soll.":"Tap a star, then another. A tap on the empty sky finishes the figure. Tap the first star again if the figure should be closed."
 };
