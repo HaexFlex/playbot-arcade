@@ -16,7 +16,7 @@ h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.02e
 #hint{margin:3px 0 0;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.7}
 #bSound{font:700 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;min-width:44px;padding:8px 12px;border-radius:999px;border:1px solid #7a6248;background:#fff6e8;color:#2c241c;cursor:pointer;touch-action:manipulation}
 #bSound[aria-pressed="true"]{background:#2c4a3e;color:#e7fff4;border-color:#1d3a30}
-#phase{margin:2px 0 0;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+#phase{margin:2px 0 0;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 #body{flex:1;min-height:0;display:flex}
 #stage{flex:1;min-width:0;min-height:120px;position:relative}
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
@@ -105,7 +105,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   let drag = null;
   const found = { apple: false, crumb: false };
   const sn = { best: 0, turn: 0 };
-  let audioOn = false, userMuted = false;
+  let audioOn = false, userMuted = false, preferSound = false;
   const AU = {};
 
   for (let i = 0; i < 18; i++) tufts.push({ x: 0.08 + Math.random() * 0.84, y: 0.08 + Math.random() * 0.84, r: 0.03 + Math.random() * 0.05 });
@@ -337,6 +337,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     }
     if (journal.length > 16) journal.splice(0, journal.length - 16);
     renderJournal();
+    saveGarden();
   }
   function paintPhase() {
     const src = clock() === 'evening' ? 'Abend' : clock() === 'morning' ? 'Morgen' : 'Mittag';
@@ -519,7 +520,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   }
   function click() { tone(540, 0.04, 0.02); }
   function worldGesture() {
-    if (userMuted || audioOn) return;
+    if (!preferSound || userMuted || audioOn) return;
     audioOn = true;
     startAudio();
     syncSound();
@@ -528,7 +529,86 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
     else if (!userMuted) { userMuted = true; audioOn = false; }
     else { userMuted = false; audioOn = true; startAudio(); }
+    preferSound = audioOn && !userMuted;
     syncSound();
+    saveGarden();
+  }
+  function num(v, a, b, d) {
+    const n = Number(v);
+    if (!isFinite(n)) return d;
+    return Math.max(a, Math.min(b, n));
+  }
+  function saveGarden() {
+    try {
+      localStorage.setItem('ameisen-v1', JSON.stringify({
+        v: 1,
+        time: Math.round(time * 10) / 10,
+        noted: noted,
+        prev: prev,
+        foods: foods.slice(0, 18).map(f => ({ x: +f.x.toFixed(3), y: +f.y.toFixed(3), r: +f.r.toFixed(3), left: f.left | 0, kind: f.kind === 'apple' ? 'apple' : 'crumb' })),
+        pebbles: pebbles.slice(0, 14).map(p => ({ x: +p.x.toFixed(3), y: +p.y.toFixed(3), r: +p.r.toFixed(3) })),
+        twigs: twigs.slice(0, 12).map(g => ({ x0: +g.x0.toFixed(3), y0: +g.y0.toFixed(3), x1: +g.x1.toFixed(3), y1: +g.y1.toFixed(3) })),
+        strokes: strokes.slice(-40).map(s => ({ x0: +s.x0.toFixed(3), y0: +s.y0.toFixed(3), x1: +s.x1.toFixed(3), y1: +s.y1.toFixed(3), r: +s.r.toFixed(3) })),
+        nests: nests.slice(0, 2).map(n => ({ x: +n.x.toFixed(3), y: +n.y.toFixed(3), stock: n.stock | 0 })),
+        journal: journal.slice(-16),
+        found: { apple: !!found.apple, crumb: !!found.crumb },
+        rainEvents: rainEvents | 0,
+        standoffs: standoffs | 0,
+        hatches: hatches | 0,
+        sound: !!(audioOn && !userMuted)
+      }));
+    } catch (e) {}
+  }
+  function loadGarden() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('ameisen-v1') || 'null'); } catch (e) { return false; }
+    if (!d || d.v !== 1) return false;
+    foods.length = 0;
+    (Array.isArray(d.foods) ? d.foods : []).slice(0, 18).forEach(f => {
+      if (!f) return;
+      foods.push({ x: num(f.x, 0, 1, 0.5), y: num(f.y, 0, 1, 0.5), r: num(f.r, 0.01, 0.08, 0.02), left: num(f.left, 0, 80, 10) | 0, kind: f.kind === 'apple' ? 'apple' : 'crumb' });
+    });
+    pebbles.length = 0;
+    (Array.isArray(d.pebbles) ? d.pebbles : []).slice(0, 14).forEach(p => {
+      if (!p) return;
+      pebbles.push({ x: num(p.x, 0, 1, 0.5), y: num(p.y, 0, 1, 0.5), r: num(p.r, 0.015, 0.06, 0.03) });
+    });
+    twigs.length = 0;
+    (Array.isArray(d.twigs) ? d.twigs : []).slice(0, 12).forEach(g => {
+      if (!g) return;
+      twigs.push({ x0: num(g.x0, 0, 1, 0), y0: num(g.y0, 0, 1, 0), x1: num(g.x1, 0, 1, 0), y1: num(g.y1, 0, 1, 0) });
+    });
+    strokes.length = 0;
+    water.fill(0);
+    (Array.isArray(d.strokes) ? d.strokes : []).slice(-40).forEach(s => {
+      if (!s) return;
+      const row = { x0: num(s.x0, 0, 1, 0), y0: num(s.y0, 0, 1, 0), x1: num(s.x1, 0, 1, 0), y1: num(s.y1, 0, 1, 0), r: num(s.r, 0.004, 0.04, 0.012) };
+      strokes.push(row);
+      paintDisc(water, row.x0, row.y0, row.x1, row.y1, row.r);
+    });
+    if (Array.isArray(d.nests) && d.nests.length) {
+      nests.length = 0;
+      d.nests.slice(0, 2).forEach((n, i) => {
+        if (!n) return;
+        nests.push({ x: num(n.x, 0.05, 0.95, 0.48), y: num(n.y, 0.05, 0.95, 0.58), col: i, stock: num(n.stock, 0, 999, 0) | 0 });
+      });
+      if (!nests.length) nests.push({ x: 0.48, y: 0.58, col: 0, stock: 0 });
+    }
+    journal.length = 0;
+    (Array.isArray(d.journal) ? d.journal : []).slice(-16).forEach(line => {
+      if (typeof line === 'string' && line) journal.push(line.slice(0, 240));
+    });
+    used.clear();
+    journal.forEach(line => used.add(line));
+    if (d.found && typeof d.found === 'object') { found.apple = !!d.found.apple; found.crumb = !!d.found.crumb; }
+    rainEvents = num(d.rainEvents, 0, 9999, 0) | 0;
+    standoffs = num(d.standoffs, 0, 9999, 0) | 0;
+    hatches = num(d.hatches, 0, 9999, 0) | 0;
+    if (typeof d.time === 'number' && d.time >= 0 && d.time < 100000) time = d.time;
+    if (typeof d.noted === 'number' && d.noted >= 1) noted = d.noted | 0;
+    if (d.prev && typeof d.prev === 'object') prev = d.prev;
+    if (d.sound === true) preferSound = true;
+    return true;
   }
   function doRain() {
     raining = 3.2;
@@ -537,6 +617,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
       for (let i = 0; i < N; i++) { home[c][i] *= 0.08; foodS[c][i] *= 0.08; }
     }
     trailPeak *= 0.2;
+    saveGarden();
     click();
   }
   function setMode(next) {
@@ -554,6 +635,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   function placeAt(p) {
     if (mode === 'crumb' && foods.length < 18) foods.push({ x: p.x, y: p.y, r: 0.02, left: 10, kind: 'crumb' });
     else if (mode === 'pebble' && pebbles.length < 14) pebbles.push({ x: p.x, y: p.y, r: 0.03 });
+    saveGarden();
   }
 
   function fit() {
@@ -696,6 +778,8 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     }
   }
 
+  const hadGarden = loadGarden();
+  if (hadGarden) $('hint').textContent = 'Das Beet ist noch so, wie du es verlassen hast.';
   spawn(0, 220, false);
   renderJournal();
 
@@ -731,6 +815,7 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     const p = localPoint(e);
     if (mode === 'twig') twigs.push({ x0: drag.x, y0: drag.y, x1: p.x, y1: p.y });
     drag = null;
+    saveGarden();
   });
   document.addEventListener('pointerdown', e => {
     const t = e.target;
@@ -801,6 +886,7 @@ var SRC='de',CORNER='tr',D={
 "Die Ameisenstrasse":"The Ant Road",
 "Die Ameisenstrasse: ein Beet, in dem Ameisen ihre Wege selbst legen.":"The Ant Road: a garden bed where ants lay their own roads.",
 "Lege etwas ins Beet. Die Ameisen finden den Weg selbst.":"Put something in the bed. The ants find the way themselves.",
+"Das Beet ist noch so, wie du es verlassen hast.":"The bed is still as you left it.",
 "Ein Beet von oben":"A garden bed from above",
 "Feldtagebuch":"Field journal",
 "Krümel":"Crumb",
