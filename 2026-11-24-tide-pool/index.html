@@ -17,6 +17,9 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
 #pill strong{display:block;font-size:16px;letter-spacing:.01em}
 #tideText,#away{font-size:13px;opacity:.88;margin-top:2px}
 #meter{margin-top:6px;height:8px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+#marks{display:flex;gap:4px;margin-top:6px}
+#marks i{width:12px;height:12px;border-radius:99px;background:rgba(255,255,255,.18);display:block}
+#marks i.on{background:#7ec8c0}
 #meter i{display:block;height:100%;width:50%;border-radius:99px;background:linear-gradient(90deg,#c9854a,#7ec8c0 55%,#1d6e86)}
 #bar{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:6px;padding:6px;border-radius:16px;background:rgba(28,24,20,.72);border:1px solid rgba(255,255,255,.1);backdrop-filter:blur(6px);max-width:96vw;box-sizing:border-box}
 #bar button{min-height:44px;padding:8px 12px;font-size:15px;display:flex;align-items:center;gap:6px;position:relative}
@@ -65,6 +68,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   <div id="tideText" data-gen>Die Flut dreht</div>
   <div id="away" data-gen></div>
   <div id="meter" aria-hidden="true"><i id="meterFill"></i></div>
+  <div id="marks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </div>
 <div id="bar" role="toolbar" aria-label="Werkzeuge der Gezeitenpfütze">
   <button id="bSound" type="button" aria-pressed="false" aria-label="Ton ist aus. Tippe, um ihn einzuschalten" title="Ton (M)">
@@ -81,7 +85,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   </button>
 </div>
 <div id="hint">Tippe ins Wasser für Ringe. Ziehe einen Stein zur Seite. Leg eine Muschel für einen Krebs.</div>
-<div id="toast" hidden role="status" aria-live="polite"></div>
+<div id="toast" data-gen hidden role="status" aria-live="polite"></div>
 <div id="tip" hidden><b id="tipName" data-gen></b><span id="tipFact" data-gen></span></div>
 <div id="scrim" hidden></div>
 <div id="journal" hidden role="dialog" aria-modal="true" aria-label="Feldtagebuch">
@@ -207,6 +211,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   let rockSaves = [];
   let seenAt = 0;
   let visits = 0;
+  let tideMark = 0;
   let awayLine = false;
   let quiet = false;
   let hintedFlip = false;
@@ -480,6 +485,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
       if (Array.isArray(o.rocks)) rockSaves = o.rocks;
       if (typeof o.seenAt === 'number') seenAt = o.seenAt;
       if (typeof o.visits === 'number') visits = o.visits | 0;
+      if (typeof o.tideMark === 'number' && o.tideMark >= 0) tideMark = Math.min(6, o.tideMark | 0);
       if (o.found && typeof o.found === 'object') return o.found;
       return {};
     } catch (e) { return {}; }
@@ -502,6 +508,7 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     }).filter(Boolean);
     prev.seenAt = Date.now();
     prev.visits = visits | 0;
+    prev.tideMark = tideMark | 0;
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
   function foundCount() {
@@ -512,7 +519,11 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   function updateBadge() {
     const n = foundCount();
     document.getElementById('jBadge').textContent = String(n);
-    document.getElementById('jCount').textContent = say(n + ' von ' + SPECIES.length, n + ' of ' + SPECIES.length);
+    document.getElementById('jCount').textContent = n === SPECIES.length
+      ? say('12 von 12. Das Becken ist vollständig.', '12 of 12. The pool is complete.')
+      : say(n + ' von ' + SPECIES.length, n + ' of ' + SPECIES.length);
+    const marks = document.querySelectorAll('#marks i');
+    for (let i = 0; i < marks.length; i++) marks[i].classList.toggle('on', i < tideMark);
   }
   function discover(id, silent) {
     if (!SPEC[id] || found[id]) return;
@@ -548,8 +559,10 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
   }
 
   let toastHide = 0;
+  let toastPair = null;
   function toast(de, en) {
     const el = document.getElementById('toast');
+    toastPair = [de, en || de];
     el.hidden = false;
     el.textContent = say(de, en || de);
     toastHide = performance.now() + 2800;
@@ -2088,7 +2101,19 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
       }
       const crab = crabs[0];
       if (home && crab.shell && home.size > crab.shell.size + 0.05) doSwap(crab, home);
-      if (note) { awayLine = true; note.textContent = say('Während du weg warst, hat jemand umgeräumt.', 'While you were away, someone rearranged the pool.'); }
+    }
+    if (away > 45) {
+      tideMark = Math.min(6, (tideMark | 0) + 1);
+      tideTime += PERIOD / 6;
+      wl = waterAt(tideTime);
+      prevWl = wl;
+      awayLine = true;
+      if (note) {
+        const full = foundCount() === SPECIES.length && tideMark >= 6;
+        note.textContent = full
+          ? say('Ebbe und Flut kennen dich.', 'Ebb and flood know you.')
+          : say('Während du weg warst, ist die Flut eine Stufe weiter. Stufe ' + tideMark + ' von 6.', 'While you were away, the tide moved one step. Step ' + tideMark + ' of 6.');
+      }
     }
     saveFound();
   }
@@ -2212,9 +2237,17 @@ button:focus-visible{outline:2px solid #f0d78c;outline-offset:2px}
     syncLookBtn();
     syncShellBtn();
     if (!document.getElementById('journal').hidden) renderJournal();
+    if (toastPair && !document.getElementById('toast').hidden) {
+      document.getElementById('toast').textContent = say(toastPair[0], toastPair[1]);
+    }
     if (awayLine) {
       const note = document.getElementById('away');
-      if (note) note.textContent = say('Während du weg warst, hat jemand umgeräumt.', 'While you were away, someone rearranged the pool.');
+      if (note) {
+        const full = foundCount() === SPECIES.length && tideMark >= 6;
+        note.textContent = full
+          ? say('Ebbe und Flut kennen dich.', 'Ebb and flood know you.')
+          : say('Während du weg warst, ist die Flut eine Stufe weiter. Stufe ' + tideMark + ' von 6.', 'While you were away, the tide moved one step. Step ' + tideMark + ' of 6.');
+      }
     }
   });
   boot();
