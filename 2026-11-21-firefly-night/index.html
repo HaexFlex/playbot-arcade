@@ -22,18 +22,30 @@ button.b small{display:block;font-size:12px;opacity:.75;margin-top:2px}
 .stats span:nth-child(even){text-align:right;color:#efffc0}
 .big{font-size:40px;color:#efffc0;margin:2px 0}
 .newbest{color:#ffd75a;text-shadow:0 0 10px #fa0;font-size:18px}
-.keys{font-size:12px!important;color:#7f8f70!important}
+.keys{font-size:14px!important;color:#b7c7a4!important;line-height:1.45}
 .cb{position:fixed;top:10px;width:44px;height:44px;border-radius:50%;border:1px solid rgba(207,255,106,.35);background:rgba(6,10,22,.6);color:#dfff8a;font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;z-index:5}
 #muteBtn{right:12px}#pauseBtn{right:64px;display:none}
-#flareBtn{position:fixed;right:22px;bottom:22px;width:96px;height:96px;border-radius:50%;border:2px solid rgba(255,240,150,.6);background:radial-gradient(circle,rgba(255,250,190,.35),rgba(255,230,120,.08));color:#fff8c8;font-size:15px;display:none;align-items:center;justify-content:center;z-index:5;letter-spacing:1px}
+#flareBtn{position:fixed;right:22px;bottom:22px;width:96px;height:96px;border-radius:50%;border:2px solid rgba(255,240,150,.6);background:radial-gradient(circle,rgba(255,250,190,.35),rgba(255,230,120,.08));color:#fff8c8;font-size:15px;display:none;align-items:center;justify-content:center;z-index:5;letter-spacing:1px;touch-action:manipulation}
 #flareBtn.on{background:radial-gradient(circle,rgba(255,250,190,.8),rgba(255,230,120,.3))}
 body.touch #flareBtn.show{display:flex}
+.panel{max-height:calc(100dvh - 24px);overflow:auto}
+.panel.scroll{text-align:left}
+.panel.scroll h2,.panel.scroll .sub{text-align:center}
+.mem{margin:7px 0;font-size:15px;line-height:1.4}
+.mem.off{opacity:.62}
+button.b{min-height:48px}
+@media (max-width:480px){
+  .panel{padding:16px 14px;width:calc(100% - 20px)}
+  .panel h1{font-size:34px}
+  .panel p{font-size:15px}
+  .stats{font-size:14px}
+}
 </style></head><body>
 <canvas id="c"></canvas>
 <div id="ui"></div>
 <button id="muteBtn" class="cb" title="Sound (M)">&#128266;</button>
 <button id="pauseBtn" class="cb" title="Pause (P / Esc)">&#10074;&#10074;</button>
-<div id="flareBtn">FLARE</div>
+<div id="flareBtn" role="button" tabindex="0" aria-label="Flare">FLARE</div>
 
 <!-- ===================== GAME CORE (no DOM; also used by the node balancing sim) ===================== -->
 <script id="core">
@@ -175,7 +187,7 @@ return {W,H,TUNING,create,dailySeed,dateKey,mulberry32,hashStr,segDist};
 var SFX=(function(){
   const KEY='fireflyMuted';
   let ctx=null,master,sfxBus,ambBus,verb,noiseBuf=null,muted=false,timer=null,nextPad=0,padIdx=0,nextChirp=0,nextTwinkle=0,intensity=1,lastFlare=0;
-  try{muted=localStorage.getItem(KEY)==='1'}catch(e){}
+  try{muted=localStorage.getItem(KEY)!=='0'}catch(e){muted=true}
   const PENTA=[0,3,5,7,10],midi=n=>440*Math.pow(2,(n-69)/12),R=(a,b)=>a+Math.random()*(b-a);
   const CHORDS=[[45,52,57,60,64],[41,48,53,57,60],[43,50,55,59,62],[40,47,52,55,59]];
   function init(){
@@ -237,6 +249,8 @@ var SFX=(function(){
       case'frogsAwake':croak(0,-.5);croak(.35,.5);break;
       case'over':[72,67,63,60,55].forEach((n,i)=>tone({f:midi(n),type:'triangle',dur:.6,vol:.11,delay:i*.22,wet:.6}));noise({type:'lowpass',f:600,f2:80,dur:1.2,vol:.15});break;
       case'best':[72,76,79,84,88].forEach((n,i)=>tone({f:midi(n),type:'triangle',dur:.5,vol:.08,delay:1.2+i*.1,wet:.7}));break;
+      case'memory':[0,4,7,12].forEach((s,i)=>tone({f:midi(76+s),type:'sine',dur:.5,vol:.08,delay:i*.07,wet:.75,pan}));break;
+      case'dawn':[60,64,67,72,76,79].forEach((n,i)=>tone({f:midi(n),type:'triangle',dur:1.2,vol:.07,delay:i*.16,wet:.85}));break;
       case'click':tone({f:1200,dur:.05,vol:.04,wet:.1});break;
     }}
   function setMuted(m){muted=m;try{localStorage.setItem(KEY,m?'1':'0')}catch(e){}if(ctx)master.gain.setTargetAtTime(m?0:.8,ctx.currentTime,.05)}
@@ -263,6 +277,7 @@ const toWorld=(x,y)=>({x:(x-ox)/sc,y:(y-oy)/sc});
 // ---------- state ----------
 let state='title',game=null,sim=null,mode='normal',today=FFCore.dateKey(),parts=[],banners=[],shake=0,hitFlash=0,overInfo=null,lastLevel=1;
 const keys={},target={x:W/2,y:H/2};let mouseFlare=false,keyFlare=false,touchFlare=false,usingKeys=false,isTouch=false;
+if(matchMedia('(pointer: coarse)').matches||navigator.maxTouchPoints>0){isTouch=true;document.body.classList.add('touch')}
 const bestKey=m=>m==='daily'?'fireflyDaily_'+today:'fireflyBest';
 const getBest=m=>+LS.get(bestKey(m))||0;
 
@@ -273,18 +288,58 @@ const trees=[];{let x=-20;while(x<W+40){trees.push({x,h:rnd(120,260),w:rnd(50,11
 const skyStars=Array.from({length:220},()=>({x:Math.random(),y:Math.random(),r:Math.random()*1.4+.2,t:Math.random()*6}));
 const decor=Array.from({length:14},()=>({x:Math.random()*W,y:rnd(H*.35,H*.85),ph:Math.random()*6,s:rnd(.2,.6)}));
 
+// Meadow journal: eight lines, caught on silver motes, kept in this toy's own key.
+const JKEY='firefly-night.v1';
+const MEMORIES=[
+  'The grass kept yesterday\'s warmth.',
+  'A moth forgot which lantern was home.',
+  'The pond held the moon and would not give it back.',
+  'Somewhere a frog counted to three and stopped.',
+  'The web was only a drawing until it was not.',
+  'Dew tasted like the hour before dawn.',
+  'Your own light was enough to read by.',
+  'The meadow learned your name and said nothing.'
+];
+const COACH=[
+  'Drag, or use the arrows, to steer.',
+  'Green dew keeps your light. Gold is worth the chase.',
+  'Hold to flare. A silver mote stays in the journal.'
+];
+function loadJournal(){
+  const j={mem:[],dawn:0,coach:0};
+  try{
+    const o=JSON.parse(LS.get(JKEY)||'{}');
+    if(o&&Array.isArray(o.mem))j.mem=[...new Set(o.mem.filter(n=>Number.isInteger(n)&&n>=0&&n<MEMORIES.length))];
+    if(o&&o.dawn)j.dawn=1;
+    if(o&&o.coach)j.coach=1;
+  }catch(e){}
+  return j;
+}
+let journal=loadJournal();
+function saveJournal(){LS.set(JKEY,JSON.stringify({mem:journal.mem,dawn:journal.dawn?1:0,coach:journal.coach?1:0}))}
+let silver=null,silverT=7,coachI=0,coachT=0,runNew=[];
+
 // ---------- screens ----------
 function fmtTime(t){const m=Math.floor(t/60),s=Math.floor(t%60);return m+':'+String(s).padStart(2,'0')}
+function memHtml(){return MEMORIES.map((line,i)=>'<p class="mem'+(journal.mem.includes(i)?'':' off')+'">'+(journal.mem.includes(i)?line:(i+1)+'.')+'</p>').join('')}
 function showTitle(){state='title';game=null;sim=null;setPlayUI(false);
   ui.innerHTML='<div class="panel"><h1>Firefly Night</h1><p class="sub">a little night out in the meadow</p>'+
-  '<p>Your glow fades. Drink <b style="color:#b8ff7a">dew motes</b> to stay bright, chain them for combos, grab the rare <b style="color:#ffd75a">gold</b> ones.'+
-  ' Avoid spider webs, bump-happy moths and, after a while, <b style="color:#9fd98a">frogs</b> whose eyes glow before they strike.'+
-  ' <b>Flare</b> to scare moths and dazzle frogs, but it burns your light.</p>'+
+  '<p>Your glow fades. Drink the green dew to stay bright, and chain it for combos. Gold dew is rare and worth more.</p>'+
+  '<p>Avoid spider webs and moths. Frogs wake later: their eyes glow before they strike.</p>'+
+  '<p>Flare to scare moths and dazzle frogs. It burns your light. Silver motes are memories, and they stay.</p>'+
+  '<p class="sub">Sound starts quiet. Tap the speaker when you want it.</p>'+
   '<div class="btns"><button class="b" id="bPlay">Play<small>Best '+getBest('normal')+'</small></button>'+
-  '<button class="b gold" id="bDaily">Daily challenge<small>'+today+' · best '+getBest('daily')+'</small></button></div>'+
+  '<button class="b gold" id="bDaily">Daily challenge<small>'+today+' · best '+getBest('daily')+'</small></button>'+
+  '<button class="b" id="bJournal">Journal<small>'+journal.mem.length+' / '+MEMORIES.length+'</small></button></div>'+
+  (journal.dawn?'<p class="newbest">The meadow remembers you.</p>':'')+
   '<p class="keys">Mouse / touch: steer · Hold click, Space or the FLARE button: flare · Arrows/WASD also steer<br>P / Esc: pause · M: sound · Enter: play · D: daily</p></div>';
   document.getElementById('bPlay').onclick=()=>startGame('normal');
-  document.getElementById('bDaily').onclick=()=>startGame('daily');}
+  document.getElementById('bDaily').onclick=()=>startGame('daily');
+  document.getElementById('bJournal').onclick=showJournal;}
+function showJournal(){state='journal';setPlayUI(false);
+  ui.innerHTML='<div class="panel scroll"><h2>Meadow journal</h2><p class="sub">'+journal.mem.length+' / '+MEMORIES.length+(journal.dawn?' · The meadow remembers you.':'')+'</p>'+memHtml()+
+  '<div class="btns"><button class="b" id="bBack">Title</button></div></div>';
+  document.getElementById('bBack').onclick=showTitle;}
 function showPause(){ui.innerHTML='<div class="panel"><h2>Paused</h2><p>'+(mode==='daily'?'Daily challenge '+today:'Free flight')+' · '+fmtTime(game.g.time)+' · score '+game.g.score+'</p>'+
   '<div class="btns"><button class="b" id="bRes">Resume (P)</button><button class="b" id="bQuit">Quit to title</button></div></div>';
   document.getElementById('bRes').onclick=()=>togglePause();document.getElementById('bQuit').onclick=()=>{SFX.setPaused(false);showTitle()}}
@@ -295,7 +350,9 @@ function showOver(){const g=game.g,s=g.stats,o=overInfo;
   '<span>Survived</span><span>'+fmtTime(g.time)+'</span><span>Night reached</span><span>'+g.level+'</span>'+
   '<span>Dew drunk</span><span>'+s.motes+' ('+s.gold+' gold)</span><span>Best combo</span><span>x'+g.bestCombo+'</span>'+
   '<span>Moths chased off</span><span>'+s.moths+'</span><span>Frogs dazzled</span><span>'+s.frogs+'</span>'+
-  '<span>Moth bumps</span><span>'+s.hits+'</span><span>Time flaring</span><span>'+s.flareTime.toFixed(1)+' s</span></div>'+
+  '<span>Moth bumps</span><span>'+s.hits+'</span><span>Time flaring</span><span>'+s.flareTime.toFixed(1)+' s</span>'+
+  '<span>Memories</span><span>'+journal.mem.length+' / '+MEMORIES.length+'</span></div>'+
+  (runNew.length?'<p class="sub">'+runNew.map(i=>MEMORIES[i]).join(' ')+'</p>':'')+
   '<div class="btns"><button class="b" id="bAgain">Fly again<small>Enter</small></button>'+
   '<button class="b gold" id="bOther">'+(mode==='daily'?'Free flight':'Daily challenge')+'<small>'+(mode==='daily'?'N':'D')+'</small></button>'+
   '<button class="b" id="bTitle">Title<small>T</small></button></div></div>';
@@ -306,7 +363,14 @@ function setPlayUI(on){pauseBtn.style.display=on?'flex':'none';flareBtn.classLis
 function startGame(m){SFX.init();SFX.play('click');mode=m;today=FFCore.dateKey();
   sim=FFCore.create({mode:m,seed:m==='daily'?FFCore.dailySeed(today):undefined});game=sim;
   target.x=W/2;target.y=H/2;parts=[];banners=[{text:m==='daily'?'Daily challenge · '+today:'Night 1',t:2.4}];lastLevel=1;shake=0;hitFlash=0;
+  silver=null;silverT=6;runNew=[];
+  if(!journal.coach){coachI=0;coachT=4.4;journal.coach=1;saveJournal()}else coachT=0;
   state='play';ui.innerHTML='';setPlayUI(true);SFX.setPaused(false);SFX.setIntensity(1)}
+function showDawn(){state='dawn';SFX.play('dawn');setPlayUI(false);
+  ui.innerHTML='<div class="panel scroll"><h2>Dawn</h2><p class="sub">The meadow remembers you.</p>'+memHtml()+
+  '<div class="btns"><button class="b" id="bKeep">Keep flying</button><button class="b" id="bTitle2">Title</button></div></div>';
+  document.getElementById('bKeep').onclick=()=>{state='play';ui.innerHTML='';setPlayUI(true);last=performance.now()};
+  document.getElementById('bTitle2').onclick=()=>{SFX.setPaused(false);showTitle()}}
 function togglePause(){if(state==='play'){state='paused';SFX.setPaused(true);showPause();setPlayUI(false);pauseBtn.style.display='flex'}
   else if(state==='paused'){state='play';SFX.setPaused(false);ui.innerHTML='';setPlayUI(true);last=performance.now()}}
 function endGame(){state='over';const g=game.g,best=getBest(mode),nb=g.score>best;
@@ -334,6 +398,8 @@ flareBtn.addEventListener('mousedown',e=>{e.stopPropagation();touchFlare=true;fl
 flareBtn.addEventListener('mouseup',()=>{touchFlare=false;flareBtn.classList.remove('on')});
 addEventListener('keydown',e=>{SFX.init();const c=e.code;keys[c]=true;
   if(c==='KeyM'){SFX.setMuted(!SFX.isMuted());updMute();return}
+  if(state==='journal'&&(c==='Escape'||c==='KeyT')){showTitle();return}
+  if(state==='dawn'&&(c==='Escape'||c==='Enter')){const b=document.getElementById(c==='Enter'?'bKeep':'bTitle2');if(b)b.click();return}
   if(c==='KeyP'||c==='Escape'){if(state==='play'||state==='paused')togglePause();else if(state==='over'&&c==='Escape')showTitle();return}
   if(c==='Space'){e.preventDefault();if(state==='play')keyFlare=true;else if(state==='title')startGame('normal');return}
   if(state==='title'){if(c==='Enter')startGame('normal');if(c==='KeyD')startGame('daily')}
@@ -372,7 +438,29 @@ function tick(dt){
   parts=parts.filter(p=>p.life>0);if(parts.length>900)parts.splice(0,parts.length-900);
   if(banners.length){banners[0].t-=dt;if(banners[0].t<=0)banners.shift()}
   hitFlash=Math.max(0,hitFlash-dt*2.5);
+  if(state==='play'&&coachT>0){coachT-=dt;if(coachT<=0){coachI++;if(coachI<COACH.length)coachT=4.4}}
   if(state!=='play'||!game)return;
+  const g0=game.g;
+  silverT-=dt;
+  if(!silver&&silverT<=0){
+    let x,y,tries=0;
+    do{x=rnd(50,W-50);y=rnd(50,H-140);tries++}
+    while(tries<16&&(Math.hypot(x-g0.fly.x,y-g0.fly.y)<100||g0.webs.some(w=>Math.hypot(w.x-x,w.y-y)<w.r+24)));
+    silver={x,y,age:0,life:16,ph:Math.random()*6.28};
+  }
+  if(silver){
+    silver.age+=dt;
+    if(Math.hypot(silver.x-g0.fly.x,silver.y-g0.fly.y)<28){
+      const id=MEMORIES.findIndex((_,i)=>!journal.mem.includes(i));
+      if(id>=0){
+        journal.mem.push(id);runNew.push(id);g0.score+=40;saveJournal();
+        popText(silver.x,silver.y-16,'remembered','#d7ecff',18);
+        SFX.play('memory',{x:silver.x});shake=Math.max(shake,6);
+        if(journal.mem.length===MEMORIES.length&&!journal.dawn){journal.dawn=1;saveJournal();silver=null;showDawn();return}
+      }else{g0.score+=8;popText(silver.x,silver.y-16,'+8','#d7ecff',16);SFX.play('memory',{x:silver.x})}
+      burst(silver.x,silver.y,28,'#d7ecff',220);silver=null;silverT=id>=0?18:12;
+    }else if(silver.age>silver.life){burst(silver.x,silver.y,8,'#8aa4c8',40);silver=null;silverT=8}
+  }
   const g=game.g;
   if(usingKeys||keys.ArrowLeft||keys.ArrowRight||keys.ArrowUp||keys.ArrowDown||keys.KeyA||keys.KeyD||keys.KeyW||keys.KeyS){
     const kx=(keys.ArrowRight||keys.KeyD?1:0)-(keys.ArrowLeft||keys.KeyA?1:0),ky=(keys.ArrowDown||keys.KeyS?1:0)-(keys.ArrowUp||keys.KeyW?1:0);
@@ -408,17 +496,63 @@ function draw(t){
     for(const fr of g.frogs)drawFrogBody(g,fr,t)}
   // grass
   cx.lineWidth=3;for(const b of grass){const sw=Math.sin(t*b.s+b.x*.01)*8;cx.strokeStyle=b.c;cx.beginPath();cx.moveTo(b.x,H+5);cx.quadraticCurveTo(b.x+sw/2,H-b.h/2,b.x+sw,H-b.h);cx.stroke()}
-  if(game){const g=game.g;for(const fr of g.frogs)drawTongue(g,fr,t);if(!g.over||state==='play')drawFly(g,t);drawParts();drawHUD(g,t)}
+  if(game){const g=game.g;for(const fr of g.frogs)drawTongue(g,fr,t);if(!g.over||state==='play')drawFly(g,t);drawSilver(t);drawParts()}
   else drawParts();
-  for(const b of banners.slice(0,1)){b.t0=b.t0||b.t;const a=Math.min(1,b.t*1.5,(b.t0-b.t)*3+.15);cx.globalAlpha=clamp(a,0,1);cx.fillStyle=b.col||'#dfff8a';cx.font='italic 34px Georgia';cx.textAlign='center';cx.shadowColor='#7f3';cx.shadowBlur=14;cx.fillText(b.text,W/2,H*.32);cx.shadowBlur=0;cx.textAlign='left'}cx.globalAlpha=1;
   cx.restore();
   // screen-space vignettes
   cx.setTransform(dpr,0,0,dpr,0,0);
   if(game&&state==='play'){const gl=game.g.fly.glow;let a=0;if(gl<.25)a=(.25-gl)/.25*(.45+.2*Math.sin(t*8));
     if(a>0||hitFlash>0){const v=cx.createRadialGradient(SW/2,SH/2,Math.min(SW,SH)*.3,SW/2,SH/2,Math.max(SW,SH)*.7);
       v.addColorStop(0,'rgba(120,20,20,0)');v.addColorStop(1,'rgba(150,30,20,'+clamp(a+hitFlash*.5,0,.8)+')');cx.fillStyle=v;cx.fillRect(0,0,SW,SH)}}
-  if(state==='paused'||state==='title'||state==='over'){cx.fillStyle='rgba(3,5,12,.35)';cx.fillRect(0,0,SW,SH)}
+  if(state==='paused'||state==='title'||state==='over'||state==='journal'||state==='dawn'){cx.fillStyle='rgba(3,5,12,.35)';cx.fillRect(0,0,SW,SH)}
+  if(game&&(state==='play'||state==='paused'))drawScreenChrome(t);
 }
+function wrapLines(text,maxW){const words=String(text).split(' '),lines=[],add=s=>{if(s)lines.push(s)};let cur='';
+  for(const w of words){const n=cur?cur+' '+w:w;if(cx.measureText(n).width>maxW&&cur){add(cur);cur=w}else cur=n}add(cur);return lines}
+function drawScreenChrome(t){
+  const g=game.g;
+  cx.setTransform(dpr,0,0,dpr,0,0);
+  cx.textAlign='left';cx.textBaseline='alphabetic';
+  cx.shadowColor='rgba(0,0,0,.75)';cx.shadowBlur=6;
+  cx.fillStyle='#e8f3c8';cx.font='600 18px Georgia,serif';
+  cx.fillText('Score '+g.score,14,78);
+  cx.font='16px Georgia,serif';
+  cx.fillText('Night '+g.level+'   '+fmtTime(g.time)+'   Best '+Math.max(getBest(mode),g.score),14,102);
+  cx.fillStyle='#d7ecff';
+  cx.fillText('Memories '+journal.mem.length+' / '+MEMORIES.length,14,126);
+  if(g.combo>1){cx.fillStyle='#ffd75a';cx.font='18px Georgia,serif';cx.fillText('combo x'+g.combo,14,152);
+    cx.fillStyle='rgba(255,215,90,.7)';cx.fillRect(14,158,90*clamp(g.comboT/g.P.comboWindow,0,1),4)}
+  if(mode==='daily'){cx.fillStyle='#ffd75a';cx.font='italic 16px Georgia,serif';cx.textAlign='center';cx.fillText('Daily challenge · '+today,SW/2,78);cx.textAlign='left'}
+  const barW=Math.min(260,SW-140),barX=(SW-barW)/2,barY=SH-(isTouch?136:40),gl=g.fly.glow;
+  cx.shadowBlur=0;cx.fillStyle='rgba(0,0,0,.5)';cx.fillRect(barX,barY,barW,12);
+  cx.fillStyle=gl<.25?(Math.sin(t*10)>0?'#ff8a5a':'#ff5a3a'):g.flaring?'#fff8c8':'#cfff6a';
+  cx.fillRect(barX,barY,barW*clamp(gl,0,1),12);
+  cx.fillStyle='#e7f6c8';cx.font='15px Georgia,serif';cx.textAlign='center';cx.fillText('Glow',SW/2,barY-8);cx.textAlign='left';
+  if(state==='play'&&coachT>0&&COACH[coachI]){
+    cx.font='16px Georgia,serif';
+    const maxW=Math.min(480,SW-36),lines=wrapLines(COACH[coachI],maxW);
+    const bw=maxW+28,bh=lines.length*24+22,bx=(SW-bw)/2,by=Math.max(168,barY-bh-18);
+    cx.fillStyle='rgba(6,10,22,.86)';cx.fillRect(bx,by,bw,bh);
+    cx.strokeStyle='rgba(207,255,106,.4)';cx.lineWidth=1;cx.strokeRect(bx+.5,by+.5,bw-1,bh-1);
+    cx.fillStyle='#e8f3c8';cx.textAlign='center';
+    lines.forEach((ln,i)=>cx.fillText(ln,SW/2,by+26+i*24));
+    cx.textAlign='left';
+  }
+  if(banners[0]&&(state==='play'||state==='paused')){
+    const b=banners[0];b.t0=b.t0||b.t;const a=Math.min(1,b.t*1.5,(b.t0-b.t)*3+.15);
+    cx.globalAlpha=clamp(a,0,1);cx.fillStyle=b.col||'#dfff8a';
+    cx.font='italic '+Math.round(Math.max(20,Math.min(30,SW/26)))+'px Georgia,serif';
+    cx.textAlign='center';cx.shadowColor='#7f3';cx.shadowBlur=12;
+    cx.fillText(b.text,SW/2,Math.max(168,oy+Math.min(H*sc*.28,150)));
+    cx.shadowBlur=0;cx.textAlign='left';cx.globalAlpha=1;
+  }
+  cx.shadowBlur=0;
+}
+function drawSilver(t){if(!silver)return;const m=silver,y=m.y+Math.sin(t*2+m.ph)*4,a=m.age>m.life-2.5?.45+.55*Math.abs(Math.sin(t*8)):1;
+  const rg=cx.createRadialGradient(m.x,y,0,m.x,y,28);rg.addColorStop(0,'rgba(215,236,255,'+(.85*a)+')');rg.addColorStop(1,'rgba(215,236,255,0)');
+  cx.fillStyle=rg;cx.beginPath();cx.arc(m.x,y,28,0,7);cx.fill();
+  cx.strokeStyle='rgba(230,244,255,'+(.45*a)+')';cx.lineWidth=1.5;cx.beginPath();cx.arc(m.x,y,12+Math.sin(t*3)*2,0,7);cx.stroke();
+  cx.fillStyle='rgba(255,255,255,'+(.95*a)+')';cx.beginPath();cx.arc(m.x,y,3.2,0,7);cx.fill()}
 function drawWebs(g,t){for(const w of g.webs){const fade=Math.min(w.grow,clamp((w.life-w.age)/2.5,0,1)),r=w.r*(.3+.7*w.grow);
   cx.strokeStyle='rgba(200,210,230,'+(.35*fade)+')';cx.lineWidth=1;
   for(let k=0;k<8;k++){const a=w.rot+k*Math.PI/4;cx.beginPath();cx.moveTo(w.x,w.y);cx.lineTo(w.x+Math.cos(a)*r,w.y+Math.sin(a)*r);cx.stroke()}
@@ -470,21 +604,13 @@ function drawParts(){for(const p of parts){cx.globalAlpha=clamp(p.life,0,1);
   if(p.ring){const r=p.r0+(p.r1-p.r0)*(1-p.life);cx.strokeStyle=p.col;cx.lineWidth=3*p.life;cx.beginPath();cx.arc(p.x,p.y,r,0,7);cx.stroke()}
   else if(p.text){cx.fillStyle=p.col;cx.font=(p.size||16)+'px Georgia';cx.textAlign='center';cx.fillText(p.text,p.x,p.y);cx.textAlign='left'}
   else{cx.fillStyle=p.col;cx.fillRect(p.x-p.sz/2,p.y-p.sz/2,p.sz,p.sz)}}cx.globalAlpha=1}
-function drawHUD(g,t){cx.shadowColor='#9f3';cx.shadowBlur=6;cx.fillStyle='#e8f3c8';cx.font='20px Georgia';cx.fillText('Score '+g.score,16,30);
-  cx.font='15px Georgia';cx.fillText('Night '+g.level+'   '+fmtTime(g.time)+'   Best '+Math.max(getBest(mode),0),16,52);
-  if(g.combo>1){cx.fillStyle='#ffd75a';cx.font='18px Georgia';cx.fillText('combo x'+g.combo,16,76);cx.fillStyle='rgba(255,215,90,.6)';cx.fillRect(16,82,80*clamp(g.comboT/g.P.comboWindow,0,1),3)}
-  if(mode==='daily'){cx.fillStyle='#ffd75a';cx.font='italic 14px Georgia';cx.textAlign='center';cx.fillText('Daily challenge · '+today,W/2,24);cx.textAlign='left'}
-  cx.shadowBlur=0;const gl=g.fly.glow;
-  cx.fillStyle='rgba(0,0,0,.35)';cx.fillRect(W/2-102,H-28,204,12);cx.fillStyle='rgba(255,255,255,.1)';cx.fillRect(W/2-100,H-26,200,8);
-  cx.fillStyle=gl<.25?(Math.sin(t*10)>0?'#ff8a5a':'#ff5a3a'):g.flaring?'#fff8c8':'#cfff6a';cx.fillRect(W/2-100,H-26,200*gl,8)}
-
 // test hooks (used by the headless check; harmless in normal play)
-window.FF={startGame,showTitle,togglePause,state:()=>state,game:()=>game,setTarget:(x,y,fl)=>{target.x=x;target.y=y;mouseFlare=!!fl},tick,draw};
+window.FF={startGame,showTitle,showJournal,togglePause,state:()=>state,game:()=>game,journal:()=>JSON.parse(JSON.stringify(journal)),setTarget:(x,y,fl)=>{target.x=x;target.y=y;mouseFlare=!!fl},silver:()=>silver?{x:silver.x,y:silver.y}:null,tick,draw};
 showTitle();requestAnimationFrame(loop);
 })();
 </script><!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'en'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"· best":"· Bestwert","best":"Bestwert","· score":"· Punkte","score":"Punkte","a little night out in the meadow":"ein kleiner Nachtausflug auf die Wiese","Avoid spider webs, bump-happy moths and, after a while,":"Weiche Spinnennetzen und stossfreudigen Motten aus und, nach einer Weile,","Best":"Beste","Best combo":"Beste Kombo","best!":"Bestwert!","bump!":"Stoss!","Caught in a web":"Im Netz gefangen","combo x":"Kombo ×","Daily":"Täglich","Daily best":"Tagesbestwert","Daily challenge":"Tagesaufgabe","Daily challenge ·":"Tagesaufgabe ·","dazzled +":"geblendet +","Dew drunk":"Tau getrunken","dew motes":"Tautropfen","Firefly Night":"Glühwürmchen-Nacht","Flare":"Aufblitzen","Fly again":"Nochmal fliegen","Free flight":"Freiflug","Frogs dazzled":"Frösche geblendet","Keys":"Tasten","Mode":"Modus","Moth bumps":"Mottenstösse","Moths chased off":"Motten verscheucht","Mouse / touch: steer · Hold click, Space or the FLARE button: flare · Arrows/WASD also steer":"Maus / Touch: steuern · Klick halten, Leertaste oder FLARE-Knopf: aufblitzen · Pfeile/WASD steuern auch","New":"Neu","Night":"Nacht","Night 1":"Nacht 1","Night #":"Nacht #","Night reached":"Nacht erreicht","P / Esc: pause · M: sound · Enter: play · D: daily":"P / Esc: Pause · M: Ton · Enter: Spielen · D: Tagesaufgabe","Paused":"Pausiert","Play":"Spielen","Quit to title":"Zum Titel","Score":"Punkte","Snapped up by a frog":"Von einem Frosch geschnappt","Sound":"Ton","Survived":"Überlebt","The frogs are awake…":"Die Frösche sind wach…","Time flaring":"Zeit aufgeblitzt","Title":"Titel","to scare moths and dazzle frogs, but it burns your light.":"um Motten zu verscheuchen und Frösche zu blenden, aber es verbrennt dein Licht.","to stay bright, chain them for combos, grab the rare":"um hell zu bleiben, reihe sie für Kombos aneinander, schnapp dir die seltenen","whose eyes glow before they strike.":"deren Augen glühen, bevor sie zuschlagen.","Your glow fades. Drink":"Dein Leuchten schwindet. Trinke","Your light went out":"Dein Licht ist erloschen","Sound (M)":"Ton (M)","Resume (P)":"Weiter (P)","(key":"(Taste","Buff":"Stärkung","Drain":"Aussaugen","Fade":"Verblassen","Glow":"Glanz"}/*DICT*/;
+var SRC=/*SRC*/'en'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"· best":"· Bestwert","best":"Bestwert","· score":"· Punkte","score":"Punkte","a little night out in the meadow":"ein kleiner Nachtausflug auf die Wiese","Avoid spider webs, bump-happy moths and, after a while,":"Weiche Spinnennetzen und stossfreudigen Motten aus und, nach einer Weile,","Best":"Beste","Best combo":"Beste Kombo","best!":"Bestwert!","bump!":"Stoss!","Caught in a web":"Im Netz gefangen","combo x":"Kombo ×","Daily":"Täglich","Daily best":"Tagesbestwert","Daily challenge":"Tagesaufgabe","Daily challenge ·":"Tagesaufgabe ·","dazzled +":"geblendet +","Dew drunk":"Tau getrunken","dew motes":"Tautropfen","Firefly Night":"Glühwürmchen-Nacht","Flare":"Aufblitzen","Fly again":"Nochmal fliegen","Free flight":"Freiflug","Frogs dazzled":"Frösche geblendet","Keys":"Tasten","Mode":"Modus","Moth bumps":"Mottenstösse","Moths chased off":"Motten verscheucht","Mouse / touch: steer · Hold click, Space or the FLARE button: flare · Arrows/WASD also steer":"Maus / Touch: steuern · Klick halten, Leertaste oder BLITZ-Knopf: aufblitzen · Pfeile/WASD steuern auch","New":"Neu","Night":"Nacht","Night 1":"Nacht 1","Night #":"Nacht #","Night reached":"Nacht erreicht","P / Esc: pause · M: sound · Enter: play · D: daily":"P / Esc: Pause · M: Ton · Enter: Spielen · D: Tagesaufgabe","Paused":"Pausiert","Play":"Spielen","Quit to title":"Zum Titel","Score":"Punkte","Snapped up by a frog":"Von einem Frosch geschnappt","Sound":"Ton","Survived":"Überlebt","The frogs are awake…":"Die Frösche sind wach…","Time flaring":"Zeit aufgeblitzt","Title":"Titel","to scare moths and dazzle frogs, but it burns your light.":"um Motten zu verscheuchen und Frösche zu blenden, aber es verbrennt dein Licht.","to stay bright, chain them for combos, grab the rare":"um hell zu bleiben, reihe sie für Kombos aneinander, schnapp dir die seltenen","whose eyes glow before they strike.":"deren Augen glühen, bevor sie zuschlagen.","Your glow fades. Drink":"Dein Leuchten schwindet. Trinke","Your light went out":"Dein Licht ist erloschen","Sound (M)":"Ton (M)","Resume (P)":"Weiter (P)","(key":"(Taste","Buff":"Stärkung","Drain":"Aussaugen","Fade":"Verblassen","Glow":"Leuchten","Your glow fades. Drink the green dew to stay bright, and chain it for combos. Gold dew is rare and worth more.":"Dein Leuchten schwindet. Trinke den grünen Tau, um hell zu bleiben, und reihe ihn für Kombos aneinander. Goldener Tau ist selten und mehr wert.","Avoid spider webs and moths. Frogs wake later: their eyes glow before they strike.":"Weiche Spinnennetzen und Motten aus. Frösche wachen später: ihre Augen glühen, bevor sie zuschlagen.","Flare to scare moths and dazzle frogs. It burns your light. Silver motes are memories, and they stay.":"Blitze auf, um Motten zu verscheuchen und Frösche zu blenden. Es verbrennt dein Licht. Silberne Tropfen sind Erinnerungen, und sie bleiben.","Sound starts quiet. Tap the speaker when you want it.":"Der Ton beginnt leise. Tippe den Lautsprecher, wenn du ihn willst.","Journal":"Tagebuch","Meadow journal":"Wiesentagebuch","The meadow remembers you.":"Die Wiese erinnert sich an dich.","Dawn":"Morgengrauen","Keep flying":"Weiterfliegen","Memories":"Erinnerungen","remembered":"gemerkt","FLARE":"BLITZ","Drag, or use the arrows, to steer.":"Ziehe, oder nimm die Pfeile, zum Steuern.","Green dew keeps your light. Gold is worth the chase.":"Grüner Tau hält dein Licht. Gold ist die Jagd wert.","Hold to flare. A silver mote stays in the journal.":"Halte zum Aufblitzen. Ein silberner Tropfen bleibt im Tagebuch.","The grass kept yesterday's warmth.":"Das Gras hat die Wärme von gestern behalten.","A moth forgot which lantern was home.":"Eine Motte vergass, welche Laterne daheim war.","The pond held the moon and would not give it back.":"Der Teich hielt den Mond und gab ihn nicht zurück.","Somewhere a frog counted to three and stopped.":"Irgendwo zählte ein Frosch bis drei und hörte auf.","The web was only a drawing until it was not.":"Das Netz war nur eine Zeichnung, bis es keine mehr war.","Dew tasted like the hour before dawn.":"Tau schmeckte nach der Stunde vor dem Morgengrauen.","Your own light was enough to read by.":"Dein eigenes Licht genügte zum Lesen.","The meadow learned your name and said nothing.":"Die Wiese lernte deinen Namen und sagte nichts.","Night #  (+#)":"Nacht #  (+#)","combo x#":"Kombo ×#","combo x#!":"Kombo ×#!","dazzled +#":"geblendet +#","Memories # / #":"Erinnerungen # / #","New best!":"Neuer Bestwert!","New daily best!":"Neuer Tagesbestwert!","# (# gold)":"# (# Gold)"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
@@ -521,7 +647,7 @@ function apply(l){
  try{window.dispatchEvent(new CustomEvent('pblangchange',{detail:l}))}catch(e){}}
 function ui(){
  var st=document.createElement('style');var pos={tr:'top:8px;right:8px',tl:'top:8px;left:8px',br:'bottom:8px;right:8px',bl:'bottom:8px;left:8px'}[CORNER]||'top:8px;right:8px';
- st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:36px;min-width:72px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:36px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
+ st.textContent='#pb-lang{position:fixed;'+pos+';z-index:2147483000;display:flex;align-items:center;height:44px;min-width:88px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(10,14,28,.72);color:#e8eeff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;cursor:pointer;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.88}#pb-lang:hover,#pb-lang:focus-visible{opacity:1}#pb-lang span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;min-width:44px;color:#e8eeff;opacity:.6}#pb-lang span.on{background:#ffe27a;color:#0b0f1e;opacity:1}';
  document.head.appendChild(st);
  var b=document.createElement('button');b.id='pb-lang';b.type='button';b.innerHTML='<span data-l="en">EN</span><span data-l="de">DE</span>';
  b.addEventListener('click',function(e){e.stopPropagation();var n=lang==='en'?'de':'en';try{localStorage.setItem(KEY,n)}catch(_){}apply(n)});
