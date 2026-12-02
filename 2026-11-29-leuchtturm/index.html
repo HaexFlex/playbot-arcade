@@ -126,6 +126,7 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   let audioOn = false, muted = true, ac = null, master = null, seaOn = false, lastHorn = -100;
   let last = 0;
   let logDirty = true;
+  let woke = 0;
 
   function $(id) { return document.getElementById(id); }
   function hash(s) {
@@ -328,7 +329,17 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
       }).slice(-40);
     }
     if (state.night !== day) {
-      state.nights += 1;
+      let add = 1;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(state.night)) {
+        const a = new Date(state.night + 'T12:00:00');
+        const b = new Date(day + 'T12:00:00');
+        const diff = Math.round((b.getTime() - a.getTime()) / 86400000);
+        if (diff > 0) {
+          add = Math.min(3, diff);
+          woke = add;
+        }
+      }
+      state.nights += add;
       state.night = day;
     }
     state.paperSeen = [];
@@ -600,6 +611,14 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
     ctx.beginPath();
     ctx.arc(lamp.x, lamp.y, Math.max(4, W * 0.012), 0, 7);
     ctx.fill();
+    const kept = Math.max(0, Math.min(7, state.nights | 0));
+    const gap = Math.max(8, Math.min(14, (W - 24) / 8));
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.arc(12 + i * gap, 14, 3.4, 0, 7);
+      ctx.fillStyle = i < kept ? '#f0d48a' : 'rgba(240,212,138,.28)';
+      ctx.fill();
+    }
     const dock = P(DOCKX, DOCKY);
     ctx.strokeStyle = '#8a7352';
     ctx.lineWidth = 3;
@@ -681,16 +700,21 @@ button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-heigh
   function paint() {
     const L = lang === 'en';
     $('port').textContent = L ? portEn : portDe;
+    const week = (state.nights | 0) >= 7;
     $('stats').textContent = L
-      ? 'Ships guided: ' + state.guided + ' · Nights kept: ' + state.nights
-      : 'Geleitete Schiffe: ' + state.guided + ' · Nächte: ' + state.nights;
+      ? 'Ships guided: ' + state.guided + ' · Nights kept: ' + state.nights + (week ? ' · The tower knows your hand.' : '')
+      : 'Geleitete Schiffe: ' + state.guided + ' · Nächte: ' + state.nights + (week ? ' · Der Turm kennt deine Hand.' : '');
     const fog = fogAmt();
     const watch = state.log.filter(function (e) { return e.watch; }).slice(-1)[0];
     $('note').textContent = closed && watch
       ? (L ? watch.en : watch.de)
-      : (fog > 0.35
-        ? (L ? 'Fog on the water. The beam reaches less far.' : 'Nebel über dem Wasser. Der Strahl reicht weniger weit.')
-        : (L ? 'A clear night.' : 'Eine klare Nacht.'));
+      : woke
+        ? (L
+          ? 'While you were away, ' + woke + (woke === 1 ? ' night passed. The lamps kept count.' : ' nights passed. The lamps kept count.')
+          : 'Während du weg warst, ' + (woke === 1 ? 'verging eine Nacht. Die Lampen haben mitgezählt.' : 'vergingen ' + woke + ' Nächte. Die Lampen haben mitgezählt.'))
+        : (fog > 0.35
+          ? (L ? 'Fog on the water. The beam reaches less far.' : 'Nebel über dem Wasser. Der Strahl reicht weniger weit.')
+          : (L ? 'A clear night.' : 'Eine klare Nacht.'));
     $('bWatch').disabled = closed;
     const soundOn = !muted;
     $('bMute').textContent = soundOn ? 'Ton an' : 'Ton aus';

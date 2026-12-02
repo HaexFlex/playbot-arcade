@@ -45,7 +45,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   <header>
     <a id="back" href="../">Zurück</a>
     <h1>Das Fundbüro</h1>
-    <p id="clockLabel">Die Uhr tickt leise, sobald du da bist.</p>
+    <p id="clockLabel" data-gen>Die Uhr tickt leise, sobald du da bist.</p>
   </header>
   <div id="stage"><canvas id="view" aria-label="Regale im Fundbüro"></canvas></div>
   <div id="talk">
@@ -135,7 +135,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   const PLANES = { pfeil: ['Pfeil', 'dart'], gleiter: ['Gleiter', 'glider'], stunt: ['Stuntflieger', 'stunt plane'], hai: ['Haifisch', 'shark'] };
 
   let W = 2, H = 2, dpr = 1, items = [], hits = [], page = 0, sel = -1;
-  let own = { seen: [], book: [] };
+  let own = { seen: [], book: [], prev: [], visits: 0, news: -1, fresh: [] };
   let wrote = false, bookOpen = false, audioOn = false, actx = null, lastTick = 0, domKey = '', muted = true;
 
   function lang() {
@@ -157,17 +157,43 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
       const d = readRaw(OWN) || {};
       const seen = Array.isArray(d.seen) ? d.seen.filter(x => typeof x === 'string').slice(0, 80) : [];
       const book = Array.isArray(d.book) ? d.book.filter(x => x && typeof x.line === 'string').slice(0, 16) : [];
-      return { seen: seen, book: book.map(x => ({ line: x.line.slice(0, 80), t: Number(x.t) || 0 })), sound: d.sound === true };
-    } catch (e) { return { seen: [], book: [] }; }
+      const prev = Array.isArray(d.prev) ? d.prev.filter(x => typeof x === 'string').slice(0, 40) : [];
+      const visits = Math.max(0, Math.min(9999, d.visits | 0));
+      return { seen: seen, book: book.map(x => ({ line: x.line.slice(0, 80), t: Number(x.t) || 0 })), prev: prev, visits: visits, news: -1, fresh: [], sound: d.sound === true };
+    } catch (e) { return { seen: [], book: [], prev: [], visits: 0, news: -1, fresh: [] }; }
   }
   function saveOwn() {
     try {
-      localStorage.setItem(OWN, JSON.stringify({
-        seen: own.seen.slice(0, 80),
-        book: own.book.slice(0, 16),
-        sound: !muted
-      }));
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem(OWN) || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      prev.seen = own.seen.slice(0, 80);
+      prev.book = own.book.slice(0, 16);
+      prev.sound = !muted;
+      prev.prev = (own.prev || []).slice(0, 40);
+      prev.visits = own.visits | 0;
+      localStorage.setItem(OWN, JSON.stringify(prev));
     } catch (e) {}
+  }
+  function noteReturn() {
+    const known = Array.isArray(own.prev) ? own.prev : [];
+    const fresh = [];
+    if (own.visits) {
+      items.forEach(it => { if (it && known.indexOf(it.id) < 0) fresh.push(it.id); });
+    }
+    own.fresh = fresh.slice(0, 18);
+    own.news = own.visits ? fresh.length : -1;
+    own.prev = items.map(it => it.id).slice(0, 40);
+    own.visits = Math.min(9999, (own.visits | 0) + 1);
+    saveOwn();
+  }
+  function shelfCount() {
+    const set = [];
+    items.forEach(it => {
+      const p = String(it && it.id || '').split('|')[0];
+      if (p && set.indexOf(p) < 0) set.push(p);
+    });
+    return Math.min(8, set.length);
   }
   function fromISO(iso) {
     const p = String(iso || '').split('-').map(Number);
@@ -204,8 +230,24 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   function fromTrain(list) {
     const box = readRaw('nachtzug-box-v1');
     if (Array.isArray(box)) {
-      box.slice(0, 6).forEach(it => {
-        if (!it || typeof it.de !== 'string') return;
+      const routes = box.filter(it => it && it.route && typeof it.from === 'string' && it.from);
+      if (routes.length) {
+        const n = Math.min(6, routes.length);
+        const full = n >= 6;
+        const tag = found(
+          full ? 'Ein volles Streckenbuch, sechs Halte.' : (n === 1 ? 'Ein Streckenbuch mit einem Halt.' : 'Ein Streckenbuch mit ' + n + ' Halten.'),
+          full ? 'A full route book, six stops.' : (n === 1 ? 'A route book with one stop.' : 'A route book with ' + n + ' stops.'),
+          'im Nachtzug', 'on the night train', NIGHT
+        );
+        push(list, {
+          id: 'zug|strecke', draw: 'ticket',
+          de: tag.de, en: tag.en,
+          clerkDe: full ? 'Sechs Halte. Das Buch ist voll, ich lege es oben ins Regal.' : 'Jemand hat die Halte datiert, bevor der Zug weiterfuhr.',
+          clerkEn: full ? 'Six stops. The book is full, so I put it on the top shelf.' : 'Someone dated the stops before the train went on.'
+        });
+      }
+      box.filter(it => it && !it.route).slice(0, 4).forEach(it => {
+        if (typeof it.de !== 'string') return;
         const station = (String(it.de).match(/von ([^,]+),/) || [])[1] || '';
         const kind = it.kind === 'flower' ? 'flower' : (it.kind === 'note' || it.kind === 'last' ? 'note' : 'ticket');
         const what = kind === 'flower'
@@ -279,6 +321,19 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
         });
       }
     }
+    const watches = d.watches | 0;
+    if (watches > 0 && watches < 100000) {
+      const tag = found(
+        'Eine Wache, die ' + watches + '. am Leuchtturm.',
+        'A watch, the ' + watches + 'th at the lighthouse.',
+        'im Logbuch des Leuchtturms', 'in the lighthouse logbook', when
+      );
+      push(list, {
+        id: 'wacht|turm', draw: 'lamp', de: tag.de, en: tag.en,
+        clerkDe: 'Das Wetter ist weitergezogen. Die Wache steht im Buch.',
+        clerkEn: 'The weather moved on. The watch is in the book.'
+      });
+    }
   }
   function fromIslands(list) {
     const raw = readRaw('insel-atlas-v1');
@@ -290,11 +345,12 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
         'An island chart of ' + it.name + '.',
         'im Atlas', 'in the atlas', whenISO(it.date)
       );
+      const visits = it.visits | 0;
       push(list, {
         id: 'insel|' + (it.date || it.name), draw: 'island', who: it.name,
         de: tag.de, en: tag.en,
-        clerkDe: 'Eine Insel namens ' + it.name + '. Ich lege sie zu den Schiffen.',
-        clerkEn: 'An island called ' + it.name + '. I put it with the ships.'
+        clerkDe: 'Eine Insel namens ' + it.name + '. Ich lege sie zu den Schiffen.' + (visits > 1 ? ' Besuch ' + Math.min(99, visits) + '.' : ''),
+        clerkEn: 'An island called ' + it.name + '. I put it with the ships.' + (visits > 1 ? ' Visit ' + Math.min(99, visits) + '.' : '')
       });
     });
   }
@@ -308,11 +364,26 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
       burned ? 'A candle, burned down.' : 'A candle, still tall.',
       'im Danach', 'in the After', when
     );
+    const candles = Math.max(0, Math.min(99, d.candles | 0));
     push(list, {
       id: 'danach|kerze', draw: 'candle', de: tag.de, en: tag.en,
-      clerkDe: 'Sie wartet, auch wenn niemand im Zimmer ist.',
-      clerkEn: 'It waits, even when nobody is in the room.'
+      clerkDe: 'Sie wartet, auch wenn niemand im Zimmer ist.' + (candles > 0 ? ' ' + candles + ' Kerzen sind schon gewechselt.' : ''),
+      clerkEn: 'It waits, even when nobody is in the room.' + (candles > 0 ? ' ' + candles + ' candles have already been replaced.' : '')
     });
+    const ledger = Array.isArray(d.ledger) ? d.ledger.filter(x => typeof x === 'string' && x.trim()) : [];
+    if (ledger.length) {
+      const n = Math.min(8, ledger.length);
+      const tagL = found(
+        'Ein Blatt aus dem Zimmer, ' + n + ' Notizen.',
+        'A page from the room, ' + n + ' notes.',
+        'im Danach', 'in the After', when
+      );
+      push(list, {
+        id: 'danach|buch', draw: 'note', de: tagL.de, en: tagL.en,
+        clerkDe: 'Das Zimmer hat aufgeschrieben, was während der Abwesenheit geschah.',
+        clerkEn: 'The room wrote down what happened while you were away.'
+      });
+    }
     const note = d.note || {};
     if (note.id && NOTES[note.id]) {
       const wet = !!d.wet;
@@ -377,6 +448,33 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
         clerkEn: 'The cat was there. The saucer stayed.'
       });
     }
+    const regulars = Array.isArray(d.regulars) ? d.regulars.filter(id => typeof id === 'string' && id) : [];
+    if (regulars.length) {
+      const n = Math.min(8, regulars.length);
+      const tagR = found(
+        n === 1 ? 'Ein Stammgast aus der Teestube.' : n + ' Stammgäste aus der Teestube.',
+        n === 1 ? 'A regular from the tea room.' : n + ' regulars from the tea room.',
+        'in der Teestube', 'in the tea room', EVENING
+      );
+      push(list, {
+        id: 'tee|stamm', draw: 'cup', de: tagR.de, en: tagR.en,
+        clerkDe: 'Sie kommen wieder. Die Namen stehen im Stammbuch.',
+        clerkEn: 'They come back. The names are in the guest book.'
+      });
+    }
+    const sprigs = d.plant && typeof d.plant === 'object' ? Math.max(0, Math.min(3, d.plant.sprigs | 0)) : 0;
+    if (sprigs > 0) {
+      const tagP = found(
+        'Ein Minzzweig mit ' + sprigs + ' Blättern.',
+        'A mint sprig with ' + sprigs + ' leaves.',
+        'in der Teestube', 'in the tea room', EVENING
+      );
+      push(list, {
+        id: 'tee|minze', draw: 'flower', de: tagP.de, en: tagP.en,
+        clerkDe: 'Die Minze ist gewachsen, während die Teestube zu war.',
+        clerkEn: 'The mint grew while the tea room was shut.'
+      });
+    }
   }
   function fromEcho(list) {
     const d = readRaw('nachsprecher-v1');
@@ -410,8 +508,13 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     if (zopf && Array.isArray(zopf.rack) && zopf.rack.length) {
       const n = zopf.rack.filter(it => it && (it.kind === 'zopf' || it.kind === 'figur')).length;
       if (n) {
+        const mornings = Math.max(0, Math.min(9999, zopf.mornings | 0));
         const tag = found(n + ' Zöpfe oder Figuren aus Teig.', n + ' braids or figures of dough.', 'in der Bäckerei', 'in the bakery', EVENING);
-        push(list, { id: 'zopf|rack', draw: 'braid', de: tag.de, en: tag.en, clerkDe: 'Sie duften noch, oder das Holz tut nur so.', clerkEn: 'They still smell of bread, or the wood is pretending.' });
+        push(list, {
+          id: 'zopf|rack', draw: 'braid', de: tag.de, en: tag.en,
+          clerkDe: 'Sie duften noch, oder das Holz tut nur so.' + (mornings > 0 ? ' ' + mornings + ' Morgen haben sie geruht.' : ''),
+          clerkEn: 'They still smell of bread, or the wood is pretending.' + (mornings > 0 ? ' They rested for ' + mornings + ' mornings.' : '')
+        });
       }
     }
     const glas = readRaw('glasblaeserei-regal');
@@ -449,19 +552,29 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     const wind = readRaw('windspiel-v1');
     if (wind && wind.v === 1 && Array.isArray(wind.notes) && wind.notes.length) {
       const mat = typeof wind.material === 'string' ? wind.material : '';
+      const gusts = Math.max(0, Math.min(9999, wind.gusts | 0));
       const tag = found(
         mat ? 'Ein Windspiel aus ' + mat + '.' : 'Ein Windspiel.',
         mat ? 'A wind chime of ' + mat + '.' : 'A wind chime.',
         'beim Windspiel', 'with the wind chime', EVENING
       );
-      push(list, { id: 'wind|spiel', draw: 'tune', de: tag.de, en: tag.en, clerkDe: 'Es klingt nicht, solange das Fenster zu ist.', clerkEn: 'It does not sound while the window is shut.' });
+      push(list, {
+        id: 'wind|spiel', draw: 'tune', de: tag.de, en: tag.en,
+        clerkDe: 'Es klingt nicht, solange das Fenster zu ist.' + (gusts > 0 ? ' Der Wind hat es ' + gusts + ' mal bewegt.' : ''),
+        clerkEn: 'It does not sound while the window is shut.' + (gusts > 0 ? ' The wind moved it ' + gusts + ' times.' : '')
+      });
     }
     const schnee = readRaw('schneeflocken-labor-v1');
     if (schnee && schnee.v === 1 && Array.isArray(schnee.items) && schnee.items.length) {
       const shape = FLAKE[schnee.items[0] && schnee.items[0].shape];
       if (shape) {
+        const nights = Math.max(0, Math.min(9999, schnee.nights | 0));
         const tag = found('Eine Schneeflocke, ' + shape[0] + '.', 'A snowflake, ' + shape[1] + '.', 'im Labor', 'in the laboratory', EVENING);
-        push(list, { id: 'schnee|0', draw: 'flake', de: tag.de, en: tag.en, clerkDe: 'Sie schmilzt nicht. Das Papier ist trocken.', clerkEn: 'It does not melt. The paper is dry.' });
+        push(list, {
+          id: 'schnee|0', draw: 'flake', de: tag.de, en: tag.en,
+          clerkDe: 'Sie schmilzt nicht. Das Papier ist trocken.' + (nights > 0 ? ' ' + nights + ' Nächte lang lag sie im Labor.' : ''),
+          clerkEn: 'It does not melt. The paper is dry.' + (nights > 0 ? ' It lay in the laboratory for ' + nights + ' nights.' : '')
+        });
       }
     }
     const feuer = readRaw('feuerwerk-show-v1');
@@ -484,7 +597,14 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
           'A note: ' + BIRDS[id][1] + ', ' + (b.n | 0) + ' times.',
           'am Vogelhaus', 'at the birdhouse', whenTs(b.t)
         );
-        push(list, { id: 'vogel|' + id, draw: 'note', de: tag.de, en: tag.en, clerkDe: 'Der Stift ist klein, die Buchstaben auch.', clerkEn: 'The pencil is small, and so are the letters.' });
+        const month = new Date().getMonth();
+        const season = (month === 11 || month < 2)
+          ? ['Winter', 'winter'] : month < 5 ? ['Frühling', 'spring'] : month < 8 ? ['Sommer', 'summer'] : ['Herbst', 'autumn'];
+        push(list, {
+          id: 'vogel|' + id, draw: 'note', de: tag.de, en: tag.en,
+          clerkDe: 'Der Stift ist klein, die Buchstaben auch. Notiert im ' + season[0] + '.',
+          clerkEn: 'The pencil is small, and so are the letters. Noted in ' + season[1] + '.'
+        });
       });
     }
     const flieger = readRaw('papierflieger-v1');
@@ -566,14 +686,15 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   function speak(item) {
     const L = lang();
     if (!item) {
-      return {
-        tag: '',
-        clerk: items.length
-          ? (L === 'de' ? 'Tippe ein Ding an. Ich sage, was ich noch weiss.' : 'Tap a thing. I will say what I still know.')
-          : (L === 'de'
-            ? 'Noch ist fast nichts da. Die Dinge kommen, wenn du gereist bist.'
-            : 'Almost nothing is here yet. Things arrive once you have travelled.')
-      };
+      let clerk = items.length
+        ? (L === 'de' ? 'Tippe ein Ding an. Ich sage, was ich noch weiss.' : 'Tap a thing. I will say what I still know.')
+        : (L === 'de'
+          ? 'Noch ist fast nichts da. Die Dinge kommen, wenn du gereist bist.'
+          : 'Almost nothing is here yet. Things arrive once you have travelled.');
+      if (own.news > 0) clerk = (L === 'de' ? 'Seit deinem letzten Besuch: ' + own.news + ' neue Dinge. ' : 'Since your last visit: ' + own.news + ' new things. ') + clerk;
+      else if (own.news === 0) clerk = (L === 'de' ? 'Nichts Neues seit dem letzten Mal. ' : 'Nothing new since last time. ') + clerk;
+      if (shelfCount() >= 8) clerk += L === 'de' ? ' Acht Zimmer haben etwas dagelassen.' : ' Eight rooms have left something.';
+      return { tag: '', clerk: clerk };
     }
     const link = linkFor(item);
     let clerk = L === 'de' ? item.clerkDe : item.clerkEn;
@@ -701,6 +822,16 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
       ctx.fillRect(-12, -10, 24, 16);
       ctx.strokeStyle = '#f3e6c8';
       ctx.strokeRect(-12, -10, 24, 16);
+    } else if (it.draw === 'lamp') {
+      ctx.fillStyle = '#f6e7b0';
+      ctx.beginPath();
+      ctx.arc(0, -10, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e2b15a';
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.lineTo(0, 6);
+      ctx.stroke();
     } else if (it.draw === 'blink') {
       ctx.fillStyle = '#f6e7b0';
       const p = it.pat || 's';
@@ -803,20 +934,26 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
         ctx.strokeStyle = sel >= 0 && items[sel] === it ? '#e2b15a' : '#8a6a3a';
         ctx.stroke();
         ctx.fillStyle = '#3a2418';
-        ctx.font = 'italic 9px Georgia, serif';
+        ctx.font = 'italic 12px Georgia, serif';
         ctx.textAlign = 'center';
         const labels = {
           flower: ['Blume', 'Flower'], ticket: ['Fahrschein', 'Ticket'], note: ['Zettel', 'Note'],
           candle: ['Kerze', 'Candle'], coat: ['Mantel', 'Coat'], cup: ['Tasse', 'Cup'],
           bottle: ['Glas', 'Glass'], glass: ['Glas', 'Glass'], braid: ['Zopf', 'Braid'],
           flake: ['Kristall', 'Crystal'], tune: ['Walze', 'Tune'], box: ['Schachtel', 'Box'],
-          blink: ['Code', 'Code'], island: ['Insel', 'Island'], ship: ['Schiff', 'Ship']
+          blink: ['Code', 'Code'], lamp: ['Wache', 'Watch'], island: ['Insel', 'Island'], ship: ['Schiff', 'Ship']
         };
         const pair = labels[it.draw] || ['Ding', 'Thing'];
         const named = it.who && (it.draw === 'island' || it.draw === 'ship' || it.draw === 'coat' || it.draw === 'cup');
         const short = named ? it.who : (lang() === 'de' ? pair[0] : pair[1]);
-        ctx.fillText(short.slice(0, 14), x, y - 34);
+        ctx.fillText(short.slice(0, 10), x, y - 34);
         drawThing(it, x, y - 8);
+        if (own.fresh.indexOf(it.id) >= 0) {
+          ctx.fillStyle = '#e2b15a';
+          ctx.beginPath();
+          ctx.arc(x + 22, y - 44, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
         hits.push({ i: page * pageSize() + i, x: x, y: y - 20, r: 34 });
       }
     }
@@ -825,16 +962,30 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
       for (let i = 0; i < 18; i++) ctx.fillRect(40 + (i * 97) % (W - 80), 80 + (i * 53) % Math.max(40, H - 160), 2, 2);
     }
     drawClerk(72, H - 46);
+    const nShelf = shelfCount();
+    const sx = 128;
+    const sy = H - 28;
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = i < nShelf ? '#e2b15a' : 'rgba(246,237,216,.2)';
+      ctx.fillRect(sx + i * 16, sy, 12, 12);
+      ctx.strokeStyle = 'rgba(246,237,216,.45)';
+      ctx.strokeRect(sx + i * 16, sy, 12, 12);
+    }
   }
   function paint() {
     const L = lang();
     const item = sel >= 0 ? items[sel] : null;
     const said = speak(item);
-    const key = [L, said.tag, said.clerk, page, items.length, bookOpen, own.book.length, wrote].join('|');
+    const key = [L, said.tag, said.clerk, page, items.length, bookOpen, own.book.length, wrote, own.news].join('|');
     if (key !== domKey) {
       domKey = key;
       $('tag').textContent = said.tag;
       $('clerk').textContent = said.clerk;
+      $('clockLabel').textContent = own.news > 0
+        ? (L === 'de' ? 'Seit deinem letzten Besuch: ' + own.news + ' neue Dinge.' : 'Since your last visit: ' + own.news + ' new things.')
+        : own.news === 0
+          ? (L === 'de' ? 'Nichts Neues seit dem letzten Mal.' : 'Nothing new since last time.')
+          : (L === 'de' ? 'Die Uhr tickt leise, sobald du da bist.' : 'The clock ticks softly once you are here.');
       $('bPrev').hidden = items.length <= pageSize();
       $('bNext').hidden = items.length <= pageSize();
       const links = $('links');
@@ -920,6 +1071,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   own = loadOwn();
   if (own.sound) muted = false;
   gather();
+  noteReturn();
   if (!items.length) $('bLook').classList.add('coach');
   $('bPrev').addEventListener('click', () => {
     if (!muted) ensureAudio();
