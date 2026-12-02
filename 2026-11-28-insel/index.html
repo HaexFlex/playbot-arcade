@@ -19,7 +19,7 @@ h1{margin:0;font-size:clamp(20px,2.6vw,30px);font-weight:650;letter-spacing:.01e
 canvas#map{display:block;width:100%;height:100%;touch-action:manipulation;cursor:pointer;background:#d5e4e2}
 aside{width:300px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px 8px;border-left:1px solid rgba(42,36,28,.14);overflow:auto;background-color:#f4e6c6;background-image:linear-gradient(180deg,rgba(255,252,245,.75),rgba(255,252,245,0) 42px),linear-gradient(90deg,rgba(90,70,40,.09),rgba(90,70,40,0) 20px);box-shadow:inset 0 -22px 28px -22px rgba(70,50,20,.35),inset 16px 0 18px -16px rgba(70,50,20,.4)}
 aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
-.mast{margin:0;font:700 11px/1.2 system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7}
+.mast{margin:0;font:700 12px/1.2 system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7}
 .dateline{margin:3px 0 6px;padding-bottom:5px;border-bottom:1px solid rgba(42,36,28,.28);font:600 13px/1.3 Georgia,serif}
 .lead{margin:6px 0 0;font:600 14.5px/1.45 Georgia,serif}
 .fold{height:12px;margin:8px 0 2px;background:linear-gradient(180deg,rgba(42,36,28,.07),rgba(255,252,245,.8) 46%,rgba(42,36,28,.08));pointer-events:none}
@@ -33,11 +33,12 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
 #folk button.person.on{border-color:rgba(42,36,28,.22);background:rgba(255,250,240,.72)}
 #folk button.person .secret{display:block;margin-top:4px;font-style:italic}
 #atlasWrap{flex:0 0 auto;padding:6px 12px 0;border-top:1px solid rgba(42,36,28,.12);background:#f7edd6}
-#atlasWrap h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+#atlasWrap h2{margin:0 0 4px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
 #atlas{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
 #atlas button{flex:0 0 auto;display:flex;flex-direction:column;gap:2px;align-items:center;min-width:74px;min-height:40px;padding:4px;border-radius:8px;border:1px solid rgba(42,36,28,.2);background:#f3e6c8;color:#2a241c;cursor:pointer;touch-action:manipulation}
 #atlas canvas{width:72px;height:44px;display:block;background:#d5e4e2;border-radius:4px}
-#atlas span{font:600 10px/1.2 system-ui,sans-serif;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#atlas span{font:600 12px/1.2 system-ui,sans-serif;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bSound[aria-pressed="true"]{background:#2c4a3e;color:#f3fff6;border-color:#1d3a30}
 #bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#f7edd6}
 #bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #b79a78;background:#fffaf0;color:#2a241c;cursor:pointer;touch-action:manipulation}
 #bar button[disabled]{opacity:.55;cursor:default}
@@ -82,6 +83,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
     <button type="button" id="bYday">Die Insel von gestern</button>
     <button type="button" id="bToday">Heute</button>
     <button type="button" id="bNext">Nächster Tag</button>
+    <button type="button" id="bSound" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
     <p id="future">Morgen ist noch nicht kartiert.</p>
   </footer>
 </div>
@@ -877,6 +879,63 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
   $('bYday').addEventListener('click', () => show(addDays(isle.date, -1)));
   $('bToday').addEventListener('click', () => show(todayISO()));
   $('bNext').addEventListener('click', () => { if (!$('bNext').disabled) show(addDays(isle.date, 1)); });
+  let audioOn = false, userMuted = false, preferSound = false;
+  const AU = {};
+  function syncSound() {
+    const on = audioOn && !userMuted;
+    const btn = $('bSound');
+    btn.textContent = on ? 'Ton an' : 'Ton aus';
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'Ton ist an' : 'Ton ist aus');
+    if (AU.master) AU.master.gain.value = on ? 0.22 : 0;
+    if (AU.sea) AU.sea.gain.value = on ? 0.03 : 0;
+  }
+  function startAudio() {
+    try {
+      if (!AU.ac) {
+        const ac = new AudioContext();
+        AU.ac = ac;
+        const master = ac.createGain();
+        master.gain.value = 0;
+        master.connect(ac.destination);
+        AU.master = master;
+        const len = ac.sampleRate * 2;
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        const src = ac.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 520;
+        const sea = ac.createGain();
+        sea.gain.value = 0;
+        src.connect(filter); filter.connect(sea); sea.connect(master); src.start();
+        AU.sea = sea;
+      }
+      if (AU.ac.state === 'suspended') AU.ac.resume();
+    } catch (e) {}
+  }
+  function worldGesture() {
+    if (!preferSound || userMuted || audioOn) return;
+    audioOn = true;
+    startAudio();
+    syncSound();
+  }
+  function toggleSound() {
+    if (!audioOn && !userMuted) { audioOn = true; startAudio(); }
+    else if (!userMuted) { userMuted = true; audioOn = false; }
+    else { userMuted = false; audioOn = true; startAudio(); }
+    preferSound = audioOn && !userMuted;
+    syncSound();
+  }
+  $('bSound').addEventListener('click', toggleSound);
+  document.addEventListener('pointerdown', e => {
+    const t = e.target;
+    if (t && t.closest && (t.closest('#pb-lang') || t.closest('#bSound'))) return;
+    worldGesture();
+  });
   window.addEventListener('resize', fit);
   window.addEventListener('pblangchange', () => { if (isle) { renderText(); paintNav(); } });
 
@@ -926,9 +985,14 @@ var SRC='de',CORNER='tr',D={
 "Tippe ein Dorf an. Diese Insel gibt es nur heute.":"Tap a hamlet. This island exists only today.",
 "Eine Karte der Insel":"A map of the island",
 "Besuchte Inseln":"Islands visited",
+"Ton aus":"Sound off",
+"Ton an":"Sound on",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
 "Die Insel von gestern":"Yesterday's island",
 "Heute":"Today",
 "Nächster Tag":"Next day",
+"Noch nicht kartiert":"Not yet charted",
 "Noch nicht kartiert":"Not yet charted",
 "Morgen ist noch nicht kartiert.":"Tomorrow is not yet charted."
 };

@@ -23,12 +23,13 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
 #links{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;padding:4px 12px 6px;background:#1c140e}
 #links a{font:700 13px/1.1 system-ui,sans-serif;min-height:40px;display:inline-flex;align-items:center;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2a1c;color:#f6edd8;text-decoration:none}
 #guest{flex:0 0 auto;max-height:132px;overflow:auto;padding:6px 14px;background:#1a120c;border-top:1px solid rgba(226,177,90,.3)}
-#guest h2{margin:0 0 4px;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.6}
+#guest h2{margin:0 0 4px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.6}
 #guest p{margin:0 0 3px;font:600 13.5px/1.3 Georgia,serif}
 #guest form{display:flex;gap:6px;margin-top:4px}
 #bookIn{flex:1;min-height:40px;border-radius:8px;border:1px solid #8a6a3a;background:#2a1c14;color:#f6edd8;font:600 14px/1.2 Georgia,serif;padding:6px 8px}
 #bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#1c140e}
 #bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2a1c;color:#f6edd8;cursor:pointer;touch-action:manipulation}
+#bLook.coach{box-shadow:0 0 0 3px #e2b15a}
 @media (orientation:landscape) and (max-height:560px){
   header{padding-top:2px;padding-bottom:0}
   h1{font-size:16px}
@@ -65,7 +66,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     <button type="button" id="bNext">Nächste Reihe</button>
     <button type="button" id="bBook">Gästebuch</button>
     <button type="button" id="bLook">Nachsehen</button>
-    <button type="button" id="bMute" aria-pressed="false">Ton aus</button>
+    <button type="button" id="bMute" aria-pressed="false" aria-label="Ton ist aus">Ton aus</button>
   </footer>
 </div>
 <script>
@@ -135,7 +136,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
 
   let W = 2, H = 2, dpr = 1, items = [], hits = [], page = 0, sel = -1;
   let own = { seen: [], book: [] };
-  let wrote = false, bookOpen = false, audioOn = false, actx = null, lastTick = 0, domKey = '', muted = false;
+  let wrote = false, bookOpen = false, audioOn = false, actx = null, lastTick = 0, domKey = '', muted = true;
 
   function lang() {
     try {
@@ -156,14 +157,15 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
       const d = readRaw(OWN) || {};
       const seen = Array.isArray(d.seen) ? d.seen.filter(x => typeof x === 'string').slice(0, 80) : [];
       const book = Array.isArray(d.book) ? d.book.filter(x => x && typeof x.line === 'string').slice(0, 16) : [];
-      return { seen: seen, book: book.map(x => ({ line: x.line.slice(0, 80), t: Number(x.t) || 0 })) };
+      return { seen: seen, book: book.map(x => ({ line: x.line.slice(0, 80), t: Number(x.t) || 0 })), sound: d.sound === true };
     } catch (e) { return { seen: [], book: [] }; }
   }
   function saveOwn() {
     try {
       localStorage.setItem(OWN, JSON.stringify({
         seen: own.seen.slice(0, 80),
-        book: own.book.slice(0, 16)
+        book: own.book.slice(0, 16),
+        sound: !muted
       }));
     } catch (e) {}
   }
@@ -888,7 +890,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     draw();
   }
   function pointer(e) {
-    ensureAudio();
+    if (!muted) ensureAudio();
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
@@ -901,7 +903,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   }
   function sign(ev) {
     ev.preventDefault();
-    ensureAudio();
+    if (!muted) ensureAudio();
     if (wrote) return;
     let line = $('bookIn').value.replace(/\u00df/g, 'ss').replace(/\u1e9e/g, 'SS').replace(/\s+/g, ' ').trim();
     if (!line) return;
@@ -916,9 +918,11 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
   }
 
   own = loadOwn();
+  if (own.sound) muted = false;
   gather();
+  if (!items.length) $('bLook').classList.add('coach');
   $('bPrev').addEventListener('click', () => {
-    ensureAudio();
+    if (!muted) ensureAudio();
     const n = Math.ceil(items.length / pageSize()) || 1;
     page = (page - 1 + n) % n;
     domKey = '';
@@ -926,7 +930,7 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     draw();
   });
   $('bNext').addEventListener('click', () => {
-    ensureAudio();
+    if (!muted) ensureAudio();
     const n = Math.ceil(items.length / pageSize()) || 1;
     page = (page + 1) % n;
     domKey = '';
@@ -934,25 +938,33 @@ canvas#view{width:100%;height:100%;display:block;touch-action:manipulation;curso
     draw();
   });
   $('bBook').addEventListener('click', () => {
-    ensureAudio();
+    if (!muted) ensureAudio();
     bookOpen = !bookOpen;
     $('guest').hidden = !bookOpen;
     domKey = '';
     paint();
   });
   $('bLook').addEventListener('click', () => {
-    ensureAudio();
+    $('bLook').classList.remove('coach');
+    if (!muted) ensureAudio();
     gather();
     domKey = '';
     paint();
     draw();
   });
+  function paintMute() {
+    const on = !muted;
+    $('bMute').textContent = on ? 'Ton an' : 'Ton aus';
+    $('bMute').setAttribute('aria-pressed', on ? 'true' : 'false');
+    $('bMute').setAttribute('aria-label', on ? 'Ton ist an' : 'Ton ist aus');
+  }
   $('bMute').addEventListener('click', () => {
     muted = !muted;
-    $('bMute').textContent = muted ? 'Ton an' : 'Ton aus';
-    $('bMute').setAttribute('aria-pressed', muted ? 'true' : 'false');
+    paintMute();
+    saveOwn();
     if (!muted) ensureAudio();
   });
+  paintMute();
   $('bookForm').addEventListener('submit', sign);
   canvas.addEventListener('pointerdown', pointer);
   window.addEventListener('resize', fit);
@@ -995,6 +1007,8 @@ var SRC='de',CORNER='tr',D={
 "Das Fundbüro":"The Lost and Found",
 "Zurück":"Back",
 "Ton aus":"Sound off",
+"Ton ist aus":"Sound is off",
+"Ton ist an":"Sound is on",
 "Ton an":"Sound on",
 "Das Fundbüro: hier landen Dinge aus den anderen Zimmern.":"The Lost and Found: things from the other rooms end up here.",
 "Die Uhr tickt leise, sobald du da bist.":"The clock ticks quietly once you are here.",
