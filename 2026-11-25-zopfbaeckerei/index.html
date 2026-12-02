@@ -241,6 +241,7 @@
       seed: (Math.random() * 1e9) | 0,
       split: 1,
       rack: [],
+      mornings: 0,
       drag: null,
       squash: { x: 0, y: 0 },
       tilt: 0,
@@ -1235,14 +1236,18 @@
 
   function resetWork() {
     var rack = state.rack;
+    var mornings = state.mornings | 0;
     state = freshState();
     state.rack = rack;
+    state.mornings = mornings;
   }
 
   function neu() {
     var rack = state.rack;
+    var mornings = state.mornings | 0;
     state = freshState();
     state.rack = rack;
+    state.mornings = mornings;
     toast("Neuer Teig.");
     tone(349, 0.1, "sine", 0.03);
     sync();
@@ -1267,7 +1272,13 @@
 
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ rack: state.rack }));
+      var prev = {};
+      try { prev = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== "object") prev = {};
+      prev.rack = state.rack;
+      prev.t = Date.now();
+      prev.mornings = state.mornings | 0;
+      localStorage.setItem(KEY, JSON.stringify(prev));
     } catch (err) {}
   }
 
@@ -1278,6 +1289,14 @@
       var data = JSON.parse(raw);
       if (!data || !Array.isArray(data.rack)) return;
       state.rack = data.rack.filter(validItem).slice(-6);
+      state.mornings = data.mornings | 0;
+      if (data.t && state.rack.length && Date.now() - data.t > 2 * 60 * 60 * 1000) {
+        var hours = Math.min(36, (Date.now() - data.t) / 3600000);
+        for (var i = 0; i < state.rack.length; i++) state.rack[i].rest = hours;
+        if (hours >= 8) state.mornings += 1;
+        toast(state.mornings > 1 ? ("Morgen " + state.mornings + ". Die Zöpfe vom Vortag liegen noch auf dem Gitter.") : "Die Zöpfe vom Vortag liegen noch auf dem Gitter.");
+        save();
+      }
     } catch (err) {}
   }
 
@@ -1332,7 +1351,7 @@
       lastHint = h;
       hintEl.textContent = h;
     }
-    zahlEl.textContent = "Gitter: " + state.rack.length;
+    zahlEl.textContent = "Gitter: " + state.rack.length + (state.mornings ? " · Morgen " + state.mornings : "");
     var press = {
       kneten: state.tool === "kneten",
       s2: state.kind === "zopf" && state.n === 2,
@@ -1721,6 +1740,7 @@
 
   function drawMini(item, slot) {
     ctx.save();
+    if (item.rest >= 8) ctx.globalAlpha = 0.72;
     var pal = palette(item.bake, item.shine || 0);
     if (item.kind === "zopf") {
       var n = item.n;
@@ -1737,6 +1757,13 @@
     } else {
       var scale = Math.min(slot.w / 150, slot.h / 120, 0.55);
       drawFigurAt(slot.x + slot.w * 0.5, slot.y + slot.h * 0.62, scale, item.pose || defaultPose(), item.raisins || [], pal);
+    }
+    if (item.rest >= 8) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#6a3d28";
+      ctx.font = "600 12px system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("gestern", slot.x + slot.w * 0.5, slot.y + 12);
     }
     ctx.restore();
   }
@@ -1784,9 +1811,24 @@
     ctx.fillStyle = "#8d5a34";
     ctx.fill();
     var sky = ctx.createLinearGradient(0, w.y, 0, w.y + w.h);
-    sky.addColorStop(0, "#f7d7a8");
-    sky.addColorStop(0.55, "#f2c98a");
-    sky.addColorStop(1, "#9ec8e6");
+    var hour = new Date().getHours();
+    if (hour < 6 || hour >= 21) {
+      sky.addColorStop(0, "#243456");
+      sky.addColorStop(0.55, "#3d4f78");
+      sky.addColorStop(1, "#6d5a78");
+    } else if (hour < 9) {
+      sky.addColorStop(0, "#f0b48a");
+      sky.addColorStop(0.55, "#f6d7a8");
+      sky.addColorStop(1, "#9ec8e6");
+    } else if (hour >= 17) {
+      sky.addColorStop(0, "#e08a55");
+      sky.addColorStop(0.55, "#f2c98a");
+      sky.addColorStop(1, "#7ea8d0");
+    } else {
+      sky.addColorStop(0, "#f7d7a8");
+      sky.addColorStop(0.55, "#f2c98a");
+      sky.addColorStop(1, "#9ec8e6");
+    }
     roundRect(w.x + 8, w.y + 8, w.w - 16, w.h - 18, 6);
     ctx.fillStyle = sky;
     ctx.fill();
@@ -2088,7 +2130,7 @@
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Drei Zöpfe kühlen auf dem Gitter.":"Three braids cool on the rack.","von":"of","und":"and","oder":"or","Auf dem Gitter. Guten Appetit.":"On the rack. Enjoy your meal.","Der Holzofen ist heiss. Warte auf Goldbraun.":"The wood oven is hot. Wait for golden brown.","Der Laib ist schon geformt.":"The loaf is already shaped.","Der Teig geht auf.":"The dough is rising.","Der Zopf ist fertig geflochten.":"The braid is finished.","Ei":"Egg","Er glänzt. Ab in den Holzofen.":"It shines. Off to the wood oven.","Er wird ganz dunkel. Nimm ihn heraus.":"It's getting very dark. Take it out.","Erst fertig formen und mit Ei bestreichen.":"Finish shaping first and brush with egg.","Flechten":"Braid","Flicht noch ein wenig.":"Braid a little more.","Ganz dunkel. Leg ihn aufs Gitter zum Abkühlen.":"Completely dark. Put it on the rack to cool.","Gitter":"Rack","Gitter:":"Rack:","Gitter: 0":"Rack: 0","Gitter: #":"Rack: #","Glatt. Tippe Flechten und zieh einen Strang über den anderen.":"Smooth. Tap Braid and pull one strand over the other.","Goldbraun. Hol ihn heraus, oder lass ihn noch.":"Golden brown. Take it out, or leave it a bit.","Grad":"Degree","Holz":"Wood","Holzofen":"Wood oven","Knete den Teig mit dem Finger oder der Maus.":"Knead the dough with your finger or the mouse.","Knete weiter, bis er ganz weich ist.":"Keep kneading until it is completely soft.","Kneten":"Knead","kühl":"cool","Lass ihn noch kurz gehen.":"Let it rise a little longer.","Luftig und weich. Wähle 2, 3 oder 4 Stränge, oder einen Grittibenz.":"Light and soft. Choose 2, 3 or 4 strands, or a Grittibenz.","Luftig und weich. Wähle #, # oder # Stränge, oder einen Grittibenz.":"Light and soft. Choose #, # or # strands, or a Grittibenz.","Mehl":"Flour","Neu":"New","Neuer Teig.":"New dough.","Noch blass, aber er darf aufs Gitter.":"Still pale, but it may go on the rack.","Noch ein wenig kneten.":"Knead a little more.","Nochmal":"Again","Ofen":"Furnace","Ohne Ei bleibt er matt.":"Without egg it stays dull.","Raus":"Out","Rolle":"Pulley","Rolle die Stränge noch glatt.":"Roll the strands smooth.","Rolle jeden Strang der Länge nach, bis er glatt ist.":"Roll each strand lengthwise until it is smooth.","Rosinen":"Raisins","Schön geflochten. Streiche ihn mit Ei.":"Nicely braided. Brush it with egg.","Schon ziemlich dunkel.":"Already quite dark.","Sonntag":"Sunday","Sonntagszopf.":"Sunday Zopf.","Streiche mit Ei über den Teig, bis er glänzt.":"Brush egg over the dough until it shines.","Tipp":"Hint","Tippe für eine Rosine. Nochmal tippen nimmt sie weg.":"Tap for a raisin. Tap again to remove it.","Tippe Neu für einen anderen Teig.":"Tap New for another dough.","Ton":"Sound","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Werkzeug":"Tool","Zieh Arme und Beine zurecht. Rosinen für Augen und Knöpfe.":"Shape the arms and legs. Raisins for eyes and buttons.","Zieh einen Strang über den Nachbarn.":"Pull a strand over its neighbour.","Zieh ihn aufs Gitter, oder tippe Gitter.":"Drag it onto the rack, or tap Rack.","Zopfbäckerei":"Braid Bakery","Zuerst aus dem Ofen nehmen.":"Take it out of the oven first.","Zuerst backen.":"Bake first.","Backstube mit Teig, Holzofen und Gitter":"Bakery with dough, wood oven and rack","2 Stränge":"2 strands","# Stränge":"# strands","3 Stränge":"3 strands","4 Stränge":"4 strands","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Drei Zöpfe kühlen auf dem Gitter.":"Three braids cool on the rack.","von":"of","und":"and","oder":"or","Auf dem Gitter. Guten Appetit.":"On the rack. Enjoy your meal.","Der Holzofen ist heiss. Warte auf Goldbraun.":"The wood oven is hot. Wait for golden brown.","Der Laib ist schon geformt.":"The loaf is already shaped.","Der Teig geht auf.":"The dough is rising.","Der Zopf ist fertig geflochten.":"The braid is finished.","Ei":"Egg","Er glänzt. Ab in den Holzofen.":"It shines. Off to the wood oven.","Er wird ganz dunkel. Nimm ihn heraus.":"It's getting very dark. Take it out.","Erst fertig formen und mit Ei bestreichen.":"Finish shaping first and brush with egg.","Flechten":"Braid","Flicht noch ein wenig.":"Braid a little more.","Ganz dunkel. Leg ihn aufs Gitter zum Abkühlen.":"Completely dark. Put it on the rack to cool.","Gitter":"Rack","Gitter:":"Rack:","Gitter: 0":"Rack: 0","Gitter: #":"Rack: #","Glatt. Tippe Flechten und zieh einen Strang über den anderen.":"Smooth. Tap Braid and pull one strand over the other.","Goldbraun. Hol ihn heraus, oder lass ihn noch.":"Golden brown. Take it out, or leave it a bit.","Grad":"Degree","Holz":"Wood","Holzofen":"Wood oven","Knete den Teig mit dem Finger oder der Maus.":"Knead the dough with your finger or the mouse.","Knete weiter, bis er ganz weich ist.":"Keep kneading until it is completely soft.","Kneten":"Knead","kühl":"cool","Lass ihn noch kurz gehen.":"Let it rise a little longer.","Luftig und weich. Wähle 2, 3 oder 4 Stränge, oder einen Grittibenz.":"Light and soft. Choose 2, 3 or 4 strands, or a Grittibenz.","Luftig und weich. Wähle #, # oder # Stränge, oder einen Grittibenz.":"Light and soft. Choose #, # or # strands, or a Grittibenz.","Mehl":"Flour","Neu":"New","Neuer Teig.":"New dough.","Noch blass, aber er darf aufs Gitter.":"Still pale, but it may go on the rack.","Noch ein wenig kneten.":"Knead a little more.","Nochmal":"Again","Ofen":"Furnace","Ohne Ei bleibt er matt.":"Without egg it stays dull.","Raus":"Out","Rolle":"Pulley","Rolle die Stränge noch glatt.":"Roll the strands smooth.","Rolle jeden Strang der Länge nach, bis er glatt ist.":"Roll each strand lengthwise until it is smooth.","Rosinen":"Raisins","Schön geflochten. Streiche ihn mit Ei.":"Nicely braided. Brush it with egg.","Schon ziemlich dunkel.":"Already quite dark.","Sonntag":"Sunday","Sonntagszopf.":"Sunday Zopf.","Streiche mit Ei über den Teig, bis er glänzt.":"Brush egg over the dough until it shines.","Tipp":"Hint","Tippe für eine Rosine. Nochmal tippen nimmt sie weg.":"Tap for a raisin. Tap again to remove it.","Tippe Neu für einen anderen Teig.":"Tap New for another dough.","Ton":"Sound","Ton an":"Sound on","Ton an.":"Sound on.","Ton aus":"Sound off","Ton aus.":"Sound off.","Werkzeug":"Tool","Zieh Arme und Beine zurecht. Rosinen für Augen und Knöpfe.":"Shape the arms and legs. Raisins for eyes and buttons.","Zieh einen Strang über den Nachbarn.":"Pull a strand over its neighbour.","Zieh ihn aufs Gitter, oder tippe Gitter.":"Drag it onto the rack, or tap Rack.","Zopfbäckerei":"Braid Bakery","Zuerst aus dem Ofen nehmen.":"Take it out of the oven first.","Zuerst backen.":"Bake first.","Backstube mit Teig, Holzofen und Gitter":"Bakery with dough, wood oven and rack","2 Stränge":"2 strands","# Stränge":"# strands","3 Stränge":"3 strands","4 Stränge":"4 strands","lang":"long","Die Zöpfe vom Vortag liegen noch auf dem Gitter.":"Yesterday’s braids are still on the rack.","Morgen #. Die Zöpfe vom Vortag liegen noch auf dem Gitter.":"Morning #. Yesterday’s braids are still on the rack.","gestern":"yesterday","Gitter: # · Morgen #":"Rack: # · Morning #","Morgen":"Morning"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

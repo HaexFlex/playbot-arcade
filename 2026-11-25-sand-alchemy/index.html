@@ -38,6 +38,7 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
 #book header b{font-family:Georgia,Palatino,serif;font-size:18px;color:#f3d7a1;font-weight:600}
 #book header span{opacity:.75;font-size:13px;flex:1}
 #book header button{min-width:44px;min-height:44px;border-radius:10px}
+#labLine{margin:0 0 8px;font-size:13px;line-height:1.35;color:#f3d7a1}
 .brow{display:flex;gap:10px;padding:8px 0;border-top:1px solid rgba(255,236,210,.1)}
 .brow .sw{width:22px;height:22px;border-radius:6px;flex:none;margin-top:2px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.4)}
 .brow b{font-size:14px}
@@ -86,6 +87,7 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
     <span id="bookCount">6 von 19</span>
     <button id="bookClose" type="button" aria-label="Buch schliessen">✕</button>
   </header>
+  <p id="labLine">Das Labor merkt sich jeden Stoff.</p>
   <div id="bookList"></div>
 </div>
 <script>
@@ -215,6 +217,8 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
   let pointerId = null;
   let lastCell = null;
   let audioOn = false, soundOn = false, bookTold = false, actx = null, master = null, noiseBuf = null;
+  let labSince = Date.now();
+  let labNights = 0;
   const NEXT = { drip: 0, crack: 0, sizzle: 0, hiss: 0, tink: 0, zap: 0, lava: 0, tick: 0 };
   const found = new Uint8Array(20);
   const fresh = new Uint8Array(20);
@@ -242,6 +246,13 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
       }
       if (data && data.hint) hintEl.classList.add('gone');
       if (data && data.book) bookTold = true;
+      if (data && data.since) labSince = +data.since || labSince;
+      if (data && data.nights) labNights = data.nights | 0;
+      if (data && data.since && Date.now() - data.since > 20 * 60 * 1000) {
+        labNights += 1;
+        queueToast('Nacht ' + labNights + ' im Labor. Die Stoffe warten.');
+        saveStore();
+      }
     } catch (e) { /* private mode */ }
   }
   function saveStore() {
@@ -249,7 +260,15 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
       const list = [];
       for (let id = 1; id < 20; id++) if (found[id] && id > SEED) list.push(KEY[id]);
       const hint = hintEl.classList.contains('gone') ? 1 : 0;
-      localStorage.setItem(STORE, JSON.stringify({ found: list, hint: hint, book: bookTold ? 1 : 0 }));
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object') prev = {};
+      prev.found = list;
+      prev.hint = hint;
+      prev.book = bookTold ? 1 : 0;
+      prev.since = labSince;
+      prev.nights = labNights | 0;
+      localStorage.setItem(STORE, JSON.stringify(prev));
     } catch (e) { /* ignore */ }
   }
   loadStore();
@@ -269,6 +288,7 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
       bookTold = true;
       queueToast('Acht Stoffe stehen im Buch.');
     }
+    if (knownCount() >= 19) queueToast('Das Buch ist voll. Alle Stoffe stehen.');
     saveStore();
   }
   function queueToast(text) {
@@ -1120,6 +1140,13 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
     const n = knownCount();
     badgeEl.textContent = n + '/19';
     bookCount.textContent = n + ' von 19';
+    const line = document.getElementById('labLine');
+    if (!line) return;
+    const days = Math.max(0, Math.floor((Date.now() - labSince) / 86400000));
+    let text = n >= 19 ? 'Das Buch ist voll. Alle Stoffe stehen.' : 'Das Labor merkt sich jeden Stoff.';
+    if (labNights) text = 'Nacht ' + labNights + ' im Labor. ' + text;
+    else if (days > 0) text = 'Tag ' + days + ' im Labor. ' + text;
+    line.textContent = text;
   }
   function buildPalette() {
     elemsEl.textContent = '';
@@ -1476,7 +1503,7 @@ button.on{background:rgba(231,194,122,.24);border-color:rgba(243,215,161,.85)}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Acht Stoffe stehen im Buch.":"Eight substances are in the book.","von":"of","und":"and","oder":"or",", Wasser":", water","Wasser":"Water","· Grösse":"· Size","Grösse":"Size","Alchemie-Buch":"Alchemy book","Alchemie-Buch öffnen":"Open the alchemy book","Asche":"Ash","Asche und Wasser hinterlassen Kristalle.":"Ash and water leave crystals behind.","Aus gepressten Pflanzen. Schwimmt auf Wasser und brennt zu Asche und Rauch.":"Made of pressed plants. Floats on water and burns to ash and smoke.","Aus Rauch und Wasser. Fliesst und löst Metall langsam auf.":"Made of smoke and water. Flows and slowly dissolves metal.","Aus Stein in Lava erschmolzen. Säure frisst es langsam.":"Melted from stone in lava. Acid slowly eats it.","Blitz":"Lightning","Brennt, sobald Feuer daran leckt. Zurück bleiben Asche und Rauch.":"Burns as soon as fire licks at it. Ash and smoke remain.","Buch":"Book","Buch schliessen":"Close the book","Dampf":"Steam","Dampf steigt bis unter die kalten Balken.":"Steam rises to just under the cold beams.","Dick und heiss. Macht aus Wasser Dampf und Stein, aus Sand Glas und aus Stein Metall.":"Thick and hot. Turns water into steam and stone, sand into glass and stone into metal.","Die Platte ist leer.":"The plate is empty.","Ein Samen mag nasse Erde.":"A seed likes wet soil.","Ein Stoss aus der Wolke. Entzündet, macht aus Sand Glas und aus Stein Lava.":"A jolt from the cloud. Ignites, turns sand into glass and stone into lava.","Eine Pflanze unter schwerem Stein.":"A plant under a heavy stone.","Eine Wolke entlädt sich.":"A cloud discharges.","Eis":"Ice","Elemente":"Elements","Entdeckt!":"Discovered!","Erde":"Soil","Fällt wie Sand. Auf nassem Sand oder nasser Asche keimt eine Pflanze.":"Falls like sand. A plant sprouts on wet sand or wet ash.","Feuer":"Fire","Fliesst nach unten, löscht Feuer und wird zu Dampf. Trifft es Lava, gibt es Stein und Dampf.":"Flows downward, puts out fire and turns to steam. If it hits lava, you get stone and steam.","Geballter Dampf unter der Decke. Zieht weiter und wirft Blitze.":"Massed steam under the ceiling. Drifts on and throws lightning.","Glas":"Glass","Grad":"Degree","Holz":"Wood","ist leer.":"is empty.","Kalt und still. Salz und Feuer schmelzen es zu Wasser. Eis bringt nahes Wasser langsam zum Frieren.":"Cold and still. Salt and fire melt it to water. Ice slowly freezes nearby water.","Kristalle aus gewaschener Asche. Salz schmilzt Eis und löst sich in viel Wasser.":"Crystals from washed ash. Salt melts ice and dissolves in plenty of water.","Leer":"Empty","Leeren":"Clear","Leertaste":"Space","Leicht und grau. Wasser wäscht sie zu Salz, Samen keimen gern darin.":"Light and grey. Water washes it into salt, seeds like to sprout in it.","Liegt still. Grosse Hitze schmilzt ihn zu Lava, ein Bad in Lava zu Metall.":"Lies still. Great heat melts it to lava, a bath in lava makes metal.","Metall":"Metal","Nochmal":"Again","Nochmals tippen: alles leeren":"Tap again: clear everything","Öl":"Oil","Pflanze":"Plant","Pinsel":"Brush","Pinsel:":"Brush:","Pinsel: Sand · Grösse 1":"Brush: Sand · Size 1","Pinsel: Sand · Grösse #":"Brush: Sand · Size #","Pinselgrösse":"Brush size","Pinselgrösse 1":"Brush size 1","Pinselgrösse #":"Brush size #","Platte leeren":"Clear the plate","Radierer":"Eraser","Rauch":"Smoke","Rauch, der ins Wasser sinkt.":"Smoke that sinks into the water.","Rieselt nach unten und sinkt durch Wasser. In grosser Hitze wird er zu Glas.":"Trickles downward and sinks through water. In great heat it turns to glass.","Salz":"Salt","Samen":"Seeds","Sand wird in der Hitze klar.":"Sand turns clear in the heat.","Sand-Alchemie":"Sand Alchemy","Sand-Alchemie. Eine Werkstattplatte. Zieh mit dem Finger, um Elemente zu malen.":"Sand alchemy. A workshop plate. Drag your finger to paint elements.","Sand, der in der Hitze klar geworden ist. Liegt still.":"Sand that turned clear in the heat. Lies still.","Säure":"Acid","Steigt auf und verweht. Im Wasser wird er zu Säure.":"Rises and drifts away. In water it turns to acid.","Steigt auf. Oben an den kalten Balken wird ein Hauch zu Eis und viel Dampf zu einer Wolke.":"Rises. Up at the cold beams a wisp turns to ice and lots of steam turns into a cloud.","Stein":"Stone","Stein hält grosse Hitze nicht ewig aus.":"Stone can't withstand great heat forever.","Stein, der in Lava liegt.":"Stone lying in lava.","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippen zum Stummschalten":"Sound is on. Tap to mute","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Unbekannt":"Unknown","Viel Dampf ballt sich oben zusammen.":"Lots of steam gathers at the top.","von 19":"of 19","von #":"of #","Wächst nach oben, solange Wasser in der Nähe ist. Unter einem Stein presst sie Öl. Feuer verbrennt sie.":"Grows upward as long as there is water nearby. Under a stone it is pressed to oil. Fire burns it.","Was nach dem Brand liegen bleibt.":"What is left after the fire.","Wasser trifft auf Hitze.":"Water meets heat.","Weite":"Distance","Weiter":"Next","Wenn etwas Brennbares Feuer fasst.":"When something flammable catches fire.","Werkstatt":"Workshop","Werkzeug":"Tool","Werkzeuge":"Tools","Wolke":"Cloud","Zieh über die Platte. Feuer frisst Holz, Wasser fliesst, Samen keimt auf nassem Sand.":"Drag across the plate. Fire eats wood, water flows, seeds sprout on wet sand.","Züngelt nach oben und vergeht, ausser es findet Nahrung. Sehr heisses Feuer macht aus Sand Glas.":"Flickers upward and dies out unless it finds fuel. Very hot fire turns sand into glass.","Ton (M)":"Sound (M)","Radierer (E)":"Eraser (E)","Pause (Leertaste)":"Pause (Space)","Leeren (Rücktaste)":"Clear (Backspace)","Buch (B)":"Book (B)","Rücktaste":"Backspace","lang":"long","nass":"wet"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Acht Stoffe stehen im Buch.":"Eight substances are in the book.","von":"of","und":"and","oder":"or",", Wasser":", water","Wasser":"Water","· Grösse":"· Size","Grösse":"Size","Alchemie-Buch":"Alchemy book","Alchemie-Buch öffnen":"Open the alchemy book","Asche":"Ash","Asche und Wasser hinterlassen Kristalle.":"Ash and water leave crystals behind.","Aus gepressten Pflanzen. Schwimmt auf Wasser und brennt zu Asche und Rauch.":"Made of pressed plants. Floats on water and burns to ash and smoke.","Aus Rauch und Wasser. Fliesst und löst Metall langsam auf.":"Made of smoke and water. Flows and slowly dissolves metal.","Aus Stein in Lava erschmolzen. Säure frisst es langsam.":"Melted from stone in lava. Acid slowly eats it.","Blitz":"Lightning","Brennt, sobald Feuer daran leckt. Zurück bleiben Asche und Rauch.":"Burns as soon as fire licks at it. Ash and smoke remain.","Buch":"Book","Buch schliessen":"Close the book","Dampf":"Steam","Dampf steigt bis unter die kalten Balken.":"Steam rises to just under the cold beams.","Dick und heiss. Macht aus Wasser Dampf und Stein, aus Sand Glas und aus Stein Metall.":"Thick and hot. Turns water into steam and stone, sand into glass and stone into metal.","Die Platte ist leer.":"The plate is empty.","Ein Samen mag nasse Erde.":"A seed likes wet soil.","Ein Stoss aus der Wolke. Entzündet, macht aus Sand Glas und aus Stein Lava.":"A jolt from the cloud. Ignites, turns sand into glass and stone into lava.","Eine Pflanze unter schwerem Stein.":"A plant under a heavy stone.","Eine Wolke entlädt sich.":"A cloud discharges.","Eis":"Ice","Elemente":"Elements","Entdeckt!":"Discovered!","Erde":"Soil","Fällt wie Sand. Auf nassem Sand oder nasser Asche keimt eine Pflanze.":"Falls like sand. A plant sprouts on wet sand or wet ash.","Feuer":"Fire","Fliesst nach unten, löscht Feuer und wird zu Dampf. Trifft es Lava, gibt es Stein und Dampf.":"Flows downward, puts out fire and turns to steam. If it hits lava, you get stone and steam.","Geballter Dampf unter der Decke. Zieht weiter und wirft Blitze.":"Massed steam under the ceiling. Drifts on and throws lightning.","Glas":"Glass","Grad":"Degree","Holz":"Wood","ist leer.":"is empty.","Kalt und still. Salz und Feuer schmelzen es zu Wasser. Eis bringt nahes Wasser langsam zum Frieren.":"Cold and still. Salt and fire melt it to water. Ice slowly freezes nearby water.","Kristalle aus gewaschener Asche. Salz schmilzt Eis und löst sich in viel Wasser.":"Crystals from washed ash. Salt melts ice and dissolves in plenty of water.","Leer":"Empty","Leeren":"Clear","Leertaste":"Space","Leicht und grau. Wasser wäscht sie zu Salz, Samen keimen gern darin.":"Light and grey. Water washes it into salt, seeds like to sprout in it.","Liegt still. Grosse Hitze schmilzt ihn zu Lava, ein Bad in Lava zu Metall.":"Lies still. Great heat melts it to lava, a bath in lava makes metal.","Metall":"Metal","Nochmal":"Again","Nochmals tippen: alles leeren":"Tap again: clear everything","Öl":"Oil","Pflanze":"Plant","Pinsel":"Brush","Pinsel:":"Brush:","Pinsel: Sand · Grösse 1":"Brush: Sand · Size 1","Pinsel: Sand · Grösse #":"Brush: Sand · Size #","Pinselgrösse":"Brush size","Pinselgrösse 1":"Brush size 1","Pinselgrösse #":"Brush size #","Platte leeren":"Clear the plate","Radierer":"Eraser","Rauch":"Smoke","Rauch, der ins Wasser sinkt.":"Smoke that sinks into the water.","Rieselt nach unten und sinkt durch Wasser. In grosser Hitze wird er zu Glas.":"Trickles downward and sinks through water. In great heat it turns to glass.","Salz":"Salt","Samen":"Seeds","Sand wird in der Hitze klar.":"Sand turns clear in the heat.","Sand-Alchemie":"Sand Alchemy","Sand-Alchemie. Eine Werkstattplatte. Zieh mit dem Finger, um Elemente zu malen.":"Sand alchemy. A workshop plate. Drag your finger to paint elements.","Sand, der in der Hitze klar geworden ist. Liegt still.":"Sand that turned clear in the heat. Lies still.","Säure":"Acid","Steigt auf und verweht. Im Wasser wird er zu Säure.":"Rises and drifts away. In water it turns to acid.","Steigt auf. Oben an den kalten Balken wird ein Hauch zu Eis und viel Dampf zu einer Wolke.":"Rises. Up at the cold beams a wisp turns to ice and lots of steam turns into a cloud.","Stein":"Stone","Stein hält grosse Hitze nicht ewig aus.":"Stone can't withstand great heat forever.","Stein, der in Lava liegt.":"Stone lying in lava.","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippen zum Stummschalten":"Sound is on. Tap to mute","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Unbekannt":"Unknown","Viel Dampf ballt sich oben zusammen.":"Lots of steam gathers at the top.","von 19":"of 19","von #":"of #","Wächst nach oben, solange Wasser in der Nähe ist. Unter einem Stein presst sie Öl. Feuer verbrennt sie.":"Grows upward as long as there is water nearby. Under a stone it is pressed to oil. Fire burns it.","Was nach dem Brand liegen bleibt.":"What is left after the fire.","Wasser trifft auf Hitze.":"Water meets heat.","Weite":"Distance","Weiter":"Next","Wenn etwas Brennbares Feuer fasst.":"When something flammable catches fire.","Werkstatt":"Workshop","Werkzeug":"Tool","Werkzeuge":"Tools","Wolke":"Cloud","Zieh über die Platte. Feuer frisst Holz, Wasser fliesst, Samen keimt auf nassem Sand.":"Drag across the plate. Fire eats wood, water flows, seeds sprout on wet sand.","Züngelt nach oben und vergeht, ausser es findet Nahrung. Sehr heisses Feuer macht aus Sand Glas.":"Flickers upward and dies out unless it finds fuel. Very hot fire turns sand into glass.","Ton (M)":"Sound (M)","Radierer (E)":"Eraser (E)","Pause (Leertaste)":"Pause (Space)","Leeren (Rücktaste)":"Clear (Backspace)","Buch (B)":"Book (B)","Rücktaste":"Backspace","lang":"long","nass":"wet","Nacht # im Labor. Die Stoffe warten.":"Night # in the laboratory. The substances are waiting.","Das Buch ist voll. Alle Stoffe stehen.":"The book is full. Every substance is in it.","Das Labor merkt sich jeden Stoff.":"The laboratory remembers every substance.","Nacht # im Labor. Das Buch ist voll. Alle Stoffe stehen.":"Night # in the laboratory. The book is full. Every substance is in it.","Nacht # im Labor. Das Labor merkt sich jeden Stoff.":"Night # in the laboratory. The laboratory remembers every substance.","Tag # im Labor. Das Buch ist voll. Alle Stoffe stehen.":"Day # in the laboratory. The book is full. Every substance is in it.","Tag # im Labor. Das Labor merkt sich jeden Stoff.":"Day # in the laboratory. The laboratory remembers every substance."}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

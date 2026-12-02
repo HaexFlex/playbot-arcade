@@ -835,13 +835,26 @@
     syncPass(true);
     syncTitle();
   }
+  let nights = 0;
   function encodeHash() { return toB64(bytesOfState()); }
   function scheduleSave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 250);
   }
   function saveNow() {
-    try { localStorage.setItem(KEY, encodeHash()); } catch (e) { /* storage full or blocked */ }
+    try {
+      let prev = {};
+      const raw = localStorage.getItem(KEY);
+      if (raw && raw.charAt(0) === "{") {
+        try { prev = JSON.parse(raw) || {}; } catch (e2) { prev = {}; }
+      }
+      if (!prev || typeof prev !== "object" || Array.isArray(prev)) prev = {};
+      prev.v = 1;
+      prev.h = encodeHash();
+      prev.t = Date.now();
+      prev.nights = nights | 0;
+      localStorage.setItem(KEY, JSON.stringify(prev));
+    } catch (e) { /* storage full or blocked */ }
   }
   function fresh(seed) {
     silent = true;
@@ -890,7 +903,8 @@
   function syncPass(force) {
     ensureClass();
     const days = state.age / 22;
-    const ageText = days < 0.12 ? "Alter: frisch" : (Math.round(Math.max(1, days)) === 1 ? "Alter: 1 Tag" : "Alter: " + Math.round(days) + " Tage");
+    let ageText = days < 0.12 ? "Alter: frisch" : (Math.round(Math.max(1, days)) === 1 ? "Alter: 1 Tag" : "Alter: " + Math.round(days) + " Tage");
+    if (nights) ageText += " · Nacht " + nights;
     const nAni = animals.length;
     const nVil = villages.length;
     const tier = nAni === 1 ? "1 Tier" : nAni + " Tiere";
@@ -1562,8 +1576,37 @@
       let stored = null;
       try { stored = localStorage.getItem(KEY); } catch (e) { stored = null; }
       if (stored) {
-        try { loadHashString(stored); loaded = true; }
-        catch (e) { loaded = false; }
+        try {
+          let hash = stored;
+          let seen = 0;
+          let savedNights = 0;
+          if (stored.charAt(0) === "{") {
+            const pack = JSON.parse(stored);
+            if (!pack || typeof pack.h !== "string") throw new Error("no planet");
+            hash = pack.h;
+            seen = +pack.t || 0;
+            savedNights = pack.nights | 0;
+          }
+          applyBytes(fromB64(hash));
+          lastHash = hash;
+          nights = savedNights;
+          if (seen) {
+            const gap = Date.now() - seen;
+            if (gap > 60000) {
+              const steps = Math.min(8, Math.max(1, Math.floor(gap / 3600000) + 1));
+              state.age += steps * 0.35;
+              for (let s = 0; s < steps; s++) growOnce();
+              if (gap > 20 * 60 * 1000) nights += 1;
+              classDirty = true;
+              syncLife();
+              toast(nights > savedNights ? ("Nacht " + nights + ". Der Planet ist älter geworden.") : "Der Planet ist ein Stück älter geworden.");
+            }
+          }
+          syncPass(true);
+          syncTitle();
+          saveNow();
+          loaded = true;
+        } catch (e) { loaded = false; }
       }
     }
     if (!loaded) fresh(0xC0FFEE ^ ((Math.random() * 0xffffffff) >>> 0));
@@ -1655,7 +1698,7 @@
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Das erste Dorf bleibt auf der Kugel.":"The first village stays on the sphere.","von":"of","und":"and","oder":"or",", Wasser":", water","Wasser":"Water","Abbrechen":"Cancel","Alter":"Age","Alter:":"Age:","Alter: 1 Tag":"Age: 1 day","Alter: # Tag":"Age: # day","Alter: frisch":"Age: fresh","Bach":"Brook","Das Dorf braucht festes Land.":"The village needs solid ground.","Die jetzige Kugel geht verloren. Ein geteilter Link bleibt gültig.":"The current sphere will be lost. A shared link stays valid.","Die Kugel merkt sich nicht mehr jede Geste.":"The sphere no longer remembers every gesture.","Dieser Link enthält keinen Planeten.":"This link contains no planet.","Dorf":"Village","Dörfer":"Villages","Dörfer wachsen nur nahe bei Wasser und Wald.":"Villages only grow near water and forest.","Drehen":"Turn","ein kleiner Planet":"a small planet","Eis":"Ice","Es ist schon sehr heiss.":"It is already very hot.","Es ist schon sehr kühl.":"It is already very cool.","Es wird kühler. Eiskappen wachsen.":"It is getting cooler. Ice caps grow.","Es wird wärmer. Eis schmilzt, trockene Zonen können wachsen.":"It is getting warmer. Ice melts, dry zones may grow.","Fels":"Rock","Funke":"Spark","Garten":"Garden","Grad":"Degree","Hafen":"Harbour","Heben":"Raise","Hier":"Here","Hier wird der Regen zu Schnee.":"Here the rain turns to snow.","Hügel":"Hill","Insel":"Island","Keim":"Seed crystal","Kiesel":"Pebble","Klima:":"Climate:","Klima: mild":"Climate: mild","Kugel":"Sphere","kühl":"cool","Kühler":"Cooler","Leben":"Life","Leben:":"Life:","Leben: 0":"Life: 0","Leben: #":"Life: #","Licht":"Light","Link kopiert":"Link copied","Link kopiert.":"Link copied.","Link steht in der Adresszeile":"Link is in the address bar","Link steht in der Adresszeile.":"Link is in the address bar.","Mehr Dörfer passen nicht auf die Kugel.":"No more villages fit on the sphere.","Mond":"Moon","Nebel":"Fog","Neu":"New","Neu formen":"Reshape","Neuen Planeten formen?":"Shape a new planet?","Neuer Planet geformt.":"New planet shaped.","Ozean":"Ocean","Perle":"Pearl","Pflanze":"Plant","Pflanzen brauchen Wasser und mildes Wetter.":"Plants need water and mild weather.","Planetenpass":"Planet passport","Quelle":"Spring","Regen":"Rain","Saat":"Seeds","Schnee":"Snow","Senken":"Lower","Staub":"Dust","Stein":"Stone","Tage":"Days","Taschenplanet":"Pocket Planet","Taschenplanet: Kamera stimmt nicht.":"Pocket Planet: camera is off.","Taschenplanet. Eine Kugel im All. Ziehen dreht sie, Werkzeuge formen Land und Leben.":"Pocket planet. A sphere in space. Dragging turns it, tools shape land and life.","Teile":"Pieces","Teilen":"Share","Tiere":"Animals","Tipp":"Hint","Tippe auf mildes, feuchtes Land.":"Tap mild, moist land.","Tippe nahe bei Wasser und Wald.":"Tap near water and forest.","Tippe und zieh. Wasser sammelt sich in den Tiefen.":"Tap and drag. Water collects in the depths.","Tippe, um eine Wolke zu setzen. Regen breitet Pflanzen aus.":"Tap to place a cloud. Rain spreads plants.","Ton":"Sound","Ton an":"Sound on","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Ton ist hier nicht verfügbar.":"Sound is not available here.","Tropfen":"Drops","Wald":"Forest","Wärme":"Warmth","Wärmer":"Warmer","Werkzeug":"Tool","Werkzeuge":"Tools","Wiese":"Meadow","Wolke":"Cloud","Wüste":"Desert","Zieh die Kugel, oder wähle ein Werkzeug.":"Drag the sphere, or choose a tool.","Zieh über die Kugel, um Berge zu heben.":"Drag over the sphere to raise mountains.","Zieh, um die Kugel zu drehen.":"Drag to turn the sphere.","Zieh, um Täler zu graben.":"Drag to dig valleys.","Ziehen":"Drag","Zu kalt für ein Dorf.":"Too cold for a village.","Wasser (4)":"Water (4)","Wasser (#)":"Water (#)","Neu (N)":"New (N)","Drehen (1)":"Turn (1)","Drehen (#)":"Turn (#)","Heben (2)":"Raise (2)","Heben (#)":"Raise (#)","Senken (3)":"Lower (3)","Senken (#)":"Lower (#)","Saat (5)":"Seeds (5)","Saat (#)":"Seeds (#)","Wolke (6)":"Cloud (6)","Wolke (#)":"Cloud (#)","Dorf (7)":"Village (7)","Dorf (#)":"Village (#)","Wärmer (+)":"Warmer (+)","Kühler (-)":"Cooler (-)","Teilen (S)":"Share (S)","Ton an oder aus (M)":"Sound on or off (M)","feucht":"moist","breit":"wide","lang":"long","trocken":"dry","wach":"awake"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Das erste Dorf bleibt auf der Kugel.":"The first village stays on the sphere.","von":"of","und":"and","oder":"or",", Wasser":", water","Wasser":"Water","Abbrechen":"Cancel","Alter":"Age","Alter:":"Age:","Alter: 1 Tag":"Age: 1 day","Alter: # Tag":"Age: # day","Alter: frisch":"Age: fresh","Bach":"Brook","Das Dorf braucht festes Land.":"The village needs solid ground.","Die jetzige Kugel geht verloren. Ein geteilter Link bleibt gültig.":"The current sphere will be lost. A shared link stays valid.","Die Kugel merkt sich nicht mehr jede Geste.":"The sphere no longer remembers every gesture.","Dieser Link enthält keinen Planeten.":"This link contains no planet.","Dorf":"Village","Dörfer":"Villages","Dörfer wachsen nur nahe bei Wasser und Wald.":"Villages only grow near water and forest.","Drehen":"Turn","ein kleiner Planet":"a small planet","Eis":"Ice","Es ist schon sehr heiss.":"It is already very hot.","Es ist schon sehr kühl.":"It is already very cool.","Es wird kühler. Eiskappen wachsen.":"It is getting cooler. Ice caps grow.","Es wird wärmer. Eis schmilzt, trockene Zonen können wachsen.":"It is getting warmer. Ice melts, dry zones may grow.","Fels":"Rock","Funke":"Spark","Garten":"Garden","Grad":"Degree","Hafen":"Harbour","Heben":"Raise","Hier":"Here","Hier wird der Regen zu Schnee.":"Here the rain turns to snow.","Hügel":"Hill","Insel":"Island","Keim":"Seed crystal","Kiesel":"Pebble","Klima:":"Climate:","Klima: mild":"Climate: mild","Kugel":"Sphere","kühl":"cool","Kühler":"Cooler","Leben":"Life","Leben:":"Life:","Leben: 0":"Life: 0","Leben: #":"Life: #","Licht":"Light","Link kopiert":"Link copied","Link kopiert.":"Link copied.","Link steht in der Adresszeile":"Link is in the address bar","Link steht in der Adresszeile.":"Link is in the address bar.","Mehr Dörfer passen nicht auf die Kugel.":"No more villages fit on the sphere.","Mond":"Moon","Nebel":"Fog","Neu":"New","Neu formen":"Reshape","Neuen Planeten formen?":"Shape a new planet?","Neuer Planet geformt.":"New planet shaped.","Ozean":"Ocean","Perle":"Pearl","Pflanze":"Plant","Pflanzen brauchen Wasser und mildes Wetter.":"Plants need water and mild weather.","Planetenpass":"Planet passport","Quelle":"Spring","Regen":"Rain","Saat":"Seeds","Schnee":"Snow","Senken":"Lower","Staub":"Dust","Stein":"Stone","Tage":"Days","Taschenplanet":"Pocket Planet","Taschenplanet: Kamera stimmt nicht.":"Pocket Planet: camera is off.","Taschenplanet. Eine Kugel im All. Ziehen dreht sie, Werkzeuge formen Land und Leben.":"Pocket planet. A sphere in space. Dragging turns it, tools shape land and life.","Teile":"Pieces","Teilen":"Share","Tiere":"Animals","Tipp":"Hint","Tippe auf mildes, feuchtes Land.":"Tap mild, moist land.","Tippe nahe bei Wasser und Wald.":"Tap near water and forest.","Tippe und zieh. Wasser sammelt sich in den Tiefen.":"Tap and drag. Water collects in the depths.","Tippe, um eine Wolke zu setzen. Regen breitet Pflanzen aus.":"Tap to place a cloud. Rain spreads plants.","Ton":"Sound","Ton an":"Sound on","Ton ist an":"Sound is on","Ton ist aus":"Sound is off","Ton ist hier nicht verfügbar.":"Sound is not available here.","Tropfen":"Drops","Wald":"Forest","Wärme":"Warmth","Wärmer":"Warmer","Werkzeug":"Tool","Werkzeuge":"Tools","Wiese":"Meadow","Wolke":"Cloud","Wüste":"Desert","Zieh die Kugel, oder wähle ein Werkzeug.":"Drag the sphere, or choose a tool.","Zieh über die Kugel, um Berge zu heben.":"Drag over the sphere to raise mountains.","Zieh, um die Kugel zu drehen.":"Drag to turn the sphere.","Zieh, um Täler zu graben.":"Drag to dig valleys.","Ziehen":"Drag","Zu kalt für ein Dorf.":"Too cold for a village.","Wasser (4)":"Water (4)","Wasser (#)":"Water (#)","Neu (N)":"New (N)","Drehen (1)":"Turn (1)","Drehen (#)":"Turn (#)","Heben (2)":"Raise (2)","Heben (#)":"Raise (#)","Senken (3)":"Lower (3)","Senken (#)":"Lower (#)","Saat (5)":"Seeds (5)","Saat (#)":"Seeds (#)","Wolke (6)":"Cloud (6)","Wolke (#)":"Cloud (#)","Dorf (7)":"Village (7)","Dorf (#)":"Village (#)","Wärmer (+)":"Warmer (+)","Kühler (-)":"Cooler (-)","Teilen (S)":"Share (S)","Ton an oder aus (M)":"Sound on or off (M)","feucht":"moist","breit":"wide","lang":"long","trocken":"dry","wach":"awake","Nacht #. Der Planet ist älter geworden.":"Night #. The planet has grown older.","Der Planet ist ein Stück älter geworden.":"The planet has grown a little older.","Nacht":"Night"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
