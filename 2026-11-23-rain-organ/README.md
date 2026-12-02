@@ -18,7 +18,7 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - 🌗 Sky (N): follows your local time of day (dawn, day, dusk, night, with soft blends); tap to pin it to 🌅 dawn, ☀️ day, 🌇 dusk or 🌙 night, and once more for 🌗 auto again. At night a few stars and a soft crescent moon show and the leaves glow a little.
 - 84 Tempo (T): 72 / 84 / 96 bpm.
 - ⏺ Record (R): up to 30 s of your rain as an audio file. Everything you hear goes in (notes, echo, room, puddle plips, the rain hiss), with a soft fade in and out. Tap again to stop early; then a small box lets you listen, ⬇ save the file (`rain-organ-<date>-<time>.webm`, or `.m4a` on iPhone/Safari) or 📤 share it straight to a chat on phones. Browsers without audio recording simply don't show the button.
-- 🏠 Room (H): how the notes ring: 🏠 a small room (the gentle default), ⛪ a big hall (its own longer, darker 3.4 s tail on top of a little room), ▫️ dry (only the echo), or 🪟 behind glass (the whole rain organ heard through a rainy window: a soft low-pass over everything, in recordings too).
+- 🏠 Room (H): how the notes ring: 🏠 a small room (the gentle default), ⛪ a big hall (its own longer, darker 3.4 s tail on top of a little room), ▫️ dry (only the echo), or 🪟 behind glass (the window mists over and the whole rain organ is heard through a rainy window: a soft low-pass over everything, in recordings too).
 - Every choice is kept on this device.
 
 **Little things to notice**
@@ -26,6 +26,11 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - Grace notes: when a droplet thrown off one leaf lands on another leaf, that leaf answers with a tiny, quiet "tink" an octave up and glows faintly. They stay sparse on purpose (at most about ten a second, each leaf at most four), and they never change the music itself.
 - Every few minutes a shower passes (key W calls one): the far rain thickens, the hiss swells, and by day a faint rainbow follows.
 - English and Swiss German: the EN/DE switch in the corner.
+
+## v1.10 (2026-12-02)
+- 🪟 Behind glass you now see it too: the window mists over (thicker at the edges, clearer in the middle), a few beads of condensation sit on the pane and now and then a slow trickle runs down (no trickles with reduced motion). It fades in and out in about a second; leaves and drops stay easy to read.
+- The far rain hiss is stereo now: two separate rain loops, panned a little apart in the small room and dry, wide in the ⛪ big hall, almost together behind glass. Same loudness as before.
+- Checks: tools/room-check.js also checks the mist (in and out) and the rain's stereo width per room on desk, 844 landscape and 360 phone.
 
 ## v1.9 (2026-12-02)
 - 🪟 Behind glass: a fourth Room setting (after ▫️ dry). Notes, echo, room, puddle plips and the rain hiss all pass through a gentle 650 Hz low-pass, as if you listened from the other side of a misted window; picking another room opens the sound again (the filter glides both ways). Recordings capture what you hear, so a take made behind glass sounds muffled too. Old saved rooms load as before. German: "Hall: hinter Glas".
