@@ -16,7 +16,7 @@ A link may arrive as `?text=`. Letters, including ä ö ü, are uppercased first
 
 A missing or garbled save is skipped. The gap is filled with a seasonal line written for this shop. Anything set into the stick is turned into the sorts the case actually holds.
 
-Finished sheets hang on the drying line, up to 24, in `setzkasten-v1` (`lines`, `ink`, `paper`, `date`, `seed`, and the ink coverage). A tap on a sheet opens it larger; **Herunterladen** saves a PNG in the browser. Nothing is fetched from the network.
+Finished sheets hang on the drying line, up to 24, in `setzkasten-v1` (`lines`, `ink`, `paper`, `date`, `seed`, and the ink coverage). A tap on a sheet opens it larger; **Herunterladen** saves a PNG in the browser. Nothing is fetched from the network. Four sheets dated before today can be bound into one quire with **Binden**. Today's ink waits until tomorrow. The prints themselves stay on the line. The soft thud of binding only plays when **Ton** is on.
 
 Sound is made in the browser after the first tap or key: a clack, the roller, the thunk of the press. **Ton aus** mutes it.
 

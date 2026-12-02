@@ -12,10 +12,12 @@
 html,body{margin:0;height:100%;background:#e7d7be;color:#2a2118;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden;min-width:0}
 header{flex:0 0 auto;padding:max(6px,env(safe-area-inset-top)) 96px 2px 12px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#6a3b22;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#6a3b22;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #sub,#hint{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
 #hint{font-weight:650;min-height:1.3em;overflow-wrap:anywhere}
+#quire{margin:2px 0 0;font:600 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+#quire[hidden]{display:none}
 #shop{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;min-width:0}
 #bed{position:relative;flex:0 0 auto;margin:4px 12px;min-height:96px}
 #stick{display:flex;flex-direction:column;gap:3px;background:#6b4e2e;border-radius:6px;padding:8px;box-shadow:inset 0 0 0 3px #3d2c18}
@@ -36,7 +38,9 @@ h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #job p{margin:0;flex:1 1 160px;min-width:0;font:600 13px/1.35 Georgia,serif;overflow-wrap:anywhere}
 #offers button{max-width:100%;text-align:left;overflow-wrap:anywhere}
 footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 12px;min-width:0}
+footer button{min-height:44px}
 button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:36px;border-radius:999px;padding:6px 10px;border:1px solid #6d5a3a;background:#f4efe4;color:#2a2118;cursor:pointer;touch-action:manipulation}
+button[hidden]{display:none}
 button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
 #lever{width:34px;height:48px;border-radius:8px;background:#4a3422;position:relative;touch-action:none;flex:0 0 auto}
 #handle{position:absolute;left:5px;right:5px;top:4px;height:14px;border-radius:4px;background:#c4553a}
@@ -67,6 +71,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     <h1>Der Setzkasten</h1>
     <p id="sub">Bleilettern, eine Walze, eine Presse.</p>
     <p id="hint" data-gen>Setze in den Winkelhaken.</p>
+    <p id="quire" data-gen hidden></p>
   </header>
   <div id="shop">
     <div id="bed">
@@ -86,6 +91,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
       <button type="button" id="bLock">Forme zu</button>
       <button type="button" id="bToday">Heute</button>
       <button type="button" id="bPress">Presse</button>
+      <button type="button" id="bBind" hidden>Binden</button>
       <div id="lever" aria-label="Hebel" title="Hebel"><span id="handle"></span></div>
       <button type="button" id="bSchwarz" class="on">Schwarz</button>
       <button type="button" id="bZinnober">Zinnober</button>
@@ -146,6 +152,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
   let paper = 'creme';
   let cover = blankCover();
   let prints = [];
+  let signature = null;
   let muted = true;
   let met = false;
   let audio = null;
@@ -230,6 +237,18 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
       });
     });
     prints = prints.slice(-24);
+    if (data.signature && typeof data.signature === 'object' && Array.isArray(data.signature.sheets) && data.signature.sheets.length === 4 && typeof data.signature.date === 'string') {
+      const sheets = [];
+      data.signature.sheets.forEach(function (s) {
+        if (!s || !Array.isArray(s.lines)) return;
+        const lines = ['', '', '', ''];
+        for (let i = 0; i < ROWS; i++) lines[i] = typeof s.lines[i] === 'string' ? s.lines[i].slice(0, COLS) : '';
+        const inkId = typeof s.ink === 'string' && INKS[s.ink] ? s.ink : 'schwarz';
+        const paperId = typeof s.paper === 'string' && PAPERS[s.paper] ? s.paper : 'creme';
+        sheets.push({ lines: lines, ink: inkId, paper: paperId });
+      });
+      if (sheets.length === 4) signature = { date: data.signature.date.slice(0, 10), sheets: sheets };
+    }
   }
   function save() {
     let prev = {};
@@ -243,6 +262,14 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     prev.prints = prints.slice(-24).map(function (p) {
       return { lines: p.lines.slice(0, 4), ink: p.ink, paper: p.paper, date: p.date, seed: p.seed, cover: p.cover };
     });
+    if (signature && signature.sheets && signature.sheets.length === 4) {
+      prev.signature = {
+        date: signature.date,
+        sheets: signature.sheets.map(function (s) {
+          return { lines: s.lines.slice(0, 4), ink: s.ink, paper: s.paper };
+        })
+      };
+    }
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
 
@@ -556,6 +583,30 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     stopHold();
     paint();
   }
+  function drySheets() {
+    const day = dateKey(new Date());
+    return prints.filter(function (p) { return p.date && p.date < day; });
+  }
+  function bindQuire() {
+    if (signature) return;
+    const dry = drySheets();
+    if (dry.length < 4) {
+      $('hint').textContent = L() ? 'The ink dries until tomorrow.' : 'Die Farbe trocknet bis morgen.';
+      return;
+    }
+    signature = {
+      date: dateKey(new Date()),
+      sheets: dry.slice(0, 4).map(function (p) {
+        return { lines: p.lines.slice(0, 4), ink: p.ink, paper: p.paper };
+      })
+    };
+    if (!muted) {
+      ensureAudio();
+      thunk();
+    }
+    save();
+    paint();
+  }
   function peel(print) {
     const c = $('reveal');
     const bed = $('bed');
@@ -755,6 +806,28 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
     }
     paintOffers();
     paintPins();
+    const bind = $('bBind');
+    const dry = drySheets().length;
+    if (!prints.length && !signature) bind.hidden = true;
+    else {
+      bind.hidden = false;
+      bind.textContent = signature ? 'Die Lage' : (dry >= 4 ? 'Binden' : 'Trocknet');
+    }
+    const q = $('quire');
+    if (signature) {
+      q.hidden = false;
+      const bits = signature.sheets.map(function (s) {
+        const line = (s.lines[0] || '').trim();
+        return line || (L() ? 'blank' : 'leer');
+      });
+      q.textContent = (L() ? 'The quire, bound ' + signature.date + ': ' : 'Die Lage, gebunden ' + signature.date + ': ') + bits.join(' · ');
+    } else if (prints.length) {
+      q.hidden = false;
+      q.textContent = L() ? (dry + ' of 4 sheets are dry.') : (dry + ' von 4 Bogen sind trocken.');
+    } else {
+      q.hidden = true;
+      q.textContent = '';
+    }
   }
   function sizeRoller() {
     const bed = $('bed');
@@ -848,6 +921,7 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
       openOffers();
     });
     $('bPress').addEventListener('click', function () { press(); });
+    $('bBind').addEventListener('click', function () { bindQuire(); });
     $('bMute').addEventListener('click', function () {
       muted = !muted;
       ensureAudio();
@@ -992,7 +1066,8 @@ button.on{background:#3d2c18;color:#f4efe4;border-color:#3d2c18}
         muted: muted,
         offers: !$('offers').hidden,
         job: jobLines ? jobLines.slice() : null,
-        viewing: viewing
+        viewing: viewing,
+        signature: signature ? { date: signature.date, n: signature.sheets.length } : null
       };
     },
     open: openSheet,
@@ -1027,6 +1102,9 @@ var SRC='de',CORNER='tr',D={
 "Forme auf":"Open the forme",
 "Heute":"Today",
 "Presse":"Press",
+"Binden":"Bind",
+"Die Lage":"The quire",
+"Trocknet":"Still drying",
 "Hebel":"Lever",
 "Schwarz":"Black",
 "Zinnober":"Vermilion",

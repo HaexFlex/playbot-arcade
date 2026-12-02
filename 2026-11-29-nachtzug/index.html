@@ -12,7 +12,7 @@
 html,body{margin:0;height:100%;background:#0c1018;color:#f3e6c8;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
 header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#e2b15a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#e2b15a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.02em;line-height:1.05}
 #phase,#hint{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.72}
 #stage{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
@@ -26,9 +26,10 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
 #status{opacity:.75;font-size:13px}
 #box{flex:0 0 auto;max-height:120px;overflow:auto;padding:6px 14px;background:#16110c;border-top:1px solid rgba(226,177,90,.3)}
 #box h2{margin:0 0 4px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.6}
-#box p{margin:0 0 4px;font:600 13.5px/1.35 Georgia,serif}
+#box p{margin:0 0 4px;font:600 13.5px/1.35 Georgia,serif;overflow-wrap:anywhere}
+#box p.route{font-style:italic;opacity:.9}
 #bar{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px max(8px,env(safe-area-inset-bottom));background:#10151f}
-#bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#1c2433;color:#f3e6c8;cursor:pointer;touch-action:manipulation}
+#bar button{font:700 13px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;padding:8px 12px;border-radius:999px;border:1px solid #8a6a3a;background:#1c2433;color:#f3e6c8;cursor:pointer;touch-action:manipulation}
 #bar button[aria-pressed="true"]{background:#3a2e1c;border-color:#e2b15a;color:#f6d48a}
 #bar button[hidden]{display:none}
 @media (orientation:landscape) and (max-height:560px){
@@ -739,15 +740,53 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
     };
   }
 
+  function todayKey() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
   function loadBox() {
     try {
       const raw = JSON.parse(localStorage.getItem(BOX) || '[]');
       if (!Array.isArray(raw)) return [];
-      return raw.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(0, 24);
+      return raw.filter(x => x && typeof x.de === 'string' && typeof x.en === 'string').slice(0, 30);
     } catch (e) { return []; }
   }
   function saveBox(list) {
-    try { localStorage.setItem(BOX, JSON.stringify(list.slice(0, 24))); } catch (e) {}
+    const gifts = [];
+    const route = [];
+    list.forEach(x => { if (x && x.route) route.push(x); else gifts.push(x); });
+    try { localStorage.setItem(BOX, JSON.stringify(gifts.slice(0, 24).concat(route.slice(0, 6)))); } catch (e) {}
+  }
+  function rememberStop(i) {
+    if (!journey || !journey.stations || !journey.stations[i]) return;
+    const s = journey.stations[i];
+    if (typeof s.name !== 'string' || !s.name) return;
+    const list = loadBox();
+    const id = 'strecke|' + s.name;
+    if (list.some(x => x.id === id)) return;
+    const routes = list.filter(x => x && x.route);
+    if (routes.length >= 6) return;
+    const day = todayKey();
+    if (routes.some(x => x.date === day)) return;
+    const nameEn = s.nameEn || s.name;
+    list.push({
+      id: id,
+      kind: 'stub',
+      from: s.name,
+      route: true,
+      date: day,
+      de: 'Ein Fahrschein von ' + s.name + ', ins Streckenbuch gelegt.',
+      en: 'A ticket from ' + nameEn + ', kept in the route book.'
+    });
+    saveBox(list);
+    const n = routes.length + 1;
+    st.status = n >= 6
+      ? { de: 'Das Streckenbuch ist voll.', en: 'The route book is full.' }
+      : { de: s.name + ' steht im Streckenbuch. ' + n + ' von 6.', en: nameEn + ' is in the route book. ' + n + ' of 6.' };
+    if (n >= 6) ding();
+    else knock(0.04, 520);
+    domKey = '';
   }
   function leaveItem(p) {
     const list = loadBox();
@@ -799,6 +838,7 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
   function fire(e) {
     if (e.type === 'stop') {
       st.stop = e.i;
+      rememberStop(e.i);
       return;
     }
     if (e.type === 'go') {
@@ -1392,16 +1432,40 @@ canvas#view{flex:1;min-height:100px;width:100%;display:block;touch-action:manipu
       h.textContent = L === 'de' ? 'Zurückgelassen' : 'Left behind';
       box.appendChild(h);
       const items = loadBox();
-      if (!items.length) {
+      const gifts = items.filter(item => !item.route);
+      const route = items.filter(item => item.route);
+      if (!gifts.length) {
         const p = document.createElement('p');
         p.textContent = L === 'de' ? 'Noch liegt nichts im Kästchen.' : 'Nothing is in the box yet.';
         box.appendChild(p);
       } else {
-        items.forEach(item => {
+        gifts.forEach(item => {
           const p = document.createElement('p');
           p.textContent = item.from + ': ' + item[L];
           box.appendChild(p);
         });
+      }
+      const h2 = document.createElement('h2');
+      h2.textContent = L === 'de' ? 'Streckenbuch' : 'Route book';
+      box.appendChild(h2);
+      if (!route.length) {
+        const p = document.createElement('p');
+        p.className = 'route';
+        p.textContent = L === 'de' ? 'Noch kein Halt im Buch.' : 'No stop in the book yet.';
+        box.appendChild(p);
+      } else {
+        route.forEach(item => {
+          const p = document.createElement('p');
+          p.className = 'route';
+          p.textContent = item[L];
+          box.appendChild(p);
+        });
+        if (route.length >= 6) {
+          const p = document.createElement('p');
+          p.className = 'route';
+          p.textContent = L === 'de' ? 'Das Streckenbuch ist voll.' : 'The route book is full.';
+          box.appendChild(p);
+        }
       }
     }
   }
