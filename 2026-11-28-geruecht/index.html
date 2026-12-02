@@ -241,6 +241,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
   const rumours = [];
   const villagers = [];
   const chronicle = [];
+  const archive = [];
   let audioOn = false, userMuted = false, preferSound = false;
   const AU = {};
 
@@ -602,6 +603,36 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       });
     }
     add(null, 0);
+    let freshArchive = 0;
+    rumours.forEach(r => {
+      if (believers(r.id) > 0) return;
+      const key = r.words.join(',');
+      if (archive.some(a => a.join(',') === key)) return;
+      archive.push(r.words.slice());
+      if (archive.length > 6) archive.shift();
+      freshArchive++;
+    });
+    if (freshArchive && $('hint') && !$('hint').dataset.arch) {
+      $('hint').dataset.arch = '1';
+      $('hint').textContent = 'Archiv: ' + archive.length + ' vergessene Sätze.';
+    }
+    archive.forEach(words => {
+      const li = document.createElement('li');
+      li.className = 'gone';
+      const sent = document.createElement('div');
+      sent.className = 'sent';
+      words.forEach((n, i) => {
+        if (i) sent.appendChild(document.createTextNode(' '));
+        const s = document.createElement('span');
+        s.textContent = phrase(i, n);
+        sent.appendChild(s);
+      });
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = 'Archiv';
+      li.append(sent, meta);
+      ul.appendChild(li);
+    });
   }
   function topRumour() {
     let best = null, n = 0;
@@ -1136,6 +1167,7 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
       prevSnap: prevSnap,
       used: [...usedLines],
       chronicle: chronicle.slice(0, 12),
+      archive: archive.slice(-6),
       rumours: rumours.map(r => ({
         id: r.id, parent: r.parent, by: r.by, words: r.words.slice(),
         counter: !!r.counter, against: r.against, t: r.t, lastTold: r.lastTold,
@@ -1150,7 +1182,12 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     };
   }
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(pack())); } catch (e) {}
+    try {
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      localStorage.setItem(STORE, JSON.stringify(Object.assign(prev, pack())));
+    } catch (e) {}
   }
   function awayLine(n) {
     if (n <= 1) return 'Während du weg warst, verging eine Nacht.';
@@ -1224,6 +1261,12 @@ button[aria-pressed="true"]{background:#e7b15a;border-color:#8a5a20}
     usedLines.clear();
     if (Array.isArray(d.used)) d.used.forEach(line => { if (typeof line === 'string') usedLines.add(line); });
     chronicle.forEach(line => usedLines.add(line));
+    archive.length = 0;
+    if (Array.isArray(d.archive)) {
+      d.archive.slice(-6).forEach(words => {
+        if (wordsOk(words)) archive.push(words.map(n => n | 0));
+      });
+    }
     time = typeof d.time === 'number' && d.time >= 0 ? d.time : 0;
     noted = typeof d.noted === 'number' && d.noted >= 1 ? d.noted | 0 : Math.max(1, dayIndex());
     nights = typeof d.nights === 'number' && d.nights >= 0 ? d.nights | 0 : 0;
@@ -1501,8 +1544,9 @@ var SRC='de',CORNER='tr',D={
 "Ja, neu":"Yes, start again",
 "Doch nicht":"Not now",
 "Während du weg warst, verging eine Nacht.":"While you were away, one night passed.",
-"Während du weg warst, vergingen # Nächte.":"While you were away, # nights passed."
-};
+"Während du weg warst, vergingen # Nächte.":"While you were away, # nights passed.",
+"Archiv":"Archive",
+"Archiv: # vergessene Sätze.":"Archive: # forgotten sentences."};
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

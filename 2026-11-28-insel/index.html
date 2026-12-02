@@ -24,7 +24,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
 .lead{margin:6px 0 0;font:600 14.5px/1.45 Georgia,serif}
 .fold{height:12px;margin:8px 0 2px;background:linear-gradient(180deg,rgba(42,36,28,.07),rgba(255,252,245,.8) 46%,rgba(42,36,28,.08));pointer-events:none}
 .sec{margin-top:8px}
-.sec b{display:block;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55}
+.sec b{display:block;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;opacity:.55}
 .sec p{margin:2px 0 0;font:600 14px/1.4 Georgia,serif}
 #folk{border-top:1px solid rgba(42,36,28,.12);padding-top:8px}
 #folk h3{margin:0 0 4px;font-size:16px}
@@ -741,10 +741,29 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
       return raw.filter(x => x && typeof x.date === 'string' && typeof x.name === 'string').slice(0, 14);
     } catch (e) { return []; }
   }
+  function tideWord() {
+    const h = new Date().getHours();
+    const L = lang();
+    const de = (h < 6 || h >= 21) ? 'Ebbe' : h < 11 ? 'auflaufend' : h < 16 ? 'Hochwasser' : 'ablaufend';
+    const en = (h < 6 || h >= 21) ? 'Low tide' : h < 11 ? 'rising' : h < 16 ? 'High tide' : 'falling';
+    return L === 'de' ? de : en;
+  }
   function remember(data) {
-    const list = loadAtlas().filter(x => x.date !== data.date);
-    list.unshift({ date: data.date, name: data.name });
+    const prev = loadAtlas();
+    const old = prev.find(x => x.date === data.date);
+    const freshVisit = !old || !old.seen || Date.now() - old.seen > 60000;
+    const visits = (old && old.visits ? old.visits | 0 : 0) + (freshVisit ? 1 : 0);
+    const list = prev.filter(x => x.date !== data.date);
+    list.unshift({ date: data.date, name: data.name, visits: visits, seen: freshVisit ? Date.now() : old.seen });
     try { localStorage.setItem(STORE, JSON.stringify(list.slice(0, 14))); } catch (e) {}
+    const today = todayISO();
+    let days = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(today, -i);
+      if (list.some(x => x.date === d)) days++;
+    }
+    if (days >= 7) $('hint').textContent = 'Die Woche ist kartiert. Sieben Tage liegen im Atlas.';
+    else if (visits > 1) $('hint').textContent = data.name + ' kennt dich. Besuch ' + visits + '.';
   }
   function renderAtlas() {
     const box = $('atlas');
@@ -765,7 +784,7 @@ aside h2{margin:0;font-size:18px;font-weight:650;letter-spacing:.01em}
   }
   function renderText() {
     const L = lang();
-    $('when').textContent = longDate(isle.date, L) + ' · ' + isle.name;
+    $('when').textContent = longDate(isle.date, L) + ' · ' + isle.name + ' · ' + tideWord();
     const paper = $('paper');
     paper.replaceChildren();
     const mast = document.createElement('p');
@@ -995,7 +1014,7 @@ var SRC='de',CORNER='tr',D={
 "Noch nicht kartiert":"Not yet charted",
 "Noch nicht kartiert":"Not yet charted",
 "Morgen ist noch nicht kartiert.":"Tomorrow is not yet charted."
-};
+,"Die Woche ist kartiert. Sieben Tage liegen im Atlas.":"The week is charted. Seven days sit in the atlas.","kennt dich":"knows you","Besuch":"Visit","Ebbe":"Low tide","auflaufend":"rising","Hochwasser":"High tide","ablaufend":"falling"};
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

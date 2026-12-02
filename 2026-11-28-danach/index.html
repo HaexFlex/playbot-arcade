@@ -92,6 +92,8 @@ button.coach{box-shadow:0 0 0 3px #e7b84a}
   }
   let S = fresh();
   let awayHours = 0;
+  let ledger = [];
+  let candles = 0;
   let W = 0, H = 0, time = 0, last = 0, lastM = null;
   let audioOn = false, userMuted = false, preferSound = false;
   const AU = { ac: null, master: null, rain: null, noise: null };
@@ -215,6 +217,8 @@ button.coach{box-shadow:0 0 0 3px #e7b84a}
       const d = JSON.parse(raw);
       if (!d || typeof d.t !== 'number' || !d.candle || !d.glass || !d.note) return null;
       if (d.sound === true) preferSound = true;
+      ledger = Array.isArray(d.ledger) ? d.ledger.filter(x => typeof x === 'string').slice(-8) : [];
+      candles = Math.max(0, d.candles | 0);
       return {
         t: d.t,
         candle: { lit: !!d.candle.lit, wax: clamp(Number(d.candle.wax) || 0, 0, 1) },
@@ -228,14 +232,24 @@ button.coach{box-shadow:0 0 0 3px #e7b84a}
     } catch (e) { return null; }
   }
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(Object.assign({}, S, { sound: !!(audioOn && !userMuted) }))); } catch (e) {}
+    try {
+      let prev = {};
+      try { prev = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e2) { prev = {}; }
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      localStorage.setItem(STORE, JSON.stringify(Object.assign(prev, S, {
+        sound: !!(audioOn && !userMuted),
+        ledger: ledger.slice(-8),
+        candles: candles | 0
+      })));
+    } catch (e) {}
   }
 
   function toggleCandle() {
     if (S.candle.wax <= 0) {
       S.candle.wax = 1;
       S.candle.lit = false;
-      say('Eine neue Kerze. Sie brennt noch nicht.');
+      candles += 1;
+      say(candles >= 4 ? 'Vier Kerzen. Das Zimmer kennt dich.' : 'Eine neue Kerze. Sie brennt noch nicht.');
     } else if (S.candle.lit) {
       S.candle.lit = false;
       say('Die Kerze ist aus.');
@@ -602,6 +616,10 @@ button.coach{box-shadow:0 0 0 3px #e7b84a}
     S = up.state;
     awayHours = up.hours;
     const line = summary(up.before, S, up.hours);
+    if (line && up.hours >= 0.05) {
+      ledger.push(line);
+      if (ledger.length > 8) ledger.shift();
+    }
     say(line || 'Das Zimmer hat gewartet.');
   } else {
     S = fresh();
@@ -611,6 +629,11 @@ button.coach{box-shadow:0 0 0 3px #e7b84a}
   }
   save();
   syncControls();
+  if (had && ledger.length > 1) {
+    const last = ledger[ledger.length - 1];
+    if (last) paintAway(last);
+    say('Das Zimmer erinnert sich an ' + ledger.length + ' Male.');
+  }
 
   document.addEventListener('pointerdown', e => {
     if (e.target.closest && (e.target.closest('#pb-lang') || e.target.closest('#bSound'))) return;
@@ -739,7 +762,7 @@ var SRC='de',CORNER='tr',D={
 "Es schmeckt nach Staub.":"It tastes of dust.",
 "Der Ring ist geblieben.":"The ring stayed.",
 "Ein Wort bleibt: Glas.":"One word remains: glass."
-};
+,"Vier Kerzen. Das Zimmer kennt dich.":"Four candles. The room knows you.","Das Zimmer erinnert sich an # Male.":"The room remembers # times."};
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

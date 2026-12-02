@@ -96,6 +96,8 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   let rainEvents = 0;
   let standoffs = 0;
   let hatches = 0;
+  let seasons = 0;
+  let awayNote = '';
   let bridgeUses = 0;
   let waterBounces = 0;
   let trailPeak = 0;
@@ -540,7 +542,10 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   }
   function saveGarden() {
     try {
-      localStorage.setItem('ameisen-v1', JSON.stringify({
+      let stored = {};
+      try { stored = JSON.parse(localStorage.getItem('ameisen-v1') || '{}') || {}; } catch (e2) { stored = {}; }
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored)) stored = {};
+      Object.assign(stored, {
         v: 1,
         time: Math.round(time * 10) / 10,
         noted: noted,
@@ -555,8 +560,11 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
         rainEvents: rainEvents | 0,
         standoffs: standoffs | 0,
         hatches: hatches | 0,
+        seasons: seasons | 0,
+        seen: Date.now(),
         sound: !!(audioOn && !userMuted)
-      }));
+      });
+      localStorage.setItem('ameisen-v1', JSON.stringify(stored));
     } catch (e) {}
   }
   function loadGarden() {
@@ -608,6 +616,15 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
     if (typeof d.noted === 'number' && d.noted >= 1) noted = d.noted | 0;
     if (d.prev && typeof d.prev === 'object') prev = d.prev;
     if (d.sound === true) preferSound = true;
+    seasons = num(d.seasons, 0, 9999, 0) | 0;
+    if (typeof d.seen === 'number' && Date.now() - d.seen > 20 * 60 * 1000) {
+      const steps = Math.min(4, Math.floor((Date.now() - d.seen) / 3600000) + 1);
+      if (nests[0] && foods.some(f => f.left > 0)) nests[0].stock = Math.min(999, (nests[0].stock | 0) + steps);
+      seasons += 1;
+      awayNote = 'Während du weg warst, trugen die Ameisen weiter. Saison ' + seasons + '.';
+      if (journal.indexOf(awayNote) < 0) journal.push(awayNote);
+      if (journal.length > 16) journal.splice(0, journal.length - 16);
+    }
     return true;
   }
   function doRain() {
@@ -779,7 +796,9 @@ aside h2{margin:0;font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-seri
   }
 
   const hadGarden = loadGarden();
-  if (hadGarden) $('hint').textContent = 'Das Beet ist noch so, wie du es verlassen hast.';
+  if (awayNote) $('hint').textContent = awayNote;
+  else if (hadGarden) $('hint').textContent = 'Das Beet ist noch so, wie du es verlassen hast.';
+  if (hadGarden) saveGarden();
   spawn(0, 220, false);
   renderJournal();
 
@@ -930,7 +949,7 @@ var SRC='de',CORNER='tr',D={
 "Die Kolonie ging ihren Wegen nach, und kein Satz war neu.":"The colony kept to its roads, and no sentence was new.",
 "Stille lag über dem #. Tag im Beet.":"Quiet lay over day # in the bed.",
 "Am #. Tag blieb das Beet still, und keine neue Spur hielt.":"On day #, the bed stayed quiet, and no new trail held."
-};
+,"Während du weg warst, trugen die Ameisen weiter. Saison #.":"While you were away, the ants kept carrying. Season #."};
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
