@@ -27,7 +27,7 @@ Not a game with goals: a sound toy and a little generative-music study.
 4. Done: headless checks (shot.js, pad-check.js, mat-check.js) and the card GIF (tools/make-gif.js, rain-organ.gif 412 KB).
 
 ## Next steps (after 2026-11-23 22:06)
-- Day/night palette (the last open v0.4 item), then v1.0 polish: refresh the GIF with the droplets, README pass.
+- Done: day/night palette (2026-11-23, v1.0) and the 4-phase sky override with moon (2026-12-02, v1.7). Still open: refresh the card GIF (current one is 469 KB, day only; aim for < 450 KB, maybe dusk), README pass.
 - Maybe: a reverb amount in a settings corner; droplets that ring a tiny note if they land on another leaf (careful: noise).
 
 ## Checklist (every step)
@@ -65,3 +65,11 @@ Update 2026-11-30 (grace notes, v1.5): `graceHit(q)` runs for every falling spra
 
 ## Step 2026-11-30 (v1.6): recordings know their length
 - [x] From the v1.4 'Open': Chrome's MediaRecorder webm has no Duration in its header, so players show no length (raw file: duration null/Infinity) and cannot seek until played once. After a take, `fixRecLen()` reads the file: `webmScan()` walks the EBML (Segment, Info, Clusters incl. unknown-size ones, SimpleBlock/BlockGroup timecodes), `webmLen()` takes the last block's time + one 20 ms Opus frame, and `webmFix()` writes a float64 Duration into the Segment Info (Info and a known Segment size rewritten as 8-byte sizes, +18 bytes; an unknown-size Segment stays unknown). Anything unexpected is left untouched (no Info, a SeekHead or Cues whose offsets would move, a Duration already there, junk, mp4/ogg); it never throws and falls back to the raw blob. `rec.fixing` keeps the button on '…' until the box opens; the box shows the length read from the file (`rec.len`). No new UI text (i18n block rebuilt with tools/i18n-build.js). `tools/len-check.js` 9 checks per size (desk + 390 phone): Duration written, length matches the decoded audio (3.68 vs 3.72 s), the player knows the length at once and can seek to the end, identical decode and not silent, box seconds, odd input untouched, a short second take fixed too, no console errors. All older checks pass. Backup: scratch/src-v16-pre (+ PLAN/README/index copies). Finished by a takeover run at 07:3x after the 06:42 run died before docs/publish.
+
+## Step 2026-12-02 (v1.7): sky phases you can pick, a soft moon
+- [x] The palette already followed the clock (v1.0). Now the 🌗 button (key N) cycles auto → 🌅 dawn → ☀️ day → 🌇 dusk → 🌙 night → auto (`SKY_MODES`, hours 6.6 / 12 / 18.8 / 0 in `SKY_HOUR`), saved as before under rain-organ-sky (old 'day'/'night' values still load).
+- [x] Night: a soft crescent moon with a faint halo, upper left (clear of the sky button and the clouds), fading in with the stars; nothing moves.
+- [x] Dawn is warmer and lighter now (top #44507c, bottom #b5876f, peach clouds) so it no longer looks like dusk; sky lum 0.17, ink stays light, test.js contrast checks pass.
+- [x] Labels are whole phrases per phase (`SKY_NOW`, `SKY_FIX`, `SKY_SAY`), with de-CH overrides in /workspace/i18n/work/overrides.json ("rain-organ"; backup overrides.json.bak-2026-12-02). This fixes the old "(jetzt night)" leftover: i18n-check now shows only the 4 known title leftovers.
+- [x] Checks: test.js 20/20, sky-check 36 ok (5-step cycle + reload on desk, 844 landscape, 360 phone), shot, pad, mat, rhythm, clouds, fx, tempo all ok, 0 console errors. New tools/phase-shots.js [de]. Card screenshot.png is now the desk dusk shot. Backup: scratch/src-sky4-pre.
+- Next: the card GIF refresh (< 450 KB) and a README pass; maybe a reverb amount in a settings corner.
