@@ -13,11 +13,13 @@ html,body{margin:0;height:100%;height:100dvh;width:100%;background:#070b14;color
   overflow:hidden;position:fixed;inset:0;font-family:"Segoe UI",system-ui,sans-serif;
   -webkit-user-select:none;user-select:none;touch-action:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#hud{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:space-between;
+#back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(8,12,18,.82);color:#f6efe4;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
+#hud{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;justify-content:space-between;
   padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
   pointer-events:none;max-width:100%}
 #hud[hidden]{display:none}
-#top{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;max-width:100%}
+#top{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;max-width:100%;margin-top:40px}
+body[data-phase="menu"] #horn,body[data-phase="menu"] #barrel,body[data-phase="menu"] #menuBtn{display:none}
 .panel{max-width:100%;background:rgba(8,12,18,.66);border:1px solid rgba(246,239,228,.18);
   border-radius:14px;padding:8px 10px;line-height:1.35}
 .row{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:15px}
@@ -77,6 +79,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
 </style>
 </head>
 <body data-phase="menu">
+<a id="back" href="../">Zurück</a>
 <canvas id="c" aria-label="Leuchtturm. Ziehe über die See, um den Strahl zu richten."></canvas>
 <div id="hud" hidden>
   <div id="top">
@@ -307,21 +310,28 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   for (let i = 0; i < 80; i++) drops.push({ x: 0, y: 0, v: 1, len: 12, on: 0 });
   const keys = { left: false, right: false };
   let pointing = false;
-  const records = { nacht: 0, endlos: 0 };
+  const records = { nacht: 0, endlos: 0, naechte: 0 };
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (saved && Number.isFinite(+saved.nacht)) records.nacht = Math.max(0, +saved.nacht | 0);
     if (saved && Number.isFinite(+saved.endlos)) records.endlos = Math.max(0, +saved.endlos | 0);
+    if (saved && Number.isFinite(+saved.naechte)) records.naechte = Math.max(0, +saved.naechte | 0);
   } catch (err) { /* ignore */ }
 
   let ac = null, master = null, seaGain = null, windGain = null;
   let soundOn = false;
 
   function persist() {
+    let prev = {};
     try {
-      localStorage.setItem(STORE, JSON.stringify({ nacht: records.nacht | 0, endlos: records.endlos | 0 }));
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (d && typeof d === 'object') prev = d;
     } catch (err) { /* ignore */ }
+    prev.nacht = records.nacht | 0;
+    prev.endlos = records.endlos | 0;
+    prev.naechte = records.naechte | 0;
+    try { localStorage.setItem(STORE, JSON.stringify(prev)); } catch (err) { /* ignore */ }
   }
   function ensureAudio() {
     if (ac) {
@@ -651,19 +661,23 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
     document.body.dataset.phase = phase;
     const card = phase === 'menu' || phase === 'pause' || phase === 'tally';
     overlay.hidden = !card;
-    hud.hidden = card;
+    hud.hidden = false;
+    document.getElementById('top').hidden = card;
     viewMenu.hidden = phase !== 'menu';
     viewPause.hidden = phase !== 'pause';
     viewTally.hidden = phase !== 'tally';
     if (phase === 'pause') pStats.textContent = 'Gerettet ' + gerettet + ' · Gestrandet ' + gestrandet;
     if (phase === 'menu') {
-      recLine.textContent = 'Rekord Nacht ' + records.nacht + ' · Endlos ' + records.endlos;
+      recLine.textContent = 'Rekord Nacht ' + records.nacht + ' · Endlos ' + records.endlos + ' · Nächte ' + records.naechte;
     }
   }
   function enterTally(title, lede) {
-    if (mode === 'nacht' && title === 'Morgengrauen' && gerettet > records.nacht) {
-      records.nacht = gerettet;
-      fresh = true;
+    if (mode === 'nacht' && title === 'Morgengrauen') {
+      records.naechte++;
+      if (gerettet > records.nacht) {
+        records.nacht = gerettet;
+        fresh = true;
+      }
       persist();
     }
     if (mode === 'endlos' && gerettet > records.endlos) {
@@ -723,7 +737,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   }
   function toggleSound() {
     soundOn = !soundOn;
-    ensureAudio();
+    if (soundOn) ensureAudio();
     applySound();
     tonBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     tonBtn.setAttribute('aria-label', soundOn ? 'Ton an' : 'Ton aus');
@@ -1596,7 +1610,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
   tonBtn.addEventListener('click', toggleSound);
 
   applyPhase();
-  recLine.textContent = 'Rekord Nacht ' + records.nacht + ' · Endlos ' + records.endlos;
+  recLine.textContent = 'Rekord Nacht ' + records.nacht + ' · Endlos ' + records.endlos + ' · Nächte ' + records.naechte;
 
   let last = performance.now();
   function frame(now) {
@@ -1672,7 +1686,7 @@ button:focus-visible{outline:2px solid #f0c14a;outline-offset:2px}
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or","· Endlos":"· Endless","Endlos":"Endless","· Gestrandet":"· Stranded","Gestrandet":"Stranded","· Neuer Rekord":"· New record","Neuer Rekord":"New record","Beenden":"Quit","Blitz":"Lightning","Das Fass ist frei. Tippe es an.":"The barrel is free. Tap it.","Das Öl brennt herunter. Tippe das Fass, wenn die Welle weg ist. Das Nebelhorn bremst Schiffe in der Nähe.":"The oil burns down. Tap the barrel when the wave is gone. The foghorn slows ships nearby.","Die Lampe ist still.":"The lamp is quiet.","Die See wird ruhig.":"The sea is going calm.","Fass":"Barrel","Fass. Öl nachfüllen, wenn die Welle weg ist.":"Barrel. Refill the oil when the wave is gone.","Fels":"Rock","Gerettet":"Saved","Gerettet 0":"Saved 0","Gerettet #":"Saved #","Gerettet 0 · Gestrandet 0":"Saved 0 · Stranded 0","Gerettet # · Gestrandet #":"Saved # · Stranded #","Gestrandet 0":"Stranded 0","Gestrandet #":"Stranded #","Grad":"Degree","Hafen":"Harbour","Halt":"Stop","Halte den Strahl auf das seitliche Schiff.":"Hold the beam on the ship at the side.","Leuchtturm":"Lighthouse","Leuchtturm. Ziehe über die See, um den Strahl zu richten.":"Lighthouse. Drag across the sea to aim the beam.","Licht":"Light","Menü":"Menu","Morgen":"Morning","Morgengrauen":"Dawn","Morgengrauen. Die See wird ruhig.":"Dawn. The sea is going calm.","Nacht":"Night","Nachtwache an der Felsenküste":"Night watch on the rocky coast","Nebel":"Fog","Nebelhorn":"Foghorn","Nebelhorn. Bremst Schiffe in der Nähe.":"Foghorn. Slows ships nearby.","Nochmal":"Again","Öl":"Oil","Öl leer. Warte auf die nächste Welle.":"Oil empty. Wait for the next wave.","Öl nachgefüllt":"Oil refilled","Pfeil":"Dart","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord Nacht":"Record Night","Rekord Nacht 0 · Endlos 0":"Record Night 0 · Endless 0","Rekord Nacht # · Endlos #":"Record Night # · Endless #","Richte den Strahl auf die Schiffe. Im Licht sehen sie die Riffe und steuern in den Hafen. Im Dunkeln treiben sie auf die Felsen.":"Aim the beam at the ships. In the light they see the reefs and steer into the harbour. In the dark they drift onto the rocks.","Schiff":"Ship","Sturm":"Storm","Sturm. Blitze zeigen die Riffe, die Strömung zieht stärker.":"Storm. Lightning shows the reefs, the current pulls harder.","Tasten: Pfeile, N, F, M":"Keys: arrows, N, F, M","Tipp":"Hint","Ton an":"Sound on","Ton aus":"Sound off","Wache beendet":"Watch over","Weite":"Distance","Weiter":"Next","Ziehen":"Drag","Ziehen oder tippen, um den Strahl zu richten.":"Drag or tap to aim the beam.","lang":"long","wach":"awake","frei":"free"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Rekord Nacht # · Endlos # · Nächte #":"Record night # · Endless # · Nights #","von":"of","und":"and","oder":"or","· Endlos":"· Endless","Endlos":"Endless","· Gestrandet":"· Stranded","Gestrandet":"Stranded","· Neuer Rekord":"· New record","Neuer Rekord":"New record","Beenden":"Quit","Blitz":"Lightning","Das Fass ist frei. Tippe es an.":"The barrel is free. Tap it.","Das Öl brennt herunter. Tippe das Fass, wenn die Welle weg ist. Das Nebelhorn bremst Schiffe in der Nähe.":"The oil burns down. Tap the barrel when the wave is gone. The foghorn slows ships nearby.","Die Lampe ist still.":"The lamp is quiet.","Die See wird ruhig.":"The sea is going calm.","Fass":"Barrel","Fass. Öl nachfüllen, wenn die Welle weg ist.":"Barrel. Refill the oil when the wave is gone.","Fels":"Rock","Gerettet":"Saved","Gerettet 0":"Saved 0","Gerettet #":"Saved #","Gerettet 0 · Gestrandet 0":"Saved 0 · Stranded 0","Gerettet # · Gestrandet #":"Saved # · Stranded #","Gestrandet 0":"Stranded 0","Gestrandet #":"Stranded #","Grad":"Degree","Hafen":"Harbour","Halt":"Stop","Halte den Strahl auf das seitliche Schiff.":"Hold the beam on the ship at the side.","Leuchtturm":"Lighthouse","Leuchtturm. Ziehe über die See, um den Strahl zu richten.":"Lighthouse. Drag across the sea to aim the beam.","Licht":"Light","Menü":"Menu","Morgen":"Morning","Morgengrauen":"Dawn","Morgengrauen. Die See wird ruhig.":"Dawn. The sea is going calm.","Nacht":"Night","Nachtwache an der Felsenküste":"Night watch on the rocky coast","Nebel":"Fog","Nebelhorn":"Foghorn","Nebelhorn. Bremst Schiffe in der Nähe.":"Foghorn. Slows ships nearby.","Nochmal":"Again","Öl":"Oil","Öl leer. Warte auf die nächste Welle.":"Oil empty. Wait for the next wave.","Öl nachgefüllt":"Oil refilled","Pfeil":"Dart","Rekord":"Record","Rekord 0":"Record 0","Rekord #":"Record #","Rekord Nacht":"Record Night","Rekord Nacht 0 · Endlos 0":"Record Night 0 · Endless 0","Rekord Nacht # · Endlos #":"Record Night # · Endless #","Richte den Strahl auf die Schiffe. Im Licht sehen sie die Riffe und steuern in den Hafen. Im Dunkeln treiben sie auf die Felsen.":"Aim the beam at the ships. In the light they see the reefs and steer into the harbour. In the dark they drift onto the rocks.","Schiff":"Ship","Sturm":"Storm","Sturm. Blitze zeigen die Riffe, die Strömung zieht stärker.":"Storm. Lightning shows the reefs, the current pulls harder.","Tasten: Pfeile, N, F, M":"Keys: arrows, N, F, M","Tipp":"Hint","Ton an":"Sound on","Ton aus":"Sound off","Wache beendet":"Watch over","Weite":"Distance","Weiter":"Next","Ziehen":"Drag","Ziehen oder tippen, um den Strahl zu richten.":"Drag or tap to aim the beam.","lang":"long","wach":"awake","frei":"free"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

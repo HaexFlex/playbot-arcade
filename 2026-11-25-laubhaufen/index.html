@@ -15,7 +15,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:gr
 canvas.rake{cursor:grabbing}
 button{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff6e6;background:rgba(255,246,230,.12);border:1px solid rgba(255,236,210,.3);border-radius:12px;cursor:pointer;touch-action:manipulation}
 button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
-#hud{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));background:rgba(255,246,230,.92);border:2px solid rgba(120,68,32,.32);border-radius:14px;padding:7px 12px 8px;max-width:calc(100% - 16px);box-shadow:0 2px 0 rgba(120,68,32,.12);pointer-events:none;line-height:1.3}
+#back{position:fixed;z-index:9;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:32px;display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(90,48,18,.88);color:#fff6e6;font:600 13px/1 system-ui,sans-serif;text-decoration:none}
+#hud{position:fixed;z-index:3;left:max(8px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 40px);background:rgba(255,246,230,.92);border:2px solid rgba(120,68,32,.32);border-radius:14px;padding:7px 12px 8px;max-width:calc(100% - 16px);box-shadow:0 2px 0 rgba(120,68,32,.12);pointer-events:none;line-height:1.3}
 #hud strong{display:block;font-size:18px;font-weight:650;letter-spacing:.2px}
 #stat{font-size:14px;font-variant-numeric:tabular-nums}
 #legend{display:flex;flex-wrap:wrap;gap:3px 8px;margin-top:4px;font-size:12px;font-family:system-ui,sans-serif}
@@ -47,6 +48,7 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
 </style>
 </head>
 <body>
+<a id="back" href="../">Zurück</a>
 <canvas id="c" aria-label="Laubhaufen. Ein Herbstgarten. Ziehe durchs Laub, um Haufen zu rechen."></canvas>
 <div id="hud">
   <strong>Laubhaufen</strong>
@@ -103,7 +105,7 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
 
   let W = 800, H = 600, dpr = 1, horizon = 240, front = 560, barH = 64;
   let simT = 0, gust = 0, ord = 1, rekord = 0, madePile = false;
-  let soundOn = false, userMuted = false, audioUnlocked = false;
+  let soundOn = false, userMuted = false, audioUnlocked = false, igelSeen = false;
   let ac = null, master = null, noiseBuf = null, windBuf = null, windGain = null, windFilter = null;
   let rustleAt = 0, hudT = 0, hintT = 0, hintGone = false, toastT = 0;
   let toldNut = false, toldHog = false;
@@ -126,10 +128,11 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
   const rake = { on: false, sx: 0, sy: 0, ang: -0.9, pid: null };
   let lastStats = { piles: 0, biggest: 0, clusters: [], nuts: 0 };
 
-  try { userMuted = localStorage.getItem('playbot-laubhaufen-ton') === 'aus'; } catch (e) {}
   try {
     const saved = JSON.parse(localStorage.getItem('playbot-laubhaufen') || 'null');
     if (saved && Number.isFinite(+saved.rekord)) rekord = Math.max(0, +saved.rekord | 0);
+    if (saved && saved.igel) igelSeen = true;
+    if (saved && saved.sound) soundOn = true;
   } catch (e) {}
 
   function spanY() { return Math.max(80, front - horizon); }
@@ -712,6 +715,7 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
           if (!toldHog) {
             toldHog = true;
             toast('Ein Igel versteckt sich im Laub.');
+            if (!igelSeen) { igelSeen = true; persistLeaf(); }
           }
         }
       }
@@ -803,7 +807,7 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
       lastStats = computeStats();
       if (madePile && lastStats.biggest > rekord) {
         rekord = lastStats.biggest;
-        try { localStorage.setItem('playbot-laubhaufen', JSON.stringify({ rekord: rekord })); } catch (e) {}
+        persistLeaf();
       }
       paintStat();
       $('bBoe').classList.toggle('on', gust > 0.2);
@@ -970,16 +974,28 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
 
   function setSound(on) {
     soundOn = !!on;
+    userMuted = !soundOn;
     if (soundOn) startAudio();
     paintTon();
     if (ac && master) master.gain.setTargetAtTime(soundOn && !document.hidden ? 0.85 : 0, ac.currentTime, 0.04);
-    try { localStorage.setItem('playbot-laubhaufen-ton', userMuted ? 'aus' : 'an'); } catch (e) {}
+    persistLeaf();
+  }
+
+  function persistLeaf() {
+    let prev = {};
+    try {
+      const d = JSON.parse(localStorage.getItem('playbot-laubhaufen') || 'null');
+      if (d && typeof d === 'object') prev = d;
+    } catch (e) {}
+    prev.rekord = rekord | 0;
+    prev.sound = soundOn ? 1 : 0;
+    prev.igel = igelSeen ? 1 : 0;
+    try { localStorage.setItem('playbot-laubhaufen', JSON.stringify(prev)); } catch (e) {}
   }
 
   function unlockFromPlay() {
     audioUnlocked = true;
-    if (!userMuted && !soundOn) setSound(true);
-    else if (soundOn) startAudio();
+    if (soundOn) startAudio();
   }
 
   function toggleSound() {
@@ -1721,12 +1737,13 @@ button:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
   lastStats = computeStats();
   paintStat();
   paintTon();
+  if (igelSeen) toast('Der Igel kennt diesen Garten.');
   requestAnimationFrame(frame);
 })();
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"von":"of","und":"and","oder":"or","· grösster":"· largest","grösster":"largest","· Igel im Laub":"· Hedgehog in the leaves","Igel im Laub":"Hedgehog in the leaves","· Rekord":"· Record","Rekord":"Record","Ahorn":"Maple","Baum":"Tree","Böe":"Gust","Buch":"Book","Buche":"Beech","Das Kind in den grössten Haufen springen lassen":"Let the child jump into the biggest pile","Das Kind ist schon unterwegs.":"The child is already on the way.","Das Kind springt in den Haufen.":"The child jumps into the pile.","Das Laub liegt wieder verstreut.":"The leaves lie scattered again.","Das Laub neu verteilen":"Redistribute the leaves","Den Hund in den grössten Haufen springen lassen":"Let the dog jump into the biggest pile","Der Hund ist schon unterwegs.":"The dog is already on the way.","Der Hund springt in den Haufen.":"The dog jumps into the pile.","Der Igel flitzt ins Gebüsch.":"The hedgehog dashes into the bushes.","Eiche":"Oak","Ein Igel versteckt sich im Laub.":"A hedgehog hides in the leaves.","Eine Böe wirbelt das Laub auf.":"A gust whirls the leaves up.","Eine Kastanie fällt vom Baum.":"A chestnut falls from the tree.","Eine Windböe auslösen":"Trigger a gust of wind","Grad":"Degree","Haufen":"Pile","Herbst":"Autumn","Hund":"Dog","Igel":"Hedgehog","Kastanie":"Chestnut","Kastanien":"Chestnuts","Kind":"Child","Laub":"Leaves","Laubhaufen":"Leaf Pile","Laubhaufen. Ein Herbstgarten. Ziehe durchs Laub, um Haufen zu rechen.":"Leaf pile. An autumn garden. Drag through the leaves to rake piles.","Neu":"New","Rechen":"Rake","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippe, um ihn auszuschalten":"Sound is on. Tap to switch it off","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippe, um ihn einzuschalten":"Sound is off. Tap to switch it on","Ziehe den Rechen durchs Laub und schiebe es zu Haufen.":"Drag the rake through the leaves and push them into piles.","Ton (M)":"Sound (M)","Böe (B)":"Gust (B)","Kind (K)":"Child (K)","Hund (H)":"Dog (H)","Neu (N)":"New (N)","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Der Igel kennt diesen Garten.":"The hedgehog knows this garden.","von":"of","und":"and","oder":"or","· grösster":"· largest","grösster":"largest","· Igel im Laub":"· Hedgehog in the leaves","Igel im Laub":"Hedgehog in the leaves","· Rekord":"· Record","Rekord":"Record","Ahorn":"Maple","Baum":"Tree","Böe":"Gust","Buch":"Book","Buche":"Beech","Das Kind in den grössten Haufen springen lassen":"Let the child jump into the biggest pile","Das Kind ist schon unterwegs.":"The child is already on the way.","Das Kind springt in den Haufen.":"The child jumps into the pile.","Das Laub liegt wieder verstreut.":"The leaves lie scattered again.","Das Laub neu verteilen":"Redistribute the leaves","Den Hund in den grössten Haufen springen lassen":"Let the dog jump into the biggest pile","Der Hund ist schon unterwegs.":"The dog is already on the way.","Der Hund springt in den Haufen.":"The dog jumps into the pile.","Der Igel flitzt ins Gebüsch.":"The hedgehog dashes into the bushes.","Eiche":"Oak","Ein Igel versteckt sich im Laub.":"A hedgehog hides in the leaves.","Eine Böe wirbelt das Laub auf.":"A gust whirls the leaves up.","Eine Kastanie fällt vom Baum.":"A chestnut falls from the tree.","Eine Windböe auslösen":"Trigger a gust of wind","Grad":"Degree","Haufen":"Pile","Herbst":"Autumn","Hund":"Dog","Igel":"Hedgehog","Kastanie":"Chestnut","Kastanien":"Chestnuts","Kind":"Child","Laub":"Leaves","Laubhaufen":"Leaf Pile","Laubhaufen. Ein Herbstgarten. Ziehe durchs Laub, um Haufen zu rechen.":"Leaf pile. An autumn garden. Drag through the leaves to rake piles.","Neu":"New","Rechen":"Rake","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippe, um ihn auszuschalten":"Sound is on. Tap to switch it off","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippe, um ihn einzuschalten":"Sound is off. Tap to switch it on","Ziehe den Rechen durchs Laub und schiebe es zu Haufen.":"Drag the rake through the leaves and push them into piles.","Ton (M)":"Sound (M)","Böe (B)":"Gust (B)","Kind (K)":"Child (K)","Hund (H)":"Dog (H)","Neu (N)":"New (N)","lang":"long"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];
