@@ -13,7 +13,7 @@ An autumn garden. Four trees shed their leaves: Ahorn, Eiche, Buche and Kastanie
 - Chestnuts drop from the Kastanie. The rake pushes those too.
 - **Neu** scatters the garden again.
 - **Ton** stays off until the first tap. Tap Ton again to mute. After that: a rustle, the wind, a soft plop when a chestnut lands, and the jump.
-- The biggest pile is kept on this device.
+- The biggest pile is kept on this device. One chestnut a day can go into a bowl of four, so the garden is worth raking again tomorrow.
 
 Keys: M sound, B gust, K child, H dog, N again.
 

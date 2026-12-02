@@ -18,7 +18,7 @@ Labels are German, Swiss spelling (ss in place of the eszett).
 
 Keys: 1 lantern, 2 reeds, 3 bush, 4 remove, F G H species, Q E coupling, A D radius, M sound, space flash.
 
-About 400 fireflies. Neighbours are found with a spatial grid, so the meadow stays smooth.
+About 400 fireflies. Neighbours are found with a spatial grid, so the meadow stays smooth. Each evening the meadow locks is kept, up to six nights, and a gap says how long it blinked without you.
 
 ![Glühwürmchen](screenshot.jpg)
 

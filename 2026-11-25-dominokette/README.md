@@ -14,7 +14,7 @@ A wooden table, seen a little from above. Draw a path and dominoes stand along i
 - **Spirale**, **Herz** and **Verzweigung** are ready-made courses. Verzweigung runs through the splitter, the stairs, the bell, the ramp and the ball.
 - Tip the stone with the gold edge. The bar counts how many have fallen, and the time runs until the table is still.
 - **Zurücksetzen** stands the same layout up again. **Leeren** clears the table.
-- The layout stays on this device (`localStorage`, key `playbot-dominokette-v1`).
+- The layout stays on this device (`localStorage`, key `playbot-dominokette-v1`). One fallen chain of at least three stones a day fills a Kettenbuch of four.
 - **Ton** stays off until you tap it. After that, each stone is a short wooden click and the bell chimes, made in the browser. A tap alone does not turn the sound on.
 
 Keys: space or enter starts the first stone, M toggles the sound.

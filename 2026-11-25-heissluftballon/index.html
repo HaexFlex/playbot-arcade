@@ -59,6 +59,8 @@ h1{font-family:Georgia,Palatino,"Iowan Old Style",serif;font-size:32px;line-heig
 h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:650}
 .lead{margin:0 0 8px;font-size:15px}
 .help{margin:0 0 12px;font-size:14.5px;line-height:1.4}
+#wait{margin:0 0 8px;font:italic 14px/1.35 Georgia,serif;overflow-wrap:anywhere}
+#wait[hidden]{display:none}
 .keys{margin:8px 0 0;font-size:12.5px;opacity:.75}
 .rowbtns{display:flex;flex-wrap:wrap;gap:8px}
 .rowbtns button{flex:1 1 120px;min-height:48px}
@@ -109,6 +111,7 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
   <div class="card">
     <h1>Heissluftballon</h1>
     <p class="lead">Ein ruhiger Morgen über See, Dorf und Alp.</p>
+    <p id="wait" data-gen hidden></p>
     <p class="help">Du steuerst nur die Höhe. Der Brenner heizt die Hülle, das Ventil lässt heisse Luft ab. Der Wind dreht mit der Höhe — das siehst du an Wolken, Rauch, Fahnen und der Anzeige. Lande sanft auf einem Landeplatz. Bring die Postkarte nach Bergli. Meide die Stromleitung und den See.</p>
     <div class="rowbtns">
       <button type="button" id="frei">Freiflug</button>
@@ -140,6 +143,9 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
   var mode = 'menu', cardOpen = false, celebrated = false, cardTimer = 0;
   var soundOn = false, welcomed = false;
   var best = 0;
+  var cards = [];
+  var days = [];
+  var gapDays = 0;
   var ac = null, master = null, windGain = null, flameGain = null, flameFilter = null;
   var BEST_KEY = 'playbot-heissluftballon';
 
@@ -207,6 +213,13 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     else if (!saved || saved.sound == null) {
       try { if (localStorage.getItem('playbot-heissluftballon-ton') === 'ein') soundOn = true; } catch (e2) {}
     }
+    if (saved && Array.isArray(saved.cards)) {
+      cards = saved.cards.filter(function (c) { return c && typeof c.date === 'string' && typeof c.name === 'string'; }).slice(0, 5);
+    }
+    if (saved && Array.isArray(saved.days)) {
+      days = saved.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+    }
+    if (saved && typeof saved.last === 'string' && saved.last < isoDay()) gapDays = daySpan(saved.last, isoDay());
     if (soundOn) {
       var tb = $('ton');
       if (tb) {
@@ -215,6 +228,49 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
       }
     }
   } catch (err) {}
+  noteDay();
+  persist();
+  paintCards();
+
+  function isoDay() {
+    var d = new Date();
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function daySpan(a, b) {
+    var pa = a.split('-').map(Number);
+    var pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function balloonLang() {
+    try {
+      var v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
+  function noteDay() {
+    var today = isoDay();
+    if (days.indexOf(today) < 0) {
+      days.push(today);
+      if (days.length > 8) days = days.slice(-8);
+    }
+  }
+  function paintCards() {
+    var el = $('wait');
+    if (!el) return;
+    var L = balloonLang();
+    var bits = [];
+    if (gapDays > 0) bits.push(L === 'de'
+      ? (gapDays === 1 ? 'Ein Morgen zog der Wind ohne dich.' : gapDays + ' Morgen zog der Wind ohne dich.')
+      : (gapDays === 1 ? 'The wind blew one morning without you.' : 'The wind blew ' + gapDays + ' mornings without you.'));
+    if (cards.length) bits.push((L === 'de' ? 'Postkarten: ' : 'Postcards: ') + cards.map(function (c) { return c.name; }).join(', '));
+    else bits.push(L === 'de' ? 'Eine sanfte Landung am Tag wird zur Postkarte. Fünf haben auf dem Sims Platz.' : 'One gentle landing a day becomes a postcard. Five fit on the sill.');
+    var line = bits.join(' ');
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
+  window.addEventListener('pblangchange', paintCards);
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function smoothstep(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
@@ -337,6 +393,9 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     prev.best = best | 0;
     prev.sound = !!soundOn;
     prev.pads = padScores;
+    prev.cards = cards.slice(0, 5);
+    prev.days = days.slice(0, 8);
+    prev.last = isoDay();
     try { localStorage.setItem(BEST_KEY, JSON.stringify(prev)); } catch (err2) {}
   }
   function judge(vy, vx) {
@@ -548,6 +607,11 @@ h2{font-family:Georgia,Palatino,serif;font-size:26px;margin:0 0 8px;font-weight:
     var prev = padScores[pad.id] || 0;
     if (sc <= prev) return;
     padScores[pad.id] = sc;
+    var todayCard = isoDay();
+    if (cards.length < 5 && !cards.some(function (c) { return c.date === todayCard; })) {
+      cards.push({ date: todayCard, id: pad.id, name: pad.name });
+      paintCards();
+    }
     var msg = pad.name + ' · ' + sc + ' Punkte';
     var total = totalScore();
     if (total > best) {

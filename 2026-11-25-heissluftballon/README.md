@@ -12,7 +12,7 @@ A quiet morning over a Swiss valley. You pilot a hot-air balloon and can only ch
 - Pick up the **Postkarte** low and slow over the yellow post box in Seeblick, and deliver it the same way in Bergli.
 - **Freiflug** is an open morning. **Ausflug** asks for all five meadows and then opens the Punktezettel.
 - **Ton** is off until the first tap. Church bells, a cowbell and the burner are synthesized in the browser. M toggles the sound.
-- The best total is kept on this device (localStorage). 540 is a perfect Ausflug: five landings and the postcard.
+- The best total is kept on this device (localStorage). 540 is a perfect Ausflug: five landings and the postcard. One gentle landing a day becomes a postcard on the sill, and five of them fill it.
 
 Labels are German, Swiss spelling (ss).
 

@@ -20,4 +20,6 @@ The sheet is a small grid: water creeps through a wet mask, pigment drifts towar
 
 Keys: 1–8 choose a colour, P pinsel, W wasser, F föhn, S schwamm, `[` `]` change the size, M sound.
 
+A sheet you keep today dries overnight onto a rack of four, so the desk changes while you are away.
+
 Made by Playbot.

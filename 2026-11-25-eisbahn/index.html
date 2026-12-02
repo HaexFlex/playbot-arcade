@@ -56,6 +56,9 @@
     max-width: 40rem;
     overflow-wrap: break-word;
   }
+  #wait{margin:2px 0 0;font:italic 0.92rem/1.35 Georgia,serif;color:#f0d7a4;overflow-wrap:anywhere;max-width:40rem}
+  #wait[hidden]{display:none}
+  button[hidden]{display:none}
   main {
     flex: 1 1 auto;
     min-width: 0;
@@ -130,6 +133,7 @@
     <a id="back" href="../">Zurück</a>
     <h1>Eisbahn</h1>
     <p id="hint" aria-live="polite">Zieh eine Bahn aufs Eis.</p>
+    <p id="wait" data-gen hidden></p>
   </header>
   <main>
     <canvas id="c" role="application" aria-label="Gefrorener Dorfteich von oben. Zeichne eine Bahn, der vordere Läufer folgt ihr."></canvas>
@@ -141,6 +145,7 @@
     <button id="bLess" type="button" title="Einen Läufer vom Eis nehmen.">Weniger</button>
     <button id="bZam" type="button" aria-pressed="false" title="Eismaschine über das Eis schicken.">Eismaschine</button>
     <button id="bTon" type="button" aria-pressed="false" title="Ton">Ton</button>
+    <button id="bAbend" type="button" hidden>Abend schliessen</button>
   </footer>
 </div>
 <script>
@@ -151,6 +156,27 @@
   var hint = document.getElementById('hint');
   var ICE_KEY = 'playbot-eisbahn';
   var prog = { drawn: false, spin: false, eight: false, told: false };
+  var days = [];
+  var book = null;
+  var gapDays = 0;
+  var wantTon = false;
+  function isoToday() {
+    var d = new Date();
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function daySpan(a, b) {
+    var pa = a.split('-').map(Number);
+    var pb = b.split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000));
+  }
+  function iceLang() {
+    try {
+      var v = localStorage.getItem('playbot-lang');
+      if (v === 'en' || v === 'de') return v;
+    } catch (e) {}
+    return document.documentElement.getAttribute('data-pb-lang') === 'en' ? 'en' : 'de';
+  }
   function saveIce() {
     try {
       var prev = {};
@@ -161,6 +187,11 @@
       prev.spin = !!prog.spin;
       prev.eight = !!prog.eight;
       prev.told = !!prog.told;
+      prev.days = days.slice(0, 8);
+      prev.last = isoToday();
+      prev.book = book;
+      if (tonOn) prev.ton = true;
+      else delete prev.ton;
       localStorage.setItem(ICE_KEY, JSON.stringify(prev));
     } catch (e) {}
   }
@@ -172,7 +203,77 @@
       prog.spin = !!d.spin;
       prog.eight = !!d.eight;
       prog.told = !!d.told;
+      if (Array.isArray(d.days)) {
+        days = d.days.filter(function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }).slice(0, 8);
+      }
+      if (d.book && typeof d.book.from === 'string' && typeof d.book.to === 'string' && Array.isArray(d.book.figures)) {
+        book = {
+          from: d.book.from,
+          to: d.book.to,
+          figures: d.book.figures.filter(function (n) { return typeof n === 'string'; }).slice(0, 6)
+        };
+      }
+      if (typeof d.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.last) && d.last < isoToday()) gapDays = daySpan(d.last, isoToday());
+      if (d.ton === true) wantTon = true;
     } catch (e) {}
+  }
+  function noteEvening() {
+    var today = isoToday();
+    if (days.indexOf(today) < 0) {
+      days.push(today);
+      if (days.length > 8) days = days.slice(-8);
+    }
+  }
+  function laterEvening() {
+    return !!(book && days.some(function (d) { return d > book.to; }));
+  }
+  function figureNames() {
+    var names = [];
+    if (prog.drawn) names.push('Bahn');
+    if (prog.spin) names.push('Pirouette');
+    if (prog.eight) names.push('Achter');
+    return names;
+  }
+  function bindEvening() {
+    if (days.length < 4) return;
+    var sorted = days.slice().sort();
+    book = { from: sorted[0], to: sorted[sorted.length - 1], figures: figureNames() };
+    if (tonOn) { gesture(); chime([660, 880], 0.04, 0.4); }
+    saveIce();
+    paintWait();
+  }
+  function paintWait() {
+    var el = document.getElementById('wait');
+    var btn = document.getElementById('bAbend');
+    if (!el || !btn) return;
+    var L = iceLang();
+    var later = laterEvening();
+    if (days.length < 4 && !book) btn.hidden = true;
+    else {
+      btn.hidden = false;
+      var label = !book ? 'Abend schliessen' : later ? 'Abend neu schliessen' : 'Der Abend';
+      if (btn.dataset.keep !== label) { btn.dataset.keep = label; btn.textContent = label; }
+    }
+    var line = '';
+    if (book && !later) {
+      var names = book.figures.length ? book.figures.join(', ') : (L === 'de' ? 'noch ohne Figur' : 'no figure yet');
+      line = L === 'de'
+        ? 'Geschlossen von ' + book.from + ' bis ' + book.to + '. ' + names + '.'
+        : 'Closed from ' + book.from + ' to ' + book.to + '. ' + names + '.';
+    } else {
+      var bits = [];
+      if (gapDays > 0) bits.push(L === 'de'
+        ? (gapDays === 1 ? 'Ein Abend lag das Eis ohne dich.' : gapDays + ' Abende lag das Eis ohne dich.')
+        : (gapDays === 1 ? 'The ice lay one evening without you.' : 'The ice lay ' + gapDays + ' evenings without you.'));
+      var left = 4 - days.length;
+      if (!book) bits.push(left <= 0
+        ? (L === 'de' ? 'Vier Abende. Der Abend kann geschlossen werden.' : 'Four evenings. The night can be closed.')
+        : (L === 'de' ? 'Noch ' + left + (left === 1 ? ' Abend' : ' Abende') + ', dann kann der Abend geschlossen werden.' : left + (left === 1 ? ' evening remains' : ' evenings remain') + ' before the night can be closed.'));
+      else if (later) bits.push(L === 'de' ? 'Ein späterer Abend liegt ausserhalb des Buches.' : 'A later evening sits outside the book.');
+      line = bits.join(' ');
+    }
+    el.hidden = !line;
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
   }
   function markProg(key) {
     if (prog[key]) return;
@@ -198,6 +299,10 @@
   var time = 0;
   var drawnOnce = false;
   var tonOn = false;
+  tonOn = wantTon;
+  noteEvening();
+  saveIce();
+  paintWait();
   var reduce = false;
   try {
     reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -893,6 +998,7 @@
     bZam.setAttribute('aria-label', machine.on ? 'Eismaschine ist unterwegs.' : 'Eismaschine über das Eis schicken.');
     bTon.setAttribute('aria-pressed', tonOn ? 'true' : 'false');
     bTon.setAttribute('aria-label', tonOn ? 'Ton ist an. Tippen zum Ausschalten.' : 'Ton ist aus. Tippen zum Einschalten.');
+    paintWait();
     var text = 'Zieh eine Bahn aufs Eis.';
     if (machine.on) text = 'Die Eismaschine glättet das Eis.';
     else if (spinning) text = 'Pirouette auf dem Eis.';
@@ -1002,6 +1108,7 @@
   }
 
   function onDown(e) {
+    if (tonOn && !actx) gesture();
     if (e.button > 0 || drawId !== null) return;
     if (e.cancelable) e.preventDefault();
     var p = localNorm(e);
@@ -1034,6 +1141,7 @@
     tonOn = !tonOn;
     applyMaster();
     if (tonOn) chime([880], 0.03, 0.35);
+    saveIce();
     syncUi();
   }
 
@@ -1048,6 +1156,11 @@
   });
   bZam.addEventListener('click', function () { startMachine(); });
   bTon.addEventListener('click', function () { toggleTon(); });
+  document.getElementById('bAbend').addEventListener('click', function () {
+    if (!book || laterEvening()) bindEvening();
+    paintWait();
+  });
+  window.addEventListener('pblangchange', paintWait);
 
   canvas.addEventListener('pointerdown', onDown, { passive: false });
   canvas.addEventListener('pointermove', onMove, { passive: true });
@@ -1582,7 +1695,7 @@
 </script>
 <!-- pb-i18n:begin --><script>
 (function(){
-var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Der Abend ist komplett.":"The evening is complete.","Programm:":"Programme:","von":"of","und":"and","oder":"or","Achter":"Figure eight","Das Eis ist voll.":"The ice is full.","Der vordere Läufer dreht eine Pirouette.":"The front skater does a pirouette.","Der vordere Läufer fährt einen Achter.":"The front skater skates a figure eight.","Die Eismaschine glättet das Eis.":"The ice machine smooths the ice.","Die Spur verblasst langsam.":"The track slowly fades.","Dorf":"Village","Ein Achter auf dem Eis.":"A figure eight on the ice.","Einen Läufer vom Eis nehmen.":"Take a skater off the ice.","Eisbahn":"Ice Rink","Eismaschine":"Ice machine","Eismaschine ist unterwegs.":"Ice machine is on its way.","Eismaschine über das Eis schicken.":"Send the ice machine over the ice.","Gefrorener Dorfteich von oben. Zeichne eine Bahn, der vordere Läufer folgt ihr.":"Frozen village pond from above. Draw a track, the front skater follows it.","Grad":"Degree","ist unterwegs.":"is on the way.","Läufer":"Skater","Läufer auf dem Eis. Weiteren lassen.":"Skaters on the ice. Let another one skate.","Nur noch ein Läufer.":"Only one skater left.","Pirouette auf dem Eis.":"A pirouette on the ice.","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippen zum Ausschalten.":"Sound is on. Tap to switch off.","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Ton ist aus. Tippen zum Einschalten.":"Sound is off. Tap to switch on.","Weite":"Distance","Weiter":"Next","Weiteren Läufer aufs Eis lassen.":"Let another skater onto the ice.","Weniger":"Fewer","Werkzeug":"Tool","Werkzeuge":"Tools","Zieh eine Bahn aufs Eis.":"Draw a track on the ice.","lang":"long"}/*DICT*/;
+var SRC=/*SRC*/'de'/*SRC*/,CORNER=/*CORNER*/'tr'/*CORNER*/,D=/*DICT*/{"Zurück":"Back","Abend schliessen":"Close the evening","Abend neu schliessen":"Close the evening again","Der Abend":"The evening","Der Abend ist komplett.":"The evening is complete.","Programm:":"Programme:","von":"of","und":"and","oder":"or","Achter":"Figure eight","Das Eis ist voll.":"The ice is full.","Der vordere Läufer dreht eine Pirouette.":"The front skater does a pirouette.","Der vordere Läufer fährt einen Achter.":"The front skater skates a figure eight.","Die Eismaschine glättet das Eis.":"The ice machine smooths the ice.","Die Spur verblasst langsam.":"The track slowly fades.","Dorf":"Village","Ein Achter auf dem Eis.":"A figure eight on the ice.","Einen Läufer vom Eis nehmen.":"Take a skater off the ice.","Eisbahn":"Ice Rink","Eismaschine":"Ice machine","Eismaschine ist unterwegs.":"Ice machine is on its way.","Eismaschine über das Eis schicken.":"Send the ice machine over the ice.","Gefrorener Dorfteich von oben. Zeichne eine Bahn, der vordere Läufer folgt ihr.":"Frozen village pond from above. Draw a track, the front skater follows it.","Grad":"Degree","ist unterwegs.":"is on the way.","Läufer":"Skater","Läufer auf dem Eis. Weiteren lassen.":"Skaters on the ice. Let another one skate.","Nur noch ein Läufer.":"Only one skater left.","Pirouette auf dem Eis.":"A pirouette on the ice.","Tipp":"Hint","Ton":"Sound","Ton ist an":"Sound is on","Ton ist an.":"Sound is on.","Ton ist an. Tippen zum Ausschalten.":"Sound is on. Tap to switch off.","Ton ist aus":"Sound is off","Ton ist aus.":"Sound is off.","Ton ist aus. Tippen zum Einschalten":"Sound is off. Tap to switch on","Ton ist aus. Tippen zum Einschalten.":"Sound is off. Tap to switch on.","Weite":"Distance","Weiter":"Next","Weiteren Läufer aufs Eis lassen.":"Let another skater onto the ice.","Weniger":"Fewer","Werkzeug":"Tool","Werkzeuge":"Tools","Zieh eine Bahn aufs Eis.":"Draw a track on the ice.","lang":"long"}/*DICT*/;
 var KEY='playbot-lang',OTHER=SRC==='de'?'en':'de',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}
 var NUM=/-?\d+(?:[.,]\d+)?/g,rec=new WeakMap(),nodes=[],attrRec=new WeakMap(),attrEls=[];

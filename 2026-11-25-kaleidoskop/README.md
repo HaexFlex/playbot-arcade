@@ -13,7 +13,7 @@ A brass tube you can turn. Loose beads and shards tumble in one wedge, and the m
 - **Foto** saves a PNG of the view.
 - **Ton** is off until you turn it on, and only after a tap. Then a soft chime rings now and then, with a small tick when a piece hits hard. Everything is synthesized in the page.
 
-The last symmetry and the last set are kept on this device.
+The last symmetry and the last set are kept on this device. One photo a day goes into a Musterbuch of four, so the tube is worth turning again tomorrow.
 
 Keys: M sound, S symmetry, F photo, 1–4 sets, space shake, arrows turn.
 
