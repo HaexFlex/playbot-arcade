@@ -144,7 +144,7 @@ input{font:inherit;font-size:16px;background:rgba(10,12,32,.8);color:var(--ink);
 .card .ty{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;padding:0 4px}
 .card .tx{font-size:calc(13px*var(--tsc));line-height:calc(1.25 - (var(--tsc) - 1));padding:2px 7px;height:72px;display:flex;align-items:center;justify-content:center}
 .card .tx.long{font-size:calc(11.5px*var(--tsc));line-height:1.12;padding:2px 5px}
-.card .tx b.up{color:#7dff9a}.card .tx b.dn{color:#ff8080}
+.card .tx b.up{color:#7dff9a}.card .tx b.dn{color:#ff8080}::highlight(lk-up){color:#7dff9a}::highlight(lk-dn){color:#ff8080}
 .card.attack{border-color:#e48a55;background:linear-gradient(160deg,#4a2525,#1c1020)}
 .card.skill{border-color:#5ccbbd;background:linear-gradient(160deg,#173d44,#0f1830)}
 .card.power{border-color:#a98cff;background:linear-gradient(160deg,#35265c,#140f30)}
@@ -2552,7 +2552,28 @@ function kwTip(cd) {
   return out.join('<br>');
 }
 // long rules texts (over ~78 visible chars) get a tighter font so they stay inside the 72px text box
-function txHtml(t) { return '<div class="tx' + (t.replace(/<[^>]*>/g, '').length > 78 ? ' long' : '') + '">' + t + '</div>'; }
+// the text sits in one <span>: .tx is a flex box, and as direct flex items the text runs and a <b> number lost the
+// spaces around it ("Deal6 damage" whenever the number was boosted or weakened; fixed 2026-12-02)
+// Boosted / weakened numbers: where the browser has CSS highlights, the text stays ONE text node (so the EN/DE layer translates the
+// whole sentence: "Verursache 6 Schaden.", not "Deal 6 Schaden.") and data-nm lists each number's colour (up / dn / -) for paintNums.
+const NUMHL = !!(window.CSS && CSS.highlights && window.Highlight);
+function txHtml(t) {
+  const plain = t.replace(/<[^>]*>/g, ''), cls = ' class="tx' + (plain.length > 78 ? ' long' : '') + '"';
+  if (!NUMHL || !/<b /.test(t)) return '<div' + cls + '><span>' + t + '</span></div>';
+  const nm = (t.match(/<b class="(up|dn)">\d+<\/b>|\d+/g) || []).map(x => x[0] === '<' ? x.slice(10, 12) : '-').join(',');
+  return '<div' + cls + ' data-nm="' + nm + '"><span>' + plain + '</span></div>';
+}
+// colours the marked numbers of every card text via CSS.highlights (runs after the EN/DE layer, from the fitCards pass); a text whose
+// number count no longer matches (an unusual translation) just stays uncoloured
+function paintNums() {
+  if (!NUMHL) return; const up = [], dn = [];
+  for (const tx of document.querySelectorAll('.card .tx[data-nm]')) {
+    const n = tx.firstChild && tx.firstChild.firstChild; if (!n || n.nodeType !== 3) continue;
+    const marks = tx.dataset.nm.split(','), ms = [...n.nodeValue.matchAll(/\d+/g)]; if (ms.length !== marks.length) continue;
+    ms.forEach((m, i) => { if (marks[i] === '-') return; const r = new Range(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); (marks[i] === 'up' ? up : dn).push(r); });
+  }
+  CSS.highlights.set('lk-up', new Highlight(...up)); CSS.highlights.set('lk-dn', new Highlight(...dn));
+}
 function cardEl(cd, opts) {
   opts = opts || {};
   const d = E.CARDS[cd.id], el = document.createElement('div');
@@ -3285,7 +3306,7 @@ function fitBox(el, minK, wrapOk) {
   }
 }
 let fitPend = 0;
-function fitCards() { fitPend = 0; for (const el of document.querySelectorAll('.card .nm')) fitBox(el, 0.76, true); for (const el of document.querySelectorAll('.card .ty')) fitBox(el, 0.8, false); for (const el of document.querySelectorAll('.card .tx')) fitBox(el, 0.74, false); }
+function fitCards() { fitPend = 0; for (const el of document.querySelectorAll('.card .nm')) fitBox(el, 0.76, true); for (const el of document.querySelectorAll('.card .ty')) fitBox(el, 0.8, false); for (const el of document.querySelectorAll('.card .tx')) fitBox(el, 0.74, false); paintNums(); }
 try { new MutationObserver(() => { if (!fitPend) { fitPend = 1; requestAnimationFrame(fitCards); } }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] }); } catch (e) {}
 
 /* ---------- phones: full screen and the "turn sideways" hint ---------- */
