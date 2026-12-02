@@ -12,7 +12,7 @@
 html,body{margin:0;height:100%;background:#261c16;color:#f3ead8;font-family:Georgia,"Iowan Old Style",Palatino,serif;overflow:hidden}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column;overflow:hidden}
 header{flex:0 0 auto;padding:max(8px,env(safe-area-inset-top)) 96px 2px 14px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#f0d48a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#f0d48a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.6vw,28px);font-weight:650;line-height:1.05}
 #sub{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
 #status{margin:2px 0 0;font:600 12.5px/1.2 system-ui,sans-serif;color:#f0d48a;min-height:1.2em}
@@ -25,9 +25,11 @@ canvas#pool{width:100%;height:100%;display:block;touch-action:none;background:#3
 #book p[data-id]{cursor:pointer;text-decoration:underline;text-decoration-color:rgba(240,212,138,.45);text-underline-offset:2px}
 #book p.on{color:#f0d48a}
 #legend{display:flex;gap:10px;padding:2px 12px 0;font:600 12px/1.2 system-ui,sans-serif;opacity:.9}
+#shells{margin:2px 12px 0;font:600 12.5px/1.35 Georgia,serif;color:#f0d48a;overflow-wrap:anywhere}
+#shells[hidden]{display:none}
 #legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 footer{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px max(8px,env(safe-area-inset-bottom))}
-button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:40px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#3a2a22;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
+button{font:700 14px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:44px;border-radius:999px;padding:8px 14px;border:1px solid #8a7344;background:#3a2a22;color:#f4ecd8;cursor:pointer;touch-action:manipulation}
 button.on{background:#f0d48a;color:#2a1c14;border-color:#f0d48a}
 button.coach{box-shadow:0 0 0 3px #f0d48a}
 @media (max-width:640px){
@@ -53,10 +55,13 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
     <div id="book" data-gen></div>
   </div>
   <div id="legend"><span><i style="background:#f0d48a"></i>Schale</span><span><i style="background:#e07a5f"></i>Schere</span><span><i style="background:#7dcea0"></i>Wachstum</span></div>
+  <p id="shells" data-gen hidden></p>
   <footer>
     <button type="button" id="bPebble" class="coach">Kiesel legen</button>
     <button type="button" id="bLift">Stein heben</button>
     <button type="button" id="bTide">Auf die nächste Flut warten</button>
+    <button type="button" id="bShell">Schale nehmen</button>
+    <button type="button" id="bSound" aria-pressed="false">Ton aus</button>
   </footer>
 </div>
 <script>
@@ -73,7 +78,28 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
   let W = 2, H = 2, dpr = 1, mode = '', lastPtr = 0, lastX = -999, lastY = -999;
   let pool = null;
   let pebbleTold = false;
+  let shells = [];
+  let shellDay = '';
+  let muted = true;
+  let audio = null;
   let acc = 0, lastTs = 0, saveAt = 0;
+  function todayKey() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function takeShells(data) {
+    shells = [];
+    if (data && Array.isArray(data.shells)) {
+      data.shells.slice(0, 4).forEach(s => {
+        if (!s || typeof s.date !== 'string' || typeof s.kind !== 'string' || typeof s.name !== 'string') return;
+        if (typeof s.de !== 'string' || typeof s.en !== 'string') return;
+        shells.push({ date: s.date, kind: s.kind, name: s.name.slice(0, 16), de: s.de, en: s.en });
+      });
+    }
+    shellDay = data && typeof data.shellDay === 'string' ? data.shellDay : '';
+    if (data && data.sound === true) muted = false;
+  }
 
   function mulberry32(a) {
     return function () {
@@ -679,7 +705,10 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
       usedNames: pool.usedNames || {},
       phase: pool.phase, bloom: !!pool.bloom,
       savedAt: Date.now(),
-      pebbleTold: pebbleTold
+      pebbleTold: pebbleTold,
+      shells: shells.slice(0, 4),
+      shellDay: shellDay,
+      sound: muted ? undefined : true
     };
   }
   function traitsOf(b) {
@@ -802,6 +831,7 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
       return;
     }
     pebbleTold = !!data.pebbleTold;
+    takeShells(data);
     adopt(data);
     if (!pool.base) pool.base = { shell: mean('snail', 'shell'), claw: mean('crab', 'claw'), growth: mean('algae', 'growth') };
     if (!pool.records) pool.records = { shell: maxTrait('snail', 'shell'), claw: maxTrait('crab', 'claw') };
@@ -935,6 +965,15 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
         ctx.stroke();
       }
     }
+    shells.forEach((s, i) => {
+      const x = 18 + i * 26;
+      const y = H - 16;
+      ctx.strokeStyle = s.kind === 'crab' ? '#e07a5f' : s.kind === 'anemone' ? '#7dcea0' : '#f0d48a';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0.6, 5.6);
+      ctx.stroke();
+    });
     drawChart();
   }
   function drawChart() {
@@ -990,6 +1029,82 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
       el.appendChild(p);
     }
   }
+  function namedShell() {
+    const kinds = ['snail', 'crab', 'anemone'];
+    const named = pool.beings.filter(b => b.name && kinds.indexOf(b.kind) >= 0);
+    return named.length ? named[named.length - 1] : null;
+  }
+  function ensureAudio() {
+    if (muted || audio) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctxA = new AC();
+      const master = ctxA.createGain();
+      master.gain.value = 0.4;
+      master.connect(ctxA.destination);
+      audio = { ctx: ctxA, master: master };
+      const resume = ctxA.resume();
+      if (resume && typeof resume.catch === 'function') resume.catch(function () {});
+    } catch (e) {}
+  }
+  function shellClick() {
+    if (!audio || muted) return;
+    try {
+    const o = audio.ctx.createOscillator();
+    const g = audio.ctx.createGain();
+    o.frequency.value = 520;
+    o.type = 'sine';
+    const t0 = audio.ctx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.04, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    o.connect(g);
+    g.connect(audio.master);
+    o.start(t0);
+    o.stop(t0 + 0.18);
+    } catch (e) {}
+  }
+  function takeShell() {
+    if (!pool || shells.length >= 4) return;
+    const today = todayKey();
+    if (shellDay === today) return;
+    const b = namedShell();
+    if (!b) return;
+    const kindWord = { snail: ['Schnecke', 'snail'], crab: ['Krabbe', 'crab'], anemone: ['Seeanemone', 'anemone'] }[b.kind];
+    shells.push({
+      date: today,
+      kind: b.kind,
+      name: b.name,
+      de: b.name + ', ' + kindWord[0],
+      en: b.name + ', ' + kindWord[1]
+    });
+    shellDay = today;
+    if (!muted) { ensureAudio(); shellClick(); }
+    paint();
+    save();
+  }
+  function paintShells() {
+    const en = lang() === 'en';
+    const el = $('shells');
+    const btn = $('bShell');
+    const today = todayKey();
+    const label = shells.length >= 4 ? 'Das Bord ist voll.'
+      : shellDay === today ? 'Morgen wieder'
+      : !namedShell() ? 'Wartet auf einen Namen'
+      : 'Schale nehmen';
+    if (btn.dataset.keep !== label) { btn.dataset.keep = label; btn.textContent = label; }
+    const soundLabel = muted ? 'Ton aus' : 'Ton an';
+    if ($('bSound').dataset.keep !== soundLabel) {
+      $('bSound').dataset.keep = soundLabel;
+      $('bSound').textContent = soundLabel;
+    }
+    $('bSound').setAttribute('aria-pressed', muted ? 'false' : 'true');
+    if (!shells.length) { el.hidden = true; el.dataset.keep = ''; el.textContent = ''; return; }
+    el.hidden = false;
+    const line = (en ? 'Shell board: ' : 'Schalenbord: ') + shells.map(s => en ? s.en : s.de).join(' · ');
+    if (el.dataset.keep !== line) { el.dataset.keep = line; el.textContent = line; }
+  }
   function paintTools() {
     $('bPebble').classList.toggle('on', mode === 'pebble');
     $('bLift').classList.toggle('on', mode === 'lift');
@@ -998,6 +1113,7 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
     paintStatus();
     paintBook();
     paintTools();
+    paintShells();
   }
   function ff(seconds) {
     const n = Math.max(0, Math.round(seconds * 2));
@@ -1094,6 +1210,13 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
   $('bPebble').addEventListener('click', () => { mode = mode === 'pebble' ? '' : 'pebble'; paintTools(); });
   $('bLift').addEventListener('click', () => { mode = mode === 'lift' ? '' : 'lift'; paintTools(); });
   $('bTide').addEventListener('click', () => waitTide());
+  $('bShell').addEventListener('click', () => takeShell());
+  $('bSound').addEventListener('click', () => {
+    muted = !muted;
+    if (!muted) { ensureAudio(); shellClick(); }
+    paintShells();
+    save();
+  });
   canvas.addEventListener('pointerdown', onPointer);
   window.addEventListener('resize', scale);
   window.addEventListener('pblangchange', paint);
@@ -1128,7 +1251,10 @@ button.coach{box-shadow:0 0 0 3px #f0d48a}
         log: pool.log.map(l => ({ t: l.t, de: l.de, en: l.en, id: l.id || 0 })),
         maxGen: pool.beings.reduce((m, b) => Math.max(m, b.gen || 0), 0),
         stones: pool.stones.length,
-        samples: pool.samples.length
+        samples: pool.samples.length,
+        shells: shells.map(s => ({ date: s.date, kind: s.kind, name: s.name, de: s.de, en: s.en })),
+        shellDay: shellDay,
+        muted: muted
       };
     }
   };
@@ -1147,7 +1273,13 @@ var SRC='de',CORNER='tr',D={
 "Wachstum":"Growth",
 "Kiesel legen":"Drop a pebble",
 "Stein heben":"Lift a stone",
-"Auf die nächste Flut warten":"Wait for the next tide"
+"Auf die nächste Flut warten":"Wait for the next tide",
+"Schale nehmen":"Take a shell",
+"Morgen wieder":"Again tomorrow",
+"Wartet auf einen Namen":"Waiting for a name",
+"Das Bord ist voll.":"The board is full.",
+"Ton aus":"Sound off",
+"Ton an":"Sound on"
 };
 var KEY='playbot-lang',lang=SRC;
 function pref(){try{var v=localStorage.getItem(KEY);if(v==='de'||v==='en')return v}catch(e){}return(navigator.language||'en').toLowerCase().indexOf('de')===0?'de':'en'}

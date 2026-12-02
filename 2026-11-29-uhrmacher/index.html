@@ -12,10 +12,13 @@
 html,body{margin:0;height:100%;background:#2c2118;color:#f6edd8;font-family:Georgia,"Iowan Old Style",Palatino,serif;-webkit-user-select:none;user-select:none;overflow:hidden;overscroll-behavior:none}
 #app{height:100dvh;min-height:100%;display:flex;flex-direction:column}
 header{flex:0 0 auto;padding:max(6px,env(safe-area-inset-top)) 96px 2px 14px}
-#back{display:inline-flex;align-items:center;min-height:32px;min-width:32px;margin:0 0 2px;color:#e2b15a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
+#back{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:0 0 2px;color:#e2b15a;font:700 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;text-decoration:none}
 h1{margin:0;font-size:clamp(18px,2.4vw,28px);font-weight:650;letter-spacing:.02em;line-height:1.05}
 #hint{margin:2px 0 0;font:500 12.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;opacity:.75}
 #plate{flex:0 0 auto;margin:4px 12px;padding:8px 12px;background:linear-gradient(#e6c98a,#c4a15a);color:#2a1c10;border-radius:4px;border:1px solid #8a6a32;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+#plate.signed{box-shadow:inset 0 0 0 2px #6a4a18, inset 0 1px 0 rgba(255,255,255,.45)}
+#plate #bSign{margin-top:6px;min-height:44px;background:#3a2a1c;color:#f6edd8}
+#plate #bSign[hidden]{display:none}
 #plate b{display:block;font:700 18px/1.2 Georgia,serif}
 #plate span{display:block;margin-top:2px;font:600 12.5px/1.35 system-ui,sans-serif}
 #stage{flex:1;min-height:80px;position:relative}
@@ -37,6 +40,7 @@ input[type=range]{width:140px;min-height:40px}
 .job.done{border-color:#e2b15a}
 .job.done i{opacity:1;color:#f0d48a}
 #bar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+#bar button{min-height:44px}
 #bTune{display:none}
 #coach{position:absolute;left:10px;bottom:10px;z-index:4;pointer-events:none;max-width:230px;padding:6px 8px;border:1px solid #e2b15a;border-radius:10px;background:rgba(42,28,16,.9)}
 #coach[hidden]{display:none}
@@ -71,7 +75,7 @@ input[type=range]{width:140px;min-height:40px}
     <h1>Die Werkbank des Uhrmachers</h1>
     <p id="hint">Baue, wenn du willst, eine Uhr, deren Minutenzeiger mit der Zeit geht.</p>
   </header>
-  <div id="plate"><b data-gen id="drift">noch keine Uhr</b><span data-gen id="meta"></span></div>
+  <div id="plate"><b data-gen id="drift">noch keine Uhr</b><span data-gen id="meta"></span><button type="button" id="bSign" hidden>Signieren</button></div>
   <div id="stage">
     <canvas id="view" aria-label="Werkbank mit Zahnrädern"></canvas>
     <div id="coach" hidden>
@@ -133,6 +137,14 @@ input[type=range]{width:140px;min-height:40px}
   let W = 2, H = 2, dpr = 1;
   let parts = [];
   let stamps = { time: false, day: false, bell: false };
+  let plate = null;
+  let plateDay = '';
+  let plateFresh = false;
+  let coolNote = false;
+  function dateKey(d) {
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
   let nextId = 1;
   let tool = 'gear';
   let teeth = 30;
@@ -188,6 +200,8 @@ input[type=range]{width:140px;min-height:40px}
       }
       hintSeen = !!d.hintSeen;
       if (d.sound === true) muted = false;
+      if (d.plate && typeof d.plate.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.plate.date)) plate = { date: d.plate.date };
+      if (typeof d.plateDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.plateDay)) plateDay = d.plateDay;
     } catch (e) {}
   }
   function save() {
@@ -200,6 +214,8 @@ input[type=range]{width:140px;min-height:40px}
     prev.stamps = stamps;
     prev.hintSeen = hintSeen;
     prev.sound = !muted;
+    prev.plate = plate;
+    prev.plateDay = plateDay;
     try { localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e2) {}
   }
   function paintMute() {
@@ -358,6 +374,10 @@ input[type=range]{width:140px;min-height:40px}
     if (reason === 'run' && drift !== null && Math.abs(drift) < 0.2) stamps.time = true;
     if (periods.some(t => t > 0 && Math.abs(t - 86400) / 86400 < 0.01)) stamps.day = true;
     if (bells.some(b => Math.abs(b.clockMin - 15) < 0.25)) stamps.bell = true;
+    if (stamps.time && stamps.day && stamps.bell && !plateDay) {
+      plateDay = dateKey(new Date());
+      plateFresh = true;
+    }
     sim = { gears: gears, tau: tau, drift: drift, reason: reason, minute: minute, bells: bells, periods: periods };
     return sim;
   }
@@ -575,10 +595,44 @@ input[type=range]{width:140px;min-height:40px}
     }
   }
 
+  function signTone() {
+    if (muted) return;
+    ensureAudio();
+    const ding = () => {
+      blip(520, 0.06);
+      setTimeout(() => blip(780, 0.05), 120);
+    };
+    if (actx && actx.state === 'running') ding();
+    else if (actx) {
+      const p = actx.resume();
+      if (p && typeof p.then === 'function') p.then(ding).catch(function () {});
+    }
+  }
+  function paintSign() {
+    const btn = $('bSign');
+    const ready = stamps.time && stamps.day && stamps.bell;
+    btn.hidden = !ready;
+    if (!ready) return;
+    const today = dateKey(new Date());
+    const label = (plate && plate.date) ? 'Signiert' : (plateDay && plateDay >= today) ? 'Kühlt bis morgen' : 'Signieren';
+    if (btn.dataset.keep !== label) { btn.dataset.keep = label; btn.textContent = label; }
+  }
   function paint() {
     const said = plateText();
+    const L = lang();
+    let sub = said.sub;
+    if (coolNote && !(plate && plate.date)) {
+      const extra = L === 'de' ? 'Die Platte kühlt bis morgen.' : 'The plate cools until tomorrow.';
+      sub = sub ? sub + ' · ' + extra : extra;
+    }
+    if (plate && plate.date) {
+      const extra = L === 'de' ? 'Signiert am ' + plate.date : 'Signed on ' + plate.date;
+      sub = sub ? sub + ' · ' + extra : extra;
+    }
     $('drift').textContent = said.title;
-    $('meta').textContent = said.sub;
+    $('meta').textContent = sub;
+    $('plate').classList.toggle('signed', !!(plate && plate.date));
+    paintSign();
     $('lenOut').textContent = pendLen.toFixed(3) + ' m';
     $('everyOut').textContent = String(everyN);
     document.querySelectorAll('#tray button').forEach(b => b.classList.toggle('on', !!tool && b.dataset.tool === tool));
@@ -589,7 +643,6 @@ input[type=range]{width:140px;min-height:40px}
     const box = $('drawer');
     box.hidden = !drawerOpen;
     if (drawerOpen) {
-      const L = lang();
       box.replaceChildren();
       JOBS.forEach(job => {
         const el = document.createElement('div');
@@ -810,6 +863,21 @@ input[type=range]{width:140px;min-height:40px}
       paintMute();
       save();
     });
+    $('bSign').addEventListener('click', () => {
+      if (!(stamps.time && stamps.day && stamps.bell)) return;
+      const today = dateKey(new Date());
+      if (plate && plate.date) return;
+      if (!plateDay || plateDay >= today) {
+        coolNote = true;
+        paint();
+        return;
+      }
+      plate = { date: today };
+      coolNote = false;
+      signTone();
+      paint();
+      save();
+    });
     $('bNo').addEventListener('click', () => { $('confirm').hidden = true; });
     $('bYes').addEventListener('click', () => {
       $('confirm').hidden = true;
@@ -841,6 +909,7 @@ input[type=range]{width:140px;min-height:40px}
   paintMute();
   bootUI();
   solve();
+  if (plateFresh) save();
   fit();
   if (!hintSeen && !parts.length) $('coach').hidden = false;
   paint();
@@ -891,6 +960,8 @@ input[type=range]{width:140px;min-height:40px}
         plateEn: plateEn(),
         sub: said.sub,
         stamps: Object.assign({}, stamps),
+        plate: plate ? { date: plate.date } : null,
+        plateDay: plateDay,
         periods: (sim.periods || []).slice(),
         bells: (sim.bells || []).map(b => b.clockMin),
         n: parts.length
@@ -957,6 +1028,9 @@ var SRC='de',CORNER='tr',D={
 "Rückgängig":"Undo",
 "Werte":"Values",
 "Wirklich leeren? Die Stempel bleiben.":"Really clear it? The stamps stay.",
+"Signieren":"Sign",
+"Kühlt bis morgen":"Cools until tomorrow",
+"Signiert":"Signed",
 "Leeren":"Clear",
 "Abbrechen":"Cancel",
 "Zahnrad wählen":"Pick a gear",
