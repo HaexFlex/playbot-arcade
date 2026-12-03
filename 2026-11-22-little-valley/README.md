@@ -541,6 +541,15 @@ sill, the sill gets a little longer and the vase stands at its right end. Like t
 first vase gives a hint (once per valley). The vase is kept in the autosave and in a saved file.
 (`screenshot-vase.png`, zoomed in: the posy in its vase in the cottage window, the straw skep beside the house.)
 
+**A midsummer flower crown**: in the midsummer days (the heart of early summer, about a third of the way into the year),
+a posy outing turns into a crown. After its three picks the child kneels in the meadow and weaves the six blooms into a
+little green ring that closes bloom by bloom in its hands, lifts it onto its head (with the sound on, a soft two-note
+chime), walks home wearing it and gives a little hop and turn at the door. Then the crown hangs on the cottage door as a
+wreath with two red ribbon ends for about three in-game days, wilting like a vase at the end (it takes the place of that
+cottage's vase). Rain before the weaving sends the child home with an ordinary posy. A hint the first time for each; the
+wreath is kept in the autosave and in a saved file. (`screenshot-crown.png`, zoomed in: a child wearing its crown by the
+meadow, and the wreath on the door.)
+
 **A straw skep and honey**: a cottage with a sown wildflower meadow near it keeps a straw skep, a coiled straw
 beehive on a little wooden stand beside the house (one per valley, at the cottage with the most sown meadow around
 it). In the day two or three bees hover at its entrance while the others work the meadows. From about 17:00 the bees
