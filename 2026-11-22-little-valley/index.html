@@ -1718,7 +1718,7 @@ function updUI() {
   bShower.classList.toggle('on', st.shower > 0);
 }
 let hintTimer = 0;
-function hint(t) { const h = $('hint'); h.textContent = t; const hl = st.hints || (st.hints = []); hl.push(t); if (hl.length > 8) hl.shift(); // st.hints: the last few hints (test hook: a later hint can replace one within a frame)
+function hint(t) { const h = $('hint'); h.textContent = t; st.hintAt = performance.now(); st.hintN = (st.hintN || 0) + 1; const hl = st.hints || (st.hints = []); hl.push(t); if (hl.length > 8) hl.shift(); // st.hints: the last few hints (test hook: a later hint can replace one within a frame)
   h.classList.add('show'); clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('show'), 2600); }
 setTimeout(() => $('hint').classList.remove('show'), 4000);
 
@@ -1727,7 +1727,7 @@ function newWorld(seed) {
   const N = NLEVELS[nIndex];
   st.S = LV.create(N, seed, { weather: st.weather !== false, seasons: st.seasons !== false, events: st.events !== false }); LV.seedLife(st.S, 5); st.wake = 2.5; st.N = N;
   if (st.shower > 0) { st.shower = 0; updUI(); } // a new world starts with clear skies
-  $('seedName').textContent = seed; skyPrev = null; allocRender(); hint('Welcome to ' + seed + '!');
+  $('seedName').textContent = seed; skyPrev = null; st.skyLater = []; allocRender(); hint('Welcome to ' + seed + '!');
   try { history.replaceState(null, '', '#' + encodeURIComponent(seed)); } catch (e) { }
 }
 function changeN(i) {
@@ -3213,6 +3213,7 @@ function rasterCottages(T, data) {
   const put = (px, py, r, g, b) => { if (px < 0 || py < 0 || px >= ow || py >= oh) return; const q = (py * ow + px) * 4; data[q] = r; data[q + 1] = g; data[q + 2] = b; data[q + 3] = 255; };
   // thaw: by day in sun (no storm), snow on a cottage below the snow line is melting, so its icicles drip
   const sunny = LT.night < 0.35 && LT.storm < 0.5, thawH = S.P.seasons ? LV.snowLine(LV.yearFrac(S)) * N * 0.27 : 1e9;
+  flourGrind(S); st.sackSeen = [];
   for (const [c, i] of list) {
     const x = i % N, y = (i / N) | 0, sc = persp(y, N), hz = 0.22 * (1 - y / N) * (1 - y / N);
     const ox = (x + 0.5 - N / 2) * cp * sc + ow / 2, oy = baseY(T, y, N) - S.h[i] * cp * T.hEx * sc;
@@ -3309,10 +3310,7 @@ function rasterCottages(T, data) {
       st.wellsDrawn++;
     }
     if (c.wheel && !fl) { // flour sacks by the door of a mill: they pile up while the wheel grinds (one every SACK_T s), 1-3, still when it stops
-      let ft = flourT.get(c); if (ft == null) ft = c.turn > 0 ? SACK_T : 0;
-      if (c.turn > 0 && !st.paused) ft = Math.min(SACK_T * SACK_MAX + CART_LOAD, ft + st.bucketDt * SPEEDS[st.speed][0]);
-      if (ft >= SACK_T * SACK_MAX + CART_LOAD && !st.paused && !carts.has(c) && !(st.time - (cartTry.get(c) || -9) < 1)) { cartTry.set(c, st.time); const to = cartTarget(S, c); if (to) { carts.set(c, { to, p: 0, back: false, wait: 0, roll: 0, d: to.d }); ft = 0; st.cartsSent = (st.cartsSent || 0) + 1; } }
-      flourT.set(c, ft);
+      const ft = flourT.get(c) || 0; st.sackSeen.push(c); // ground in flourGrind (every mill, also one behind a ridge or off screen)
       const ns = Math.min(SACK_MAX, Math.floor(ft / SACK_T)), sw = Math.max(3, Math.round(u * 0.7)), sh = Math.max(3, Math.round(u * 0.8)), [k1, k2, k3] = H(226, 196, 138), [j1, j2, j3] = H(176, 140, 88);
       const sack = (sx, sy) => { // a plump sack: rounded body (lit on the west), a tied neck and a little flour on top
         for (let py = sy - sh + 1; py <= sy; py++) { const f = (py - (sy - sh + 1)) / Math.max(1, sh - 1), w = Math.max(1, Math.round(sw * (f < 0.25 ? 0.6 + f * 1.6 : 1 - Math.max(0, f - 0.8) * 0.8) / 2));
@@ -3460,6 +3458,17 @@ function rasterRaces(T, put) {
 // unloads there with a puff of flour, and walks back with the empty cart. App-side only, not saved.
 const FLOUR = { seed: null, n: 0 }, bakeT = new WeakMap(), BAKE_T = 40; // sacks delivered in this valley (read by the 'bread' wish); a cottage bakes for BAKE_T s after a delivery
 const carts = new Map(), cartTry = new WeakMap(), CART_LOAD = 6, CART_V = 1.6, CART_WET = 0.03, CART_MAX = 42, CART_SQ = 1.3; // cells per second (sim time at 1x), wet limit, longest trip in cells
+// every mill grinds while its wheel turns, seen or not: this ran inside the cottage drawing loop after the ridge / screen cull, so a
+// mill hidden behind a ridge (or off screen when zoomed) never filled a sack (and browser-test's sack check flaked whenever the one
+// turning mill was the hidden one)
+function flourGrind(S) {
+  const dt = st.paused ? 0 : st.bucketDt * SPEEDS[st.speed][0];
+  for (const c of S.cottages) { if (!c.wheel || c.ruin) continue; const md = c.mood || LV.cottageMood(S, c); if (md === 'ruin' || md === 'flooded') continue;
+    let ft = flourT.get(c); if (ft == null) ft = c.turn > 0 ? SACK_T : 0;
+    if (c.turn > 0) ft = Math.min(SACK_T * SACK_MAX + CART_LOAD, ft + dt);
+    if (ft >= SACK_T * SACK_MAX + CART_LOAD && !st.paused && !carts.has(c) && !(st.time - (cartTry.get(c) || -9) < 1)) { cartTry.set(c, st.time); const to = cartTarget(S, c); if (to) { carts.set(c, { to, p: 0, back: false, wait: 0, roll: 0, d: to.d }); ft = 0; st.cartsSent = (st.cartsSent || 0) + 1; } }
+    flourT.set(c, ft); }
+}
 function cartTarget(S, m) {
   const N = S.N, mx = m.x * N + 1.2, my = m.y * N; let best = null;
   for (const c of S.cottages) { if (c === m || c.ruin) continue; const md = c.mood || LV.cottageMood(S, c); if (md === 'ruin' || md === 'flooded') continue;
@@ -8532,6 +8541,8 @@ function placeCal() {
 }
 let skyPrev = null;
 const SEASON_HINT = { spring: 'Spring: the snow melts and the rivers swell', summer: 'Summer: long days, fewer rains', autumn: 'Autumn: the leafy trees turn gold and red', winter: 'Winter: snow creeps down the mountains' };
+const SKY_LATER_MS = 1800; // a queued sky hint waits until the one shown has been up this long
+function eveHint() { return st.S.cottages.length ? 'Evening: the cottage windows light up' : 'Evening falls over the valley'; }
 function skyHints() {
   const S = st.S; if (!st.iceT || Math.abs(st.time - st.iceT) > 1) { st.iceT = st.time; st.iceN = S.P.seasons ? LV.totalIce(S) : 0; }
   // ice-jam flood: the sim records each break-up (S.jam); a fresh one (not an old one from a loaded save) gets its own hint
@@ -8539,6 +8550,10 @@ function skyHints() {
   if (jam && S.jamPts) { const c = floeSpawn(S, S.jamPts); S.jamPts = null; sndBreakup(c ? fxPan(c[0]) : 0, Math.min(1, 0.55 + S.jam.cells / 1500)); } // floes drift off, the ice cracks and rumbles
   yearTurn(S); const firstSnow = snowWatch(S);
   const now = { ice: st.iceN > 25, dry: (S.dryNow || 0) > 0.05, storm: LV.weatherEvent(S) === 'storm', rain: (S.rainNow || 0) > 0.05, eve: LT.glow > 0.5 && LT.h > 12, morn: LT.h >= 6.5 && LT.h < 12, sea: S.P.seasons ? LV.season(S) : '' };
+  // the hints below are one per frame, the most important first, so a season turning (or a storm) in the very frame the evening
+  // or morning begins used to swallow that hint for good (browser-test's desktop dusk check: 'Summer: long days' and no Evening).
+  // Such a lost time-of-day / season hint now waits in skyLater and shows once the winner has been readable for a while.
+  const n0 = st.hintN || 0, later = st.skyLater || (st.skyLater = []);
   if (skyPrev && st.wake <= 0) {
     if (jam) { st.jams = (st.jams || 0) + 1; hint(st.iceHint = st.jamHint = 'The ice breaks up! A spring flood rushes down the river'); }
     else if (now.dry && !skyPrev.dry) { st.dryAt = performance.now(); hint(st.dryHint = 'Drought: a long dry spell. Rivers and bare springs run low; a well helps a cottage, a spring house a spring'); }
@@ -8549,8 +8564,17 @@ function skyHints() {
     else if (!now.ice && skyPrev.ice) hint(st.iceHint = 'The ice breaks up: the lakes flow again');
     else if (now.storm && !skyPrev.storm) hint(st.rainHint = 'A storm rolls in from the ' + (S.wx.vx > 0 ? 'west' : 'east') + '! Heavy rain: low cottages may flood');
     else if (now.rain && !skyPrev.rain && S.wx) hint(st.rainHint = 'A gentle rain drifts in from the ' + (S.wx.vx > 0 ? 'west' : 'east') + ', feeding the streams');
-    else if (now.eve && !skyPrev.eve) hint(st.S.cottages.length ? 'Evening: the cottage windows light up' : 'Evening falls over the valley');
+    else if (now.eve && !skyPrev.eve) hint(eveHint());
     else if (now.morn && !skyPrev.morn) hint('Good morning, valley!');
+    if ((st.hintN || 0) !== n0) { const won = st.hints[st.hints.length - 1]; // queue the time-of-day / season news that lost this frame
+      if (now.sea !== skyPrev.sea && now.sea && won !== SEASON_HINT[now.sea]) later.push('sea');
+      if (now.eve && !skyPrev.eve && !/^Evening/.test(won)) later.push('eve');
+      if (now.morn && !skyPrev.morn && won !== 'Good morning, valley!') later.push('morn'); }
+    else if (later.length && performance.now() - (st.hintAt || 0) > SKY_LATER_MS) { // still true? (an evening that is over by now is dropped)
+      while (later.length) { const k = later.shift();
+        if (k === 'sea' && now.sea) { st.seasonHint = SEASON_HINT[now.sea]; hint(st.seasonHint); break; }
+        if (k === 'eve' && now.eve) { hint(eveHint()); break; }
+        if (k === 'morn' && now.morn) { hint('Good morning, valley!'); break; } } }
     // the frost and thaw notes are remembered even when a season or weather hint wins the moment
     if (now.ice !== skyPrev.ice && !(st.jamHint && st.iceHint === st.jamHint)) st.iceHint = now.ice ? 'Frost: the still lakes freeze over (the rivers keep flowing)' : 'The ice breaks up: the lakes flow again';
   }
@@ -9467,7 +9491,7 @@ const unb64url = s => { if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error('bad ch
 function installValley(S, msg) {
   const i = NLEVELS.indexOf(S.N); if (i >= 0) nIndex = i; else S = LV.resample(S, NLEVELS[nIndex]);
   st.S = S; st.N = S.N; st.wake = 2.5; if (st.shower > 0) { st.shower = 0; updUI(); }
-  $('seedName').textContent = S.seed; skyPrev = null; allocRender(); statT = 0; hint(msg);
+  $('seedName').textContent = S.seed; skyPrev = null; st.skyLater = []; allocRender(); statT = 0; hint(msg);
 }
 async function shareLink(V) { // V = 1 makes an old-style link (tests); the default is the shorter v2
   const z = await deflate(LV.packShare(st.S, V)); if (!V) SH.bytes = z.length;
