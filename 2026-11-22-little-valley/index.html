@@ -1213,16 +1213,19 @@ function iceJam(S, cold, y) {
 // Touching fall cells (8-connected) make one waterfall; its height is the drop of the water surface from its
 // top to the pool below (in cell units, like the terrain). Ice holds the water back, so frozen falls stop.
 // Returns { n, best, cells, top } (top = the tallest one's highest cell, for the app's hint/tests).
+// win (optional, { x, y, r } in cells): only falls whose cells lie within r of (x, y), e.g. one dug pit's own
+// fall while a natural fall elsewhere in the valley stays (the browser test's slump check, 2026-12-03).
 const FALL_DROP = 0.8, FALL_Q = 3, FALL_M = 1280; // FALL_M: metres per unit of height / N (a 128 valley: 10 m a cell, mountains ~350 m)
 const nearSpring = (S, x, y) => S.springs.some(sp => Math.abs(sp.x * S.N - x) < 3 && Math.abs(sp.y * S.N - y) < 3); // a spring's own trickle on a steep slope is no waterfall
 let fallM = null, fallLow = null; // scratch (the sim's own buffers are left alone)
-function waterfalls(S, drop, qMin) {
-  drop = drop || FALL_DROP; qMin = qMin || FALL_Q;
+function waterfalls(S, drop, qMin, win) {
+  drop = drop || FALL_DROP; qMin = qMin || FALL_Q; const wr2 = win ? win.r * win.r : 0;
   const N = S.N, n = N * N, h = S.h, d = S.d, fL = S.fL, fR = S.fR, fT = S.fT, fB = S.fB;
   if (!fallM || fallM.length !== n) { fallM = new Uint8Array(n); fallLow = new Float32Array(n); }
   const m = fallM, low = fallLow; m.fill(0); let cells = 0;
   for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
     const i = y * N + x; if (d[i] < 0.002) continue;
+    if (win && (x - win.x) * (x - win.x) + (y - win.y) * (y - win.y) > wr2) continue;
     const l = fL[i], r = fR[i], t = fT[i], b = fB[i]; if (l + r + t + b < qMin) continue;
     const j = l >= r && l >= t && l >= b ? i - 1 : r >= t && r >= b ? i + 1 : t >= b ? i - N : i + N;
     if (h[i] - h[j] >= drop && !nearSpring(S, x, y)) { m[i] = 1; low[i] = h[j] + d[j]; cells++; }
