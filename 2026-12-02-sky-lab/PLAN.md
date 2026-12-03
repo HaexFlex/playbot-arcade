@@ -73,10 +73,22 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   (< 1 ms), no new sky march; off = the old sky pixel for pixel. 7th challenge "Darken the sky 90° from the sun". Phone
   portrait: sliders pair up (Air+Particles, Clouds+Filter), slightly slimmer panel so you stay visible; landscape: Clouds+Filter
   share a row. EN + de-CH (13 new keys, 118 total, ss).
+- [x] **Step 5c (2026-12-03): volcano sky.** 🌋 Volcano button (Earth only; hidden on Mars): a stratospheric veil of
+  sulphuric-acid droplets (Pinatubo/Krakatoa) as one extra thin layer in the same light march: tent profile 16–28 km (peak
+  22 km), vertical optical depth 0.2 at 550 nm (first months after Pinatubo; world mean ~0.1–0.15), Ångström 1.2, albedo 1,
+  HG g 0.7; its extinction rides on every sunbeam (sky march, light march, sun, clouds, side view) and it scatters once +
+  joins the cheap higher orders. The layer is thinner than the light-march steps, so its column is averaged over 4
+  sub-points per step (skipped when out of reach); without that the sun came out 56 % instead of ~73 % at 40°. Result: day sky
+  paler (blue/red 90° from the sun 4.2 → 2.2), whitish aureole, sun ×0.70 at 40°; sun 3–5° down: purple twilight 18–33° up
+  (71,46,47 vs plain 60,73,90), the real purple light peaks at ~4° too; 6° down: dark red afterglow low in the west.
+  Approximations: one droplet size, no Bishop's ring (diffraction), no ash (falls out in days), Rayleigh-only polarisation
+  as before. 4 captions (Volcano sky / Volcano sunset / Purple twilight / Volcanic afterglow), 8th challenge "Make a purple
+  twilight" (sun 2.5–5.5° down); "white sky" no longer counts with the volcano on (wrong reason). Phone portrait: slimmer
+  controls always (were only with the filter) so the 9th button keeps you visible. EN + de-CH (12 new keys, 130 total, ss).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
-- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b) Volcanic-ash sunsets, the Moon,
-  Titan's orange haze, an exoplanet with a red star; maybe multiple scattering for thick haze.
+- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c) The Moon,
+  Titan's orange haze (thick tholin haze, dim sun, blue upper haze layer seen at the limb), an exoplanet with a red star; maybe multiple scattering for thick haze.
 - [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b) More challenges; teacher list view.
 
 ## Next steps
@@ -100,6 +112,13 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - Polariser (6b): haze, multiple scattering and clouds are taken as fully unpolarised (real: partly polarised); no neutral
   points (Arago / Babinet / Brewster) since those come from multiple scattering; the photon cartoon ignores the filter;
   a "polarisation map" view (degree + angle as colours) or a tilt-your-head gesture could come later.
+- Volcano (5c): a slider for the amount (Pinatubo 0.15 … Krakatoa ~0.5? … Tambora) and a "months after" fade could come
+  later; Bishop's ring (brownish ring ~20° round the sun from diffraction) is not modelled; the veil is the same everywhere
+  (no patchy layer); with the 14-step view march the layer is sampled coarsely near the horizon (looked smooth in the shots).
+  Titan is the natural next world (needs a world switch instead of the Mars toggle, a much taller atmosphere and multiple
+  scattering in thick haze).
+- check.js: the "sunglasses off = old sky" fingerprint now stops the hint rings first (they come back after the reload
+  test and gave a max diff of 2–7 on phone).
 - check.js now retries a viewport once on a puppeteer "detached Frame / Target closed" flake (rolls back its checks).
 
 ## Checklist (every step)
@@ -118,3 +137,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 17:29 run (executor): step 6a classroom challenges. check.js 269/269, 0 console errors.
 - 2026-12-03 17:45 run (executor): step 5b touchable clouds + silver lining; Mars-glow check samples with photons off. check.js 287/287, 0 console errors.
 - 2026-12-03 18:58 takeover (executor): step 6b polarisation sunglasses (the 18:0x run died ~18:18 mid-check); phone panel fix, off / both-in-view checks, viewport retry on puppeteer flakes. check.js 332/332, 0 console errors.
+- 2026-12-03 19:20 run (executor): step 5c volcano sky (purple twilight), 8th challenge, phone controls slimmer. check.js 368/368, 0 console errors.
