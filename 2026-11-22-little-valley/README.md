@@ -567,6 +567,15 @@ bees as it pours out and as it flies off; a hint the first time it pours out and
 valley each). The year it swarmed is kept in the autosave and in a saved file, so a reload does not swarm twice.
 (`screenshot-swarm.png`, zoomed in: the swarm hanging as a cluster under a branch near the skep, bees still about.)
 
+**The swarm takes up a new home**: if the valley has no wild colony yet, the swarm does not leave the valley: it flies
+in an arc to a hollow tree a bit further off (a green leafy tree about 6 to 16 steps from the skep, away from the tree it
+hung in) and pours into a dark knot-hole under the crown. From then on a wild colony lives there: the knot-hole shows
+all year, and on bee days a few wild bees (five on a computer, three on a phone) fly out of it to the flowers near (a
+sown meadow in bloom close by, else the wild flowers in the grass round the tree), sip a moment and fly back in; at
+night, in rain or in winter they stay in. Fell or flood the tree and the colony is gone. One wild colony per valley:
+later swarms fly off out of the valley as before. A hint the first time; the hollow tree is kept in the autosave and in
+a saved file. (`screenshot-swhome.png`, zoomed in: the knot-hole in the woods with wild bees about.)
+
 **Bumblebees on the first blossoms**: in early spring, while the leafy trees are white and pink with blossom and before
 the honeybees are out, a few big fuzzy bumblebee queens visit the blossoming crowns on mild, dry, calm days (about 9:30
 to 16:30): two to four on a computer, one or two on a phone. Each sits on a blossom for a few seconds, crawling about a
