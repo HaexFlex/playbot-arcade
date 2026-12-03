@@ -39,6 +39,10 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   red from below while the low ones go grey in Earth's shadow. Four captions (why white / grey underneath / pink clouds
   with the airmass number / clouds after sunset), EN + de-CH; hidden on Mars. Phone portrait: Particles + Clouds sliders
   share a row; empty HUD pill hidden when photons are off.
+- [x] **Step 4a (2026-12-03): what the sky sends.** Pocket spectrum gets a second row: the zenith spectrum (8 wavelengths,
+  incl. 2nd order) times the sun's spectrum, scaled to its own peak, with the sunlight's shape dashed behind it; colour
+  swatches for the sun (what reaches you) and the sky above. Noon: 410 nm ≈ 450 nm peak, 650 nm 0.16; sunset zenith still
+  blue (650/450 0.41, ozone); big droplets flatter (0.67). Inset 150 px tall (136 landscape), stays above the horizon.
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a) Draggable clouds, volcanic-ash sunsets, the Moon,
@@ -47,7 +51,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   sunglasses (scattered skylight is polarised at 90° from the sun).
 
 ## Next steps
-- Pocket spectrum: add "what the sky sends" (zenith spectrum) as a third row.
+- Pocket spectrum: the sky row could follow a tapped sky point instead of only the zenith; a prism mode is still open.
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
 - Mars: the 12° ring between the blue core and the butterscotch sky is still a pale cyan (~195,242,227); daytime Mars
@@ -71,4 +75,5 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-02 15:25 run: step 2 (Mars glow, 2nd order, HUD restart, drag pulse, turn around / Earth's shadow, violet note). check.js 91/91, 0 console errors.
 - 2026-12-02 15:38 run (died ~15:52 unlogged) + 16:34 takeover: step 3 (8 wavelengths, blue-grey Earth's shadow, pocket spectrum). check.js 124/124, 0 console errors.
 - 2026-12-02 16:40 run (executor): step 3b side view. check.js 154/154, 0 console errors.
-- 2026-12-03 16:25 run (executor): step 5a clouds. check.js 193/193, 0 console errors.
+- 2026-12-03 16:25 run (executor): step 5a clouds. check.js 193/193, 0 console errors. Published ed480af.
+- 2026-12-03 16:45 run (executor): step 4a zenith spectrum row. check.js 211/211, 0 console errors.
