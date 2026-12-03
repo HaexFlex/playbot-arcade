@@ -53,9 +53,17 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   `skylab-challenges`. Placement: desktop above the controls on the left (over the ground, you stay free), landscape
   bottom-left, phone portrait under the caption in the upper sky; if the sun is dragged behind it there, the card narrows
   beside the sun (or drops above the controls). Insets avoid the card. EN + de-CH (27 new keys).
+- [x] **Step 5b (2026-12-03): touchable clouds.** Drag a cloud with mouse or finger (pointer events; it keeps its height,
+  so up = closer and bigger; base kept between 4° and 50°); a press on or within 16 px of the sun moves the sun (sun wins
+  over a cloud in front of it); a press elsewhere still moves the sun there; a double tap (< 400 ms, < 30 px) on empty sky
+  puts the sun back and adds a cloud there (up to 8; slider to "none" resets them). Silver lining: the HG phase (g 0.85)
+  is now taken per pixel instead of per cloud, and within ~20° of the sun the forward-scattered light crosses the cloud's
+  depth along the view, so thin edges near the sun shine and thick middles go greyer. New caption "Silver lining" (sun up,
+  a cloud edge within 10° of the sun) and a one-time tip. A cloud drag re-runs only clouds + tone mapping (~13 ms desktop,
+  4–6 ms phone) instead of the whole sky (~65 ms). EN + de-CH (3 new keys, 105 total).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
-- [ ] **Step 5: more skies.** (clouds: done in 5a) Draggable clouds, volcanic-ash sunsets, the Moon,
+- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b) Volcanic-ash sunsets, the Moon,
   Titan's orange haze, an exoplanet with a red star; maybe multiple scattering for thick haze.
 - [ ] **Step 6: classroom.** (challenges: done in 6a) Polarisation sunglasses (scattered skylight is polarised at 90°
   from the sun); more challenges.
@@ -68,17 +76,16 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   sun has a strong blue aureole (real, but maybe too strong).
 - Upper sunset sky still a bit grey-blue on Earth: chromatic adaptation of the eye is not modelled (deliberately).
 
-- Clouds: let the user drag a cloud (or tap to add one); cloud shadows on the ground/air are not modelled, nor do the
+- Clouds (dragging done in 5b): maybe remove a cloud (drag it off screen?); cloud shadows on the ground/air are not modelled, nor do the
   clouds take light out of the sky render or the photon cartoon (a cloud in front of the sun does not change "Straight to
   you"). Thick cloud bases are only ~12 % darker than tops after tone mapping (linear ~0.7×): honest but subtle; a real
-  cumulonimbus would need τ > 100. Clouds near the sun could show a brighter silver lining. Overcast (full cover) mode.
+  cumulonimbus would need τ > 100. Overcast (full cover) mode. The silver lining is honest but tone mapping keeps it subtle at noon.
 - Sunset clouds at 1–3° are golden-orange; true pink comes only just before/after sunset; the caption says "orange and pink".
 
 - Challenges: more of them (e.g. "make the Belt of Venus", "make a green sky? (you can't: why)", "find the blue Mars
   sky after sunset", side-view / spectrum ones); a teacher mode that shows all six as a list; a small print/share card.
   Phone portrait: with a long German caption the card sits fairly low in the sky (still clear of the sunset and you).
-- check.js: the desktop "Mars glow is blue" pixel check failed once (120,168,174: blue only 6 above green) and passed on
-  the re-run; probably a photon dot at the sampled pixel (pre-existing, not from 6a). Could sample with photons off.
+- check.js: the "Mars glow is blue" pixel check now samples with the photon cartoon off (5b), after one flaky FAIL in 6a.
 
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
@@ -94,3 +101,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 16:25 run (executor): step 5a clouds. check.js 193/193, 0 console errors. Published ed480af.
 - 2026-12-03 16:45 run (executor): step 4a zenith spectrum row. check.js 211/211, 0 console errors. Published 3549944 (logged by the 17:29 takeover).
 - 2026-12-03 17:29 run (executor): step 6a classroom challenges. check.js 269/269, 0 console errors.
+- 2026-12-03 17:45 run (executor): step 5b touchable clouds + silver lining; Mars-glow check samples with photons off. check.js 287/287, 0 console errors.
