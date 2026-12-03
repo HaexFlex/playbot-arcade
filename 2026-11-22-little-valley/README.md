@@ -793,6 +793,16 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons and
   **🖼️ Share postcard** ("Postkarte teilen"). Close the sheet and the card stays in the preview; a browser that refuses the share gets the normal download.
   On a computer it is still a download. On a phone held upright the share panel now leaves room on the right
   for the + / 1× / − zoom buttons, so you can still zoom to frame the card while the panel is open.
+  **Postcard of the year** (new 2026-12-03): through each year the valley quietly keeps one photo per season
+  (the first daylit moment a third into the season; at the season's end it takes what it sees). At the
+  valley's birthday the toast adds **🖼️ Tap for the year's postcard** (it stays 6 s instead of 3): tap it
+  and the Share panel opens and makes `little-valley-<seed>-year-<N>.png`, a cream card with "A year in
+  <name>!", a 🎂 Y<N> postmark, the four seasons in a 2x2 (spring, summer / autumn, winter) and up to four
+  highlights of that year along the foot (new wish stars, fields brought in, rainbows, new cottages,
+  New Year's fireworks, snowmen; else trees and flowers). Missed the toast? The style select now also has
+  **🎂 Year N** for the rest of the session. A year needs at least two seasons seen; a new valley, a loaded
+  save or a calendar jump starts a fresh album (the album is not saved).
+  (`screenshot-yearcard.png`: a year card from `tools/yearcard-check.js`, desktop, English.)
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused
 and your valley stays. `window.LV_SHARE` is the test hook.
