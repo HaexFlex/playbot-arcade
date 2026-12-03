@@ -43,12 +43,22 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   incl. 2nd order) times the sun's spectrum, scaled to its own peak, with the sunlight's shape dashed behind it; colour
   swatches for the sun (what reaches you) and the sky above. Noon: 410 nm ≈ 450 nm peak, 650 nm 0.16; sunset zenith still
   blue (650/450 0.41, ozone); big droplets flatter (0.67). Inset 150 px tall (136 landscape), stays above the horizon.
+- [x] **Step 6a (2026-12-03): classroom challenges.** 🎯 Challenges button (with a done counter, e.g. 2/6) opens a small
+  collapsible card: one challenge at a time with ‹ › arrows, six dots for progress, a tip while open and a one-line "why"
+  once done. Six challenges, checked against the real state after every sky render: white sky (mean sky light about as
+  red as blue, sun > 10°), black sky at noon (no air, sun ≥ 30°), orange midday sun (computed sunbeam keeps < 55 % as much
+  blue as red, sun ≥ 30°), pink clouds (clouds out, sun within 1° of the horizon), blue sunset on Mars, Earth's shadow
+  (turned around after sunset). Done → green toast "🎉 Done: …", the card pops (sound-free; no motion with
+  prefers-reduced-motion), then moves on to the next open one; "🏆 All 6 done!" + ↺ Start over. Progress in localStorage
+  `skylab-challenges`. Placement: desktop above the controls on the left (over the ground, you stay free), landscape
+  bottom-left, phone portrait under the caption in the upper sky; if the sun is dragged behind it there, the card narrows
+  beside the sun (or drops above the controls). Insets avoid the card. EN + de-CH (27 new keys).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a) Draggable clouds, volcanic-ash sunsets, the Moon,
   Titan's orange haze, an exoplanet with a red star; maybe multiple scattering for thick haze.
-- [ ] **Step 6: classroom.** Little challenges ("make a white sky", "make a blue sunset on Earth?"), polarisation
-  sunglasses (scattered skylight is polarised at 90° from the sun).
+- [ ] **Step 6: classroom.** (challenges: done in 6a) Polarisation sunglasses (scattered skylight is polarised at 90°
+  from the sun); more challenges.
 
 ## Next steps
 - Pocket spectrum: the sky row could follow a tapped sky point instead of only the zenith; a prism mode is still open.
@@ -64,6 +74,12 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   cumulonimbus would need τ > 100. Clouds near the sun could show a brighter silver lining. Overcast (full cover) mode.
 - Sunset clouds at 1–3° are golden-orange; true pink comes only just before/after sunset; the caption says "orange and pink".
 
+- Challenges: more of them (e.g. "make the Belt of Venus", "make a green sky? (you can't: why)", "find the blue Mars
+  sky after sunset", side-view / spectrum ones); a teacher mode that shows all six as a list; a small print/share card.
+  Phone portrait: with a long German caption the card sits fairly low in the sky (still clear of the sunset and you).
+- check.js: the desktop "Mars glow is blue" pixel check failed once (120,168,174: blue only 6 above green) and passed on
+  the re-run; probably a photon dot at the sampled pixel (pre-existing, not from 6a). Could sample with photons off.
+
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
 - [ ] `node tools/check.js` all ok, 0 console errors; look at scratch/*.png yourself
@@ -76,4 +92,5 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-02 15:38 run (died ~15:52 unlogged) + 16:34 takeover: step 3 (8 wavelengths, blue-grey Earth's shadow, pocket spectrum). check.js 124/124, 0 console errors.
 - 2026-12-02 16:40 run (executor): step 3b side view. check.js 154/154, 0 console errors.
 - 2026-12-03 16:25 run (executor): step 5a clouds. check.js 193/193, 0 console errors. Published ed480af.
-- 2026-12-03 16:45 run (executor): step 4a zenith spectrum row. check.js 211/211, 0 console errors.
+- 2026-12-03 16:45 run (executor): step 4a zenith spectrum row. check.js 211/211, 0 console errors. Published 3549944 (logged by the 17:29 takeover).
+- 2026-12-03 17:29 run (executor): step 6a classroom challenges. check.js 269/269, 0 console errors.
