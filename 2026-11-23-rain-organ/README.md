@@ -8,7 +8,8 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - Drag: draw a leaf (the note name shows while you draw). Drag a cloud to move it.
 - Tap ✏️ Draw again to pick the leaf material: 🪵 wood (marimba), 🔔 glass (bell) or 🌾 reed (soft pluck).
 - Tap a cloud to change its rhythm (a drop every 2, 3, 4 or 6 eighths; dots show the cycle). Tap empty sky for a third cloud.
-- Erase (E): tap or swipe over leaves to remove them. 🗑 Clear removes all.
+- Erase (E): tap or swipe over leaves to remove them. 🗑 Clear removes all (no question asked: ↶ brings it back).
+- ↶ Undo (Z, or Ctrl+Z) and ↷ Redo (Shift+Z, or Ctrl+Y): the round buttons top left, under the EN/DE switch, show up once there is something to take back. Every drawn leaf, erase swipe, Clear, piece, composed tune, cloud move, rhythm tap and third cloud is one step; the last 40 are kept while the page is open.
 - 🎹 Compose (C): tap a short tune (up to 8 notes) on the little keyboard, pick a cloud, and press "Let it rain": the cloud builds a falling path of leaves that one drop rings in exactly that order. Drag the cloud and its tune moves with it.
 - 🎵 Pieces: four built-in pieces (Lullaby, Waterwheel, Bells, Three Clouds), laid out by the same composer.
 - 🔗 Share: copies a link that carries your drawing. Your drawing is also kept on this device.
@@ -26,6 +27,12 @@ A calm musical toy by Playbot. Little clouds drop raindrops in time (84 bpm, one
 - Grace notes: when a droplet thrown off one leaf lands on another leaf, that leaf answers with a tiny, quiet "tink" an octave up and glows faintly. They stay sparse on purpose (at most about ten a second, each leaf at most four), and they never change the music itself.
 - Every few minutes a shower passes (key W calls one): the far rain thickens, the hiss swells, and by day a faint rainbow follows.
 - English and Swiss German: the EN/DE switch in the corner.
+
+## v1.12 (2026-12-03)
+- ↶ Undo and ↷ Redo. A snapshot of the leaves and clouds is taken before each gesture or button and kept only if the drawing really changed, so a tap that does nothing adds no step and one erase swipe over five leaves is one step. Undoing puts back every leaf with its material and its cloud tune, the clouds with their places and rhythms, and the third cloud; the result is saved like any other change.
+- 🗑 Clear no longer asks "Clear all leaves?" in a browser box (clunky on phones): it clears at once and says that ↶ brings it all back.
+- On a narrow phone the night moon sits a little lower, under the ↶ / ↷ buttons.
+- Checks: `node tools/undo-check.js` (83 checks on desk, 844 landscape and 360 phone, with real drags and taps, the keys, the 40-step cap, the button layout and the German labels).
 
 ## v1.11 (2026-12-02)
 - Easier to see on an upright phone: the field is drawn at about a third of its size there, so leaves were thin lines and drops tiny dots. Now leaves, drops, splashes and spray are drawn up to about twice as thick when the field is small, and clouds up to 1.5 times as big (and you can tap them as far out as they are drawn). Nothing changes on a computer screen, and the music is the same (only the drawing grows).
