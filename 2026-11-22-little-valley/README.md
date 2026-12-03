@@ -560,7 +560,8 @@ to 16:30): two to four on a computer, one or two on a phone. Each sits on a blos
 little, then lumbers off in a slow, heavy, wobbly flight, sagging and swaying, to another blossom on the same tree or a
 tree nearby. They are black with a yellow collar and a yellow band, a white tail and a blur of small wings. With the
 sound on you hear a soft, deep buzz now and then (rarer than the honeybees' hum). None in rain, a strong wind, at night,
-in the map view or behind a ridge; the first time you see them, a hint tells you (once per valley).
+in the map view or behind a ridge (raise a hill in front of a blossoming tree, and its bumblebee leaves and comes back on
+blossom you can still see); the first time you see them, a hint tells you (once per valley).
 (`screenshot-bumble.png`, zoomed in: bumblebees on the spring blossom.)
 
 **Cranes**: on fair autumn days around midday, a loose flock of common cranes glides in high over the valley,
