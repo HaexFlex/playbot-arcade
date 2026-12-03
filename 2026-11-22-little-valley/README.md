@@ -800,8 +800,10 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons and
   <name>!", a 🎂 Y<N> postmark, the four seasons in a 2x2 (spring, summer / autumn, winter) and up to four
   highlights of that year along the foot (new wish stars, fields brought in, rainbows, new cottages,
   New Year's fireworks, snowmen; else trees and flowers). Missed the toast? The style select now also has
-  **🎂 Year N** for the rest of the session. A year needs at least two seasons seen; a new valley, a loaded
-  save or a calendar jump starts a fresh album (the album is not saved).
+  **🎂 Year N**. A year needs at least two seasons seen; a new valley, a loaded save file or a calendar
+  jump starts a fresh album. Since the evening of 2026-12-03 the autosave keeps the album (the year so far
+  and the last finished year, as small JPEG photos, about 200 KB), so a reload keeps both the card and the
+  year in progress.
   (`screenshot-yearcard.png`: a year card from `tools/yearcard-check.js`, desktop, English.)
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused

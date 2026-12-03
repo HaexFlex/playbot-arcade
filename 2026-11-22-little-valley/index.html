@@ -8612,9 +8612,11 @@ function yearTurn(S) {
 // daylit moment from a third into the season on; at the season's end it takes whatever it sees), cropped 4:3 to YA_W x YA_H,
 // plus a few counts at the year's start. At the birthday the album closes (YA.done) and the toast offers the year's postcard
 // (a 2x2 of the four seasons with the year number and its highlights, pcYearCard); the Share panel's style select gets a
-// '🎂 Year N' entry for it. A new valley, a loaded save or a calendar jump starts a fresh album. Not saved (one session).
+// '🎂 Year N' entry for it. A new valley, a loaded save file or a calendar jump starts a fresh album. The autosave keeps the
+// album (2026-12-03 evening): the open year's photos and progress plus the last closed year, as small JPEG data URLs (yaPack /
+// yaRestore), so a reload keeps both; a save without it (older autosave) simply starts an empty album.
 const YA_W = 640, YA_H = 480, YA = { cur: null, done: null, shots: 0, forced: 0 };
-function yaCounts(S) { const V = st.village || LV.countVillage(S); let stars = 0; try { stars = wishTotal(); } catch (e) { /* wishes not set up yet */ }
+function yaCounts(S, fresh) { const V = (!fresh && st.village) || LV.countVillage(S); let stars = 0; try { stars = wishTotal(); } catch (e) { /* wishes not set up yet */ }
   return { rain: st.rainbows || 0, harv: V.harvested || 0, stars, cot: S.cottages.length, fw: FW.seen || 0, snow: st.snowmenDrawn || 0 }; }
 function yaShot() { // the valley part of the view, cover-cropped to 4:3
   const sx = Math.max(0, Math.round(area.x * dpr)), sy = Math.max(0, Math.round(area.y * dpr)), sw = Math.max(16, Math.min(cv.width - sx, Math.round(area.w * dpr))), sh = Math.max(16, Math.min(cv.height - sy, Math.round(area.h * dpr)));
@@ -8625,6 +8627,41 @@ function yaWatch(S, Y, off, force) {
   const now = performance.now(); if (!force && now - (a.t || 0) < 700) return; a.t = now;
   const f = LV.yearFrac(S) * 4, si = Math.min(3, Math.floor(f)), q = f - si; if (a.shots[si]) return;
   if (force || (q >= 0.33 && LT.night < 0.15 && LT.elev > 0.08) || q > 0.92) a.shots[si] = yaShot();
+}
+// album in the autosave: each photo is encoded once (cached on its canvas) as a YA_SW x YA_SH JPEG, ~25-45 KB of text;
+// at most 8 photos (open year + closed year). Over YA_SAVE_MAX they are re-encoded smaller (q 0.5), then the open year's
+// photos are dropped first, so the record always fits; if the store still refuses it, autoSave retries without the album.
+const YA_SW = 512, YA_SH = 384, YA_SAVE_MAX = 700000;
+function yaJpg(c, lo) { if (!c) return null; const k = lo ? '_jl' : '_jh'; if (c[k]) return c[k];
+  let u = null; try { const t = document.createElement('canvas'); t.width = lo ? 384 : YA_SW; t.height = lo ? 288 : YA_SH; const g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); u = t.toDataURL('image/jpeg', lo ? 0.5 : 0.78); } catch (e) { u = null; }
+  if (!u || !/^data:image\/jpeg/.test(u)) u = null; return (c[k] = u); }
+function yaPack(S) {
+  if (!YA.cur && !YA.done) return null; const a = YA.cur && YA.cur.S === S ? YA.cur : null;
+  const mk = lo => { const o = { v: 1 }; let n = 0;
+    if (YA.done) { o.done = { Y: YA.done.Y, name: YA.done.name, hl: YA.done.hl.slice(0, 4), shots: YA.done.shots.map(c => yaJpg(c, lo)) }; }
+    if (a) { const c = yaCounts(S), d = {}; for (const k in a.base) d[k] = Math.max(0, (c[k] || 0) - (a.base[k] || 0));
+      o.cur = { seed: S.seed, Y: a.Y, off: a.off, name: a.name, d, shots: a.shots.map(c2 => yaJpg(c2, lo)) }; }
+    n = JSON.stringify(o).length; return [o, n]; };
+  let [o, n] = mk(false); if (n > YA_SAVE_MAX) [o, n] = mk(true);
+  if (n > YA_SAVE_MAX && o.cur) { delete o.cur; n = JSON.stringify(o).length; YA.trim = (YA.trim || 0) + 1; }
+  if (n > YA_SAVE_MAX) return null; YA.packLen = n; return o;
+}
+function yaImg(u) { // a saved data URL back to a YA_W x YA_H canvas (null when it is not a JPEG/PNG picture)
+  if (typeof u !== 'string' || !/^data:image\/(jpeg|png);base64,/.test(u) || u.length > 400000) return Promise.resolve(null);
+  return new Promise(res => { const im = new Image(); im.onload = () => { try { const c = document.createElement('canvas'); c.width = YA_W; c.height = YA_H; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, YA_W, YA_H); c._jh = u; res(c); } catch (e) { res(null); } }; im.onerror = () => res(null); im.src = u; });
+}
+async function yaRestore(o, S) { // missing, old or broken album: nothing happens (an empty album, as before)
+  try {
+    if (!o || typeof o !== 'object' || o.v !== 1) return false; let got = false;
+    const shots4 = async sh => Array.isArray(sh) && sh.length === 4 ? Promise.all(sh.map(yaImg)) : null;
+    const D = o.done; if (D && typeof D === 'object' && Number.isFinite(D.Y) && typeof D.name === 'string' && Array.isArray(D.hl)) { const sh = await shots4(D.shots);
+      if (sh && sh.filter(Boolean).length >= 2) { YA.done = { Y: D.Y, name: D.name.slice(0, 80), shots: sh, hl: D.hl.filter(t => typeof t === 'string').slice(0, 4).map(t => t.slice(0, 80)) }; got = true; } }
+    const C = o.cur; if (C && typeof C === 'object' && S.P.seasons && C.seed === S.seed && C.Y === LV.yearNum(S) && C.off === (S.yearOff || 0)) { const sh = await shots4(C.shots);
+      if (sh && st.S === S) { const c = yaCounts(S, true), base = {}; for (const k in c) base[k] = c[k] - Math.max(0, Math.min(1e6, +(C.d && C.d[k]) || 0));
+        const a = YA.cur && YA.cur.S === S && YA.cur.Y === C.Y && YA.cur.off === C.off ? YA.cur : null; // the loop may have started one meanwhile: keep any newer photo
+        YA.cur = { S, off: C.off, Y: C.Y, name: S.seed, shots: sh.map((x, i) => x || (a && a.shots[i]) || null), base, t: a ? a.t : 0 }; got = true; } }
+    if (got) { YA.restored = (YA.restored || 0) + 1; if (typeof pcYearUI === 'function') pcYearUI(); } return got;
+  } catch (e) { YA.err = 'restore: ' + e.message; return false; }
 }
 function yaFinish(S, Y) { // close the year that just ended (it must be this valley's album of that year)
   const a = YA.cur; YA.cur = null; if (!a || a.S !== S || a.Y !== Y || a.shots.filter(Boolean).length < 2) return; // at least two seasons seen (not a save loaded on the last day)
@@ -9793,7 +9830,7 @@ function pcShareUI() {
 
 const shStyle = $('sh-style'); shStyle.value = PC.style;
 shStyle.onchange = () => { if (shStyle.value === 'year') return; PC.style = PC_STYLES[shStyle.value] ? shStyle.value : 'auto'; try { localStorage.setItem(PC_KEY, PC.style); } catch (e) { /* private mode */ } }; // the year card is not a style to remember
-window.LV_SHARE = { YA, yaWatch, yaFinish, pcYearCard, pcYearUI, pcYearOpen, SH, PC, pcShareUI, PC_STYLES, pcCard, pcAuto, pcStyleOf, doPostcard, hasZ, shareLink, loadShare, saveText, loadText, shareFromHash, open: () => shareOpen(true), close: () => shareOpen(false), loadFile };
+window.LV_SHARE = { YA, yaWatch, yaFinish, yaPack, yaRestore, pcYearCard, pcYearUI, pcYearOpen, SH, PC, pcShareUI, PC_STYLES, pcCard, pcAuto, pcStyleOf, doPostcard, hasZ, shareLink, loadShare, saveText, loadText, shareFromHash, open: () => shareOpen(true), close: () => shareOpen(false), loadFile };
 // ---------- autosave: the whole valley (the save-file text) in IndexedDB every 30 s and when the tab hides; restored on reload ----------
 // A share link in the address wins over the autosave, unless the autosave was made after that very link (you kept playing).
 // The dice (New) still gives a fresh valley, which the next autosave keeps instead. A broken or old autosave is ignored (fresh valley).
@@ -9806,7 +9843,9 @@ const asPut = rec => idbDo('readwrite', o => o.put(rec, AS_KEY)).catch(() => { l
 const asClear = () => idbDo('readwrite', o => o.delete(AS_KEY)).catch(() => { }).then(() => { try { localStorage.removeItem('lv-autosave'); } catch (e) { } });
 async function autoSave(why) {
   if (!AS.ready || AS.busy || !st.S) return false; AS.busy = true;
-  try { const text = await saveText(); await asPut({ v: 1, app: 'little-valley', seed: st.S.seed, hash: location.hash, t: Date.now(), text }); AS.bytes = text.length; AS.saves++; AS.last = why || 'timer'; AS.err = null; return true; }
+  try { const text = await saveText(), rec = { v: 1, app: 'little-valley', seed: st.S.seed, hash: location.hash, t: Date.now(), text }; let album = null; try { album = yaPack(st.S); } catch (e) { album = null; } if (album) rec.album = album;
+    try { await asPut(rec); } catch (e) { if (!rec.album) throw e; delete rec.album; AS.albumDropped = (AS.albumDropped || 0) + 1; await asPut(rec); } // a full store: the valley first, the album only if it fits
+    AS.bytes = text.length; AS.albumBytes = rec.album ? YA.packLen : 0; AS.saves++; AS.last = why || 'timer'; AS.err = null; return true; }
   catch (e) { AS.err = 'save: ' + e.message; return false; } finally { AS.busy = false; }
 }
 async function autoRestore(rawHash) { // returns true when the saved valley came back
@@ -9815,7 +9854,7 @@ async function autoRestore(rawHash) { // returns true when the saved valley came
     if (typeof rec !== 'object' || rec.app !== 'little-valley' || rec.v !== 1 || typeof rec.text !== 'string') throw new Error('old or unknown autosave');
     if (rawHash.includes('/') && '#' + rawHash !== rec.hash) return false; // a (new) share link wins
     if (rawHash && !rawHash.includes('/') && '#' + rawHash !== rec.hash) { let sd = ''; try { sd = decodeURIComponent(rawHash); } catch (e) { } if (sd !== rec.seed) return false; } // a named seed of another valley
-    const S = await loadText(rec.text); installValley(S, 'Welcome back to ' + S.seed + '!'); AS.restored = true;
+    const S = await loadText(rec.text); installValley(S, 'Welcome back to ' + S.seed + '!'); AS.restored = true; await yaRestore(rec.album, st.S); // the year album too (none in older autosaves)
     try { history.replaceState(null, '', rec.hash && rec.hash.length > 1 ? rec.hash : '#' + encodeURIComponent(S.seed)); } catch (e) { }
     return true;
   } catch (e) { AS.err = 'restore: ' + e.message; if (/^old map/.test(e.message)) { AS.old = true; hint('The valley grew bigger! Your old valley does not fit, so here is a fresh one'); } return false; }
