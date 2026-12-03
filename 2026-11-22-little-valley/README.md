@@ -780,7 +780,14 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons and
   🌼 flowers, 🏠 cottages, ⚙ mills). A small preview shows in the panel; on a phone, hold it to keep the
   picture. A camera shutter clicks (with sound on). In German the card says "Grüsse aus …" and the panel
   is German too. Zoomed in, at night or in the snow: the card shows exactly that.
-  (`screenshot-postcard.png`: a spring postcard from the desktop view.)
+  **Card styles** (new 2026-12-03): the little menu beside the button picks the card: 🖼️ Classic (cream),
+  ❄️ Winter (cool white paper, a frosty rim, snow drifts on the photo's top edge and the card's foot,
+  snowflakes), 🌙 Night (deep blue paper with stars, a navy stamp with gold stars) or 📜 Sepia (an old
+  brown-toned photo with dark corners and specks on warm paper). ✨ Auto (the default) follows the valley:
+  Night after dusk, Winter in winter, else Classic. The choice is remembered. The stamp now shows the
+  season's animal in a little roundel (🐝 spring, 🦋 summer, 🦔 autumn, 🦊 winter, 🦉 on a night card), and
+  the postmark turns pale on a dark night sky so it stays readable.
+  (`screenshot-postcard.png`: the four styles of one spring valley from the desktop view.)
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused
 and your valley stays. `window.LV_SHARE` is the test hook.
