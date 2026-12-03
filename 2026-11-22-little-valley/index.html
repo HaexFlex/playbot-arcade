@@ -7106,9 +7106,10 @@ function drawVases(t) { // tilt view, after the skep and its honey jars
 // 4 s in drawing ends a swarm in progress, and so does the map view, swaEnd); only when the skep is seen. S.swY keeps the year it swarmed,
 // so a reload (autosave / save file) does not swarm twice. Hooks: st.swaPh ('pour', 'drift', 'settle', 'hang', 'lift',
 // 'away', ''), st.swaN (bees drawn), st.swaPx ([x, y] screen px of the cloud / cluster), st.swaCl (cluster size 0-1),
-// st.swaTree ([gx, gy] of the crown), st.swaCrowns (green crowns rastered), st.swaMs; SWA.n (swarms), SWA.hung, SWA.gone,
+// st.swaSc / st.swaScPx (scouts drawn while it hangs, their size in css px), st.swaTree ([gx, gy] of the crown), st.swaCrowns (green crowns rastered), st.swaMs; SWA.n (swarms), SWA.hung, SWA.gone,
 // SWA.force (test: swarm now, skips the date, hour and colony checks but not the skep or the tree), SWA.hang (test override);
 // __lv.SWA, swaOK, swaFind, sndSwarm.
+const SWA_SCN = isPhone ? 4 : 6, SWA_SCPX = isPhone ? 2 : 1.5; // scouts while it hangs: at least this many, at least this size (css px at zoom 1)
 const SWA_MAX = isPhone ? 28 : 60, SWA_Y0 = 0.26, SWA_Y1 = 0.44, SWA_H0 = 10.5, SWA_H1 = 15, SWA_GOOD = 2, SWA_HANG = 30, SWA_WAIT = 90;
 const SWA = { S: null, g: null, crowns: [], next: -1, last: -1, n: 0, hung: 0, gone: 0, force: false, hang: null, hinted: null, hangHinted: null, bees: [] };
 function swaOK(S) { // the date, the hour, the weather and the colony
@@ -7133,7 +7134,7 @@ function swaEnd() { // the map view: a swarm in progress is gone (called from th
   st.swaPh = ''; st.swaN = 0; st.swaPx = null; st.swaCl = 0; if (SWA.g) { SWA.g = null; SWA.gone++; }
 }
 function drawSwarm(t) { // tilt view, after the bees
-  void t; const now = performance.now() / 1000; st.swaPh = ''; st.swaN = 0; st.swaPx = null; st.swaCl = 0; st.swaTree = null; st.swaCrowns = SWA.crowns.length / 5;
+  void t; const now = performance.now() / 1000; st.swaPh = ''; st.swaN = 0; st.swaSc = 0; st.swaScPx = 0; st.swaPx = null; st.swaCl = 0; st.swaTree = null; st.swaCrowns = SWA.crowns.length / 5;
   const S = st.S, T = tilt; if (!S || !T || T.s == null || st.view === 'top') return;
   if (SWA.S !== S) { SWA.S = S; SWA.g = null; SWA.next = -1; }
   if (now - SWA.last > 4 && SWA.g) { SWA.g = null; SWA.gone++; } // a long pause in drawing (hidden tab): it went while no one watched (a slow frame or a screenshot is not enough)
@@ -7179,11 +7180,18 @@ function drawSwarm(t) { // tilt view, after the bees
     st.swaCl = inCl;
   }
   if (free > 0.01) { // the flying bees: tiny gold flecks in a swirling cloud
-    const nb = Math.round(SWA_MAX * free), L = Math.max(1, Math.min(2, u * 0.18)); cx.fillStyle = litC(150, 108, 30); let n = 0;
+    const nb = Math.round(SWA_MAX * free), L = Math.max(1, Math.min(2, u * 0.18)), scP = [], scR = Math.max(cr[2] * 1.4, clW * 3), scH = Math.max(cr[2] * 0.4, clW); cx.fillStyle = litC(150, 108, 30); let n = 0;
     for (let j = 0; j < nb; j++) { const b = SWA.bees[j], a = b.a + now * b.w, rr = rad * b.r, x = cx0 + Math.cos(a) * rr, y = cy0 + Math.sin(a) * rr * 0.55 + Math.sin(now * 3 + b.z) * rad * 0.12;
       if (ph === 'pour' && b.d > e) continue; // still in the skep (they pour out over the first seconds)
-      if (ph === 'hang' && j < nb) { const s2 = Math.sin(now * 0.7 + b.z), x2 = clX + s2 * cr[2] * 1.4, y2 = clY + Math.cos(now * 1.1 + b.z) * cr[2] * 0.4; cx.globalAlpha = 0.85; cx.fillRect(x2, y2, L, L); n++; continue; } // scouts to and fro
+      if (ph === 'hang') { scP.push(clX + Math.sin(now * 0.7 + b.z) * scR, clY + Math.cos(now * 1.1 + b.z) * scH); n++; continue; } // scouts to and fro (drawn below)
       cx.globalAlpha = 0.9; cx.fillRect(x, y, L, L); n++; }
+    if (ph === 'hang') { // scouts (they fly at least 3 cluster widths out: a small crown on a phone kept them on the cluster): at least SWA_SCN, a size readable on a phone (SWA_SCPX css px at zoom 1, the zoom transform scales it up) with a faint
+      // warm halo so a speck reads against the green crown; few rects, so cheap
+      for (let j = nb; j < SWA_SCN && j < SWA_MAX; j++) { const b = SWA.bees[j]; scP.push(clX + Math.sin(now * 0.7 + b.z) * scR, clY + Math.cos(now * 1.1 + b.z) * scH); n++; }
+      const Ls = Math.max(L, SWA_SCPX), hl = Ls + 2; cx.globalAlpha = 0.28; cx.fillStyle = litC(250, 226, 150);
+      for (let j = 0; j < scP.length; j += 2) cx.fillRect(scP[j] - (hl - Ls) / 2, scP[j + 1] - (hl - Ls) / 2, hl, hl);
+      cx.globalAlpha = 0.95; cx.fillStyle = litC(120, 84, 22); for (let j = 0; j < scP.length; j += 2) cx.fillRect(scP[j], scP[j + 1], Ls, Ls);
+      st.swaSc = scP.length / 2; st.swaScPx = Ls; st.swaScXY = scP; }
     st.swaN = n;
   }
   cx.restore();

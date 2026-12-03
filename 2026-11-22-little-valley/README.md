@@ -558,7 +558,8 @@ honey. A share link carries no meadows (they regrow), so a shared valley starts 
 had a couple of good bee hours that year) swarms on a fine, calm midday (about 10:30 to 15:00): half the colony pours
 out of the entrance with the old queen in a swirling cloud of bees (up to 60 on a computer, 28 on a phone), drifts to a
 green leafy tree a few steps from the skep and settles as a brown, beard-shaped cluster under one of its branches. It
-hangs there for about half a minute while a few scouts fly to and fro, then melts into a cloud again and flies off out
+hangs there for about half a minute while a few scouts fly to and fro (little dark specks with a faint light halo, big
+enough to spot on a phone), then melts into a cloud again and flies off out
 of the valley, never to come back; the skep keeps its colony (a young queen stays). If rain, dusk or wind come while it
 hangs, the cluster waits out the weather for a while before it goes. None at night, in rain, in late summer, without a
 skep in view or in the map view (switching to the map ends a swarm in progress). With the sound on a swelling roar of
