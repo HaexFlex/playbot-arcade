@@ -554,6 +554,18 @@ The good bee hours are kept in the autosave and in a saved file, so a reload in 
 honey. A share link carries no meadows (they regrow), so a shared valley starts without a skep and without bee hours.
 (`screenshot-skep.png`: the skep beside a cottage next to a sown meadow, bees flying home at dusk; `screenshot-honey.png`, zoomed in: honey jars on the sill in autumn.)
 
+**A bee swarm in early summer**: once a year, in early summer, a strong colony in the straw skep (one that has already
+had a couple of good bee hours that year) swarms on a fine, calm midday (about 10:30 to 15:00): half the colony pours
+out of the entrance with the old queen in a swirling cloud of bees (up to 60 on a computer, 28 on a phone), drifts to a
+green leafy tree a few steps from the skep and settles as a brown, beard-shaped cluster under one of its branches. It
+hangs there for about half a minute while a few scouts fly to and fro, then melts into a cloud again and flies off out
+of the valley, never to come back; the skep keeps its colony (a young queen stays). If rain, dusk or wind come while it
+hangs, the cluster waits out the weather for a while before it goes. None at night, in rain, in late summer, without a
+skep in view or in the map view (switching to the map ends a swarm in progress). With the sound on a swelling roar of
+bees as it pours out and as it flies off; a hint the first time it pours out and the first time it hangs (once per
+valley each). The year it swarmed is kept in the autosave and in a saved file, so a reload does not swarm twice.
+(`screenshot-swarm.png`, zoomed in: the swarm hanging as a cluster under a branch near the skep, bees still about.)
+
 **Bumblebees on the first blossoms**: in early spring, while the leafy trees are white and pink with blossom and before
 the honeybees are out, a few big fuzzy bumblebee queens visit the blossoming crowns on mild, dry, calm days (about 9:30
 to 16:30): two to four on a computer, one or two on a phone. Each sits on a blossom for a few seconds, crawling about a
