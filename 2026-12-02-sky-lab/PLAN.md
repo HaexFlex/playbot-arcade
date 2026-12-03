@@ -61,12 +61,23 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   depth along the view, so thin edges near the sun shine and thick middles go greyer. New caption "Silver lining" (sun up,
   a cloud edge within 10° of the sun) and a one-time tip. A cloud drag re-runs only clouds + tone mapping (~13 ms desktop,
   4–6 ms phone) instead of the whole sky (~65 ms). EN + de-CH (3 new keys, 105 total).
+- [x] **Step 6b (2026-12-03): polarisation sunglasses.** 🕶️ Sunglasses button shows a Filter slider (0–180°, the little
+  yellow bar shows the filter's axis; range input, so mouse, touch and keys). Physics: the once-scattered Rayleigh light is
+  polarised by (1−cos²θ)/(1+cos²θ) at θ from the sun, a bit less because molecules are not perfect spheres (depolarisation
+  0.0279, max ~95 %); swing direction = view × sun, projected into your own horizon/up frame per pixel; through the filter
+  I = I_unpol/2 + I_pol·cos²(filter − swing) (Malus), eyes adapt ×2 so unpolarised light looks unchanged. Approximation
+  (said in the code + caption): dust/haze/droplet light, 2nd and higher bounces, ground and clouds count as unpolarised, so
+  haze, clouds and a low sun lower the effect (real skies: ~60–75 % at 90°; model 60 % at noon, ~69 % at a 15° sun). Crossed
+  filter: darkest at 85–95° from the sun (×0.44–0.54, darkest pixel ×0.40), near the sun ×1.00, turned by 90° the band
+  brightens (×1.5). Mars: dust → ~0 %, caption says so; no air → caption. Turning the filter only re-filters + tone-maps
+  (< 1 ms), no new sky march; off = the old sky pixel for pixel. 7th challenge "Darken the sky 90° from the sun". Phone
+  portrait: sliders pair up (Air+Particles, Clouds+Filter), slightly slimmer panel so you stay visible; landscape: Clouds+Filter
+  share a row. EN + de-CH (13 new keys, 118 total, ss).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b) Volcanic-ash sunsets, the Moon,
   Titan's orange haze, an exoplanet with a red star; maybe multiple scattering for thick haze.
-- [ ] **Step 6: classroom.** (challenges: done in 6a) Polarisation sunglasses (scattered skylight is polarised at 90°
-  from the sun); more challenges.
+- [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b) More challenges; teacher list view.
 
 ## Next steps
 - Pocket spectrum: the sky row could follow a tapped sky point instead of only the zenith; a prism mode is still open.
@@ -86,6 +97,10 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   sky after sunset", side-view / spectrum ones); a teacher mode that shows all six as a list; a small print/share card.
   Phone portrait: with a long German caption the card sits fairly low in the sky (still clear of the sunset and you).
 - check.js: the "Mars glow is blue" pixel check now samples with the photon cartoon off (5b), after one flaky FAIL in 6a.
+- Polariser (6b): haze, multiple scattering and clouds are taken as fully unpolarised (real: partly polarised); no neutral
+  points (Arago / Babinet / Brewster) since those come from multiple scattering; the photon cartoon ignores the filter;
+  a "polarisation map" view (degree + angle as colours) or a tilt-your-head gesture could come later.
+- check.js now retries a viewport once on a puppeteer "detached Frame / Target closed" flake (rolls back its checks).
 
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
@@ -102,3 +117,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 16:45 run (executor): step 4a zenith spectrum row. check.js 211/211, 0 console errors. Published 3549944 (logged by the 17:29 takeover).
 - 2026-12-03 17:29 run (executor): step 6a classroom challenges. check.js 269/269, 0 console errors.
 - 2026-12-03 17:45 run (executor): step 5b touchable clouds + silver lining; Mars-glow check samples with photons off. check.js 287/287, 0 console errors.
+- 2026-12-03 18:58 takeover (executor): step 6b polarisation sunglasses (the 18:0x run died ~18:18 mid-check); phone panel fix, off / both-in-view checks, viewport retry on puppeteer flakes. check.js 332/332, 0 console errors.
