@@ -788,6 +788,11 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons and
   season's animal in a little roundel (🐝 spring, 🦋 summer, 🦔 autumn, 🦊 winter, 🦉 on a night card), and
   the postmark turns pale on a dark night sky so it stays readable.
   (`screenshot-postcard.png`: the four styles of one spring valley from the desktop view.)
+  **Send it from a phone** (new 2026-12-03): on a phone or tablet whose browser can share pictures, 🖼️ opens
+  the phone's share sheet with the postcard (WhatsApp, Messages, mail, "Save image" …) instead of a download; there the button reads
+  **🖼️ Share postcard** ("Postkarte teilen"). Close the sheet and the card stays in the preview; a browser that refuses the share gets the normal download.
+  On a computer it is still a download. On a phone held upright the share panel now leaves room on the right
+  for the + / 1× / − zoom buttons, so you can still zoom to frame the card while the panel is open.
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused
 and your valley stays. `window.LV_SHARE` is the test hook.
