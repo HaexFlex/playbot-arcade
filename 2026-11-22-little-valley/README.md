@@ -758,7 +758,7 @@ back at desktop, phone portrait (360x740) and landscape (844x390) size.
 (`screenshot-de.png`: the valley in German on a phone.)
 
 ## Save and share
-Tap **Share** (next to the wishes star) for a small panel with three buttons:
+Tap **Share** (next to the wishes star) for a small panel with three buttons and a postcard:
 - **Copy link** makes a link that opens your valley for anyone: the seed name plus the land you
   shaped, the lakes and rivers, the springs and the cottages (with their wells), packed with the
   browser's built-in deflate into the address after a `/` (e.g. `index.html#Daisy%20Glacier%205/1…`).
@@ -773,6 +773,14 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons:
 - **Open file** loads such a file back (you can also drop it on the valley). The valley comes back
   exactly as it was saved, with the summer's good bee hours (for the honey) and any posy vases in the
   windows; older files without them open fine.
+- **🖼️ Postcard picture** (new 2026-12-03) turns the valley as you see it right now into a picture postcard
+  and downloads it as `little-valley-<seed>-postcard.png`: the view (without the toolbars) on a cream card,
+  a perforated stamp with a little piece of the same view, a round postmark with the valley's name, the year
+  and the time of day, and a caption "Greetings from <name>!" with the season and a few counts (🌲 trees,
+  🌼 flowers, 🏠 cottages, ⚙ mills). A small preview shows in the panel; on a phone, hold it to keep the
+  picture. A camera shutter clicks (with sound on). In German the card says "Grüsse aus …" and the panel
+  is German too. Zoomed in, at night or in the snow: the card shows exactly that.
+  (`screenshot-postcard.png`: a spring postcard from the desktop view.)
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused
 and your valley stays. `window.LV_SHARE` is the test hook.
