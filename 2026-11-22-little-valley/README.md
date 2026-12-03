@@ -533,6 +533,14 @@ the day, outside summer or without a sown meadow in bloom near a door; if the we
 what it has. It only picks for show: the meadow stays as it is.
 (`screenshot-posy.png`, zoomed in: a child sniffing its posy at the edge of a sown meadow, bees about, the straw skep beside the cottage.)
 
+**The posy in a vase**: once the child is home, the posy goes into a little blue jug on that cottage's window sill and
+stands there for about three in-game days: a fan of blooms in the posy's own colours (a daisy keeps its yellow eye).
+Towards the end the stems droop, the blooms sag outward and fade towards straw brown, and then the vase is gone. Each
+cottage has one vase at most: a fresh posy for the same house replaces the old one. If the house has honey jars on its
+sill, the sill gets a little longer and the vase stands at its right end. Like the jars it hides behind a hill, and the
+first vase gives a hint (once per valley). The vase is kept in the autosave and in a saved file.
+(`screenshot-vase.png`, zoomed in: the posy in its vase in the cottage window, the straw skep beside the house.)
+
 **A straw skep and honey**: a cottage with a sown wildflower meadow near it keeps a straw skep, a coiled straw
 beehive on a little wooden stand beside the house (one per valley, at the cottage with the most sown meadow around
 it). In the day two or three bees hover at its entrance while the others work the meadows. From about 17:00 the bees
@@ -542,6 +550,8 @@ on a meadow in bloom). After a good bee summer, golden honey jars with cloth lid
 from late summer into early winter: one jar, two after a better summer, three after a great one. A poor summer gives
 no honey, and by deep winter the jars are gone (eaten); the skep wears a little snow cap. No sown meadow, no skep.
 The first time you see the skep and the first time there is honey, a hint tells you (once per valley each).
+The good bee hours are kept in the autosave and in a saved file, so a reload in late summer still gives that autumn's
+honey. A share link carries no meadows (they regrow), so a shared valley starts without a skep and without bee hours.
 (`screenshot-skep.png`: the skep beside a cottage next to a sown meadow, bees flying home at dusk; `screenshot-honey.png`, zoomed in: honey jars on the sill in autumn.)
 
 **Bumblebees on the first blossoms**: in early spring, while the leafy trees are white and pink with blossom and before
@@ -760,7 +770,8 @@ Tap **Share** (next to the wishes star) for a small panel with three buttons:
 - **Save file** downloads `little-valley-<seed>.json` with everything (terrain, water, sediment,
   snow, ice, forests, flowers, fields, paths, cottages, clock and weather), about 0.65–1 MB.
 - **Open file** loads such a file back (you can also drop it on the valley). The valley comes back
-  exactly as it was saved.
+  exactly as it was saved, with the summer's good bee hours (for the honey) and any posy vases in the
+  windows; older files without them open fine.
 
 A broken or cut-off link opens a fresh valley of that name with a short hint; a wrong file is refused
 and your valley stays. `window.LV_SHARE` is the test hook.
