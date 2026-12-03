@@ -30,9 +30,18 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   number in the header, and a caption line at sunset ("that blue is not lost ... people further west"). Only one inset at a
   time (Spectrum / Side view swap). The inset finds the biggest free box above the horizon that avoids title, caption, HUD,
   language button and controls (phone, landscape, desktop). Insets now draw after the photons.
+- [x] **Step 5a (2026-12-03): clouds.** Clouds slider (none → a few thin → many thick, up to 8 soft puffy clouds at
+  2–5.5 km, optical depth 4 … 80). Droplets are grey and forward-scattering (Henyey-Greenstein g 0.85); each cloud is lit by
+  the real sunbeam to *its* position (same 8-wavelength light march, ozone, particles, planet shadow) plus the mean sky light
+  L2; depth towards the sun is marched in the picture plane (cartoon of the 3-D cloud) and a two-stream rule
+  1/(1+0.75(1−g)τ) says how much gets through, so thick bases go grey; the air in front dims the cloud and adds its own
+  glow; clouds join the eyes' adaptation. White at noon, golden/orange at sunset, after sunset the higher clouds stay lit
+  red from below while the low ones go grey in Earth's shadow. Four captions (why white / grey underneath / pink clouds
+  with the airmass number / clouds after sunset), EN + de-CH; hidden on Mars. Phone portrait: Particles + Clouds sliders
+  share a row; empty HUD pill hidden when photons are off.
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
-- [ ] **Step 5: more skies.** Clouds you can place (lit orange from below at sunset), volcanic-ash sunsets, the Moon,
+- [ ] **Step 5: more skies.** (clouds: done in 5a) Draggable clouds, volcanic-ash sunsets, the Moon,
   Titan's orange haze, an exoplanet with a red star; maybe multiple scattering for thick haze.
 - [ ] **Step 6: classroom.** Little challenges ("make a white sky", "make a blue sunset on Earth?"), polarisation
   sunglasses (scattered skylight is polarised at 90° from the sun).
@@ -45,10 +54,16 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   sun has a strong blue aureole (real, but maybe too strong).
 - Upper sunset sky still a bit grey-blue on Earth: chromatic adaptation of the eye is not modelled (deliberately).
 
+- Clouds: let the user drag a cloud (or tap to add one); cloud shadows on the ground/air are not modelled, nor do the
+  clouds take light out of the sky render or the photon cartoon (a cloud in front of the sun does not change "Straight to
+  you"). Thick cloud bases are only ~12 % darker than tops after tone mapping (linear ~0.7×): honest but subtle; a real
+  cumulonimbus would need τ > 100. Clouds near the sun could show a brighter silver lining. Overcast (full cover) mode.
+- Sunset clouds at 1–3° are golden-orange; true pink comes only just before/after sunset; the caption says "orange and pink".
+
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
 - [ ] `node tools/check.js` all ok, 0 console errors; look at scratch/*.png yourself
-- [ ] Screenshots `screenshot.png` / `screenshot-de.png` shrunk (≤720 px, 64-colour palette, ~20 KB each)
+- [ ] Screenshots `screenshot.png` / `screenshot-de.png` shrunk (≤720 px, 128-colour octree palette without dithering, ~22–25 KB each; 64 colours banded the cloud gradients)
 - [ ] Update PLAN, README and `/home/box/playbot/log.md`; publish with `/home/box/playbot/tools/publish.sh`
 
 ## Log
@@ -56,3 +71,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-02 15:25 run: step 2 (Mars glow, 2nd order, HUD restart, drag pulse, turn around / Earth's shadow, violet note). check.js 91/91, 0 console errors.
 - 2026-12-02 15:38 run (died ~15:52 unlogged) + 16:34 takeover: step 3 (8 wavelengths, blue-grey Earth's shadow, pocket spectrum). check.js 124/124, 0 console errors.
 - 2026-12-02 16:40 run (executor): step 3b side view. check.js 154/154, 0 console errors.
+- 2026-12-03 16:25 run (executor): step 5a clouds. check.js 193/193, 0 console errors.
