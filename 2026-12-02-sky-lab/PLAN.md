@@ -180,6 +180,15 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   6 px / 12.5 px and all world buttons emoji only (html[data-pb-lang=de] only), so 3 button rows, panel 218 px (was 260 px,
   EN 220 px) and the little person is visible again; desktop / landscape / English unchanged. EN + de-CH (7 new keys, 216, ss).
   screenshot-moon.png now a full Earth (720×450, 11 KB, 128 max-coverage colours).
+- [x] **Step 6f (2026-12-04): airglow from orbit.** On Earth in 🛰️ Orbit a drag can now take the sun down to −20° (orbit only;
+  leaving orbit puts it back to ≥ −8°, so the ground view is unchanged). Below −6° the green oxygen line (557.7 nm) is added:
+  a Gaussian layer, peak 97 km, σ 4.5 km, ~200 photons/cm³/s at the peak → ~230 R straight up (typical 100–400 R), in model
+  units ∫e dh = 8.6e-10 × sun per sr, split 0.31 / 0.69 into the 530 / 570 nm bins; integrated along each ray separately
+  (near side + far side, the far side through the air in front). The table reaches 30 % higher then (rows below 100 km at
+  the same heights) and the night camera may expose up to 60·10^(0.68·8) ≈ 1.7e7 / sun (smooth ramp from −6° to −14°).
+  Result at −20°: a yellow-green band at 97 km (83,137,0), black at 125 km, dimmer below (60 km 58,95,0: the slant rays
+  still cross the layer); twilight (−4°) exactly as before. Caption from −15° on ("Airglow on the night side"), green canvas
+  label "airglow (oxygen, 557.7 nm)". EN + de-CH ("Nachthimmelsleuchten", 3 new keys, 219, ss).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
@@ -196,7 +205,8 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   Moon only show a caption. Photons on the Moon all fly straight (100 %), as they should.
 - Phones: ✨ Photons is emoji only since 6d (title "Photons"); German landscape still scrolls the panel a little (356 vs
   330 px, as before 6d).
-- Orbit view (6c): next ideas: airglow (the faint green 557.7 nm line ~95 km up on the night side), city lights / stars,
+- Orbit view (6c): airglow done in 6f (only the green 557.7 nm line; the red 630 nm oxygen line ~250 km, sodium 589 nm,
+  OH bands, gravity-wave ripples and a dark night Earth with city lights are left out); next ideas: city lights / stars,
   noctilucent clouds (~83 km, summer twilight), clouds and their shadows seen from above (the Moon's sharp edge: done in
   6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
