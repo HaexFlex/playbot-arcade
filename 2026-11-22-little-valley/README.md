@@ -568,6 +568,13 @@ the fire, with a soft orange pool where it is brightest. They fade with the flam
 gone when the fire is out, so from across the lake you can see where the village is dancing. Frozen or far water stays
 dark. (`screenshot-mflake.png`, zoomed in: the ring of children round the fire and its glints on the pond below.)
 
+**Räbeliechtli**: on the evening of the autumn day, once it is dark (from about nine), the village children walk their
+carved turnip lanterns through the village, as on a November evening in Zug or Zurich. They come out of their doors in
+woolly caps, line up, and walk in a file past up to five cottages along dry ground, each holding a glowing turnip on a
+stick that swings as they walk, a warm pool of light under every lantern; with the sound on you hear their lantern song
+now and then. At the end they go back to their doors. Once a year; rain makes them wait, and rain or the morning sends
+them home early. (`screenshot-raebe.png`, zoomed in: the file of lanterns passing a cottage.)
+
 **Pressed flowers in winter**: the year's last posy or midsummer crown that a child brings home is pressed in a book. On
 the winter evenings of that year (from about half past four until ten), a child sits in that cottage's lit window with
 the book open on the sill: you see its head bowed over the pages against the lamplight, and the pressed blooms in the
