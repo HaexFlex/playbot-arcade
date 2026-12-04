@@ -168,17 +168,28 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   on a 390 px phone portrait (panel 220 px as before). Photons of the old world are cleared on a switch. Earth after a Moon
   visit = the old sky pixel for pixel (check). EN + de-CH (26 new keys, 209, ss). screenshot-moon.png (720×450, 15 KB,
   128 max-coverage colours; median cut turned the small white sun yellow).
+- [x] **Step 6e (2026-12-04): Moon polish.** Full Earth reachable: on the Moon, turned around, a drag (or tap) moves the
+  sun's azimuth too (clamped to the view behind you), so the sun can be put low behind your back; turned back, the Earth is
+  ~97 % lit (sun at az 182°, 3° up). Captions: turned around adds "Full Earth? … drag the sun low in front of you, then turn
+  back"; facing the Earth with ≥ 90 % lit: "Full Earth: … like a full Moon seen from Earth". Leaving the Moon with the sun
+  behind you brings it back into the front view (Earth after a Moon visit still the old sky pixel for pixel). 12th challenge
+  "See a full Earth from the Moon" (≥ 95 % lit, facing it, not in orbit). Earth disc: fixed hint of oceans (base 0.17/0.25/0.5),
+  5 brown-green land ellipses (Africa/Europe/Arabia/S. America side) and 5 white cloud bands, clipped to the lit part, in a
+  frame that does not turn with the terminator; drawn with exposure ≤ 8 (as if the eye adapts to the Earth, always in full
+  sun), so a low sun or night (exposure up to 3000) no longer blows it out to white. German phone portrait: buttons padding
+  6 px / 12.5 px and all world buttons emoji only (html[data-pb-lang=de] only), so 3 button rows, panel 218 px (was 260 px,
+  EN 220 px) and the little person is visible again; desktop / landscape / English unchanged. EN + de-CH (7 new keys, 216, ss).
+  screenshot-moon.png now a full Earth (720×450, 11 KB, 128 max-coverage colours).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   An exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
-- [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
+- [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
-- Moon (6d): the Earth is small (1.9°, ~10 px desktop, 7 px phone) and, at its fixed place near the default sun, mostly a
-  thin crescent; a full Earth needs the sun opposite it, which the drag cannot reach (turned around, a drag only changes the
-  sun's height): a "time of month" slider or letting the drag move the sun behind you could show all phases. Earth has no
-  continents/clouds drawn (a flat blue-white gradient). Earthshine on the ground at night is a rough constant (~1/20000 of
+- Moon (6d/6e): full Earth now via the turned-around drag (6e); a "lunar day" time control that moves the sun along its real
+  path (and an eclipse of the sun by the Earth) could still come. The Earth disc pattern is a fixed cartoon (does not rotate;
+  ~10 px desktop, 7 px phone). Earthshine on the ground at night is a rough constant (~1/20000 of
   sunlight). No opposition surge / grazing-angle darkening of the regolith (ground is flat Lambert grey); no lunar shadows
   or craters; the sun's disc is drawn a little larger than 0.53°; the glare of the sun in view does not lower the exposure.
   Stars are a random fixed field (no real constellations, they do not move); the eyes adapt instantly. Sunglasses on the
