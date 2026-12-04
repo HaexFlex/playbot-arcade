@@ -126,13 +126,40 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   not). 9th challenge "Find the orange sky of Titan". Render ~75 ms desktop / ~41 ms phone (Earth 40–65 / 21–34).
   EN + de-CH (22 new keys, 152 total, ss). screenshot-titan.png (720×450, 24 KB: 104 median-cut + 24 octree colours, no
   dithering; pure octree banded the orange gradient, pure median cut lost the sun and the blue ring). check.js 434/434.
+- [x] **Step 6c (2026-12-04): view from orbit.** 🛰️ Orbit button (under the language button; landscape beside it; phone
+  portrait shows only the emoji, title/aria-label "Orbit") turns the sky into an astronaut photo along the edge (limb) of
+  the current world through a long lens: Earth from 410 km (like the ISS), Mars from 400 km, Titan from 2000 km. Every pixel
+  is a ray from the camera through the SAME air as the sky view (gas, particles/dust/haze, ozone, volcano veil, the same
+  sun and light march), only that it starts in space and skims past the planet; a small table (height of the ray's lowest
+  point × angle along the limb, 36×104 full / 18×54 quick) is marched once and each low-res pixel looks it up; redrawn only
+  when an input changes (cached), quick table while dragging. Auto exposure on the 98th percentile of the limb. Results:
+  Earth noon: thin blue skin (20 km 85,139,219, blue/red 8×), darker upwards, black above 100 km; sun at 0°: orange/red
+  band 5 km up (184,111,18) under a blue band (25 km 58,137,241); 4° down: dark ground, only the high air lit; Mars:
+  butterscotch limb (20 km ~224,203,104), with a low sun ahead bluish high up (forward-scattering dust); Titan: orange-brown
+  smog with, after a dark gap (440 km), the thin blue detached haze layer at ~510 km (Cassini; added only in this view:
+  τ 0.004 vertical, Ångström 3, blue/red 2.65 vs 0.56 for the main haze). The sun is drawn when it is in the picture above
+  the limb. Drag up/down moves the sun over the limb point ahead (one-time hint). Height ruler (to scale, straight ahead)
+  and, on Titan, the labels "detached haze layer" / "main haze"; a "🛰️ 410 km up · lens 12° wide" chip; ruler and labels
+  move inwards where the curved limb would go under the controls. Captions: Earth / sunset / twilight / volcanic veil / no
+  air, Mars day / night, Titan day / night side. Clouds, the photon HUD, Spectrum, Side view and Sunglasses are ground-only
+  (opening one leaves orbit). 10th challenge "Find the blue ring around orange Titan" (checked on the rendered limb; ground
+  challenges only count in the ground view). Render ~105–120 ms full, ~35–40 ms quick. EN + de-CH (27 new keys, 183, ss;
+  "Wolken: hier keine" so the label fits on a phone). screenshot-orbit.png (720×450, 20 KB, 128 median-cut colours). An earlier
+  run built most of it and died ~11:19 unlogged; finished by the 12:00 takeover. check.js 539/539.
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d) The Moon,
   an exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
-- [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b) More challenges; teacher list view.
+- [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
+- Orbit view (6c): next ideas: airglow (the faint green 557.7 nm line ~95 km up on the night side), city lights / stars,
+  noctilucent clouds (~83 km, summer twilight), clouds and their shadows seen from above, the Moon's sharp edge in the
+  Air-0 case with a grey surface; the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
+  view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
+  does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
+  ground looks as butterscotch as the dust (dusty air in front of it); Mars' Air label still says "× Earth" (old, also on
+  the ground). A drag sideways turns the sun's azimuth; a "fly around" (look direction) gesture could come later.
 - Pocket spectrum: the tap marker (5e) ignores clouds (the row shows the clear air at that point); a cloud's own spectrum
   (white-ish, reddened at sunset) could come later; a prism mode is still open; the marker does not follow when the view
   is turned (it is cleared).
@@ -193,3 +220,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 19:20 run (executor): step 5c volcano sky (purple twilight), 8th challenge, phone controls slimmer. check.js 368/368, 0 console errors.
 - 2026-12-04 07:42 run (executor): step 5d Titan + world switch, 9th challenge. check.js 434/434, 0 console errors.
 - 2026-12-04 10:29 takeover (executor): step 5e tap spectrum + flake fixes (the 09:26 run died ~09:47 unlogged). check.js 473/473, 0 console errors.
+- 2026-12-04 12:00 takeover (executor): step 6c view from orbit (the earlier run died ~11:19 unlogged). check.js 539/539, 0 console errors.
