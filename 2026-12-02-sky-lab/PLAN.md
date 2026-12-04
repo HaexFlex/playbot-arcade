@@ -274,3 +274,5 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 10:29 takeover (executor): step 5e tap spectrum + flake fixes (the 09:26 run died ~09:47 unlogged). check.js 473/473, 0 console errors.
 - 2026-12-04 12:00 takeover (executor): step 6c view from orbit (the earlier run died ~11:19 unlogged). check.js 539/539, 0 console errors.
 - 2026-12-04 12:13 run (executor): step 6d the Moon (4th world, 11th challenge, Mars "× Mars" label). check.js 584/584 (twice), 0 console errors.
+- 2026-12-04 ~13:50 run (executor): step 6e Moon polish (full Earth, Earth disc detail, German phone panel, 12th challenge). check.js 608/608, 0 console errors; published 245e817, then the run died before logging (logged by the 15:03 takeover, rerun 608/608).
+- 2026-12-04 15:03 takeover (executor): step 6f airglow from orbit (green 557.7 nm line on the night side, orbit drag to −20°). check.js 617/617 (twice), 0 console errors.
