@@ -85,10 +85,39 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   as before. 4 captions (Volcano sky / Volcano sunset / Purple twilight / Volcanic afterglow), 8th challenge "Make a purple
   twilight" (sun 2.5–5.5° down); "white sky" no longer counts with the volcano on (wrong reason). Phone portrait: slimmer
   controls always (were only with the filter) so the 9th button keeps you visible. EN + de-CH (12 new keys, 130 total, ss).
+- [x] **Step 5d (2026-12-04): Titan.** The 🔴 Mars toggle became a world switch 🌍 Earth / 🔴 Mars / 🟠 Titan (one segmented
+  control; desktop shows all three names, phone portrait only the chosen one's, phone landscape emoji only so it sits beside
+  ✨ Photons; titles/aria-labels name them; panel heights exactly as before on 844×390 / 390×844 / 360×740, EN and DE).
+  Mars and Earth are pixel for pixel unchanged (old vs new build, 11 scenes × desktop + phone: max pixel diff 0, radiances
+  identical; check.js: Mars → Titan → Mars and Earth → Titan → Earth fingerprints equal). Titan physics (rough sources:
+  Huygens DISR, Tomasko et al. 2005 Nature 438 / 2008 PSS 56; Fulchignoni et al. 2005 HASI; Porco et al. 2005 Cassini
+  ISS for the detached haze): radius 2575 km; 1.47 bar at 94 K, g 1.35 → N₂ 4.45× as dense as our sea-level air, scale
+  height RT/(Mg) ≈ 20.6 km, column ~11× Earth's (Rayleigh τ ≈ 1.2 at 550 nm, ~4 at 410 nm); tholin haze up to 400 km,
+  scale height 50 km, vertical extinction τ 2.5 at 550 nm (DISR: ~2.5–4.5 in the visible), Ångström 1.2, single-scattering
+  albedo 0.62 (410 nm) … 0.96 (690 nm), Henyey-Greenstein g 0.72 … 0.62; sun 1/91 of Earth's (9.54 AU); ground albedo 0.15.
+  Approximations (said in code/PLAN/captions): multiple scattering = the same cheap isotropic higher-order series, but each
+  bounce weighted by the column albedo and 0.75 instead of 0.5 (in thick haze a re-scattered photon mostly meets more haze),
+  so the many bounces redden the light; one exponential gas profile (real T rises in the stratosphere); the march steps are
+  spaced quadratically (18 view / 8 light steps, denser near the ground; a uniform 5-step light march missed ~45 % of the
+  low air); haze unpolarised. Auto exposure may go up to 3000 (Earth max 9): at a 30° sun it sits ~410× Earth's (caption:
+  daylight ~1000× dimmer than ours, the literature value). Results: day sky orange-brown (40/40 sky points orange, e.g.
+  202,99,0 … 189,88,0, zenith 208,112,0; the blue channel is 0 because almost nothing below 500 nm survives), sunbeam at 30°
+  3.8e-3 red / 5e-4 green / 0 blue; the sun is drawn from its real radiance (same per square degree as from Earth, ~10×
+  smaller), so it stays a small bright yellow dot through the haze down to a few degrees; sunset: sun gone at 4° (T 4e-9),
+  sky dull orange; the tall air (400 km on 2575 km) keeps the high haze lit 5° after sunset (107,43,0). Earth-only: clouds
+  ("Clouds: not on Titan here"), volcano (button hidden), Earth's shadow captions and the 7 Earth challenges (EARTH() guard).
+  Titan versions: Air label "× Titan", Particles → Haze slider (thin / like Titan / thick, 0.3–1.7× the haze), captions
+  Titan / Sunset on Titan / After sunset on Titan / Facing away on Titan / Sunglasses on Titan (polarisation ~10 % at 90°:
+  only the air molecules' once-scattered light counts). Side view on Titan: shell drawn to scale (400/2575 = 15.5 %, label
+  says so), orange air, "their orange sky", and a thin blue ring at ~500 km labelled "blue haze layer" (the detached haze,
+  blue at the limb from space; drawn only there, it is not visible from the ground). Spectrum works (red reaches you, blue
+  not). 9th challenge "Find the orange sky of Titan". Render ~75 ms desktop / ~41 ms phone (Earth 40–65 / 21–34).
+  EN + de-CH (22 new keys, 152 total, ss). screenshot-titan.png (720×450, 24 KB: 104 median-cut + 24 octree colours, no
+  dithering; pure octree banded the orange gradient, pure median cut lost the sun and the blue ring). check.js 434/434.
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
-- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c) The Moon,
-  Titan's orange haze (thick tholin haze, dim sun, blue upper haze layer seen at the limb), an exoplanet with a red star; maybe multiple scattering for thick haze.
+- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d) The Moon,
+  an exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b) More challenges; teacher list view.
 
 ## Next steps
@@ -115,11 +144,21 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - Volcano (5c): a slider for the amount (Pinatubo 0.15 … Krakatoa ~0.5? … Tambora) and a "months after" fade could come
   later; Bishop's ring (brownish ring ~20° round the sun from diffraction) is not modelled; the veil is the same everywhere
   (no patchy layer); with the 14-step view march the layer is sampled coarsely near the horizon (looked smooth in the shots).
-  Titan is the natural next world (needs a world switch instead of the Mars toggle, a much taller atmosphere and multiple
-  scattering in thick haze).
+  (Titan done in 5d.)
+- Titan (5d): multiple scattering is the cheap isotropic series with an albedo weight (tuned share 0.75), not a real
+  two-stream / discrete-ordinates solution, so the low-sun sky probably darkens too fast (diffuse light in thick haze falls
+  off more gently; exposure hits its 3000 cap at a ~15° sun). Haze polarisation (real aggregates polarise strongly in single
+  scattering), methane clouds and methane absorption bands (strong at 619 / 727 nm) are not modelled; the detached haze is
+  only drawn in the side view (a "view from orbit" mode could show the blue limb properly). Haze numbers are a rough
+  middle of the DISR range; a slider shows 0.3–1.7×. A tiny bit of blue (B 0) might be real but the model kills it.
+  The Moon (no air: already the Air-0 case) or a red-dwarf exoplanet could reuse the world switch (it has room on desktop
+  and phone portrait; landscape would need a 4th emoji in the same row: ~34 px left).
 - check.js: the "sunglasses off = old sky" fingerprint now stops the hint rings first (they come back after the reload
   test and gave a max diff of 2–7 on phone).
 - check.js now retries a viewport once on a puppeteer "detached Frame / Target closed" flake (rolls back its checks).
+- check.js: "progress kept after a reload" is an intermittent desktop flake (0/N after the reload; 1 of ~25 runs in 5c, 2 of 5 runs
+  in 5d, never on phone/landscape, 434/434 on the next run). An info line now prints localStorage + the sessionStorage flag
+  before/after the reload when it happens, to find out whether the progress or the page load is the problem.
 
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
@@ -138,3 +177,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 17:45 run (executor): step 5b touchable clouds + silver lining; Mars-glow check samples with photons off. check.js 287/287, 0 console errors.
 - 2026-12-03 18:58 takeover (executor): step 6b polarisation sunglasses (the 18:0x run died ~18:18 mid-check); phone panel fix, off / both-in-view checks, viewport retry on puppeteer flakes. check.js 332/332, 0 console errors.
 - 2026-12-03 19:20 run (executor): step 5c volcano sky (purple twilight), 8th challenge, phone controls slimmer. check.js 368/368, 0 console errors.
+- 2026-12-04 07:42 run (executor): step 5d Titan + world switch, 9th challenge. check.js 434/434, 0 console errors.
