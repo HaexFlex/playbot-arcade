@@ -252,9 +252,23 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   was cut off on the phone in the first check run). Not included: the layer's own
   dimming, refraction of the grazing sunbeam (would lift the shadow a little), NLC in the ground view. EN + de-CH (6 new
   keys, 266, ss). New screenshot-nlc.png.
+- [x] **Step 6m (2026-12-04): noctilucent clouds from the ground.** The 6l ice veil (83 km, S.nlc) now also shows in the Earth
+  ground view when the sun is more than 5° down: nlcCol() is added to each sky ray that leaves the air (seen through the whole
+  air in front; its sunbeam through lightDepth as in orbit). The ground view on Earth now goes down to −16° (was −8°; Mars /
+  Titan / the Moon keep −8°; leaving orbit still brings the sun back to −8°, so the 6f/6l checks and pictures stay). Slider
+  rule (my call): the clouds slider stays the weather clouds down to −8°, below −8° it sets the night-shining clouds (same
+  value S.nlc as in orbit, the weather clouds keep theirs and stay drawn), label "Night-shining clouds: …", a one-time tip
+  "🌌 Deep twilight: slider = night-shining clouds". With the veil on, the eyes adapt to the dark (exposure up to 300 instead
+  of 9; with S.nlc = 0 nothing changes, the old picture exactly). Visibility = the veil's extra light on screen low on the
+  sun's side (nlcVisCheck, > 0.1): −6° just too faint (0.06), −8° 0.2-0.3, −10° 0.7, −12° 0.35, −14° 0.14, −16° 0.007,
+  −18° 0. Caption "Night-shining clouds: the sun is far below your horizon …" while visible. EN + de-CH (2 new keys, 268,
+  ss). 7 new checks (3 viewports: 800/800, 0 console errors). New screenshot-nlc-ground.png. Takeover note: the dead run's
+  toastPlace() rework (toast vs spectrum box, 6k item) was reverted, untested; the partial render / exposure edits were kept.
+  Not included: the jump in exposure when the veil is switched on (eyes adapt with it, not by the darkness alone), the
+  layer's own dimming, refraction, stars in the deep twilight, NLC caption when turned around.
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
-  (other stars: 6h; noctilucent clouds from orbit: 6l) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
+  (other stars: 6h; noctilucent clouds from orbit: 6l, from the ground: 6m) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e, 14 since 6j, 15 since 6k; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
@@ -269,7 +283,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   330 px, as before 6d).
 - Orbit view (6c): airglow done in 6f (only the green 557.7 nm line; the red 630 nm oxygen line ~250 km, sodium 589 nm,
   OH bands, gravity-wave ripples and a dark night Earth with city lights are left out); next ideas: city lights / stars,
-  noctilucent clouds done in 6l (orbit only; next: the same veil in the ground view after sunset, low in the sky), clouds and their shadows seen from above (the Moon's sharp edge: done in
+  noctilucent clouds done in 6l (orbit) and 6m (ground view after sunset; open: the exposure jumps when the veil is switched on, no stars in the deep twilight, the 6k phone toast vs spectrum box item), clouds and their shadows seen from above (the Moon's sharp edge: done in
   6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
@@ -357,3 +371,5 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 17:12 run (executor, died ~17:28 after its first check run: 730/731) + 17:59 takeover (executor): step 6i prism (sunlight / sky split into a band, glass dispersion; step 4 done). Takeover fix: on a phone with the challenge card open the (16 px taller) spectrum box touched the card; it now slides down below the card. New screenshot-prism.png. check.js 731/731 (twice), 0 console errors.
 - 2026-12-04 ~18:30 run (executor, died ~18:49 in its second check run on a puppeteer flake) + 19:33 takeover (executor): step 6j star and prism challenges (beige sky under a red dwarf, a sunset split in the prism under 10 % blue; 14 challenges; no challenge from stale numbers after a star switch). Takeover fix: smaller progress dots on phones so "Aufgabe 13 von 14" is not cut off (new check). check.js 755/755 (twice), 0 console errors.
 - 2026-12-04 evening run (executor, died ~20:23 in its second check run at the desk retry) + 21:03 takeover (executor): step 6k blue-sky prism challenge (15 challenges), 🎉 toast placed clear of the open card, robust volcano render-time check. Takeover fix: shorter German title / tip for the new challenge (phone card was 172 px > 140). check.js 767/767, 0 console errors.
+- 2026-12-04 21:27 run (executor): step 6l noctilucent clouds from orbit (clouds slider in orbit, blue veil at 83 km 2–6° below the edge). German slider label shortened after the first check run. check.js 782/782, 0 console errors.
+- 2026-12-04 21:48 run (executor, died ~21:51 right after starting) + 22:30 takeover (executor): step 6m noctilucent clouds in the ground view (sun 6–16° down, slider sets them below −8°, ground view to −16° on Earth). check.js 800/800, 0 console errors.
