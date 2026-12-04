@@ -550,6 +550,15 @@ cottage's vase). Rain before the weaving sends the child home with an ordinary p
 wreath is kept in the autosave and in a saved file. (`screenshot-crown.png`, zoomed in: a child wearing its crown by the
 meadow, and the wreath on the door.)
 
+**Pressed flowers in winter**: the year's last posy or midsummer crown that a child brings home is pressed in a book. On
+the winter evenings of that year (from about half past four until ten), a child sits in that cottage's lit window with
+the book open on the sill: you see its head bowed over the pages against the lamplight, and the pressed blooms in the
+summer's colours, flat and a little faded, each on a thin stem. Every few seconds a page turns over and the next blooms
+show; a crown lies pressed as a little ring. Not by day, not in the map view, not behind a hill, and not while the star
+singers' cat sits in that window. Next spring the book is put away until the new summer's flowers. A hint the first
+time; the pressed flowers are kept in the autosave and in a saved file. (`screenshot-press.png`, zoomed in: the child at
+the window over the open book on a winter evening.)
+
 **A straw skep and honey**: a cottage with a sown wildflower meadow near it keeps a straw skep, a coiled straw
 beehive on a little wooden stand beside the house (one per valley, at the cottage with the most sown meadow around
 it). In the day two or three bees hover at its entrance while the others work the meadows. From about 17:00 the bees
