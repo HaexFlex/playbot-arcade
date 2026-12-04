@@ -231,10 +231,20 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   label was cut to "Aufgabe 13 von…"; checked now); German titles kept short ("Mach einen
   beigen Himmel (Roter Zwerg)", "Zerleg die Abendsonne: unter 10 % Blau") so the phone card stays ≤ 140 px high and clear
   of the spectrum box. EN + de-CH (6 new keys, 257, ss).
+- [x] **Step 6k (2026-12-04): blue-sky prism challenge + toast placement.** A 15th challenge "Split the blue sky: at least
+  60 % blue" (Earth, our sun, no volcano / turn-around, normal air and particles ≤ 0.7, the 6i prism on 🔵 sky light via
+  the source chip or a tap, sun above 10°, blue + violet share ≥ 60 %: zenith at 40° gives 66 %, with the reddest slice
+  still 12 % of the brightest, so the why says "a mix of all colours, not one"). New toastPlace(): the 🎉 toast sits at
+  40 % of the screen height if that is free, else just below the open card (if it stays above the controls), else just
+  above it (the card's 105 % pop counted); it is placed again when the card moves. On phones it used to cover the
+  card's why line. The desk "volcano layer keeps the render time" check is now robust on a busy box (2 warm-ups,
+  interleaved on/off renders, medians of 9, one full re-measure; same limit). Takeover fix: the German title / tip were
+  too long (phone card 172 px > 140 in the check run): now "Zerleg den blauen Himmel: ab 60 % Blau" / "Tipp: 🌈 Spektrum,
+  🔺 Prisma, ☀️ antippen (→ 🔵 Himmel), Sonne hoch." EN + de-CH (3 new keys, 260, ss).
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   (other stars: 6h) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
-- [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e, 14 since 6j; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
+- [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e, 14 since 6j, 15 since 6k; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
 - Moon (6d/6e): full Earth now via the turned-around drag (6e); a "lunar day" time control that moves the sun along its real
@@ -265,9 +275,11 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   (white-ish, reddened at sunset) could come later; the marker does not follow when the view is turned (it is cleared).
 - Prism (6i): the band is made from the 8 computed wavelengths joined by straight lines (no Fraunhofer lines, no ozone
   fine structure); the ray fan is a cartoon (real spread 1.6°); the band is scaled to its own brightest slice, so it shows
-  the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; one prism
-  challenge since 6j (a sunset under 10 % blue; a sky-light one could follow); the prism works on Mars / Titan / the Moon too
+  the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; two prism
+  challenges (6j: a sunset under 10 % blue; 6k: the blue sky at least 60 % blue); the prism works on Mars / Titan / the Moon too
   (Moon sky: nothing to split), not in orbit (the spectrum closes there).
+- Challenge toast (6k): toastPlace() only knows the card (and the controls); on a phone it may sit on the spectrum box
+  for its 2.6 s. The card itself still does not know about the spectrum box (the box slides away instead, 6i).
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
 - Mars: the 12° ring between the blue core and the butterscotch sky is still a pale cyan (~195,242,227); daytime Mars
@@ -333,3 +345,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 ~15:48 run (died ~15:52 mid-check, unlogged) + 16:37 takeover (executor): step 6h other stars (red dwarf / blue star chip in the spectrum; star caption Earth only). check.js 686/686 (twice), 0 console errors.
 - 2026-12-04 17:12 run (executor, died ~17:28 after its first check run: 730/731) + 17:59 takeover (executor): step 6i prism (sunlight / sky split into a band, glass dispersion; step 4 done). Takeover fix: on a phone with the challenge card open the (16 px taller) spectrum box touched the card; it now slides down below the card. New screenshot-prism.png. check.js 731/731 (twice), 0 console errors.
 - 2026-12-04 ~18:30 run (executor, died ~18:49 in its second check run on a puppeteer flake) + 19:33 takeover (executor): step 6j star and prism challenges (beige sky under a red dwarf, a sunset split in the prism under 10 % blue; 14 challenges; no challenge from stale numbers after a star switch). Takeover fix: smaller progress dots on phones so "Aufgabe 13 von 14" is not cut off (new check). check.js 755/755 (twice), 0 console errors.
+- 2026-12-04 evening run (executor, died ~20:23 in its second check run at the desk retry) + 21:03 takeover (executor): step 6k blue-sky prism challenge (15 challenges), 🎉 toast placed clear of the open card, robust volcano render-time check. Takeover fix: shorter German title / tip for the new challenge (phone card was 172 px > 140). check.js 767/767, 0 console errors.
