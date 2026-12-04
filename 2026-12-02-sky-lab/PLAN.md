@@ -266,6 +266,21 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   toastPlace() rework (toast vs spectrum box, 6k item) was reverted, untested; the partial render / exposure edits were kept.
   Not included: the jump in exposure when the veil is switched on (eyes adapt with it, not by the darkness alone), the
   layer's own dimming, refraction, stars in the deep twilight, NLC caption when turned around.
+- [x] **Step 6n (2026-12-04): toast clear of the spectrum box.** toastPlace() is now a small search: it collects the open
+  card (105 % pop counted) and its why line, the controls, the pocket spectrum box (S.specBox) or side inset (S.sideBox), and,
+  as a soft obstacle, the caption on top; tries the middle at 40 % and the spots beside / above / below each box; each is
+  scored by how much it covers (why line worst, then controls, card, insets; the caption a little) plus its distance from the
+  middle. If no spot is free it retries with a narrower, taller toast (300 / 240 / 180 px), then takes the spot that covers
+  least (the caption before anything else). The toast is now width:max-content, max-width min(92vw, 380 px) (at left 50 % it
+  used to wrap at half the screen width), and it is placed again when an inset moves while it is on (toastRe). Phone, German
+  blue-sky prism: the 3-line toast sits left of the spectrum box under the card; English: one line between the box and the
+  controls. Small fix: the side inset on a very short phone (360×640) gave a negative radius in createRadialGradient (console
+  error); the air shell now stays ≥ 2 px. Checks: both existing toast checks now also test the controls and the spectrum box;
+  a new sweep per viewport, EN and DE (15 cards × 3 sun spots × spectrum / side inset = 90 forced placements, longest title)
+  plus "the open card and the spectrum box never overlap". No new UI text. The card itself still does not move for the box
+  (the box slides below it, 6i); in the three check viewports they never overlap, on a 360×640 phone they still do (the box
+  cannot fit below the card there).
+- [x] **Step 6o (2026-12-05): stars in the deep twilight.** Earth ground view, sun below −9° with the eyes opened up for the night-shining clouds (slider on): the fixed star field of the Moon view is drawn at the eyes' exposure, but a star only shows where it is at least 2× the sky's own light there (so they appear first high up, away from the sun's glow): 3 at −9.5°, 9 at −10°, 27 at −12°, 64 at −14° (desk). None by day or with the slider at 0 (the old twilight picture stays exactly). No new UI text. New check (3 viewports), 815/815.
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   (other stars: 6h; noctilucent clouds from orbit: 6l, from the ground: 6m) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
@@ -283,7 +298,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   330 px, as before 6d).
 - Orbit view (6c): airglow done in 6f (only the green 557.7 nm line; the red 630 nm oxygen line ~250 km, sodium 589 nm,
   OH bands, gravity-wave ripples and a dark night Earth with city lights are left out); next ideas: city lights / stars,
-  noctilucent clouds done in 6l (orbit) and 6m (ground view after sunset; open: the exposure jumps when the veil is switched on, no stars in the deep twilight, the 6k phone toast vs spectrum box item), clouds and their shadows seen from above (the Moon's sharp edge: done in
+  noctilucent clouds done in 6l (orbit) and 6m (ground view after sunset; stars in the deep twilight came in 6o; open: the exposure jumps when the veil is switched on), clouds and their shadows seen from above (the Moon's sharp edge: done in
   6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
@@ -303,8 +318,9 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; two prism
   challenges (6j: a sunset under 10 % blue; 6k: the blue sky at least 60 % blue); the prism works on Mars / Titan / the Moon too
   (Moon sky: nothing to split), not in orbit (the spectrum closes there).
-- Challenge toast (6k): toastPlace() only knows the card (and the controls); on a phone it may sit on the spectrum box
-  for its 2.6 s. The card itself still does not know about the spectrum box (the box slides away instead, 6i).
+- Challenge toast: clear of card, why line, spectrum box / side inset and controls since 6n (search over spots; on the
+  German phone it may go to 3 lines or, if nothing is free at all, over the caption). The card itself still does not move for
+  the spectrum box (the box slides below it, 6i); on a small phone (360×640) the box cannot fit below and overlaps the card.
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
 - Mars: the 12° ring between the blue core and the butterscotch sky is still a pale cyan (~195,242,227); daytime Mars
@@ -373,3 +389,5 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 evening run (executor, died ~20:23 in its second check run at the desk retry) + 21:03 takeover (executor): step 6k blue-sky prism challenge (15 challenges), 🎉 toast placed clear of the open card, robust volcano render-time check. Takeover fix: shorter German title / tip for the new challenge (phone card was 172 px > 140). check.js 767/767, 0 console errors.
 - 2026-12-04 21:27 run (executor): step 6l noctilucent clouds from orbit (clouds slider in orbit, blue veil at 83 km 2–6° below the edge). German slider label shortened after the first check run. check.js 782/782, 0 console errors.
 - 2026-12-04 21:48 run (executor, died ~21:51 right after starting) + 22:30 takeover (executor): step 6m noctilucent clouds in the ground view (sun 6–16° down, slider sets them below −8°, ground view to −16° on Earth). check.js 800/800, 0 console errors.
+- 2026-12-04 22:56 run (executor): step 6n 🎉 toast clear of the spectrum box / side inset and controls too (spot search, narrower toast as fallback), side-inset radius fix on short phones. check.js CHECKS, 0 console errors.
+- 2026-12-05 00:02 run (executor, takeover of the 6n run that died ~23:20 after a green check run; 6n was complete, only unpublished/unlogged): step 6o stars in the deep twilight. check.js 815/815, 0 console errors.

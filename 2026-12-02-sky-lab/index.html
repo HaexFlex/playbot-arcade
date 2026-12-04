@@ -45,7 +45,7 @@ button.t.on{background:#ffe27a;color:#1a1f33;border-color:#ffe27a}
 #chal.pop{animation:chpop .9s ease-out}
 @keyframes chpop{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(123,227,140,.9)}30%{transform:scale(1.05)}100%{transform:scale(1);box-shadow:0 0 0 18px rgba(123,227,140,0)}}
 #ch-again{margin-top:4px;min-height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#f4f7ff;font:600 12px system-ui,sans-serif;cursor:pointer}
-#ch-toast{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%) scale(.9);background:rgba(20,60,32,.9);border:1px solid #7be38c;color:#eafff0;padding:8px 14px;border-radius:20px;font-size:14px;font-weight:600;pointer-events:none;opacity:0;transition:opacity .35s,transform .35s;max-width:92vw;text-align:center;z-index:6}
+#ch-toast{position:fixed;left:50%;top:40%;width:max-content;transform:translate(-50%,-50%) scale(.9);background:rgba(20,60,32,.9);border:1px solid #7be38c;color:#eafff0;padding:8px 14px;border-radius:20px;font-size:14px;font-weight:600;pointer-events:none;opacity:0;transition:opacity .35s,transform .35s;max-width:min(92vw,380px);text-align:center;z-index:6}
 #ch-toast.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
 #b-chal .n{font-weight:600;opacity:.85;margin-left:4px}#b-chal.pulse{animation:chpop .9s ease-out}
 @media (max-height:500px){#chal{width:260px;padding:4px 7px 5px}#ch-t{font-size:13px}#ch-i{font-size:11.5px}#chal button.c{min-width:30px;min-height:30px}}
@@ -312,6 +312,15 @@ function earthFace(r,ang,ef){const land=[0,0,0],cl=[0,0,0];toneRGB([0.13*ef,0.16
  cx.save();cx.clip();cx.rotate(-ang);
  for(const [L,c,al] of [[EFACE.land,land,0.9],[EFACE.cloud,cl,0.85]]){cx.fillStyle='rgba('+c.map(Math.round).join(',')+','+al+')';cx.beginPath();for(const e of L){cx.moveTo(r*(e[0]+e[2]*Math.cos(e[4])),r*(e[1]+e[2]*Math.sin(e[4])));cx.ellipse(r*e[0],r*e[1],r*e[2],r*e[3],e[4],0,7)}cx.fill()}
  cx.restore()}
+// step 6o: stars in the deep twilight (Earth ground view, sun below -9°, eyes opened up for the night-shining clouds): the
+// same fixed star field as on the Moon, drawn at the eyes' exposure, but a star only shows where it beats the sky around it
+// (a star must be at least 2x the sky's own light there), so they come out first high up and away from the sun's glow.
+function drawTwiStars(){const t=[0,0,0];let shown=0;
+ for(const st of STARS){const rel=((st[0]-S.look)%360+540)%360-180,x=W/2+rel*ppd,y=hy-st[1]*ppd;if(x<0||x>=W||y<0||y>=hy)continue;
+  const v=st[2],i=Math.min(BW-1,x/W*BW|0),j=Math.min(BH-1,y/hy*BH|0),k=(j*BW+i)*3,sky=0.3*LIN[k]+0.5*LIN[k+1]+0.2*LIN[k+2];if(v<2*sky)continue;
+  const tint=st[3]<0.2?[1.1,0.95,0.8]:st[3]>0.8?[0.85,0.95,1.15]:[1,1,1];toneRGB(tint.map(f=>v*f),t,0);if(t[1]<8)continue;shown++;
+  cx.fillStyle='rgb('+t.map(Math.round)+')';const sz=v>6e-5?2:1.4;cx.fillRect(x-sz/2,y-sz/2,sz,sz)}
+ S.twiStars=shown}
 function drawMoonSky(){
  // stars: as bright as the adapted eye makes them (the same tone curve as the sky): invisible beside the sunlit ground
  const t=[0,0,0];let shown=0;
@@ -460,7 +469,7 @@ function draw(t){
  cx.imageSmoothingEnabled=true;cx.drawImage(buf,0,0,W,hy+2);
  // sun
  const [sx,sy]=dir2scr(S.sunAz,S.sunEl);
- if(S.moon)drawMoonSky();
+ if(S.moon)drawMoonSky();else if(NLG&&S.sunEl<-9&&EXPO>=100&&EARTH())drawTwiStars();else S.twiStars=0;
  if(S.moon&&S.sunEl>-1.5){
   // the Moon (step 6d): no air, so no glow around the sun: a hard white disc (0.53° wide, drawn a little bigger to be seen)
   cx.fillStyle='#fff';cx.beginPath();cx.arc(sx,sy,Math.max(4.5,ppd*0.3),0,7);cx.fill()}
@@ -500,7 +509,7 @@ function drawSpec(){
   // down below it if they would touch (it may reach a little past the horizon, never into the controls)
   if(!land&&S.chOpen){const cr=$('chal').getBoundingClientRect(),pt=$('panel').getBoundingClientRect().top;
    if(cr.width&&x0<cr.right&&x0+bw>cr.left&&y0<cr.bottom+6&&y0+bh>cr.top)y0=Math.max(y0,Math.min(Math.round(cr.bottom)+6,pt-bh-6))}
-  S.specBox=[x0,y0,bw,bh];cx.fillStyle='rgba(8,14,30,.72)';cx.beginPath();cx.roundRect?cx.roundRect(x0,y0,bw,bh,9):cx.rect(x0,y0,bw,bh);cx.fill();
+  S.specBox=[x0,y0,bw,bh];toastRe();cx.fillStyle='rgba(8,14,30,.72)';cx.beginPath();cx.roundRect?cx.roundRect(x0,y0,bw,bh,9):cx.rect(x0,y0,bw,bh);cx.fill();
   const sp=sunInfo.sp||[],pl=WL.map(l=>planck(l,STAR_T[S.star])),mx=Math.max(...pl),gw=(bw-16)/NW;
   const hh=land?30:36,top1=y0+31,lab3=top1+hh+5,top2=lab3+14;
   // step 5e: the lower row follows a tapped sky point (S.spot) instead of the zenith: the same computed sky radiance
@@ -600,7 +609,7 @@ function insetBox(minW,maxW,aspect){
 const SIDE_K=0.12; // drawn air shell = 12 % of the planet radius (the real one is ~1 %): far from scale, so the path still fits
 function colOf(T,full){const c=toRGB(T,[0,0,0]),m=Math.max(c[0],c[1],c[2],1e-9),br=full?1:0.55+0.45*Math.min(1,m);return c.map(v=>Math.round(255*br*Math.pow(Math.max(0,v)/m,0.6)))}
 function drawSide(t){
- const B=insetBox(170,340,0.62);S.sideBox=B;if(!B)return;const [x0,y0,bw,bh]=B,Q=P.w,fs=bw<230?10:11,TT=!!P.titan,MM=!!P.moon,SK=TT?P.top/P.R:SIDE_K; // Titan: air shell drawn to scale (400 km / 2575 km)
+ const B=insetBox(170,340,0.62);S.sideBox=B;toastRe();if(!B)return;const [x0,y0,bw,bh]=B,Q=P.w,fs=bw<230?10:11,TT=!!P.titan,MM=!!P.moon,SK=TT?P.top/P.R:SIDE_K; // Titan: air shell drawn to scale (400 km / 2575 km)
  cx.save();cx.fillStyle='rgba(8,14,30,.9)';cx.beginPath();cx.roundRect?cx.roundRect(x0,y0,bw,bh,9):cx.rect(x0,y0,bw,bh);cx.fill();cx.clip();
  const rel=((S.sunAz-S.look)%360+540)%360-180,sg=rel>=0?1:-1,el=Math.max(-8,S.sunEl),e=el*Math.PI/180,se=Math.sin(e),ce=Math.cos(e);
  const am=sunInfo.am,below=!(am<Infinity)||el<0;
@@ -611,7 +620,7 @@ function drawSide(t){
  cx.fillText(below?'Sun below your horizon: its light passes over you':MM?'No air: the sunlight reaches you untouched':'Air on the way: '+(am<9.95?am.toFixed(1):Math.round(am))+' × straight up',x0+8,y0+8+fs,bw-16);
  // cartoon geometry: planet circle (centre C, radius Rc) with an air shell hc thick; you (V) on top
  cx.fillStyle='rgba(244,247,255,.6)';cx.font='9px system-ui,sans-serif';cx.fillText(TT?"about to scale: Titan's air really is this tall":MM?'the Moon has no air: nothing to scatter':'not to scale (air drawn much thicker)',x0+8,y0+11+2*fs,bw-16);
- const gy0=y0+2*fs+24,gyb=y0+bh-14,gh=gyb-gy0,Lh=bw*0.6;let Rc=Lh/Math.sqrt(2*SK+SK*SK),hc=SK*Rc;if(hc>gh*0.5){hc=gh*0.5;Rc=hc/SK}
+ const gy0=y0+2*fs+24,gyb=y0+bh-14,gh=gyb-gy0,Lh=bw*0.6;let Rc=Lh/Math.sqrt(2*SK+SK*SK),hc=SK*Rc;if(hc>gh*0.5){hc=Math.max(2,gh*0.5);Rc=hc/SK} // step 6n: never negative (a very short inset on small phones threw in createRadialGradient)
  const vx=x0+bw*(0.5-sg*0.27),vy=Math.min(gyb-Math.max(3,gh*0.3),gy0+hc+22),Cx=vx,Cy=vy+Rc,u=[sg*ce,-se]; // u: from you towards the sun (screen)
  const air=S.mars?'215,140,95':TT?'210,140,60':'90,150,255',gr=cx.createRadialGradient(Cx,Cy,Rc,Cx,Cy,Rc+hc);gr.addColorStop(0,'rgba('+air+',.8)');gr.addColorStop(0.4,'rgba('+air+',.38)');gr.addColorStop(1,'rgba('+air+',0)');
  if(!MM){cx.fillStyle=gr;cx.beginPath();cx.arc(Cx,Cy,Rc+hc,0,7);cx.fill()}
@@ -1050,12 +1059,24 @@ function chPlace(){const box=$('chal');if(box.hidden)return;const pr=$('panel').
   if(!pick){s.left='8px';s.right='100px';s.top='auto';s.bottom=Math.round(H-pr.top+8)+'px'}}
  else{s.left='8px';s.right='auto';s.top='auto';s.bottom=Math.round(H-pr.top+8)+'px'}
  if($('ch-toast').classList.contains('on'))toastPlace()}
-// step 6k: the 🎉 toast keeps clear of the open card (on phones it used to cover the card's why line): middle of the
-// screen at 40 % if free, else just below the card (if that stays above the controls), else just above it
-function toastPlace(){const ts=$('ch-toast'),box=$('chal'),h=ts.offsetHeight,g=10;let y=Math.round(H*0.4);
- if(!box.hidden){const b=box.getBoundingClientRect(),pt=$('panel').getBoundingClientRect().top,m=0.03*b.height+g; // the card pops to 105 %
-  if(y+h/2>b.top-m&&y-h/2<b.bottom+m){const lo=b.bottom+m+h/2,hi=b.top-m-h/2;y=lo+h/2<=(H<=500?H:pt)-4?lo:hi>=h/2+4?hi:lo}}
- ts.style.top=Math.round(y)+'px'}
+// step 6k: the 🎉 toast keeps clear of the open card (on phones it used to cover the card's why line).
+// step 6n: it also keeps clear of the pocket spectrum / side inset and the controls: a small search over spots (the middle
+// at 40 % first, then beside / above / below every box), each scored by how much it covers (why line worst, then the
+// controls, card and insets; the caption on top counts a little) plus its distance from the middle. If nothing is free it
+// tries a narrower (taller) toast, then takes the spot that covers least (the caption before anything else). It is placed again when the card or an inset moves while it is on.
+function toastRe(){const ts=$('ch-toast');if(ts.classList.contains('on')&&ts.dataset.k!==S.spec+','+(S.specBox||'')+','+S.side+','+(S.sideBox||''))toastPlace()}
+function toastPlace(){const ts=$('ch-toast'),g=8,R=e=>e.getBoundingClientRect(),O=[];
+ const add=(r,k,m=g)=>{if(r&&r.right>r.left&&r.bottom>r.top)O.push([r.left-m,r.top-m,r.right+m,r.bottom+m,k])},bx=a=>a&&{left:a[0],top:a[1],right:a[0]+a[2],bottom:a[1]+a[3]};
+ const box=$('chal');if(!box.hidden){const b=R(box),m=0.03*b.height+g;add(b,3,m);add(R($('ch-i')),12,m)} // the card pops to 105 %
+ add(R($('panel')),6);if(S.spec)add(bx(S.specBox),3);if(S.side)add(bx(S.sideBox),2);const tp=R($('top')),hard=O.length;if($('cap').textContent)add(tp,0.4,4);
+ let pick=null;for(const mw of ['',300,240,180]){ts.style.maxWidth=mw?mw+'px':''; // a narrower (taller) toast if the wide one finds no free spot
+  const w=ts.offsetWidth,h=ts.offsetHeight,x0=W/2,y0=Math.round(H*0.4),xs=[x0,w/2+6,W-w/2-6],ys=[y0,tp.bottom+4+h/2];
+  for(const o of O){xs.push(o[0]-w/2,o[2]+w/2);ys.push(o[1]-h/2,o[3]+h/2)}
+  let best=null;for(const x1 of xs)for(const y1 of ys){const x=Math.min(W-w/2-4,Math.max(w/2+4,x1)),y=Math.min(H-h/2-4,Math.max(h/2+4,y1));
+   let c=0,hc=0,so=0;O.forEach((o,k)=>{const ox=Math.min(o[2],x+w/2)-Math.max(o[0],x-w/2),oy=Math.min(o[3],y+h/2)-Math.max(o[1],y-h/2);if(ox>0&&oy>0){c+=ox*oy*o[4];if(k<hard)hc+=ox*oy;else so+=ox*oy}});
+   c=(hc>0?2e9:0)+(so>0?1e9:0)+c*50+Math.hypot((x-x0)*0.5,y-y0);if(!best||c<best[2])best=[x,y,c,hc,mw,so]}
+  if(!pick||best[2]<pick[2])pick=best;if(!pick[3]&&!pick[5])break}
+ ts.style.maxWidth=pick[4]?pick[4]+'px':'';ts.style.left=Math.round(pick[0])+'px';ts.style.top=Math.round(pick[1])+'px';ts.dataset.k=S.spec+','+(S.specBox||'')+','+S.side+','+(S.sideBox||'')}
 function chOpen(o){$('chal').hidden=!o;$('b-chal').classList.toggle('on',o);$('b-chal').setAttribute('aria-expanded',o?'true':'false');if(o)chShow();lastCap='';S.chOpen=o}
 function chCheck(){if(S.dirty&&!S.orbit)return; // step 6j: not on stale numbers (a star switch calls updateText before the sky is rendered again)
  let got=null;for(const c of CHL)if(!chDone.has(c.id)&&chOk(c)){chDone.add(c.id);got=c}
@@ -1068,7 +1089,7 @@ $('b-chal').addEventListener('click',()=>chOpen($('chal').hidden));$('ch-x').add
 $('ch-p').addEventListener('click',()=>{chCur=(chCur+CHL.length-1)%CHL.length;chShow()});$('ch-n').addEventListener('click',()=>{chCur=(chCur+1)%CHL.length;chShow()});
 $('ch-again').addEventListener('click',()=>{chDone.clear();chSave();chCur=0;chShow()});
 window.addEventListener('resize',chPlace);chShow();CH_READY=true;
-window.SKY={setStar,STAR_T,VOLC,TI,DET,orbit:()=>ORBI,setOrbit,renderOrbit,world:()=>S.mars?'mars':S.titan?'titan':S.moon?'moon':'earth',MOON,earthPhase,moon:()=>({...S.moonInfo,vis:MST.vis,E:MST.E}),chal:{reset:()=>{chDone.clear();chSave();chCur=0;chShow()},list:CHL.map(c=>c.id),done:()=>[...chDone],cur:()=>CHL[chCur].id,ok:()=>CHL.filter(chOk).map(c=>c.id)},toneRGB:o=>{const a=[0,0,0];toneRGB(o,a,0);return a.map(Math.round)},rad:(az,el,two=true)=>{const keep=L2;if(!two)L2=null;const o=skyRadiance(P,dirOf(az,el),dirOf(S.sunAz,S.sunEl),[0,0,0]);L2=keep;return o},L2:()=>L2,expo:()=>EXPO,tone,S,P:()=>P,sun:()=>sunInfo,amb:()=>amb,stat,render:renderSky,clouds:()=>CLI,CL,scr2dir,finish:()=>finishClouds(dirOf(S.sunAz,S.sunEl)),cloudAt,cloudCount,cbuf:()=>({CW,CH,CA,CLIN,W,hy}),pol:()=>({...POLS,pol90:sunInfo.pol90,on:S.pol,pang:S.pang}),polBins:()=>{const b=[];for(let i=0;i<18;i++)b.push([0,0,0]);for(let k=0,q=0;k<BW*BH;k++,q+=3){const t=Math.acos(Math.max(-1,Math.min(1,MU[k])))*180/Math.PI,i=Math.min(17,t/10|0),w=[0.3,0.5,0.2];let a=0,f=0;for(let c=0;c<3;c++){a+=w[c]*LIN[q+c];f+=w[c]*LV[q+c]}b[i][0]+=f;b[i][1]+=a;b[i][2]++}return b.map((v,i)=>({deg:i*10+5,r:v[2]?v[0]/v[1]:null,n:v[2]}))},resetClouds:()=>{S.cadd=0;CL0.forEach((c,i)=>{CL[i]=c.slice()});S.cdirty=true},setSun:(az,el)=>{S.sunAz=az;S.sunEl=el;S.dirty=true},dir2scr};
+window.SKY={setStar,STAR_T,VOLC,TI,DET,orbit:()=>ORBI,setOrbit,renderOrbit,world:()=>S.mars?'mars':S.titan?'titan':S.moon?'moon':'earth',MOON,earthPhase,moon:()=>({...S.moonInfo,vis:MST.vis,E:MST.E}),chal:{reset:()=>{chDone.clear();chSave();chCur=0;chShow()},list:CHL.map(c=>c.id),done:()=>[...chDone],cur:()=>CHL[chCur].id,ok:()=>CHL.filter(chOk).map(c=>c.id),place:()=>toastPlace(),go:i=>{chCur=i;chShow()}},toneRGB:o=>{const a=[0,0,0];toneRGB(o,a,0);return a.map(Math.round)},rad:(az,el,two=true)=>{const keep=L2;if(!two)L2=null;const o=skyRadiance(P,dirOf(az,el),dirOf(S.sunAz,S.sunEl),[0,0,0]);L2=keep;return o},L2:()=>L2,expo:()=>EXPO,tone,S,P:()=>P,sun:()=>sunInfo,amb:()=>amb,stat,render:renderSky,clouds:()=>CLI,CL,scr2dir,finish:()=>finishClouds(dirOf(S.sunAz,S.sunEl)),cloudAt,cloudCount,cbuf:()=>({CW,CH,CA,CLIN,W,hy}),pol:()=>({...POLS,pol90:sunInfo.pol90,on:S.pol,pang:S.pang}),polBins:()=>{const b=[];for(let i=0;i<18;i++)b.push([0,0,0]);for(let k=0,q=0;k<BW*BH;k++,q+=3){const t=Math.acos(Math.max(-1,Math.min(1,MU[k])))*180/Math.PI,i=Math.min(17,t/10|0),w=[0.3,0.5,0.2];let a=0,f=0;for(let c=0;c<3;c++){a+=w[c]*LIN[q+c];f+=w[c]*LV[q+c]}b[i][0]+=f;b[i][1]+=a;b[i][2]++}return b.map((v,i)=>({deg:i*10+5,r:v[2]?v[0]/v[1]:null,n:v[2]}))},resetClouds:()=>{S.cadd=0;CL0.forEach((c,i)=>{CL[i]=c.slice()});S.cdirty=true},setSun:(az,el)=>{S.sunAz=az;S.sunEl=el;S.dirty=true},dir2scr};
 })();
 </script>
 <!-- pb-i18n:begin --><script>
