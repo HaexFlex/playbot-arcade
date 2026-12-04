@@ -221,10 +221,20 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   23,0,69). Own captions (sun / sky / sunset / sun below the horizon / no sky light); "‹ Bars" or closing the spectrum goes
   back. EN + de-CH (18 new keys, 251, ss). On a phone the box slides down below an open challenge card if they would
   touch (takeover fix). New screenshot-prism.png (the sky's band, 720×450).
+- [x] **Step 6j / 6f (2026-12-04): star and prism challenges.** Two new challenges (14 in all): "Make a beige sky under a
+  red dwarf" (Earth, red dwarf from the star chip of 6h, sun above 10°, normal air and no volcano, sky ambient blue < 0.9 ×
+  red; noon 40° gives blue/red 0.72) and "Split a sunset: under 10 % blue" (Earth, our sun, the prism of 6i on the sunlight,
+  sun below 15°, blue + violet share under 10 %: 17 % at 6°, 5 % at 2°). Each with a tip and a one-line why. Fix: chCheck
+  no longer runs on stale numbers (a star switch called updateText before the sky was rendered again, so switching back to
+  our sun could have counted the red dwarf's sky); it waits for the next render (orbit exempt). The 14 progress dots are
+  smaller (6 px, 4 px on phones and landscape) so "Challenge 13 of 14" fits beside them (takeover fix: at 5 px the phone
+  label was cut to "Aufgabe 13 von…"; checked now); German titles kept short ("Mach einen
+  beigen Himmel (Roter Zwerg)", "Zerleg die Abendsonne: unter 10 % Blau") so the phone card stays ≤ 140 px high and clear
+  of the spectrum box. EN + de-CH (6 new keys, 257, ss).
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   (other stars: 6h) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
-- [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
+- [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e, 14 since 6j; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
 - Moon (6d/6e): full Earth now via the turned-around drag (6e); a "lunar day" time control that moves the sun along its real
@@ -246,7 +256,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - Other stars (6h): the star choice lives only in the spectrum chip (not saved, no world button); no chromatic adaptation
   (the caption says the eyes would adapt); stars are pure black bodies (no absorption lines; real M dwarfs have deep
   molecular bands); same brightness and same air for all, so no habitable-zone distances, no tidal locking, no bigger/smaller
-  disc; on Mars / Titan / the Moon the star changes the light but not the caption; maybe a challenge ("make a beige sky under a red dwarf").
+  disc; on Mars / Titan / the Moon the star changes the light but not the caption; the beige-sky challenge came in 6j.
 - Violet strip (6g): the eye row uses the summed CIE curves as "how strongly your eyes respond" (a fair simplification: the
   real story is the three cones and how the brain mixes them; the dip at 490 nm is the shape of that sum); the sun is a
   5778 K black body (the real solar spectrum dips more at 410 nm from absorption lines); the strip works on Mars / Titan too
@@ -255,8 +265,8 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   (white-ish, reddened at sunset) could come later; the marker does not follow when the view is turned (it is cleared).
 - Prism (6i): the band is made from the 8 computed wavelengths joined by straight lines (no Fraunhofer lines, no ozone
   fine structure); the ray fan is a cartoon (real spread 1.6°); the band is scaled to its own brightest slice, so it shows
-  the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; no
-  prism challenge yet (e.g. "find a sky light with less than 50 % blue"); the prism works on Mars / Titan / the Moon too
+  the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; one prism
+  challenge since 6j (a sunset under 10 % blue; a sky-light one could follow); the prism works on Mars / Titan / the Moon too
   (Moon sky: nothing to split), not in orbit (the spectrum closes there).
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
@@ -322,3 +332,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 15:26 run (executor): step 6g "why not violet?" strip + airglow and violet screenshots. check.js 647/647 (twice), 0 console errors.
 - 2026-12-04 ~15:48 run (died ~15:52 mid-check, unlogged) + 16:37 takeover (executor): step 6h other stars (red dwarf / blue star chip in the spectrum; star caption Earth only). check.js 686/686 (twice), 0 console errors.
 - 2026-12-04 17:12 run (executor, died ~17:28 after its first check run: 730/731) + 17:59 takeover (executor): step 6i prism (sunlight / sky split into a band, glass dispersion; step 4 done). Takeover fix: on a phone with the challenge card open the (16 px taller) spectrum box touched the card; it now slides down below the card. New screenshot-prism.png. check.js 731/731 (twice), 0 console errors.
+- 2026-12-04 ~18:30 run (executor, died ~18:49 in its second check run on a puppeteer flake) + 19:33 takeover (executor): step 6j star and prism challenges (beige sky under a red dwarf, a sunset split in the prism under 10 % blue; 14 challenges; no challenge from stale numbers after a star switch). Takeover fix: smaller progress dots on phones so "Aufgabe 13 von 14" is not cut off (new check). check.js 755/755 (twice), 0 console errors.
