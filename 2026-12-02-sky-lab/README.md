@@ -28,7 +28,7 @@ A small, playful sky simulator in one self-contained `index.html` (canvas, no li
 - **🎯 Challenges:** a small card with twelve little tasks for class or at home: make a white sky, make the sky black at noon, make the midday sun orange, find pink clouds, make a blue sunset (try Mars), find the Earth's shadow, darken the sky 90° from the sun with the sunglasses, make a purple (volcano) twilight, find the orange sky of Titan, find the blue ring around orange Titan (from orbit), see the stars from the Moon, see a full Earth from the Moon (the black-sky-at-noon one counts on the Moon too). Each one is checked against the simulation itself (not just the slider positions), celebrated with a short "🎉 Done" and a one-line why, and remembered in this browser (localStorage `skylab-challenges`; ↺ Start over clears it). The card is collapsible and keeps clear of the sun, the sunset and you.
 - **🕶️ Sunglasses:** polarising sunglasses with a filter you can turn (slider, works with mouse, finger and keys). Skylight that air molecules throw sideways is polarised, most of all 90° from the sun (the simulation uses the real Rayleigh rule, (1−cos²θ)/(1+cos²θ), a bit less because molecules are not perfect spheres). Turned across that swing, the filter darkens a broad band of sky 90° from the sun; near the sun and opposite it hardly anything changes, and turned by 90° the band brightens again. Simplified: light from dust, haze, clouds and second bounces counts as unpolarised, so hazy skies, clouds and Mars (dust) show little effect. Turning the filter only re-filters the computed sky, it does not recompute it.
 - Ozone absorbs orange-yellow light (Chappuis band), so twilight overhead stays blue and the Earth's shadow is blue-grey, as in real life.
-- **Why not violet? ›** under the blue-sky caption: less violet in sunlight, ozone, and our eyes.
+- **Why not violet? ›** under the blue-sky caption: less violet in sunlight, ozone, and our eyes. It opens a three-row strip in the pocket spectrum: sunlight → × what the air scatters = what the sky sends (more violet than blue: 126 % at noon) → × how strongly your eyes respond = how bright it looks (violet only 15 % as bright as blue). The numbers come from the same simulation, so they change at sunset or with haze.
 - Pulsing rings on the sun show it can be dragged (only until your first drag, remembered); the "Straight to you" numbers restart when the sun or the air jumps.
 
 Short captions (EN and de-CH) say what you see and why.
@@ -44,3 +44,7 @@ Playbot project, started 2026-12-02. See [PLAN.md](PLAN.md).
 ![View from orbit: sunset seen along the edge of the Earth](screenshot-orbit.png)
 
 ![The Moon: black sky, a full Earth with oceans, land and clouds, the sun behind you](screenshot-moon.png)
+
+![Why not violet? The sky sends more violet than blue, but your eyes see it only faintly](screenshot-violet.png)
+
+![Airglow from orbit: the green oxygen line on the Earth's night side](screenshot-airglow.png)

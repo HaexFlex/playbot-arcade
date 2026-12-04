@@ -189,8 +189,17 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   Result at −20°: a yellow-green band at 97 km (83,137,0), black at 125 km, dimmer below (60 km 58,95,0: the slant rays
   still cross the layer); twilight (−4°) exactly as before. Caption from −15° on ("Airglow on the night side"), green canvas
   label "airglow (oxygen, 557.7 nm)". EN + de-CH ("Nachthimmelsleuchten", 3 new keys, 219, ss).
-- [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
-  (the sun has less violet, ozone, and our eyes); a prism mode.
+- [x] **Step 6g / 4c (2026-12-04): "why not violet?" strip.** Opening the caption's "Why not violet? ›" note now also opens
+  the pocket spectrum (only if no inset / orbit / Moon; closing the note closes it again, a spectrum you opened yourself stays)
+  in a violet mode: three rows, each the one above times one factor: 1 sunlight (5778 K) → 2 × what the air scatters to
+  you (the computed zenith or marker spectrum: 1/λ⁴, ozone, particles, 2nd order) = what the sky sends → 3 × how strongly
+  your eyes respond (sum of the three CIE 1931 matching curves, same fit as the colour code: 410 nm 0.26, 450 nm 2.16) = how
+  bright it looks. Each row's number is violet (410) vs blue (450): noon 93 % / 126 % / 15 %, sunset (3°) 93 / 90 / 11 %;
+  the sky row peaks at 410 nm, the eye row at 450 nm. The caption gets "In the strip: the sky sends 126 % as much violet as
+  blue, but to your eyes it looks only 15 % as bright." Box 190×178 (160 landscape), stays above the horizon and clear of
+  caption, HUD, card and controls. EN + de-CH (7 new keys, 226, ss). New screenshot-violet.png; also screenshot-airglow.png
+  (the open item of 6f), both 720×450 (26 / 18 KB).
+- [ ] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g) A prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   An exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
@@ -212,6 +221,10 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
   ground looks as butterscotch as the dust (dusty air in front of it). A drag sideways turns the sun's azimuth; a "fly around" (look direction) gesture could come later.
+- Violet strip (6g): the eye row uses the summed CIE curves as "how strongly your eyes respond" (a fair simplification: the
+  real story is the three cones and how the brain mixes them; the dip at 490 nm is the shape of that sum); the sun is a
+  5778 K black body (the real solar spectrum dips more at 410 nm from absorption lines); the strip works on Mars / Titan too
+  (same rows, their sky), not on the Moon (no sky light).
 - Pocket spectrum: the tap marker (5e) ignores clouds (the row shows the clear air at that point); a cloud's own spectrum
   (white-ish, reddened at sunset) could come later; a prism mode is still open; the marker does not follow when the view
   is turned (it is cleared).
@@ -276,3 +289,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 12:13 run (executor): step 6d the Moon (4th world, 11th challenge, Mars "× Mars" label). check.js 584/584 (twice), 0 console errors.
 - 2026-12-04 ~13:50 run (executor): step 6e Moon polish (full Earth, Earth disc detail, German phone panel, 12th challenge). check.js 608/608, 0 console errors; published 245e817, then the run died before logging (logged by the 15:03 takeover, rerun 608/608).
 - 2026-12-04 15:03 takeover (executor): step 6f airglow from orbit (green 557.7 nm line on the night side, orbit drag to −20°). check.js 617/617 (twice), 0 console errors.
+- 2026-12-04 15:26 run (executor): step 6g "why not violet?" strip + airglow and violet screenshots. check.js 647/647 (twice), 0 console errors.
