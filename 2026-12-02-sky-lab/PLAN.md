@@ -199,9 +199,17 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   blue, but to your eyes it looks only 15 % as bright." Box 190×178 (160 landscape), stays above the horizon and clear of
   caption, HUD, card and controls. EN + de-CH (7 new keys, 226, ss). New screenshot-violet.png; also screenshot-airglow.png
   (the open item of 6f), both 720×450 (26 / 18 KB).
+- [x] **Step 6h / 5f (2026-12-04): other stars.** A chip at the bottom of the pocket spectrum ("☀️ Sun ›") cycles our sun
+  (5778 K) → a red dwarf (3000 K) → a hot blue-white star (10000 K, like Sirius) → back. Each star is a Planck black body
+  scaled to the same luminance as our sunlight and multiplied into the colour code per wavelength (WRGB = WRGB0 × B(T)/B(5778)),
+  so the eyes stay set to our sun's white (no chromatic adaptation, as everywhere here). The air is unchanged; the photons'
+  odds (transmittance) use the star-free WRGB0, so they do not change. Noon (40°) sky blue/red: sun 3.80, red dwarf 0.75
+  (pale beige), blue star 7.44; the star itself blue/red 0.82 → 0.15 (orange) / 1.62 (bluish). Own captions on Earth only
+  (other worlds keep theirs, still lit by the chosen star); the white-sky and orange-sun challenges count only under our sun.
+  The outline row in the spectrum shows the chosen star's black body. EN + de-CH (7 new keys, 233, ss).
 - [ ] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g) A prism mode.
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
-  An exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
+  (other stars: 6h) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
@@ -221,6 +229,10 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
   ground looks as butterscotch as the dust (dusty air in front of it). A drag sideways turns the sun's azimuth; a "fly around" (look direction) gesture could come later.
+- Other stars (6h): the star choice lives only in the spectrum chip (not saved, no world button); no chromatic adaptation
+  (the caption says the eyes would adapt); stars are pure black bodies (no absorption lines; real M dwarfs have deep
+  molecular bands); same brightness and same air for all, so no habitable-zone distances, no tidal locking, no bigger/smaller
+  disc; on Mars / Titan / the Moon the star changes the light but not the caption; maybe a challenge ("make a beige sky under a red dwarf").
 - Violet strip (6g): the eye row uses the summed CIE curves as "how strongly your eyes respond" (a fair simplification: the
   real story is the three cones and how the brain mixes them; the dip at 490 nm is the shape of that sum); the sun is a
   5778 K black body (the real solar spectrum dips more at 410 nm from absorption lines); the strip works on Mars / Titan too
@@ -290,3 +302,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 ~13:50 run (executor): step 6e Moon polish (full Earth, Earth disc detail, German phone panel, 12th challenge). check.js 608/608, 0 console errors; published 245e817, then the run died before logging (logged by the 15:03 takeover, rerun 608/608).
 - 2026-12-04 15:03 takeover (executor): step 6f airglow from orbit (green 557.7 nm line on the night side, orbit drag to −20°). check.js 617/617 (twice), 0 console errors.
 - 2026-12-04 15:26 run (executor): step 6g "why not violet?" strip + airglow and violet screenshots. check.js 647/647 (twice), 0 console errors.
+- 2026-12-04 ~15:48 run (died ~15:52 mid-check, unlogged) + 16:37 takeover (executor): step 6h other stars (red dwarf / blue star chip in the spectrum; star caption Earth only). check.js 686/686 (twice), 0 console errors.
