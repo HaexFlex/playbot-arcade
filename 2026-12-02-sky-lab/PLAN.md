@@ -241,9 +241,20 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   interleaved on/off renders, medians of 9, one full re-measure; same limit). Takeover fix: the German title / tip were
   too long (phone card 172 px > 140 in the check run): now "Zerleg den blauen Himmel: ab 60 % Blau" / "Tipp: 🌈 Spektrum,
   🔺 Prisma, ☀️ antippen (→ 🔵 Himmel), Sonne hoch." EN + de-CH (3 new keys, 260, ss).
+- [x] **Step 6l (2026-12-04): noctilucent clouds from orbit.** In 🛰️ Orbit on Earth the clouds slider (otherwise "not in
+  the orbit view") now sets night-shining clouds, with its own value S.nlc (the slider swaps back to the sky clouds on
+  leaving orbit). Layer: Gaussian at 83 km, σ 1 km, vertical optical depth up to 6e-4 at 550 nm, Ångström exponent 3,
+  g 0.3, patchy ripples (~100-300 km). Single scattering of the sunbeam where the ray crosses the layer (near and far side,
+  far side seen through the air in front), the sunbeam through the same air as everywhere (lightDepth: reddening + ozone).
+  Result: by day 0.1× the low air (lost), 2-6° below the edge an electric-blue band 1.7-6.7× brighter than the low air,
+  8° down in shadow. Caption "Night-shining clouds: …" while they outshine the low air, canvas label "night-shining
+  clouds (ice, 83 km)". Slider labels "Night-shining clouds: none / a few / many" (German "Nachtwolken: …": "Leuchtende Nachtwolken: viele"
+  was cut off on the phone in the first check run). Not included: the layer's own
+  dimming, refraction of the grazing sunbeam (would lift the shadow a little), NLC in the ground view. EN + de-CH (6 new
+  keys, 266, ss). New screenshot-nlc.png.
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
-  (other stars: 6h) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
+  (other stars: 6h; noctilucent clouds from orbit: 6l) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e, 14 since 6j, 15 since 6k; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
@@ -258,7 +269,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   330 px, as before 6d).
 - Orbit view (6c): airglow done in 6f (only the green 557.7 nm line; the red 630 nm oxygen line ~250 km, sodium 589 nm,
   OH bands, gravity-wave ripples and a dark night Earth with city lights are left out); next ideas: city lights / stars,
-  noctilucent clouds (~83 km, summer twilight), clouds and their shadows seen from above (the Moon's sharp edge: done in
+  noctilucent clouds done in 6l (orbit only; next: the same veil in the ground view after sunset, low in the sky), clouds and their shadows seen from above (the Moon's sharp edge: done in
   6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
