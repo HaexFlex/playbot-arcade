@@ -550,6 +550,18 @@ cottage's vase). Rain before the weaving sends the child home with an ordinary p
 wreath is kept in the autosave and in a saved file. (`screenshot-crown.png`, zoomed in: a child wearing its crown by the
 meadow, and the wreath on the door.)
 
+**A midsummer fire**: on the evening of the midsummer day (the middle of the flower-crown days, so the morning's crowns
+are worn at the fire), between about twenty past eight and half past eleven, the village lights a small fire once a year
+on dry, flat, open ground in front of the cottages. Crossed logs catch, the flames flicker in three layers, a warm glow
+spreads over the ground and the walls nearby, and sparks rise and drift away with the wind. The village children (six,
+four on a phone, up to three from each cottage) come out of their doors, join hands and dance round the fire in a ring,
+the back half of the ring behind the flames, every other child wearing a flower crown. The ring slows, turns the other
+way and back again; after about half a minute the children go home and the fire burns down to embers that glow and fade.
+With the sound on, the fire crackles softly and the children sing a little ring-dance tune as the dance starts and at
+every turn. If it rains in the evening, the fire waits for the rain to stop; rain or a storm during the dance sends the
+children home early. Not in the map view; a hint the first time. (`screenshot-mfire.png`, zoomed in: the ring of
+children round the fire in front of a cottage.)
+
 **Pressed flowers in winter**: the year's last posy or midsummer crown that a child brings home is pressed in a book. On
 the winter evenings of that year (from about half past four until ten), a child sits in that cottage's lit window with
 the book open on the sill: you see its head bowed over the pages against the lamplight, and the pressed blooms in the
