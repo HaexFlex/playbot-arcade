@@ -43,6 +43,18 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   incl. 2nd order) times the sun's spectrum, scaled to its own peak, with the sunlight's shape dashed behind it; colour
   swatches for the sun (what reaches you) and the sky above. Noon: 410 nm ≈ 450 nm peak, 650 nm 0.16; sunset zenith still
   blue (650/450 0.41, ozone); big droplets flatter (0.67). Inset 150 px tall (136 landscape), stays above the horizon.
+- [x] **Step 5e / 4b (2026-12-04): tap spectrum + flake fixes.** With 🌈 Spectrum open, a tap or click on the sky puts a
+  white ring marker there (with its height in degrees) and the lower spectrum row shows the computed sky radiance of that
+  view direction (same 8-wavelength model, 2nd order, ozone, particles); drag to move it. Tap the sun or the "↑ Zenith"
+  chip to go back; closing the spectrum, or Turn around, clears it. On a cloud: a drag still moves the cloud (8 px
+  threshold), a plain tap puts the marker there and the row says "Air only, without the cloud" (clouds are not in the
+  spectrum model). One-time hint "👆 Tap the sky to see its spectrum, tap the sun to go back". Sunset (sun 3°), a point
+  10° beside the sun at 3° up: 650/450 nm 1.82 vs zenith 0.39. Works on Mars and Titan. EN + de-CH (4 new keys, 156
+  total, ss). check.js: the page is served from a tiny local HTTP server instead of file:// (headless Chrome sometimes
+  started a reloaded file:// page with an empty localStorage = the "progress kept after a reload" flake; stress test
+  4/160 on file://, 0/160 on http), challenge progress is cleared once per viewport after the first load (no more
+  sessionStorage-guarded wipe); a puppeteer flake retry now always relaunches the browser (the 09:47 retry had died with
+  ConnectionClosedError in newPage; tested by killing Chrome mid-run: tools/check-fakeflake.js). check.js 473/473.
 - [x] **Step 6a (2026-12-03): classroom challenges.** 🎯 Challenges button (with a done counter, e.g. 2/6) opens a small
   collapsible card: one challenge at a time with ‹ › arrows, six dots for progress, a tip while open and a one-line "why"
   once done. Six challenges, checked against the real state after every sky render: white sky (mean sky light about as
@@ -121,7 +133,9 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b) More challenges; teacher list view.
 
 ## Next steps
-- Pocket spectrum: the sky row could follow a tapped sky point instead of only the zenith; a prism mode is still open.
+- Pocket spectrum: the tap marker (5e) ignores clouds (the row shows the clear air at that point); a cloud's own spectrum
+  (white-ish, reddened at sunset) could come later; a prism mode is still open; the marker does not follow when the view
+  is turned (it is cleared).
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
 - Mars: the 12° ring between the blue core and the butterscotch sky is still a pale cyan (~195,242,227); daytime Mars
@@ -156,9 +170,9 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - check.js: the "sunglasses off = old sky" fingerprint now stops the hint rings first (they come back after the reload
   test and gave a max diff of 2–7 on phone).
 - check.js now retries a viewport once on a puppeteer "detached Frame / Target closed" flake (rolls back its checks).
-- check.js: "progress kept after a reload" is an intermittent desktop flake (0/N after the reload; 1 of ~25 runs in 5c, 2 of 5 runs
-  in 5d, never on phone/landscape, 434/434 on the next run). An info line now prints localStorage + the sessionStorage flag
-  before/after the reload when it happens, to find out whether the progress or the page load is the problem.
+- check.js: the "progress kept after a reload" flake (5c/5d) was headless Chrome on file:// starting a reloaded page with an
+  empty localStorage; fixed in 5e by serving over http (the storage-write log stays in check.js as an info line if it
+  ever comes back). The "detached Frame" retry relaunches the browser now.
 
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
@@ -178,3 +192,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-03 18:58 takeover (executor): step 6b polarisation sunglasses (the 18:0x run died ~18:18 mid-check); phone panel fix, off / both-in-view checks, viewport retry on puppeteer flakes. check.js 332/332, 0 console errors.
 - 2026-12-03 19:20 run (executor): step 5c volcano sky (purple twilight), 8th challenge, phone controls slimmer. check.js 368/368, 0 console errors.
 - 2026-12-04 07:42 run (executor): step 5d Titan + world switch, 9th challenge. check.js 434/434, 0 console errors.
+- 2026-12-04 10:29 takeover (executor): step 5e tap spectrum + flake fixes (the 09:26 run died ~09:47 unlogged). check.js 473/473, 0 console errors.
