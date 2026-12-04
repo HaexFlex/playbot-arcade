@@ -146,20 +146,51 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   challenges only count in the ground view). Render ~105–120 ms full, ~35–40 ms quick. EN + de-CH (27 new keys, 183, ss;
   "Wolken: hier keine" so the label fits on a phone). screenshot-orbit.png (720×450, 20 KB, 128 median-cut colours). An earlier
   run built most of it and died ~11:19 unlogged; finished by the 12:00 takeover. check.js 539/539.
+- [x] **Step 6d (2026-12-04): the Moon.** 🌕 Moon as a 4th world in the switch: the honest airless case. planet() returns
+  every scattering coefficient exactly 0 (R 1737 km, sun as at 1 AU), so the sky radiance is 0 (black noon sky at 38+/40
+  points), the sunbeam is untouched (T = 1) and the sun is drawn as a hard white disc (0.53°, drawn ~0.6° so it can be
+  seen; no glow). Exposure: the sky sends nothing, so the eyes adapt to the sunlit grey ground instead (ground ~0.6 after
+  adaptation; up to 3000× like Titan); after sunset only earthshine (~1/20000 of sunlight × Earth's phase) lights it.
+  Stars: 280 fixed points, ~10⁻¹⁰…10⁻⁹ of the sun's light, drawn through the same tone curve: by day invisible (exposure
+  ~5–25), at night (exposure 3000) all 280 count as visible and ~40–70 are bright on screen; captions explain why the Apollo
+  photos show none (short exposure for the bright ground). Earth: fixed at az −8°, 14° up (it hardly moves in the Moon's
+  sky), 1.9° wide, lit share (1 − cos(sun, Earth))/2 and the terminator turned towards the sun's direction on screen (3-D
+  great-circle tangent), blue-white lit side (albedo ~0.3, brighter than the ground), dark night side with a faint outline
+  (so the disc can be found; it hides the stars behind it). Grey regolith ground (0.42/0.41/0.40). Air, Particles and Clouds
+  sliders disabled with short labels ("Air: none on the Moon" …); volcano hidden; sunglasses keep working with their own
+  caption (nothing polarised). Spectrum: pure solar spectrum (bars = outlines), the sky row says "black (no air to scatter)".
+  Side view: no air shell, no scattered arrows, no "their sky". Orbit: 110 km (Apollo), regolith 0.09 (blue) … 0.125 (red),
+  rendered at full resolution (k = 1, quick = 2) and the airless edge hard-cut (h ≥ 0 → black), so the limb is razor-sharp
+  (≤ 2 px between ground and black); no air ring. Captions: Moon day / night / turned around / sunglasses / orbit day / night.
+  11th challenge "See the stars from the Moon" (≥ 30 stars bright enough for the adapted eye); "Make the sky black at noon"
+  counts on the Moon too. Mars Air label now "× Mars" (was "× Earth"). Layout: on phones ✨ Photons became emoji only (title
+  "Photons"), so the 4 worlds fit beside it in landscape (34 px targets, panel 330 px EN as before) and Sunset stays in row 1
+  on a 390 px phone portrait (panel 220 px as before). Photons of the old world are cleared on a switch. Earth after a Moon
+  visit = the old sky pixel for pixel (check). EN + de-CH (26 new keys, 209, ss). screenshot-moon.png (720×450, 15 KB,
+  128 max-coverage colours; median cut turned the small white sun yellow).
 - [ ] **Step 4: colour lab.** A spectrum strip: the sun's spectrum, what reaches you, what the sky sends; "why not violet?"
   (the sun has less violet, ozone, and our eyes); a prism mode.
-- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d) The Moon,
-  an exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
+- [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
+  An exoplanet with a red star; a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
 
 ## Next steps
+- Moon (6d): the Earth is small (1.9°, ~10 px desktop, 7 px phone) and, at its fixed place near the default sun, mostly a
+  thin crescent; a full Earth needs the sun opposite it, which the drag cannot reach (turned around, a drag only changes the
+  sun's height): a "time of month" slider or letting the drag move the sun behind you could show all phases. Earth has no
+  continents/clouds drawn (a flat blue-white gradient). Earthshine on the ground at night is a rough constant (~1/20000 of
+  sunlight). No opposition surge / grazing-angle darkening of the regolith (ground is flat Lambert grey); no lunar shadows
+  or craters; the sun's disc is drawn a little larger than 0.53°; the glare of the sun in view does not lower the exposure.
+  Stars are a random fixed field (no real constellations, they do not move); the eyes adapt instantly. Sunglasses on the
+  Moon only show a caption. Photons on the Moon all fly straight (100 %), as they should.
+- Phones: ✨ Photons is emoji only since 6d (title "Photons"); German landscape still scrolls the panel a little (356 vs
+  330 px, as before 6d).
 - Orbit view (6c): next ideas: airglow (the faint green 557.7 nm line ~95 km up on the night side), city lights / stars,
-  noctilucent clouds (~83 km, summer twilight), clouds and their shadows seen from above, the Moon's sharp edge in the
-  Air-0 case with a grey surface; the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
+  noctilucent clouds (~83 km, summer twilight), clouds and their shadows seen from above (the Moon's sharp edge: done in
+  6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
-  ground looks as butterscotch as the dust (dusty air in front of it); Mars' Air label still says "× Earth" (old, also on
-  the ground). A drag sideways turns the sun's azimuth; a "fly around" (look direction) gesture could come later.
+  ground looks as butterscotch as the dust (dusty air in front of it). A drag sideways turns the sun's azimuth; a "fly around" (look direction) gesture could come later.
 - Pocket spectrum: the tap marker (5e) ignores clouds (the row shows the clear air at that point); a cloud's own spectrum
   (white-ish, reddened at sunset) could come later; a prism mode is still open; the marker does not follow when the view
   is turned (it is cleared).
@@ -221,3 +252,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 07:42 run (executor): step 5d Titan + world switch, 9th challenge. check.js 434/434, 0 console errors.
 - 2026-12-04 10:29 takeover (executor): step 5e tap spectrum + flake fixes (the 09:26 run died ~09:47 unlogged). check.js 473/473, 0 console errors.
 - 2026-12-04 12:00 takeover (executor): step 6c view from orbit (the earlier run died ~11:19 unlogged). check.js 539/539, 0 console errors.
+- 2026-12-04 12:13 run (executor): step 6d the Moon (4th world, 11th challenge, Mars "× Mars" label). check.js 584/584 (twice), 0 console errors.
