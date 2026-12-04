@@ -207,7 +207,21 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   (pale beige), blue star 7.44; the star itself blue/red 0.82 → 0.15 (orange) / 1.62 (bluish). Own captions on Earth only
   (other worlds keep theirs, still lit by the chosen star); the white-sky and orange-sun challenges count only under our sun.
   The outline row in the spectrum shows the chosen star's black body. EN + de-CH (7 new keys, 233, ss).
-- [ ] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g) A prism mode.
+- [x] **Step 6i / 4d (2026-12-04): prism.** The pocket spectrum is 16 px taller (166 / 152 landscape) and gets a bottom chip row:
+  the star chip on the left, "🔺 Prism ›" on the right. The prism mode splits one source into a rainbow band: ☀️ the sunlight
+  that reaches you (star × transmittance) or, via the source chip / a tap on the sky, 🔵 the sky straight above or at the
+  marker (the computed radiance). Each 1 nm slice of the band has the colour of its own wavelength (same CIE 1931 fit →
+  linear sRGB, out-of-gamut parts clipped) times the source's brightness there (the 8 computed values joined by straight
+  lines), scaled to the band's brightest slice; slices sit where real crown glass sends them (BK7 Cauchy n = 1.5046 +
+  0.0042/λ², 60° prism at minimum deviation: 39.9° at 400 nm, 38.3° at 700 nm), so blue is spread wider than red (410→450 nm
+  0.24 of the band, 650→690 nm 0.06). The beam going in has the source's own colour; one ray per computed wavelength fans out
+  (the fan is drawn far wider than the real 1.6°). Number in the box and caption: blue + violet (410–490 nm bins) share.
+  Results: noon sun 34 % (above the air 39 %), zenith sky 66 % but with red still at 0.12 of its peak (a mix, not one
+  wavelength), marker 9° up 57 %, sunset (2°) sun 5 % (410 nm 0.005 of the red peak; band blue at 450 nm 72,0,213 →
+  23,0,69). Own captions (sun / sky / sunset / sun below the horizon / no sky light); "‹ Bars" or closing the spectrum goes
+  back. EN + de-CH (18 new keys, 251, ss). On a phone the box slides down below an open challenge card if they would
+  touch (takeover fix). New screenshot-prism.png (the sky's band, 720×450).
+- [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   (other stars: 6h) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
 - [ ] **Step 6: classroom.** (challenges: done in 6a, 12 since 6e; polarisation sunglasses: done in 6b; view from orbit: 6c) More challenges; teacher list view.
@@ -238,8 +252,12 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   5778 K black body (the real solar spectrum dips more at 410 nm from absorption lines); the strip works on Mars / Titan too
   (same rows, their sky), not on the Moon (no sky light).
 - Pocket spectrum: the tap marker (5e) ignores clouds (the row shows the clear air at that point); a cloud's own spectrum
-  (white-ish, reddened at sunset) could come later; a prism mode is still open; the marker does not follow when the view
-  is turned (it is cleared).
+  (white-ish, reddened at sunset) could come later; the marker does not follow when the view is turned (it is cleared).
+- Prism (6i): the band is made from the 8 computed wavelengths joined by straight lines (no Fraunhofer lines, no ozone
+  fine structure); the ray fan is a cartoon (real spread 1.6°); the band is scaled to its own brightest slice, so it shows
+  the shape of the light, not how bright it is overall; pure spectral colours are clipped into the screen's gamut; no
+  prism challenge yet (e.g. "find a sky light with less than 50 % blue"); the prism works on Mars / Titan / the Moon too
+  (Moon sky: nothing to split), not in orbit (the spectrum closes there).
 - Side view: maybe let the user drag the sun inside the inset too; a Mars label; on phone portrait the inset covers the
   photon stream near the horizon (it is optional, but a smaller "mini" size could help).
 - Mars: the 12° ring between the blue core and the butterscotch sky is still a pale cyan (~195,242,227); daytime Mars
@@ -303,3 +321,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 15:03 takeover (executor): step 6f airglow from orbit (green 557.7 nm line on the night side, orbit drag to −20°). check.js 617/617 (twice), 0 console errors.
 - 2026-12-04 15:26 run (executor): step 6g "why not violet?" strip + airglow and violet screenshots. check.js 647/647 (twice), 0 console errors.
 - 2026-12-04 ~15:48 run (died ~15:52 mid-check, unlogged) + 16:37 takeover (executor): step 6h other stars (red dwarf / blue star chip in the spectrum; star caption Earth only). check.js 686/686 (twice), 0 console errors.
+- 2026-12-04 17:12 run (executor, died ~17:28 after its first check run: 730/731) + 17:59 takeover (executor): step 6i prism (sunlight / sky split into a band, glass dispersion; step 4 done). Takeover fix: on a phone with the challenge card open the (16 px taller) spectrum box touched the card; it now slides down below the card. New screenshot-prism.png. check.js 731/731 (twice), 0 console errors.
