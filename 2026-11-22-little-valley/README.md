@@ -575,6 +575,13 @@ stick that swings as they walk, a warm pool of light under every lantern; with t
 now and then. At the end they go back to their doors. Once a year; rain makes them wait, and rain or the morning sends
 them home early. (`screenshot-raebe.png`, zoomed in: the file of lanterns passing a cottage.)
 
+**Easter egg hunt**: on Easter morning (the spring day, between about half past nine and half past eleven) coloured
+eggs lie hidden in the grass round the village. The village children come out of their doors with little baskets and
+run from egg to egg, stoop and pop each one in the basket; with the sound on you hear a soft chirp for every egg found.
+When all are found they pair up for Eiertütschen, as at Easter in Switzerland: two children knock their eggs tip to tip,
+tock, tock, tock, until one cracks, and then they go home. Once a year; rain makes them wait, and rain sends them home
+early. Not in the map view. (`screenshot-easter.png`, zoomed in: the children with their baskets among the eggs.)
+
 **Pressed flowers in winter**: the year's last posy or midsummer crown that a child brings home is pressed in a book. On
 the winter evenings of that year (from about half past four until ten), a child sits in that cottage's lit window with
 the book open on the sill: you see its head bowed over the pages against the lamplight, and the pressed blooms in the
