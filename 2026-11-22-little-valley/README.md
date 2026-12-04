@@ -571,6 +571,13 @@ singers' cat sits in that window. Next spring the book is put away until the new
 time; the pressed flowers are kept in the autosave and in a saved file. (`screenshot-press.png`, zoomed in: the child at
 the window over the open book on a winter evening.)
 
+**Snow on the sill and a candle by the book**: when snow lies round that cottage, a soft white cushion of snow lies on
+the ledge in front of the book, heaped up a little at one end and warm where the lamplight falls on it. On the darkest
+evenings of deep winter, a small red candle in a brass dish stands on the sill beside the book. It is lit at dusk
+(the flame grows), flickers and sways, throws a soft warm glow over the book and the snow, and burns down a little
+through the evening. A hint the first time. (`screenshot-candle.png`, zoomed in: the child at the window with the book,
+the candle and snow on the sill.)
+
 **A straw skep and honey**: a cottage with a sown wildflower meadow near it keeps a straw skep, a coiled straw
 beehive on a little wooden stand beside the house (one per valley, at the cottage with the most sown meadow around
 it). In the day two or three bees hover at its entrance while the others work the meadows. From about 17:00 the bees
