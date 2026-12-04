@@ -619,6 +619,12 @@ night, in rain or in winter they stay in. Fell or flood the tree and the colony 
 later swarms fly off out of the valley as before. A hint the first time; the hollow tree is kept in the autosave and in
 a saved file. (`screenshot-swhome.png`, zoomed in: the knot-hole in the woods with wild bees about.)
 
+**The wild colony swarms too**: from the year after it moved in, the wild colony in the hollow tree has its own swarm
+day in early summer (same dates, hours and bee weather as the skep's, once a year): half of it pours out of the knot-hole
+in a swirling cloud, hangs as a cluster in a leafy tree nearby while scouts fly to and fro, and then flies off out of the
+valley to find a home of its own. The colony in the hollow tree stays. A hint the first time; the year is kept in the
+autosave and in a saved file.
+
 **Bumblebees on the first blossoms**: in early spring, while the leafy trees are white and pink with blossom and before
 the honeybees are out, a few big fuzzy bumblebee queens visit the blossoming crowns on mild, dry, calm days (about 9:30
 to 16:30): two to four on a computer, one or two on a phone. Each sits on a blossom for a few seconds, crawling about a
