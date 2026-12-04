@@ -562,6 +562,12 @@ every turn. If it rains in the evening, the fire waits for the rain to stop; rai
 children home early. Not in the map view; a hint the first time. (`screenshot-mfire.png`, zoomed in: the ring of
 children round the fire in front of a cottage.)
 
+**The fire on the lake**: when a pond, lake or river lies within about 18 cells of the midsummer fire, the water mirrors
+it: warm orange glints shimmer on the surface, each on its own beat, most along the glitter path on the near side below
+the fire, with a soft orange pool where it is brightest. They fade with the flame, glint faintly for the embers and are
+gone when the fire is out, so from across the lake you can see where the village is dancing. Frozen or far water stays
+dark. (`screenshot-mflake.png`, zoomed in: the ring of children round the fire and its glints on the pond below.)
+
 **Pressed flowers in winter**: the year's last posy or midsummer crown that a child brings home is pressed in a book. On
 the winter evenings of that year (from about half past four until ten), a child sits in that cottage's lit window with
 the book open on the sill: you see its head bowed over the pages against the lamplight, and the pressed blooms in the

@@ -7511,12 +7511,27 @@ function drawPosy(t) { // tilt view, after the kite tree
 // crackle and a quiet sung ring-dance tune at the start and at each turn (fx bus). Rain or a storm (or the clock leaving the
 // night) sends the children home early. One hint per valley. Not drawn in the map view; nothing saved (app-side only).
 // Cheap: outside the evening window drawMFire returns after a couple of compares.
+// Glow on the lake (2026-12-04): open water (S.d > 0.12, no ice) within MF_WR cells of the fire mirrors it: when the fire is
+// lit, mfLake picks up to MF_WN water cells (weight falls off with distance, more along the glitter path towards the viewer,
+// i.e. on the near side below the fire), and while it burns each one shows a short warm glint that shimmers on its own
+// beat (warm source-over dashes; the strongest three also add a soft orange pool of added light); it fades with the flame and dims to the embers. Seen
+// from across the lake even when the fire itself is small. Hooks: st.mfLake (glints drawn), st.mfLakeN (water cells),
+// st.mfLakePx ([x, y] of the strongest), MF.lakes (fires with water near), __lv.mfLake.
 // Hooks: st.mfOn (1 while drawn), st.mfPx ([x, y] fire base), st.mfPh ('light' | 'out' | 'dance' | 'home' | 'embers'),
 // st.mfFlame (0-1), st.mfKids (children drawn), st.mfKidPx ([x, y, behind] per child, null while indoors), st.mfBack (behind the fire), st.mfSparks,
 // st.mfCrowns, st.mfHands (held hands drawn), st.mfDir (+1 / -1 / 0), st.mfGlow, st.mfMs; MF.n (fires lit), MF.frames (drawn), MF.yr, MF.turns,
 // MF.waited, MF.none (no spot found), MF.seen, MF.force (test: light it now if the hour allows, ignoring the day and the
 // once-a-year rule); AU.ev.mfCrackle, AU.ev.mfSing; __lv.MF, mfEve, mfOK, mfFind, sndMfSing.
-const MF = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, frames: 0, turns: 0, waited: 0, none: 0, seen: 0, force: false };
+const MF = { S: null, g: null, yr: null, wy: null, hinted: null, n: 0, frames: 0, turns: 0, waited: 0, none: 0, seen: 0, force: false, lakes: 0 };
+const MF_WR = 18, MF_WN = isPhone ? 36 : 70;
+function mfLake(S, at) { // the water cells that mirror the fire: [[gx, gy, weight, phase]], strongest first
+  const N = S.N, R = MF_WR, ax = at[0] | 0, ay = at[1] | 0, out = [];
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const d = Math.hypot(dx, dy); if (d > R || d < 2.5) continue; const x = ax + dx, y = ay + dy; if (x < 1 || y < 1 || x >= N - 1 || y >= N - 1) continue;
+    const j = y * N + x; if (!(S.d[j] > 0.12) || (S.ice && S.ice[j] > 0.3)) continue;
+    const pa = dy > 0 ? Math.max(0, 1 - Math.abs(dx) / (1 + dy * 0.3)) : 0, w = Math.pow(1 - d / R, 1.3) * (0.35 + 1.9 * pa); // most along the glitter path on the near side
+    out.push([x + 0.5, y + 0.5, w, Math.random() * 6.283]); }
+  out.sort((a, b) => b[2] - a[2]); return out.slice(0, MF_WN);
+}
 const MF_H0 = 20.4, MF_H1 = 23.6, MF_Y = 0.34, MF_DUR = 42, MF_EMB = 24, MF_D0 = 5.2, MF_OUT = 2.2, MF_TURN = 8, MF_R = 1.85, MF_KN = isPhone ? 4 : 6, MF_SPN = isPhone ? 7 : 12;
 const MF_SHIRT = [[214, 84, 70], [236, 196, 80], [90, 150, 210], [120, 176, 100], [230, 140, 170], [244, 238, 226]], MF_HAIR = [[70, 46, 30], [176, 130, 70], [40, 30, 26], [214, 176, 108]];
 function mfHourF(h) { // the clock hour back to the share of the day (LV.clockHour inverted)
@@ -7560,13 +7575,13 @@ function sndMfSing(x) { // children singing a ring-dance tune far off: sol sol m
   AU.ev.mfSing = (AU.ev.mfSing || 0) + 1;
 }
 function drawMFire(t) { // tilt view, after the star singers
-  void t; if (st.mfOn) { st.mfOn = 0; st.mfPx = null; st.mfPh = ''; st.mfFlame = 0; st.mfKids = 0; st.mfKidPx = null; st.mfBack = 0; st.mfSparks = 0; st.mfCrowns = 0; st.mfHands = 0; st.mfDir = 0; st.mfGlow = 0; }
+  void t; if (st.mfOn) { st.mfOn = 0; st.mfPx = null; st.mfPh = ''; st.mfFlame = 0; st.mfKids = 0; st.mfKidPx = null; st.mfBack = 0; st.mfSparks = 0; st.mfCrowns = 0; st.mfHands = 0; st.mfDir = 0; st.mfGlow = 0; st.mfLake = 0; st.mfLakeN = 0; st.mfLakePx = null; }
   const S = st.S; if (!S) return; if (MF.S !== S) { MF.S = S; MF.g = null; MF.yr = null; MF.wy = null; }
   const now = performance.now() / 1000, T = tilt;
   if (!MF.g) { if (!(LT.h >= MF_H0 && LT.h < MF_H1) || (!MF.force && MF.yr === mfYear(S)) || st.view === 'top' || !T || T.s == null) return;
     if (!mfOK(S)) { if (!MF.force && mfEve(S) && fwWet(S) && MF.wy !== mfYear(S)) { MF.wy = mfYear(S); MF.waited++; } return; } // rain: it waits while the evening lasts
     MF.force = false; MF.yr = mfYear(S); const at = mfFind(S, T); if (!at) { MF.none++; return; }
-    MF.g = { t0: now, at, kids: mfKids(S, at), sp: [], tH: MF_DUR - 6, last: now, dir: 0, seen: false }; MF.n++; }
+    MF.g = { t0: now, at, kids: mfKids(S, at), sp: [], tH: MF_DUR - 6, last: now, dir: 0, seen: false, wc: mfLake(S, at) }; MF.n++; if (MF.g.wc.length) MF.lakes++; }
   const g = MF.g, e = now - g.t0, dt = Math.min(0.1, Math.max(0, now - g.last)); g.last = now;
   if (e > MF_DUR + MF_EMB) { MF.g = null; return; }
   if (e < g.tH && (fwWet(S) || LT.night < 0.3)) g.tH = e; // rain, or the night is over: home early
@@ -7584,6 +7599,15 @@ function drawMFire(t) { // tilt view, after the star singers
   // the warm glow on the ground and the walls round it (a cached soft sprite, added light)
   const gl = Math.max(fl, 0.25 * emb * (e > g.tH ? 1 : 0)) * (0.35 + 0.65 * LT.night); if (gl > 0.01) { const spr = fwPuffSpr([255, 150, 64]), gw = u * 9 * (0.6 + 0.4 * fl), gh = gw * 0.55;
     cx.globalCompositeOperation = 'lighter'; cx.globalAlpha = Math.min(1, 0.42 * gl * (0.9 + 0.1 * fk)); cx.drawImage(spr, fx - gw / 2, fy - gh / 2, gw, gh); cx.globalAlpha = Math.min(1, 0.2 * gl * fk); cx.drawImage(spr, fx - gw * 0.28, fy - u * 1.6 - gw * 0.28, gw * 0.56, gw * 0.56); cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1; st.mfGlow = gl; }
+  // the fire mirrored on the lake: shimmering warm glints on the water near it (strongest along the glitter path)
+  const lk = Math.max(fl, 0.3 * emb * (e > g.tH ? 1 : 0)) * (0.4 + 0.6 * LT.night); st.mfLakeN = g.wc.length;
+  if (lk > 0.01 && g.wc.length) { const vwc = cv.clientWidth || innerWidth, vhc = cv.clientHeight || innerHeight; let nd = 0;
+    for (let j = 0; j < g.wc.length; j++) { const c = g.wc[j], q = P(c[0], c[1]); if (q[0] < -20 || q[0] > vwc + 20 || q[1] < -20 || q[1] > vhc + 20) continue;
+      const sh = 0.5 + 0.5 * Math.sin(now * (1.6 + (c[3] % 1) * 1.8) + c[3]), a = Math.min(0.9, 0.72 * c[2] * lk * fk * (0.3 + 0.7 * sh)); if (a < 0.015) continue;
+      if (j < 3) { const spr = fwPuffSpr([255, 140, 60]), gw = q[2] * 3.2; cx.globalCompositeOperation = 'lighter'; cx.globalAlpha = Math.min(0.5, a * 0.6); cx.drawImage(spr, q[0] - gw / 2, q[1] - gw * 0.2, gw, gw * 0.4); if (j === 0) st.mfLakePx = [q[0], q[1]]; }
+      const ww = q[2] * (0.45 + 0.6 * sh), hh = Math.max(0.7, q[2] * 0.14); cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = a; cx.fillStyle = 'rgb(255,140,52)'; cx.fillRect(q[0] - ww / 2, q[1] - hh / 2, ww, hh); // warm over the blue (added light turned it white)
+      cx.fillStyle = 'rgb(255,226,150)'; cx.fillRect(q[0] - ww * 0.2, q[1] - hh / 2, ww * 0.4, hh); nd++; }
+    cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1; st.mfLake = nd; }
   // the children: out of their doors, round the ring, home again
   const W = st.wins, dim = 1 - 0.42 * LT.night, kids = [];
   for (const k of g.kids) { const fo = sm((e - k.dl) / MF_OUT), fi = sm((e - g.tH - (k.dl - 0.9) * 0.4) / MF_OUT), f = Math.min(fo, 1 - fi); if (f <= 0.001) continue;
@@ -10321,7 +10345,7 @@ function loupeDraw() {
   c.fillStyle = 'rgba(255,255,255,0.82)'; c.beginPath(); c.roundRect ? c.roundRect(R - lw / 2, 2 * R - 21, lw, 15, 7) : c.rect(R - lw / 2, 2 * R - 21, lw, 15); c.fill(); c.fillStyle = '#24405a'; c.fillText(lb, R, 2 * R - 13.5);
   LP.draws++;
 }
-window.__lv = { statsFit, prDark, MF, mfEve, mfOK, mfFind, sndMfSing, drawMFire, PR, prOn, drawPress, MC, mcOn, sndCrown, SWA, swaOK, swaFind, swhFind, swaEnd, sndSwarm, VA, vaAdd, VA_DAYS, PO_FL, BB, bbAmt, sndBumble, HV, hvFind, hvEve, hvJars, BEE, sndBees, PO, poOK, poFind, poPlan, sndPluck, LP, loupeSet, loupeDraw, ZM, zSet, zClamp, zRect, zPan, toW, toS, get vw() { return vw; }, get vh() { return vh; }, st, MS, msOK, SG_UP, msCatch, msPtFind, msMake, sndWish, sndMeteor, SG_CAT0, SG_CATEND, sgWinFree, sndPfiff, SG_FOL, SG_STOP, SG_BACK, GUST, GUST_DUR, SHIRT_P, FETCH_WAIT, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sndYap, SG_YAPS, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
+window.__lv = { statsFit, prDark, MF, mfLake, mfEve, mfOK, mfFind, sndMfSing, drawMFire, PR, prOn, drawPress, MC, mcOn, sndCrown, SWA, swaOK, swaFind, swhFind, swaEnd, sndSwarm, VA, vaAdd, VA_DAYS, PO_FL, BB, bbAmt, sndBumble, HV, hvFind, hvEve, hvJars, BEE, sndBees, PO, poOK, poFind, poPlan, sndPluck, LP, loupeSet, loupeDraw, ZM, zSet, zClamp, zRect, zPan, toW, toS, get vw() { return vw; }, get vh() { return vh; }, st, MS, msOK, SG_UP, msCatch, msPtFind, msMake, sndWish, sndMeteor, SG_CAT0, SG_CATEND, sgWinFree, sndPfiff, SG_FOL, SG_STOP, SG_BACK, GUST, GUST_DUR, SHIRT_P, FETCH_WAIT, SQ, sqSea, CRB, crLeft, mhChRoll, MHC_P, guRoll, GU_P, GU, feedOK, SHT, sheetDayIdx, washHas, washDay, washPieces, washTimes, washBusy, FW, fwOK, fwWatchers, fwNight, sndFirework, SG, sgOK, sndTreat, sndYap, SG_YAPS, sgFind, sgPlan, BR, brUpdate, PS, psOK, psWater, KT, ktOK, ktFind, ktOpen, KTR, ktrFind, ktrSqRoll, BSK, bsPath, bsPlan, bsAt, SK, skOK, skFind, skStill, skPlan, skDuelLine, skDuelTimes, MAL, malOK, malReach, sndPlanks, TRAMP, trampleAmt, FOOT, footStep, SB, sbOK, sbFightOK, sbFind, sndSnowball, SM, smOK, smBuildOK, smFind, PILE, pileOK, sndPile, SLED, sledOK, sledFind, sndSled, LF, leafQ, litQ, get litK() { return litK; }, sndGust, WP, wpSea, wpHourOk, sndDrum, FROG, frogSea, frogHourOk, frogEdge, frogSpots, sndCroak, FR, FOX, foxEvening, HOG, hogNight, hogSea, hogGardens, sndSnuffle, BO, boEvening, boSea, boMeadow, sndScreech, DEER, deerDay, deerFind, troughStand, sndDeerStep, sndLap, sndBark, BF, GS, CRB, HER, KF, DIP, MU, murmEvening, AU, SW, updSound, LV, LT, leaf: LS, clockText, wheelAng, get col() { return [colR, colG, colB]; }, get tilt() { return tilt; }, get area() { return area; }, setTool, newWorld, unproj, proj, get S() { return st.S; }, floes, breakup: sndBreakup, yearTurn, flourT, SACK_T, carts, CART_LOAD, cartTarget, bakeT, FLOUR, smokeRGB, HAY, HAY_T, PUD, KID, DUCK, BTF, BOAT, boatCourse, boatRestSnd, lowBareSprings, springNudgeOn, wishLine: id => wishLine(WISHES.find(w => w.id === id)) };
 updUI(); updSound();
 const rawHash = (location.hash || '').slice(1);
 let fromHash = ''; try { fromHash = decodeURIComponent(rawHash); } catch (e) { fromHash = ''; }
