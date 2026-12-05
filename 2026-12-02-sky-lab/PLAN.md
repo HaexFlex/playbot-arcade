@@ -360,6 +360,8 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   empty localStorage; fixed in 5e by serving over http (the storage-write log stays in check.js as an info line if it
   ever comes back). The "detached Frame" retry relaunches the browser now.
 
+- Twinkle (6q): only the deep-twilight stars on Earth flicker (per-star 2–5 Hz sines, amplitude 10 % → 50 % toward the horizon); Mars / Titan stars are not drawn at all yet, planets don't twinkle (none drawn), no colour flicker (real stars flash colours near the horizon), no reduce-motion toggle test.
+
 ## Checklist (every step)
 - [ ] Edit `src/app.html` (English source) and `src/de.json` (de-CH, ss not ß); `node tools/build.js`
 - [ ] `node tools/check.js` all ok, 0 console errors; look at scratch/*.png yourself
@@ -393,3 +395,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 22:56 run (executor): step 6n 🎉 toast clear of the spectrum box / side inset and controls too (spot search, narrower toast as fallback), side-inset radius fix on short phones. check.js CHECKS, 0 console errors.
 - 2026-12-05 00:02 run (executor, takeover of the 6n run that died ~23:20 after a green check run; 6n was complete, only unpublished/unlogged): step 6o stars in the deep twilight. check.js 815/815, 0 console errors.
 - 2026-12-05 run (executor): step 6p smooth exposure ramp with the night-shining slider. check.js 818/818.
+- 2026-12-05 02:xx run (executor): step 6q star twinkle (deep-twilight stars flicker, more near the horizon, off with reduce-motion). check.js 821/821, 0 console errors.
