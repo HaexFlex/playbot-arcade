@@ -281,6 +281,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   (the box slides below it, 6i); in the three check viewports they never overlap, on a 360×640 phone they still do (the box
   cannot fit below the card there).
 - [x] **Step 6o (2026-12-05): stars in the deep twilight.** Earth ground view, sun below −9° with the eyes opened up for the night-shining clouds (slider on): the fixed star field of the Moon view is drawn at the eyes' exposure, but a star only shows where it is at least 2× the sky's own light there (so they appear first high up, away from the sun's glow): 3 at −9.5°, 9 at −10°, 27 at −12°, 64 at −14° (desk). None by day or with the slider at 0 (the old twilight picture stays exactly). No new UI text. New check (3 viewports), 815/815.
+- [x] **Step 6p (2026-12-05): no exposure jump with the night-shining veil.** Earth ground view, sun far below the horizon: the eyes used to jump from exposure ~9 to 300 at the first touch of the clouds slider. Now the exposure is blended on a log scale with the slider (1 % → ~10, 15 % → ~52, full 300 from 30 %), so 30 % and up look exactly as before. Slider at 0 is unchanged. No new UI text. New check (3 viewports), 818/818.
 - [x] **Step 4: colour lab.** (spectrum rows: 3 / 4a / 5e; "why not violet?" strip: 6g; prism: 6i)
 - [ ] **Step 5: more skies.** (clouds: done in 5a; draggable clouds + silver lining: 5b; volcano / purple twilight: 5c; Titan: 5d; Moon: 6d)
   (other stars: 6h; noctilucent clouds from orbit: 6l, from the ground: 6m) A real exoplanet world (own air, e.g. a tidally locked red-dwarf planet); a better multiple-scattering scheme for thick haze (Titan, dust storms, overcast).
@@ -298,7 +299,7 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
   330 px, as before 6d).
 - Orbit view (6c): airglow done in 6f (only the green 557.7 nm line; the red 630 nm oxygen line ~250 km, sodium 589 nm,
   OH bands, gravity-wave ripples and a dark night Earth with city lights are left out); next ideas: city lights / stars,
-  noctilucent clouds done in 6l (orbit) and 6m (ground view after sunset; stars in the deep twilight came in 6o; open: the exposure jumps when the veil is switched on), clouds and their shadows seen from above (the Moon's sharp edge: done in
+  noctilucent clouds done in 6l (orbit) and 6m (ground view after sunset; stars in the deep twilight came in 6o; exposure jump fixed in 6p), clouds and their shadows seen from above (the Moon's sharp edge: done in
   6d); the ground is a flat diffuse grey/rusty surface; the multiple scattering is the sky
   view's cheap L2 (looked up by sun height), so the low hazy limb on Titan / in thick dust is rough; Titan's detached haze
   does not dim the sunbeam; on phone portrait the lens is narrow (~4° on Earth), so the limb is almost straight; the Mars
@@ -391,3 +392,4 @@ true enough for a physics teacher (Rayleigh 1/λ⁴, airmass, Mie, Mars dust).
 - 2026-12-04 21:48 run (executor, died ~21:51 right after starting) + 22:30 takeover (executor): step 6m noctilucent clouds in the ground view (sun 6–16° down, slider sets them below −8°, ground view to −16° on Earth). check.js 800/800, 0 console errors.
 - 2026-12-04 22:56 run (executor): step 6n 🎉 toast clear of the spectrum box / side inset and controls too (spot search, narrower toast as fallback), side-inset radius fix on short phones. check.js CHECKS, 0 console errors.
 - 2026-12-05 00:02 run (executor, takeover of the 6n run that died ~23:20 after a green check run; 6n was complete, only unpublished/unlogged): step 6o stars in the deep twilight. check.js 815/815, 0 console errors.
+- 2026-12-05 run (executor): step 6p smooth exposure ramp with the night-shining slider. check.js 818/818.
