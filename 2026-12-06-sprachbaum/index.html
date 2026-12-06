@@ -1420,7 +1420,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function res(f, bw, sr) { const C = -Math.exp(-2 * Math.PI * bw / sr), B = 2 * Math.exp(-Math.PI * bw / sr) * Math.cos(2 * Math.PI * f / sr), A = 1 - B - C; return { A, B, C }; }
 
   function render(segs, stress, opts) {
-    opts = opts || {}; const sr = opts.sampleRate || 22050; const f0 = opts.pitch || 120; const rate = opts.rate || 1;
+    opts = opts || {}; const sr = opts.sampleRate || 22050; const f0 = opts.pitch || 120; const rate = opts.rate || 1; const fsc = opts.formant || 1; const acc = opts.accent || 1.18; const ctr = opts.contour || 0;
     let seed = opts.seed || 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff * 2 - 1; };
     const fr = []; segs.forEach((s, i) => frames(s, i === stress).forEach((f) => fr.push(Object.assign({ stressed: i === stress }, f))));
     fr.unshift({ dur: 0.04, F: VF['ə'], voice: 0, noise: 0 }); fr.push({ dur: 0.08, F: fr[fr.length - 1].F, voice: 0, noise: 0 });
@@ -1431,10 +1431,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     for (let n = 0; n < N; n++) {
       while (fi < fr.length - 1 && n >= fs + fr[fi].dur / rate * sr) { fs += fr[fi].dur / rate * sr; fi++; }
       const f = fr[fi]; const tt = n / N;
-      for (let k = 0; k < 3; k++) cur.F[k] += (f.F[k] - cur.F[k]) * smooth;
+      for (let k = 0; k < 3; k++) cur.F[k] += (f.F[k] * fsc - cur.F[k]) * smooth;
       cur.voice += (f.voice - cur.voice) * smooth * 1.5; cur.noise += (f.noise - cur.noise) * (f.burst ? 0.5 : smooth * 2); cur.nf += ((f.nf || cur.nf) - cur.nf) * smooth;
       // pitch: gentle declination, a rise on the stressed vowel
-      const pitch = f0 * (1.08 - 0.18 * tt) * (f.stressed && f.vowel ? 1.18 : 1);
+      const pitch = f0 * (1.08 - 0.18 * tt * (1 + ctr)) * (f.stressed && f.vowel ? acc : 1);
       phase += pitch / sr; let g = 0; if (phase >= 1) { phase -= 1; } g = phase < 0.6 ? Math.sin(Math.PI * phase / 0.6) ** 2 - 0.35 : -0.35; // glottal pulse
       let x = g * cur.voice * 0.6;
       for (let k = 0; k < 3; k++) { const r = res(cur.F[k], [70, 100, 150][k] * (f.nasal && k === 0 ? 2 : 1), sr); const y = r.A * x + r.B * st[k][0] + r.C * st[k][1]; st[k][1] = st[k][0]; st[k][0] = y; x = y; }
@@ -1458,7 +1458,21 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return b;
   }
 
-  const API = { render, wav, frames, VF, CONS };
+  // per-language voice (step 3): a root voice from the first key, then each further key (a daughter node) drifts it a little,
+  // so sister languages sound related and distant ones different. Deterministic per key list.
+  function hashStr(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  const VRANGE = { pitch: [92, 170], formant: [0.92, 1.1], rate: [0.85, 1.15], accent: [1.06, 1.32], contour: [-0.6, 0.9] };
+  function voiceFor(keys) {
+    keys = [].concat(keys); const v = {}; let first = true;
+    for (const key of keys) {
+      let h = hashStr(String(key));
+      for (const k of Object.keys(VRANGE)) { const [lo, hi] = VRANGE[k]; h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; const u = (h % 10007) / 10006;
+        if (first) v[k] = lo + u * (hi - lo); else v[k] = Math.max(lo, Math.min(hi, v[k] + (u - 0.5) * 0.35 * (hi - lo))); }
+      first = false;
+    }
+    return v;
+  }
+  const API = { render, wav, frames, VF, CONS, voiceFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else globalThis.SprachbaumVoice = API;
 })();
 
@@ -1668,17 +1682,20 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
   // ---------- voice (2026-12-06): synth.js formant synthesizer, WebAudio playback ----------
   const VO = window.SprachbaumVoice; let actx = null; let playTok = 0;
-  function playSegs(segs, stress, when) {
+  function voiceOf(nodeId) { // step 3: each language its own voice, drifting down the tree from the proto voice
+    const path = nodeId != null && E.pathTo(fam.tree, nodeId); return VO.voiceFor((path || [fam.tree]).map((n) => fam.seed + ':' + n.id));
+  }
+  function playSegs(segs, stress, when, nodeId) {
     if (!VO) return 0; actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
-    const pcm = VO.render(segs, stress, { sampleRate: actx.sampleRate });
+    const pcm = VO.render(segs, stress, Object.assign({ sampleRate: actx.sampleRate }, voiceOf(nodeId)));
     const buf = actx.createBuffer(1, pcm.length, actx.sampleRate); buf.getChannelData(0).set(pcm);
     const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination); src.start(actx.currentTime + (when || 0));
     return pcm.length / actx.sampleRate;
   }
   function playChain(steps, nodes) { // every step in order, the sounding one highlighted
     const tok = ++playTok; let t0 = 0;
-    steps.forEach((s, i) => { const d = playSegs(s.segs, s.stress, t0);
+    steps.forEach((s, i) => { const d = playSegs(s.segs, s.stress, t0, s.nodeId);
       setTimeout(() => { if (tok !== playTok) return; nodes.forEach((x, k) => x.classList.toggle('playing', k === i)); }, t0 * 1000);
       t0 += d + 0.25; });
     setTimeout(() => { if (tok === playTok) nodes.forEach((x) => x.classList.remove('playing')); }, t0 * 1000);
@@ -1700,7 +1717,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       const star = !i && !s.kind && s.nodeId === fam.tree.id;
       if (s.kind) st.classList.add(s.kind);
       const fm = el('span', 'form ipa', (star ? '*' : '') + s.form);
-      if (VO && s.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', (ev) => { ev.stopPropagation(); playTok++; playSegs(s.segs, s.stress); }); }
+      if (VO && s.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', (ev) => { ev.stopPropagation(); playTok++; playSegs(s.segs, s.stress, 0, s.nodeId); }); }
       st.append(fm); nodes.push(st);
       st.append(el('span', 'rn', s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
@@ -1776,11 +1793,11 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const dNodes = [];
     for (const d of z.daughters) {
       const li = el('li', d.cognate ? null : 'nc'); const fm = el('span', 'ipa', d.form);
-      if (VO && d.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', () => { playTok++; playSegs(d.segs, d.segs.stress); }); }
+      if (VO && d.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', () => { playTok++; playSegs(d.segs, d.segs.stress, 0, d.id); }); }
       li.append(fm, el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
       ul.append(li); dNodes.push(li);
     }
-    if (VO) { const pb = el('button', 'play', pt('pzPlayAll')); pb.id = 'pzPlay'; pb.title = pt('pzPlayTitle'); pb.addEventListener('click', () => playChain(z.daughters.map((d) => ({ segs: d.segs, stress: d.segs.stress })), dNodes)); sec.append(pb); }
+    if (VO) { const pb = el('button', 'play', pt('pzPlayAll')); pb.id = 'pzPlay'; pb.title = pt('pzPlayTitle'); pb.addEventListener('click', () => playChain(z.daughters.map((d) => ({ segs: d.segs, stress: d.segs.stress, nodeId: d.id })), dNodes)); sec.append(pb); }
     sec.append(ul);
     // input + palette
     const row = el('div', 'guessrow'); const inp = el('input', 'ipa'); inp.id = 'pzIn'; inp.value = pz.guess;
