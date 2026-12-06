@@ -88,6 +88,9 @@ body.pz { padding-bottom:2rem; }
 .dlist li.nc { opacity:.45; }
 #cog td.loan { outline:2px dashed #b5651d; outline-offset:-3px; }
 #cog td.loan::after { content:' ⇠'; color:#b5651d; font-size:.75em; }
+#cog td.sus { border:2px dotted #7b3fc4; }
+#cog td .susb { font-size:.8em; margin-left:2px; vertical-align:super; cursor:help; }
+#botSus { color:#7b3fc4; font-weight:600; cursor:help; }
 .node .ct { display:block; font-size:.7rem; color:#b5651d; }
 .node.sel .ct { color:#ffd9b0; }
 #deriv .step.loan .rn { color:#b5651d; font-weight:600; }
@@ -1058,7 +1061,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const up = (n) => {
       const v = new Float64Array(K);
       for (const k of n.kids) {
-        if (k.leaf !== undefined) { const c = idx(col[k.leaf]); for (let p = 0; p < K; p++) v[p] += C[p * K + c]; continue; }
+        // col[leaf] === undefined = missing cell → any state, zero cost
+        if (k.leaf !== undefined) { if (col[k.leaf] === undefined) continue; const c = idx(col[k.leaf]); for (let p = 0; p < K; p++) v[p] += C[p * K + c]; continue; }
         const w = up(k);
         for (let p = 0; p < K; p++) { let mn = Infinity; for (let c = 0; c < K; c++) { const x = C[p * K + c] + w[c]; if (x < mn) mn = x; } v[p] += mn; }
       }
@@ -1093,7 +1097,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   const SR = E.STRESS_RULES;
   function stressFit(l, meanings) {
     const miss = SR.map(() => 0); let n = 0;
-    for (const m of meanings) { const w = l.words[m]; if (w.stress === undefined || w.segs.filter(isV).length < 2) continue; n++;
+    for (const m of meanings) { const w = l.words[m]; if (!w || w.stress === undefined || w.segs.filter(isV).length < 2) continue; n++;
       SR.forEach((k, i) => { if (E.computeStress(w.segs, k) !== w.stress) miss[i]++; }); }
     return miss.map((x) => (n ? x / n : 0));
   }
@@ -1109,7 +1113,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     // trace evidence: reduction to ə only hits UNSTRESSED vowels, so a leaf with several stressed ə words got its current
     // stress rule AFTER the reduction → that rule is an innovation, not the proto rule (penalty once per rule, opts.stressTrace)
     const v = up(t); const TR = trace === undefined ? 1.5 : trace;
-    if (TR) { const pen = SR.map(() => 0); lang.forEach((l, i) => { const se = data.meanings.filter((m) => { const w = l.words[m]; return w.stress !== undefined && w.segs[w.stress] === 'ə' && w.segs.filter(isV).length > 1; }).length;
+    if (TR) { const pen = SR.map(() => 0); lang.forEach((l, i) => { const se = data.meanings.filter((m) => { const w = l.words[m]; return w && w.stress !== undefined && w.segs[w.stress] === 'ə' && w.segs.filter(isV).length > 1; }).length;
       if (se >= 2) { const f = fit[i]; pen[f.indexOf(Math.min(...f))] = TR; } }); pen.forEach((x, k) => (v[k] += x)); }
     if (extra) extra.forEach((x, k) => (v[k] += x));
     const mn = Math.min(...v); const tie = (i) => (tieAgree ? -tieAgree[i] : fit.reduce((s, f) => s + f[i], 0));
@@ -1129,8 +1133,11 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   }
 
   function solveMeaning(lang, m, thr, opts) {
-    const forms = lang.map((l) => l.words[m].segs);
-    const members = cognateSet(forms, thr).map((x) => x.i);
+    // step 6d v3: missing cells (words[m] === null, e.g. LN.mask(..., { missing: true })) are skipped: cognate detection,
+    // alignment and Sankoff only see the languages that have the word (a dropped leaf = an any-state leaf, zero cost)
+    const pres = lang.map((l, i) => (l.words[m] ? i : -1)).filter((i) => i >= 0);
+    const forms = lang.map((l) => (l.words[m] ? l.words[m].segs : null));
+    const members = pres.length === lang.length ? cognateSet(forms, thr).map((x) => x.i) : cognateSet(pres.map((i) => forms[i]), thr).map((x) => pres[x.i]);
     const sub = members.map((i) => forms[i]);
     const cols = multiAlign(sub);
     const mode = opts && opts.recon; let recon;
@@ -1219,7 +1226,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   // baseline: copy the most conservative daughter (the leaf closest on average to all others over the whole list)
   function baseline(data) {
     const lang = data.languages; let best = 0, bestS = Infinity;
-    lang.forEach((a, i) => { let s = 0; for (const b of lang) for (const m of data.meanings) s += wordDist(a.words[m].segs, b.words[m].segs); if (s < bestS) { bestS = s; best = i; } });
+    lang.forEach((a, i) => { let s = 0; for (const b of lang) for (const m of data.meanings) if (a.words[m] && b.words[m]) s += wordDist(a.words[m].segs, b.words[m].segs); if (s < bestS) { bestS = s; best = i; } });
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
@@ -1300,7 +1307,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   }
   function wordDistMatrix(data) {
     const L = data.languages;
-    return L.map((a) => L.map((b) => (a === b ? 0 : data.meanings.reduce((s, m) => s + S.wordDist(a.words[m].segs, b.words[m].segs), 0) / data.meanings.length)));
+    // step 6d v3: missing cells (null) → average over the meanings present in both languages (unchanged without nulls)
+    return L.map((a) => L.map((b) => { if (a === b) return 0; let s = 0, k = 0;
+      for (const m of data.meanings) { if (!a.words[m] || !b.words[m]) continue; s += S.wordDist(a.words[m].segs, b.words[m].segs); k++; }
+      return k ? s / k : 1; }));
   }
 
   // newick-like string with leaf names
@@ -1406,6 +1416,97 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
   const API = { searchTree, childrenOf, innovations, inferTree, baselineTree, scoreClades, upgma, splitsTree, toNewick };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumTree = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+(function (root) {
+  'use strict';
+  // Step 6d (2026-12-06): loanword detection from leaf data only. Idea of the comparative method: a loan looks like the
+  // donor's word (identical or nearly so) while it fits badly with the language's own closest relatives.
+  // detect(data, clades, opts) → [{ lang, m, donor }] using only data.languages (word lists) and inferred clades.
+  // mask(data, flags) → a copy of data where each flagged word is replaced by its nearest sister's word (imputation),
+  // so tree inference and reconstruction no longer see the loan.
+  const S = root.SprachbaumSolver || (typeof require !== 'undefined' ? require('./solver') : null);
+  function detect(data, clades, opts) {
+    const o = Object.assign({ maxOut: 0, minIn: 0.3, margin: 0 }, opts); const L = data.languages; const n = L.length; const flags = [];
+    const all = L.map((_, i) => i);
+    for (let i = 0; i < n; i++) {
+      const own = clades.filter((c) => c.includes(i)).sort((a, b) => a.length - b.length)[0] || all; // smallest clade with i
+      const sis = own.filter((j) => j !== i); const out = all.filter((j) => !own.includes(j));
+      if (!sis.length || !out.length) continue;
+      for (const m of data.meanings) {
+        const w = L[i].words[m].segs; let dIn = Infinity, dOut = Infinity, donor = -1;
+        for (const j of sis) dIn = Math.min(dIn, S.wordDist(w, L[j].words[m].segs));
+        for (const j of out) { const d = S.wordDist(w, L[j].words[m].segs); if (d < dOut) { dOut = d; donor = j; } }
+        // the sisters should NOT also share the far word (then it is old, inherited by the whole group)
+        const sisShare = sis.some((j) => S.wordDist(L[j].words[m].segs, L[donor].words[m].segs) <= o.maxOut);
+        if (dOut <= o.maxOut && dIn >= o.minIn && dIn - dOut >= o.margin && !sisShare) flags.push({ lang: i, m, donor, dIn, dOut });
+      }
+    }
+    return flags;
+  }
+  // v2 (regularity): sound laws make correspondences between two related languages REGULAR (the same pair x:y recurs in
+  // many words). A loan entered after the split, so against its closest sister it shows rare correspondences, while it
+  // matches some language outside the own group (near-)exactly. corr counts use all meanings; rare = count <= opts.rare.
+  const P = root.SprachbaumPuzzle || (typeof require !== 'undefined' ? require('./puzzle') : null);
+  function pairs(a, b) { return P.align(a, b, P.featCost).ops.map((o) => (o.g || '∅') + ':' + (o.t || '∅')); }
+  function detect2(data, clades, opts) {
+    const o = Object.assign({ maxOut: 0.1, rare: 1, minRare: 1 }, opts); const L = data.languages; const n = L.length; const flags = [];
+    const all = L.map((_, i) => i); const dl = (i, j) => data.meanings.reduce((a, m) => a + S.wordDist(L[i].words[m].segs, L[j].words[m].segs), 0);
+    for (let i = 0; i < n; i++) {
+      const own = clades.filter((c) => c.includes(i)).sort((a, b) => a.length - b.length)[0] || all;
+      const sis = own.filter((j) => j !== i); const out = all.filter((j) => !own.includes(j));
+      if (!sis.length || !out.length) continue;
+      const s = sis.reduce((b, j) => (dl(i, j) < dl(i, b) ? j : b), sis[0]); // nearest sister
+      const cnt = {}; const per = {};
+      for (const m of data.meanings) { const ps = pairs(L[i].words[m].segs, L[s].words[m].segs); per[m] = ps; for (const k of new Set(ps)) cnt[k] = (cnt[k] || 0) + 1; }
+      for (const m of data.meanings) {
+        const nRare = per[m].filter((k) => { const [x, y] = k.split(':'); return x !== y && cnt[k] <= o.rare; }).length;
+        if (nRare < o.minRare) continue;
+        const w = L[i].words[m].segs; let dOut = Infinity, donor = -1;
+        for (const j of out) { const d = S.wordDist(w, L[j].words[m].segs); if (d < dOut) { dOut = d; donor = j; } }
+        const dIn = S.wordDist(w, L[s].words[m].segs);
+        if (dOut <= o.maxOut && dOut < dIn) flags.push({ lang: i, m, donor, dIn, dOut, nRare });
+      }
+    }
+    return flags;
+  }
+  // opts.missing (step 6d v3): flagged words become null (missing cells; solver + tree skip them) instead of imputation
+  function mask(data, flags, clades, opts) {
+    const d = { meanings: data.meanings, languages: data.languages.map((l) => ({ name: l.name, words: Object.assign({}, l.words) })) };
+    if (opts && opts.missing) { for (const f of flags) d.languages[f.lang].words[f.m] = null; d.missing = true; return d; }
+    const all = data.languages.map((_, i) => i);
+    for (const f of flags) {
+      const own = clades.filter((c) => c.includes(f.lang)).sort((a, b) => a.length - b.length)[0] || all;
+      const sis = own.filter((j) => j !== f.lang); let best = sis[0], bd = Infinity;
+      for (const j of sis) { const dd = S.wordDist(data.languages[f.lang].words[f.m].segs, data.languages[j].words[f.m].segs); if (dd < bd) { bd = dd; best = j; } }
+      const w = data.languages[best].words[f.m]; d.languages[f.lang].words[f.m] = { segs: w.segs.slice(), stress: w.stress };
+    }
+    return d;
+  }
+  // v3a (step 6d, 2026-12-06): iterative detection. detect2 on the current clades → mask flagged words as missing → re-infer
+  // the tree with solve3 → detect2 again (always on the ORIGINAL unmasked data) on the new clades; opts.rounds rounds.
+  // opts.keep: 'last' (flags of the last round), 'persist' (only flags found in every round), 'union' (any round).
+  // opts.det = detect2 options. Returns { flags, sol (solve3 on the final masked data), history }. Opt-in only.
+  function detectIter(data, opts) {
+    const o = Object.assign({ rounds: 2, keep: 'last', det: { maxOut: 0, rare: 1 } }, opts); const key = (f) => f.lang + '|' + f.m;
+    let sol = o.sol0 || S.solve3(data); const hist = []; let flags = [];
+    for (let r = 0; r < o.rounds; r++) {
+      const cur = detect2(data, sol.clades, o.det); hist.push(cur);
+      if (o.keep === 'last') flags = cur;
+      else {
+        const sets = hist.map((h) => new Set(h.map(key))); const byKey = new Map(); for (const h of hist) for (const f of h) byKey.set(key(f), f);
+        flags = [...byKey.entries()].filter(([k]) => (o.keep === 'union' ? sets.some((st) => st.has(k)) : sets.every((st) => st.has(k)))).map(([, f]) => f);
+      }
+      const prev = JSON.stringify(sol.clades);
+      sol = S.solve3(mask(data, flags, sol.clades, { missing: true }));
+      if (r > 0 && JSON.stringify(sol.clades) === prev && o.keep === 'last') break; // converged
+    }
+    return { flags, sol, history: hist };
+  }
+  const API = { detect, detect2, detectIter, mask };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumLoans = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -1539,7 +1640,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
       cladeHit: 'subgroup also in the true tree', cladeMiss: 'subgroup not in the true tree', cladeFound: 'found by the bot', cladeMissed: 'missed by the bot',
       treeScore: (tp, nI, nT) => `Subgroups: ${tp} of ${nI} inferred are real · ${tp} of ${nT} real ones found (green = match, red = no match).`,
-      botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, playAll: '▶ hear the change', playTitle: 'Plays every stage of the word in order (synthetic voice, a rough approximation)', sayTitle: 'tap to hear this form', botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`,
+      botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, playAll: '▶ hear the change', playTitle: 'Plays every stage of the word in order (synthetic voice, a rough approximation)', sayTitle: 'tap to hear this form', botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`, susLine: (n, x, y, z) => `Bot suspects ${n} loan${n === 1 ? '' : 's'}: ${x} right, ${y} wrong, ${z} missed`, susTitle: 'The linguist bot suspects a loanword here: the word matches a language from another branch (almost) exactly but has rare, irregular sound correspondences with its closest sister. It only sees the word lists.', susLineTitle: '🔍 badge in the cognate table = suspected by the bot (dotted purple); dashed orange ⇠ = true loan. right = also a true loan, wrong = not a loan, missed = true loan the bot did not flag.', susBadge: (d) => ' (bot guess: from ' + d + ')',
       botGuess: 'bot', truth: 'truth', pts: 'score' },
     de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
       seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', cognates: 'Tabelle der verwandten Wörter',
@@ -1559,7 +1660,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
       cladeHit: 'Untergruppe auch im echten Stammbaum', cladeMiss: 'Untergruppe nicht im echten Stammbaum', cladeFound: 'vom Bot gefunden', cladeMissed: 'vom Bot verpasst',
       treeScore: (tp, nI, nT) => `Untergruppen: ${tp} von ${nI} erschlossenen sind echt · ${tp} von ${nT} echten gefunden (grün = passt, rot = passt nicht).`,
-      botStress: (k, sure, alt, ok) => `Betonungsregel des Bots: ${k} ${sure ? '(sicher)' : `(unsicher: vielleicht ${alt} – die Daten entscheiden kaum)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Hervorgehoben: die ${n} Tochtersprachen von ${g} (Ursprache antippen zum Aufheben)`, playAll: '▶ Wandel anhören', playTitle: 'Spielt alle Stufen des Worts nacheinander ab (künstliche Stimme, nur eine grobe Annäherung)', sayTitle: 'antippen zum Anhören', botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`,
+      botStress: (k, sure, alt, ok) => `Betonungsregel des Bots: ${k} ${sure ? '(sicher)' : `(unsicher: vielleicht ${alt} – die Daten entscheiden kaum)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Hervorgehoben: die ${n} Tochtersprachen von ${g} (Ursprache antippen zum Aufheben)`, playAll: '▶ Wandel anhören', playTitle: 'Spielt alle Stufen des Worts nacheinander ab (künstliche Stimme, nur eine grobe Annäherung)', sayTitle: 'antippen zum Anhören', botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`, susLine: (n, x, y, z) => `Der Bot vermutet ${n} Lehnw${n === 1 ? 'ort' : 'örter'}: ${x} richtig, ${y} falsch, ${z} übersehen`, susTitle: 'Der Linguistik-Bot vermutet hier ein Lehnwort: Das Wort passt (fast) genau zu einer Sprache aus einem anderen Zweig, zeigt aber zur nächsten Schwestersprache seltene, unregelmässige Lautentsprechungen. Er sieht nur die Wortlisten.', susLineTitle: '🔍 in der Tabelle = vom Bot vermutet (lila gepunktet); orange gestrichelt ⇠ = echtes Lehnwort. richtig = wirklich entlehnt, falsch = kein Lehnwort, übersehen = echtes Lehnwort, das der Bot nicht gefunden hat.', susBadge: (d) => ' (Vermutung des Bots: aus ' + d + ')',
       botGuess: 'Bot', truth: 'Wahrheit', pts: 'Punkte' },
   };
   const MEAN_DE = { water: 'Wasser', fire: 'Feuer', mother: 'Mutter', father: 'Vater', stone: 'Stein', two: 'zwei', three: 'drei',
@@ -1598,13 +1699,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function renderAll() { renderTree(); renderRules(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
 
   // ---------- the linguist bot (solver v3 + inferred tree), computed from observe(fam) only ----------
-  const S = window.SprachbaumSolver, TI = window.SprachbaumTree;
+  const S = window.SprachbaumSolver, TI = window.SprachbaumTree, LN = window.SprachbaumLoans;
   let botCache = null;
   const ckey = (a) => a.slice().sort((x, y) => x - y).join(',');
   function bot() {
     if (!S || !TI) return null;
-    if (botCache && botCache.seed === fam.seed) return botCache;
-    const sol = S.solve3(S.observe(fam)); const leaves = E.leavesOf(fam.tree); const ix = new Map(leaves.map((l, i) => [l, i]));
+    if (botCache && botCache.fam === fam) return botCache;
+    const data = S.observe(fam); const sol = S.solve3(data); const leaves = E.leavesOf(fam.tree); const ix = new Map(leaves.map((l, i) => [l, i]));
     const truth = []; for (const n of E.nodesOf(fam.tree)) { const c = E.leavesOf(n).map((l) => ix.get(l)); if (c.length >= 2 && c.length < leaves.length && !truth.some((x) => ckey(x) === ckey(c))) truth.push(c); }
     const words = {}; let sum = 0, exact = 0;
     for (const m of fam.meanings) {
@@ -1612,7 +1713,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       const r = P.scoreGuess(form, fam.tree.lexicon[m], fam.proto.stress); words[m] = { form, score: r.score, result: r };
       sum += r.score; if (r.score === 100) exact++;
     }
-    botCache = { seed: fam.seed, sol, leaves, truth, words, avg: Math.round(sum / fam.meanings.length), exact, tree: TI.scoreClades(sol.clades, truth) };
+    // step 6e: with contact ON the bot also flags suspected loans (loans.detect2 'r1 out0' on its own clades; tree/recon unchanged)
+    let sus = null;
+    if (contactOn && LN && (fam.contacts || []).length) {
+      const fl = LN.detect2(data, sol.clades, { maxOut: 0, rare: 1 }); const truthL = new Set(); leaves.forEach((l, i) => { for (const m of fam.meanings) if (l.replaced && l.replaced[m] && l.replaced[m].kind === 'loan') truthL.add(i + '|' + m); });
+      const map = new Map(fl.map((f) => [f.lang + '|' + f.m, f])); let tp = 0; for (const k of map.keys()) if (truthL.has(k)) tp++;
+      let fn = 0; for (const k of truthL) if (!map.has(k)) fn++;
+      sus = { map, n: map.size, tp, fp: map.size - tp, fn };
+    }
+    botCache = { fam, seed: fam.seed, sus, sol, leaves, truth, words, avg: Math.round(sum / fam.meanings.length), exact, tree: TI.scoreClades(sol.clades, truth) };
     return botCache;
   }
   function renderBot() {
@@ -1644,6 +1753,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const tt = $('botTrue'); tt.textContent = ''; tt.append(tnode(fam.tree));
     $('botTreeScore').textContent = t('treeScore')(b.tree.tp, b.tree.nI, b.tree.nT);
     const sc = $('botScore'); sc.textContent = ''; sc.append(el('span', 'score', t('botAvg')(b.avg, b.exact, fam.meanings.length)));
+    if (b.sus) { const sl = el('div', 'meta sus-line', t('susLine')(b.sus.n, b.sus.tp, b.sus.fp, b.sus.fn)); sl.id = 'botSus'; sl.title = t('susLineTitle'); sc.append(sl); }
     if (b.sol.stressRule) sc.append(el('div', 'meta', t('botStress')(t('stress')[b.sol.stressRule], b.sol.stressSure, t('stress')[b.sol.stressAlt], b.sol.stressRule === fam.proto.stress)));
     const tab = $('botTab'); tab.textContent = '';
     const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('botGuess')), el('th', null, '*' + t('truth')), el('th', null, t('pts')));
@@ -1701,7 +1811,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('proto')));
     leaves.forEach((l) => { const th = el('th', ((l.id === selId ? 'sel' : '') + gc(l)).trim() || null, l.name); hr.append(th); });
     const thead = el('thead'); thead.append(hr); tab.append(thead);
-    const tb = el('tbody');
+    const tb = el('tbody'); const bs = contactOn ? (bot() || {}).sus : null;
     for (const m of fam.meanings) {
       const tr = el('tr');
       tr.append(el('td', 'm', mean(m)), el('td', 'p ipa', '*' + E.fmt(fam.tree.lexicon[m])));
@@ -1711,6 +1821,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         const td = el('td', 'w ipa' + gc(l) + (ci ? ' nc cs' + (((ci - 1) % 4) + 1) : ''), E.fmt(l.lexicon[m]));
         if (ci) { td.append(el('sup', 'cm', String.fromCharCode(97 + ci))); }
         const lr = l.replaced && l.replaced[m]; if (lr && lr.kind === 'loan') { td.classList.add('loan'); td.title = t('loanCell')(lr.fromName); }
+        const sf = bs && bs.map.get(leaves.indexOf(l) + '|' + m);
+        if (sf) { td.classList.add('sus'); const bd = el('span', 'susb', '🔍'); bd.title = t('susTitle') + t('susBadge')(leaves[sf.donor].name); td.append(bd); td.title = (td.title ? td.title + ' · ' : '') + t('susTitle'); }
         const key = { id: l.id, m };
         td.addEventListener('mouseenter', () => renderDeriv(key));
         td.addEventListener('mouseleave', () => renderDeriv(pinned));
