@@ -71,6 +71,9 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .play { margin-left:.6rem; font-size:.8rem; background:#4a6b4f; color:#fff; border:0; border-radius:.3rem; padding:.15rem .5rem; cursor:pointer; }
 #deriv .say { cursor:pointer; border-bottom:1px dotted rgba(255,255,255,.4); }
 #deriv .step.playing .form { color:#ffd66e; }
+#secPuzzle .play { margin:.3rem .4rem .3rem 0; font-size:.8rem; background:#4a6b4f; color:#fff; border:0; border-radius:.3rem; padding:.2rem .6rem; cursor:pointer; }
+#secPuzzle .say { cursor:pointer; border-bottom:1px dotted rgba(255,255,255,.4); }
+#secPuzzle li.playing .ipa { color:#ffd66e; }
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
@@ -1714,7 +1717,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   const PT = {
     en: { title: (m) => `Reconstruct the proto-word for «${m}»`,
       intro: 'These are the words for this meaning in the living languages. Most of them go back to one hidden proto-word. Type your reconstruction (ˈ before the stressed syllable is optional, a bonus).',
-      notCog: 'not cognate', check: 'Check', hint: (i) => `Hint ${i}/3`, noHints: 'No more hints', newPz: 'New puzzle',
+      notCog: 'not cognate', check: 'Check', hint: (i) => `Hint ${i}/3`, noHints: 'No more hints', newPz: 'New puzzle', pzPlayAll: '▶ hear the daughters', pzPlayTitle: 'Plays every daughter word in turn (synthetic voice) — listen for what stays the same', hearGuess: '▶ your guess', hearAnswer: '▶ the answer',
       h1: (n) => `The proto-word has ${n} sounds (segments).`,
       h2: (l) => `Sound changes on the way to ${l}, in order:`,
       h3: (k, n) => `Correspondence set for sound ${k} of ${n} (∅ = lost):`,
@@ -1728,7 +1731,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       fair: (n) => `ⓘ Fair play: the bot rival works like a real linguist with the comparative method. It compares the full word lists (all ${n} meanings) of every living language to find the regular sound laws. You see only this one meaning plus the hints.` },
     de: { title: (m) => `Rekonstruiere das Urwort für «${m}»`,
       intro: 'Das sind die Wörter für diese Bedeutung in den heutigen Sprachen. Die meisten gehen auf ein verstecktes Urwort zurück. Tippe deine Rekonstruktion ein (ˈ vor der betonten Silbe ist freiwillig, ein Bonus).',
-      notCog: 'nicht verwandt', check: 'Prüfen', hint: (i) => `Tipp ${i}/3`, noHints: 'Keine Tipps mehr', newPz: 'Neues Rätsel',
+      notCog: 'nicht verwandt', check: 'Prüfen', hint: (i) => `Tipp ${i}/3`, noHints: 'Keine Tipps mehr', newPz: 'Neues Rätsel', pzPlayAll: '▶ Tochterwörter anhören', pzPlayTitle: 'Spielt alle Tochterwörter nacheinander (synthetische Stimme) – hör hin, was gleich bleibt', hearGuess: '▶ dein Vorschlag', hearAnswer: '▶ die Lösung',
       h1: (n) => `Das Urwort hat ${n} Laute (Segmente).`,
       h2: (l) => `Lautwandel auf dem Weg nach ${l}, der Reihe nach:`,
       h3: (k, n) => `Entsprechungsreihe für Laut ${k} von ${n} (∅ = verloren):`,
@@ -1770,10 +1773,14 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     sec.append(el('div', 'meta', pt('intro')));
     const fair = el('div', 'meta fair', pt('fair')(fam.meanings.length)); fair.id = 'pzFair'; sec.append(fair);
     const ul = el('ul', 'dlist');
+    const dNodes = [];
     for (const d of z.daughters) {
-      const li = el('li', d.cognate ? null : 'nc'); li.append(el('span', 'ipa', d.form), el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
-      ul.append(li);
+      const li = el('li', d.cognate ? null : 'nc'); const fm = el('span', 'ipa', d.form);
+      if (VO && d.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', () => { playTok++; playSegs(d.segs, d.segs.stress); }); }
+      li.append(fm, el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
+      ul.append(li); dNodes.push(li);
     }
+    if (VO) { const pb = el('button', 'play', pt('pzPlayAll')); pb.id = 'pzPlay'; pb.title = pt('pzPlayTitle'); pb.addEventListener('click', () => playChain(z.daughters.map((d) => ({ segs: d.segs, stress: d.segs.stress })), dNodes)); sec.append(pb); }
     sec.append(ul);
     // input + palette
     const row = el('div', 'guessrow'); const inp = el('input', 'ipa'); inp.id = 'pzIn'; inp.value = pz.guess;
@@ -1826,6 +1833,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     box.append(diff, el('div', 'meta', pt('legend')));
     if (r.parsed.unknown.length) box.append(el('div', 'meta', pt('unknown')(r.parsed.unknown.join(' '))));
     const ans = el('div'); ans.append(el('b', null, pt('answer') + ': '), el('span', 'ipa score', '*' + z.answer)); box.append(ans);
+    if (VO) { const hb = el('div', 'hear'); hb.id = 'pzHear';
+      if (r.parsed.segs.length) { const g = el('button', 'play', pt('hearGuess')); g.addEventListener('click', () => { playTok++; playSegs(r.parsed.segs, r.parsed.stress); }); hb.append(g); }
+      const a = el('button', 'play', pt('hearAnswer')); a.addEventListener('click', () => { playTok++; playSegs(z.target, z.target.stress); }); hb.append(a); box.append(hb); }
     const bb = bot();
     if (bb && bb.words[z.meaning]) {
       const bw = bb.words[z.meaning]; const br = P.scoreGuess(bw.form, z.target, z.stressKind);
