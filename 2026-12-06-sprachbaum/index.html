@@ -64,6 +64,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .form { font-size:1.15rem; }
 #deriv .rn { font-size:.7rem; opacity:.75; max-width:10rem; text-align:center; }
 #deriv .fed { font-size:.65rem; color:#9fd6a8; max-width:10rem; text-align:center; }
+#deriv .bled { font-size:.65rem; color:#e0a07a; max-width:10rem; text-align:center; }
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
@@ -717,14 +718,16 @@ function derivation(tree, nodeId, meaning) {
   // feeding (2026-12-06): a step is marked `fedBy` = the previous changing rule when it could NOT have applied to the
   // form before that rule (the earlier change created its input, e.g. compensatory lengthening → Great Vowel Shift)
   const same = (x, y) => x.join('') === y.join('') && x.stress === y.stress;
-  let last = null; // { rule, before }
+  // bleeding (2026-12-06): a later rule that leaves the form unchanged but WOULD have changed the form before the last
+  // change is listed in that change's step as `bleeds` (the earlier change removed its input)
+  let last = null; // { rule, before, step }
   for (const node of path.slice(Math.max(1, start))) for (const r of node.rules) {
     const w = applyRule(r, cur);
     if (!same(w, cur)) {
       const st = { form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
       if (last && same(applyRule(r, last.before), last.before)) st.fedBy = last.rule;
-      steps.push(st); last = { rule: r.name, before: cur };
-    }
+      steps.push(st); last = { rule: r.name, before: cur, step: st };
+    } else if (last && !same(applyRule(r, last.before), last.before)) (last.step.bleeds = last.step.bleeds || []).push(r.name);
     cur = w;
   }
   return steps;
@@ -1365,7 +1368,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'unchanged since the proto-language', meaning: 'meaning', proto: 'proto', bce: 'BCE', ce: 'CE', c: 'c.',
       in: 'in', from: 'from',
       cogLegend: 'Coloured cells with a letter are not cognate with the proto word: the word was replaced (new word or semantic shift). Same letter = same cognate set.',
-      newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
+      newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
@@ -1385,7 +1388,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'seit der Ursprache unverändert', meaning: 'Bedeutung', proto: 'Ursprache', bce: 'v. Chr.', ce: 'n. Chr.', c: 'um',
       in: 'in', from: 'aus',
       cogLegend: 'Farbige Zellen mit Buchstaben sind nicht mit dem Wort der Ursprache verwandt: Das Wort wurde ersetzt (neues Wort oder Bedeutungswandel). Gleicher Buchstabe = gleiche Wortfamilie.',
-      newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
+      newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
@@ -1562,6 +1565,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       st.append(el('span', 'rn', s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
       if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
+      if (s.bleeds) { const b = el('span', 'bled', t('bleeds')(s.bleeds.map(rn).join(', '))); b.title = t('bleedTitle'); st.append(b); }
       chain.append(st);
     });
     box.append(chain);
