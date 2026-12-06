@@ -104,6 +104,9 @@ body.pz { padding-bottom:2rem; }
 #deriv .step.reform .rn { color:#ffc9e8; font-weight:600; }
 .node .wr.rf { color:#8a4a6a; }
 .node.sel .wr.rf { color:#ffd8ec; }
+.node .wr.bw, .node .wr.nb { color:#2a6a5a; }
+.node.sel .wr.bw, .node.sel .wr.nb { color:#d0fff0; }
+#scriptMeta .bwsub { font-size:.75rem; color:#666; padding-left:1.2em; }
 #scriptMeta { color:#5a4a8a; }
 .dlist li .ipa.earhid { font-size:.95rem; font-style:italic; }
 .dlist li .pzspell { display:block; font-family: Georgia, "Noto Serif", serif; font-style:italic; font-size:.8rem; color:#5a4a8a; line-height:1.1; }
@@ -707,6 +710,7 @@ function buildFamily(seed, opts) {
   const contacts = opts.contact ? addContact(seed, root) : [];
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
   if (opts.writing) fam.scripts = addWriting(seed, root);
+  if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
   return fam;
 }
@@ -727,24 +731,36 @@ const SCRIPT_MAPS = {
 };
 const SCRIPT_NAMES = Object.keys(SCRIPT_MAPS);
 function transcribe(word, mapName) { // ˈ (stress) is never written; long vowels are doubled (aː → aa)
-  const m = SCRIPT_MAPS[mapName];
+  // mapName: a SCRIPT_MAPS name, or (step 7f) a borrowed letters object { sound: grapheme } covering every base sound
+  const obj = typeof mapName !== 'string'; const m = obj ? mapName : SCRIPT_MAPS[mapName];
   return word.map((s) => {
     if (m[s] !== undefined) return m[s];
     if (SEG[s] && SEG[s].long) { const b = SHORT[s]; const g = m[b] !== undefined ? m[b] : b; return g + g; }
+    if (obj && SEG[s] && SEG[s].diph) return SEG[s].parts.map((p) => (m[p] !== undefined ? m[p] : p)).join('');
     return s;
   }).join('');
 }
 // step 7b+: spelling fossils. Split a spelling into grapheme units (greedy longest match over the map's letters), align it with
 // the transcription of the CURRENT pronunciation (edit distance over units) and flag the units that no longer match.
 function graphemes(str, mapName) {
-  const units = [...new Set(Object.values(SCRIPT_MAPS[mapName] || {}))].filter((g) => [...g].length > 1).sort((a, b) => b.length - a.length);
+  const units = [...new Set(Object.values((typeof mapName === 'string' ? SCRIPT_MAPS[mapName] : mapName) || {}))].filter((g) => [...g].length > 1).sort((a, b) => b.length - a.length);
   const out = []; let i = 0;
   while (i < str.length) { const u = units.find((g) => str.startsWith(g, i)); if (u) { out.push(u); i += u.length; } else { const c = String.fromCodePoint(str.codePointAt(i)); out.push(c); i += c.length; } }
   return out;
 }
-function scriptMapOf(fam, id) { // the script a node writes in (its own or an ancestor's adoption), or null
+// the script entry that governs node id: the DEEPEST adoption on its path (7f: a nested borrowing replaces the outer script)
+function scriptEntryOf(scripts, byId, id) {
+  let best = null, bd = -1;
+  for (const x of scripts || []) { const p = byId[x.node] && pathTo(byId[x.node], id); if (p && byId[x.node].depth > bd) { best = x; bd = byId[x.node].depth; } }
+  return best;
+}
+function scriptMapOf(fam, id) { // the script (name) a node writes in (its own or an ancestor's adoption), or null
   if (!fam.scripts) return null; const byId = Object.fromEntries(nodesOf(fam.tree).map((n) => [n.id, n]));
-  const s = fam.scripts.find((x) => x.node === id || (byId[x.node] && pathTo(byId[x.node], id))); return s ? s.map : null;
+  const s = scriptEntryOf(fam.scripts, byId, id); return s ? s.map : null;
+}
+function scriptLettersOf(fam, id) { // what transcribe/graphemes/decode need: the borrowed letters object, else the script name
+  if (!fam.scripts) return null; const byId = Object.fromEntries(nodesOf(fam.tree).map((n) => [n.id, n]));
+  const s = scriptEntryOf(fam.scripts, byId, id); return s ? (s.letters || s.map) : null;
 }
 function fossilMarks(spelling, current, mapName) { // → [{ g, fossil }] over the spelling's graphemes; all false if spelling = transcription
   const a = graphemes(spelling, mapName); const now = transcribe(current, mapName);
@@ -810,7 +826,7 @@ function addWriting(seed, root) {
 }
 function fillLoanSpellings(root, scripts) {
   const byId = Object.fromEntries(nodesOf(root).map((n) => [n.id, n]));
-  const mapOf = (n) => { const s = scripts.find((x) => x.node === n.id || pathTo(byId[x.node], n.id)); return s ? s.map : null; };
+  const mapOf = (n) => { const s = scriptEntryOf(scripts, byId, n.id); return s ? (s.letters || s.map) : null; };
   for (const n of leavesOf(root)) for (const m of Object.keys(n.replaced)) {
     const r = n.replaced[m]; if (r.kind !== 'loan') continue;
     const d = byId[r.from]; const mp = mapOf(n);
@@ -829,17 +845,20 @@ function addReforms(seed, root, scripts) {
   const parentOf = new Map(); nodesOf(root).forEach((n) => n.children.forEach((c) => parentOf.set(c, n)));
   const byId = Object.fromEntries(nodesOf(root).map((n) => [n.id, n])); const reforms = [];
   for (const s of scripts) {
-    const desc = nodesOf(byId[s.node]).slice(1);
+    const desc = nodesOf(byId[s.node]).slice(1).filter((n) => scriptEntryOf(scripts, byId, n.id) === s); // 7f: not inside a nested script
+    const L = s.letters || s.map;
     if (!desc.length || !rng.chance(REFORM_RATE.chance)) continue;
     const d = rng.pick(desc); const step = rng.int(0, d.rules.length); const partial = rng.chance(REFORM_RATE.partial);
     const lex = evolve(preRuleLexicon(parentOf.get(d), d), d.rules.slice(0, step));
     const elig = Object.keys(d.lexicon).filter((m) => !(d.replaced[m] && d.replaced[m].kind === 'loan'));
     let ms = partial ? elig.filter(() => rng.chance(REFORM_RATE.partialWord)) : elig.slice();
     if (!ms.length && elig.length) ms = [rng.pick(elig)];
-    const changed = ms.filter((m) => d.spelling[m] !== transcribe(lex[m], s.map)).length;
-    for (const m of ms) d.spelling[m] = transcribe(lex[m], s.map);
+    const changed = ms.filter((m) => d.spelling[m] !== transcribe(lex[m], L)).length;
+    for (const m of ms) d.spelling[m] = transcribe(lex[m], L);
     d.reform = { step, map: s.map, partial, meanings: ms, year: d.year - Math.round((d.rules.length - step) / Math.max(1, d.rules.length) * 300) };
+    if (s.letters) d.reform.letters = s.letters;
     const down = (p) => p.children.forEach((c) => {
+      if (c.writing) return; // 7f: a nested script below keeps its own spellings
       for (const m of Object.keys(c.lexicon)) {
         const r = c.replaced[m];
         if (!r) c.spelling[m] = p.spelling[m]; else if (r.kind === 'shift') c.spelling[m] = p.spelling[r.from];
@@ -851,6 +870,89 @@ function addReforms(seed, root, scripts) {
   }
   fillLoanSpellings(root, scripts);
   return reforms;
+}
+// ---------- step 7f: borrowed scripts (opt-in: buildFamily(seed, { writing: true, borrowScripts: true })) ----------
+// A language that adopts writing may take over the script of a language in ANOTHER branch that was written EARLIER, with that
+// donor's letters as they are: the donor's alphabet = the graphemes for the sounds the donor had when IT adopted writing. A sound the
+// borrower has but the donor lacked is written with the letter of the nearest donor sound (featDist) → lossy spelling, mergers
+// (several sounds, one letter). (a) each adopter after the first (by adoption year) converts with chance BORROW_RATE.convert;
+// (b) with chance BORROW_RATE.nested one strict descendant of a written node switches to a borrowed DIFFERENT script at step k of
+// its own rules (script change: its spellings are replaced; nested writing nodes). Own rng stream; off → output unchanged.
+const BORROW_RATE = { convert: 0.5, nested: 0.5 };
+const PLACE_ORD = { lab: 0, dent: 1, alv: 2, pal: 3, vel: 4, glot: 5 }; const MANNER_ORD = { stop: 0, affr: 1, fric: 2, nasal: 4, lat: 5, rhot: 5, glide: 6 };
+const HEIGHT_ORD = { high: 0, mid: 1, low: 2 }; const BACK_ORD = { front: 0, central: 1, back: 2 };
+function featDist(a, b) { // small feature distance between two base sounds (same type ≪ different type)
+  const A = SEG[a], B = SEG[b]; if (a === b) return 0; if (!A || !B || A.type !== B.type) return 9;
+  if (A.type === 'C') return Math.min(2, Math.abs(PLACE_ORD[A.place] - PLACE_ORD[B.place])) + Math.min(2, Math.abs(MANNER_ORD[A.manner] - MANNER_ORD[B.manner])) + (A.voice === B.voice ? 0 : 1);
+  return Math.abs(HEIGHT_ORD[A.height] - HEIGHT_ORD[B.height]) + Math.abs(BACK_ORD[A.back] - BACK_ORD[B.back]) + (A.round === B.round ? 0 : 1);
+}
+const BASE_SOUNDS = Object.keys(SEG).filter((s) => !SEG[s].long && !SEG[s].diph);
+function inventoryOf(lex) { // base sounds used in a lexicon (long → short, diphthong → parts)
+  const inv = new Set(); for (const w of Object.values(lex)) for (const s of w) { if (!SEG[s]) continue; if (SEG[s].long) inv.add(SHORT[s]); else if (SEG[s].diph) SEG[s].parts.forEach((p) => inv.add(p)); else inv.add(s); }
+  return BASE_SOUNDS.filter((s) => inv.has(s));
+}
+// alphabet { donorSound: grapheme } → complete letters map over BASE_SOUNDS + via { sound: donorSound used instead }
+function borrowLetters(alphabet) {
+  const have = Object.keys(alphabet); const letters = {}, via = {};
+  for (const s of BASE_SOUNDS) {
+    if (alphabet[s] !== undefined) { letters[s] = alphabet[s]; continue; }
+    let best = null, bd = Infinity; for (const d of have) { const x = featDist(s, d); if (x < bd) { bd = x; best = d; } }
+    letters[s] = best === null ? s : alphabet[best]; if (best !== null) via[s] = best;
+  }
+  return { letters, via };
+}
+function addBorrowedScripts(seed, root, scripts) {
+  const rng = makeRng((seed * 2654435761 + 401) >>> 0);
+  const parentOf = new Map(); nodesOf(root).forEach((n) => n.children.forEach((c) => parentOf.set(c, n)));
+  const byId = Object.fromEntries(nodesOf(root).map((n) => [n.id, n]));
+  const related = (a, b) => !!(pathTo(a, b.id) || pathTo(b, a.id));
+  const lexAt = (n, step) => evolve(preRuleLexicon(parentOf.get(n), n), n.rules.slice(0, step));
+  const alphabetOf = (dn) => { const L = dn.writing.letters || dn.writing.map; return Object.fromEntries(inventoryOf(lexAt(dn, dn.writing.step)).map((s) => [s, transcribe([s], L)])); };
+  const adopt = (w, step, year, donor, nested) => {
+    const { letters, via } = borrowLetters(alphabetOf(donor)); const lex = lexAt(w, step); const inv = inventoryOf(lex);
+    const byLetter = {}; inv.forEach((s) => (byLetter[letters[s]] = byLetter[letters[s]] || []).push(s));
+    const mergers = Object.entries(byLetter).filter(([, ss]) => ss.length > 1).map(([letter, sounds]) => ({ letter, sounds }));
+    const substitutions = inv.filter((s) => via[s]).map((s) => ({ sound: s, as: via[s], letter: letters[s] }));
+    const replaces = nested ? scriptEntryOf(scripts, byId, w.id).node : undefined;
+    w.writing = { step, map: donor.writing.map, year, adoptedForms: Object.fromEntries(Object.keys(lex).map((m) => [m, lex[m].join('')])),
+      borrowedFrom: donor.id, borrowedFromName: donor.name, nested: !!nested, letters, mergers, substitutions };
+    for (const m of Object.keys(lex)) if (!(w.replaced[m] && w.replaced[m].kind === 'loan')) w.spelling[m] = transcribe(lex[m], letters);
+    const down = (p) => p.children.forEach((c) => {
+      for (const m of Object.keys(c.lexicon)) { const r = c.replaced[m];
+        if (!r) c.spelling[m] = p.spelling[m]; else if (r.kind === 'shift') c.spelling[m] = p.spelling[r.from]; else if (r.kind === 'new') c.spelling[m] = transcribe(r.form, letters); }
+      down(c);
+    });
+    down(w);
+    return { borrowedFrom: donor.id, borrowedFromName: donor.name, letters, nested: !!nested, ...(nested ? { replaces } : {}), mergers: mergers.length, substitutions: substitutions.length };
+  };
+  // (a) conversions, in adoption-year order (a donor may itself be a borrower: chains)
+  const order = scripts.slice().sort((a, b) => byId[a.node].writing.year - byId[b.node].writing.year || (a.node < b.node ? -1 : 1));
+  for (let i = 1; i < order.length; i++) {
+    const s = order[i]; const w = byId[s.node];
+    const donors = order.slice(0, i).map((x) => byId[x.node]).filter((d) => d.writing.year < w.writing.year && !related(d, w));
+    if (!donors.length || !rng.chance(BORROW_RATE.convert)) continue;
+    Object.assign(s, adopt(w, w.writing.step, w.writing.year, rng.pick(donors), false), { map: w.writing.map });
+  }
+  // (b) one nested script change
+  if (rng.chance(BORROW_RATE.nested)) {
+    const cands = [];
+    const origin = (n) => (n.writing.borrowedFrom ? origin(byId[n.writing.borrowedFrom]) : n); // a script's first writer (chains)
+    const sig = (n) => { const o = origin(n); return o.id + ':' + (n.writing.letters ? JSON.stringify(n.writing.letters) : n.writing.map); };
+    const donorsFor = (s, d, year) => scripts.map((x) => byId[x.node]).filter((dn) => dn.writing.year < year && !related(dn, d) && origin(dn) !== origin(byId[s.node]) && sig(dn) !== sig(byId[s.node]));
+    for (const s of scripts) for (const d of nodesOf(byId[s.node]).slice(1)) if (!d.writing && scriptEntryOf(scripts, byId, d.id) === s && donorsFor(s, d, d.year).length) cands.push([s, d]);
+    if (cands.length) {
+      const [s, d] = rng.pick(cands); let step = rng.int(0, d.rules.length);
+      const yearAt = (k) => d.year - Math.round((d.rules.length - k) / Math.max(1, d.rules.length) * 400);
+      if (!donorsFor(s, d, yearAt(step)).length) step = d.rules.length; // too early for any donor → adopt after the last rule
+      const year = yearAt(step); const donors = donorsFor(s, d, year);
+      if (donors.length) {
+        const donor = rng.pick(donors); const e = { node: d.id, nodeName: d.name, step, map: donor.writing.map, rules: d.rules.length };
+        Object.assign(e, adopt(d, step, year, donor, true)); scripts.push(e);
+      }
+    }
+  }
+  fillLoanSpellings(root, scripts);
+  return scripts;
 }
 // ---------- language contact / loanwords (step 6, opt-in: buildFamily(seed, { contact: true })) ----------
 // After the whole history, 1-2 living languages borrow a handful of ordinary (non-STABLE) words from a living language in
@@ -893,7 +995,8 @@ function toJSON(family) {
     marked: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, fmt(w)])),
     cognate: Object.assign({}, n.cog),
     replaced: Object.fromEntries(Object.entries(n.replaced).map(([m, r]) => [m, r.kind === 'new' ? { kind: 'new', form: r.form.join('') } : { kind: 'shift', from: r.from }])),
-    ...(n.spelling ? { spelling: Object.assign({}, n.spelling) } : {}), ...(n.writing ? { writing: { step: n.writing.step, map: n.writing.map, year: n.writing.year } } : {}),
+    ...(n.spelling ? { spelling: Object.assign({}, n.spelling) } : {}), ...(n.writing ? { writing: Object.assign({ step: n.writing.step, map: n.writing.map, year: n.writing.year },
+      n.writing.borrowedFrom ? { borrowedFrom: n.writing.borrowedFrom, borrowedFromName: n.writing.borrowedFromName, nested: n.writing.nested, letters: n.writing.letters, mergers: n.writing.mergers, substitutions: n.writing.substitutions } : {}) } : {}),
     ...(n.reform ? { reform: { step: n.reform.step, map: n.reform.map, partial: n.reform.partial, meanings: n.reform.meanings.slice(), year: n.reform.year } } : {}),
     children: n.children.map(conv) });
   const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
@@ -936,10 +1039,10 @@ function derivation(tree, nodeId, meaning) {
   // change is listed in that change's step as `bleeds` (the earlier change removed its input)
   let last = null; // { rule, before, step }
   // step 7a: a 'writing' marker step where the path's script was adopted (only if the word was already there)
-  const wmark = (node) => { steps.push(Object.assign(mk(cur, node, { kind: 'writing', map: node.writing.map, spelling: transcribe(cur, node.writing.map) }))); };
+  const wmark = (node) => { steps.push(Object.assign(mk(cur, node, { kind: 'writing', map: node.writing.map, spelling: transcribe(cur, node.writing.letters || node.writing.map) }), node.writing.borrowedFrom ? { borrowedFrom: node.writing.borrowedFrom, borrowedFromName: node.writing.borrowedFromName, nested: node.writing.nested } : {})); };
   for (const node of path.slice(Math.max(1, start))) for (let ri = 0; ri <= node.rules.length; ri++) {
     if (node.writing && node.writing.step === ri) wmark(node);
-    if (node.reform && node.reform.step === ri && node.reform.meanings.includes(meaning)) steps.push(mk(cur, node, { kind: 'reform', map: node.reform.map, spelling: transcribe(cur, node.reform.map), partial: node.reform.partial }));
+    if (node.reform && node.reform.step === ri && node.reform.meanings.includes(meaning)) steps.push(mk(cur, node, { kind: 'reform', map: node.reform.map, spelling: transcribe(cur, node.reform.letters || node.reform.map), partial: node.reform.partial }));
     if (ri === node.rules.length) break;
     const r = node.rules[ri];
     const w = applyRule(r, cur);
@@ -955,7 +1058,7 @@ function derivation(tree, nodeId, meaning) {
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
   buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
-  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, preRuleLexicon, addWriting, addReforms, REFORM_RATE, fillLoanSpellings };
+  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
@@ -1398,14 +1501,19 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function observe7(fam) {
     const d = observe(fam); d.spellings = {};
     for (const l of E.leavesOf(fam.tree)) { const mp = E.scriptMapOf(fam, l.id); if (!mp || !l.spelling) continue;
-      d.spellings[l.name] = { script: mp, words: Object.fromEntries(fam.meanings.map((m) => [m, l.spelling[m] == null ? null : l.spelling[m]])) }; }
+      d.spellings[l.name] = { script: mp, words: Object.fromEntries(fam.meanings.map((m) => [m, l.spelling[m] == null ? null : l.spelling[m]])) };
+      const L = E.scriptLettersOf(fam, l.id); if (typeof L !== 'string') d.spellings[l.name].letters = L; } // 7f: borrowed letters (known script)
     return d;
   }
   // read a spelling back through the inverse script map: greedy longest match over the script's letters; a letter that is also
   // a plain segment reads as itself (latin 'e' = e, not ə; germanic 'w' = w, not v); doubled vowel → long vowel; vowel pairs that
   // form a diphthong merge (ai, au, ei, ou). Lossy where the script is (ə/e, v/w, ts/z, hiatus vs diphthong).
-  const DEC = {};
-  function decoder(mapName) {
+  const DEC = {}; const DECO = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  function decoder(mapName) { // mapName: script name or (7f) a borrowed letters object; merged letters read as the first sound
+    if (typeof mapName !== 'string') { const c = DECO && DECO.get(mapName); if (c) return c; const inv = {};
+      for (const s of Object.keys(SEG)) if (!SEG[s].long && !SEG[s].diph && mapName[s] === s) inv[s] = s;
+      for (const [s, g] of Object.entries(mapName)) if (inv[g] === undefined) inv[g] = s;
+      const r = { inv, units: Object.keys(inv).sort((a, b) => b.length - a.length) }; if (DECO) DECO.set(mapName, r); return r; }
     if (DEC[mapName]) return DEC[mapName]; const M = E.SCRIPT_MAPS[mapName]; const inv = {};
     for (const s of Object.keys(SEG)) if (!SEG[s].long && !SEG[s].diph && E.transcribe([s], mapName) === s) inv[s] = s;
     for (const [s, g] of Object.entries(M)) if (inv[g] === undefined) inv[g] = s;
@@ -1425,7 +1533,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function augmentSpellings(data) {
     const sp = data.spellings || {}; const lang = data.languages.slice(); const pseudo = [];
     data.languages.forEach((l, i) => { const s = sp[l.name]; if (!s) return; const words = {}; let any = false;
-      for (const m of data.meanings) { const segs = s.words[m] ? decodeSpelling(s.words[m], s.script) : []; words[m] = segs.length ? { segs, stress: undefined } : null; if (segs.length) any = true; }
+      for (const m of data.meanings) { const segs = s.words[m] ? decodeSpelling(s.words[m], s.letters || s.script) : []; words[m] = segs.length ? { segs, stress: undefined } : null; if (segs.length) any = true; }
       if (any) { pseudo.push([i, lang.length]); lang.push({ name: l.name + '✎', words, pseudo: true }); } });
     return { data: Object.assign({}, data, { languages: lang }), pseudo };
   }
@@ -1916,6 +2024,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       in: 'in', from: 'from',
       cogLegend: 'Coloured cells with a letter are not cognate with the proto word: the word was replaced (new word or semantic shift). Same letter = same cognate set.',
       writing: 'Writing', writingTitle: 'Some languages adopt a script at some point; later sound changes leave the spelling behind (spelling fossils, like English knight)', scriptName: { latin: 'latin script', germanic: 'germanic script', hacek: 'háček script' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} adopts the ${s} before its first own rule (0 of ${n})` : `✎ ${x} adopts the ${s} after rule ${k} of ${n}`, writingStep: (sp) => `✎ writing adopted: ⟨${sp}⟩`, writingStepTitle: 'From here on the word is written like this. Later sound changes alter the pronunciation but not the spelling, so the written form keeps an older stage (a spelling fossil, like the silent k and gh in English knight).', spellTitle: 'written form (spelling); it can preserve an older pronunciation', fossilTitle: 'letter kept from older pronunciation',
+      borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Borrowed script: this language took over the letters of ${y}. Sounds the donor had no letter for are written with the nearest letter, so some letters stand for several sounds.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Script change: this language gave up the script inherited from ${w} and took over the letters of ${y}.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} borrows the script of ${y} (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} changes its script (before: the script of ${w})`, mergerMeta: (l) => '   letters for several sounds: ' + l, substMeta: (l) => '   missing letters replaced: ' + l, borrowStep: (y) => ` - borrowed from ${y}`, borrowStepTitle: (y) => ` The letters are borrowed from ${y}: sounds that ${y} had no letter for get the letter of the nearest sound, so the spelling can merge different sounds.`,
       reformTree: '✎↻ reform', reformTreeTitle: 'Spelling reform: this language later re-spelled its words to match the pronunciation of that time', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reforms its spelling (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`) + (pa ? ` - partial: ${w} word${w === 1 ? '' : 's'}` : ''), reformStep: (sp, pa) => `✎ spelling reform${pa ? ' (partial)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'A spelling reform: from here on the word is written the way it was pronounced at this moment. The old spelling fossils disappear; later sound changes start to leave the new spelling behind again. A partial reform re-spells only some of the words.',
       contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
@@ -1939,6 +2048,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       in: 'in', from: 'aus',
       cogLegend: 'Farbige Zellen mit Buchstaben sind nicht mit dem Wort der Ursprache verwandt: Das Wort wurde ersetzt (neues Wort oder Bedeutungswandel). Gleicher Buchstabe = gleiche Wortfamilie.',
       writing: 'Schrift', writingTitle: 'Manche Sprachen führen irgendwann eine Schrift ein; spätere Lautwandel ändern die Schreibung nicht mehr (Schreibfossilien, wie englisch knight)', scriptName: { latin: 'Lateinschrift', germanic: 'germanische Schrift', hacek: 'Háček-Schrift' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} übernimmt die ${s} vor ihrer ersten eigenen Regel (0 von ${n})` : `✎ ${x} übernimmt die ${s} nach Regel ${k} von ${n}`, writingStep: (sp) => `✎ Schrift eingeführt: ⟨${sp}⟩`, writingStepTitle: 'Ab hier wird das Wort so geschrieben. Spätere Lautwandel ändern die Aussprache, aber nicht die Schreibung; die geschriebene Form bewahrt also eine ältere Stufe (ein Schreibfossil, wie das stumme k und gh in englisch knight).', spellTitle: 'geschriebene Form (Schreibung); sie kann eine ältere Aussprache bewahren', fossilTitle: 'Buchstabe aus älterer Aussprache',
+      borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Entlehnte Schrift: Diese Sprache hat die Buchstaben von ${y} übernommen. Laute, für die es dort keinen Buchstaben gab, werden mit dem nächstliegenden Buchstaben geschrieben; manche Buchstaben stehen darum für mehrere Laute.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Schriftwechsel: Diese Sprache hat die von ${w} geerbte Schrift aufgegeben und die Buchstaben von ${y} übernommen.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} übernimmt die Schrift von ${y} (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} wechselt die Schrift (vorher: die Schrift von ${w})`, mergerMeta: (l) => '   Buchstaben für mehrere Laute: ' + l, substMeta: (l) => '   fehlende Buchstaben ersetzt: ' + l, borrowStep: (y) => ` – entlehnt von ${y}`, borrowStepTitle: (y) => ` Die Buchstaben sind von ${y} entlehnt: Laute, für die ${y} keinen Buchstaben hatte, bekommen den Buchstaben des nächstliegenden Lautes; so kann die Schreibung verschiedene Laute zusammenwerfen.`,
       reformTree: '✎↻ Reform', reformTreeTitle: 'Rechtschreibreform: Diese Sprache hat ihre Wörter später neu geschrieben, so wie man sie damals aussprach', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reformiert die Rechtschreibung (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`) + (pa ? ` – teilweise: ${w} ${w === 1 ? 'Wort' : 'Wörter'}` : ''), reformStep: (sp, pa) => `✎ Rechtschreibreform${pa ? ' (teilweise)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'Eine Rechtschreibreform: Ab hier wird das Wort so geschrieben, wie man es in diesem Moment aussprach. Die alten Schreibfossilien verschwinden; spätere Lautwandel lassen die neue Schreibung wieder hinter sich. Eine teilweise Reform schreibt nur einen Teil der Wörter neu.',
       contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
@@ -1981,7 +2091,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   let writingOn = false; try { writingOn = localStorage.getItem('sprachbaum-writing') === '1' || /writing=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
@@ -2073,12 +2183,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const p = fam.proto;
     $('proto').textContent = t('protoInfo')(p.consonants.join(' '), p.vowels.join(' '), p.syllable, t('stress')[p.stress]);
     const ul = $('tree'); ul.textContent = '';
+    const outerName = (n) => { const r = (fam.scripts || []).find((x) => x.node === n.id); const o = r && r.replaces && E.nodesOf(fam.tree).find((q) => q.id === r.replaces); return o ? o.name : '?'; };
     const build = (n) => {
       const li = el('li');
       const b = el('button', 'node' + (n.children.length ? '' : ' leaf') + (n.id === selId ? ' sel' : ''));
       b.append(el('span', 'nm', n.name), el('span', 'yr', yr(n.year)));
       for (const c of fam.contacts || []) if (c.to === n.id) { const ct = el('span', 'ct', t('ctTree')(c.fromName) + ' (' + c.meanings.length + ')'); ct.title = c.meanings.map(mean).join(', '); b.append(ct); }
-      if (n.writing) { const wt = el('span', 'wr', t('scriptTree')(t('scriptName')[n.writing.map] || n.writing.map)); wt.title = t('writingTitle'); b.append(wt); }
+      if (n.writing) { const sn = t('scriptName')[n.writing.map] || n.writing.map, w = n.writing; const bw = w.borrowedFrom ? (w.nested ? 'nb' : 'bw') : '';
+        const wt = el('span', 'wr' + (bw ? ' ' + bw : ''), w.borrowedFrom ? t(w.nested ? 'nestedTree' : 'borrowTree')(sn) : t('scriptTree')(sn));
+        wt.title = w.borrowedFrom ? (w.nested ? t('nestedTreeTitle')(w.borrowedFromName, outerName(n)) : t('borrowTreeTitle')(w.borrowedFromName)) : t('writingTitle'); b.append(wt); }
       if (n.reform) { const rt = el('span', 'wr rf', t('reformTree')); rt.title = t('reformTreeTitle'); b.append(rt); }
       b.addEventListener('click', () => { selId = n.id; renderTree(); renderRules(); renderTable(); });
       li.append(b);
@@ -2087,7 +2200,14 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     };
     ul.append(build(fam.tree));
     let sm = $('scriptMeta'); if (!sm) { sm = el('div', 'meta'); sm.id = 'scriptMeta'; ul.after(sm); }
-    sm.textContent = ''; for (const x of fam.scripts || []) sm.append(el('div', null, t('scriptMeta')(x.nodeName, t('scriptName')[x.map] || x.map, x.step, x.rules)));
+    sm.textContent = ''; for (const x of fam.scripts || []) { const sn = t('scriptName')[x.map] || x.map;
+      if (!x.borrowedFrom) { sm.append(el('div', null, t('scriptMeta')(x.nodeName, sn, x.step, x.rules))); continue; }
+      // step 7f web: borrowed script, merged letters, substitutions, nested script change
+      sm.append(el('div', 'bwmeta', t('borrowMeta')(x.nodeName, x.borrowedFromName, sn, x.step, x.rules)));
+      const nd = E.nodesOf(fam.tree).find((q) => q.id === x.node); const w = nd && nd.writing;
+      if (x.nested) { const r = E.nodesOf(fam.tree).find((q) => q.id === x.replaces); sm.append(el('div', 'bwmeta', t('nestedMeta')(x.nodeName, r ? r.name : x.replaces))); }
+      if (w && w.mergers && w.mergers.length) sm.append(el('div', 'bwsub', t('mergerMeta')(w.mergers.map((m) => `⟨${m.letter}⟩ = ${m.sounds.join(', ')}`).join(' · '))));
+      if (w && w.substitutions && w.substitutions.length) sm.append(el('div', 'bwsub', t('substMeta')(w.substitutions.map((u) => `${u.sound} → ⟨${u.letter}⟩`).join(' · ')))); }
     for (const x of fam.reforms || []) sm.append(el('div', 'rfmeta', t('reformMeta')(x.nodeName, t('scriptName')[x.map] || x.map, x.step, x.rules, x.partial, x.words)));
   }
 
@@ -2129,7 +2249,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         const td = el('td', 'w ipa' + gc(l) + (ci ? ' nc cs' + (((ci - 1) % 4) + 1) : ''), E.fmt(l.lexicon[m]));
         if (ci) { td.append(el('sup', 'cm', String.fromCharCode(97 + ci))); }
         const sp = l.spelling && l.spelling[m]; if (sp) { const se = el('span', 'spell'); se.title = t('spellTitle'); se.append('⟨');
-          const mp = E.scriptMapOf(fam, l.id); // step 7b+: letters kept from an older pronunciation
+          const mp = E.scriptLettersOf(fam, l.id); // step 7b+: letters kept from an older pronunciation
           (mp ? E.fossilMarks(sp, l.lexicon[m], mp) : [{ g: sp, fossil: false }]).forEach((u) => { if (u.fossil) { const f = el('span', 'fossil', u.g); f.title = t('fossilTitle'); se.append(f); } else se.append(u.g); });
           se.append('⟩'); td.append(se); }
         const lr = l.replaced && l.replaced[m]; if (lr && lr.kind === 'loan') { td.classList.add('loan'); td.title = t('loanCell')(lr.fromName); }
@@ -2187,9 +2307,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       if (VO && s.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', (ev) => { ev.stopPropagation(); playTok++; playSegs(s.segs, s.stress, 0, s.nodeId); }); }
       st.append(fm); nodes.push(st);
       if (s.kind === 'loan') st.title = t('loanTitle');
-      if (s.kind === 'writing') st.title = t('writingStepTitle');
+      if (s.kind === 'writing') st.title = t('writingStepTitle') + (s.borrowedFrom ? t('borrowStepTitle')(s.borrowedFromName) : '');
       if (s.kind === 'reform') st.title = t('reformStepTitle');
-      st.append(el('span', 'rn', s.kind === 'writing' ? t('writingStep')(s.spelling) : s.kind === 'reform' ? t('reformStep')(s.spelling, s.partial) : s.kind === 'loan' ? t('loanFrom')(s.donor) : s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
+      st.append(el('span', 'rn', s.kind === 'writing' ? t('writingStep')(s.spelling) + (s.borrowedFrom ? t('borrowStep')(s.borrowedFromName) : '') : s.kind === 'reform' ? t('reformStep')(s.spelling, s.partial) : s.kind === 'loan' ? t('loanFrom')(s.donor) : s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
       if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
       if (s.bleeds) { const b = el('span', 'bled', t('bleeds')(s.bleeds.map(rn).join(', '))); b.title = t('bleedTitle'); st.append(b); }
@@ -2283,7 +2403,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       li.append(fm);
       // step 7d: with Writing on, written daughters also show their spelling (hidden in ear mode until Check)
       const sp = writingOn && pzSpell(d); if (sp && !hide) { const se = el('span', 'spell pzspell'); se.title = t('spellTitle'); se.append('⟨');
-        const mp = E.scriptMapOf(fam, d.id); (mp ? E.fossilMarks(sp, d.segs, mp) : [{ g: sp, fossil: false }]).forEach((u) => { if (u.fossil) { const f = el('span', 'fossil', u.g); f.title = t('fossilTitle'); se.append(f); } else se.append(u.g); });
+        const mp = E.scriptLettersOf(fam, d.id); (mp ? E.fossilMarks(sp, d.segs, mp) : [{ g: sp, fossil: false }]).forEach((u) => { if (u.fossil) { const f = el('span', 'fossil', u.g); f.title = t('fossilTitle'); se.append(f); } else se.append(u.g); });
         se.append('⟩'); li.append(se); }
       if (sp) nSpell++;
       li.append(el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
