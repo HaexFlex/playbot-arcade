@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprachbaum</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#f7f4ec; --ink:#2b2a26; --mut:#7a7466; --acc:#2f6f5e; --acc2:#b5562b; --card:#fffdf7; --line:#cfc6b0; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); padding-bottom:9rem; }
+header { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; padding:.8rem 1rem; background:var(--acc); color:#fff; }
+header h1 { margin:0; font-size:1.3rem; letter-spacing:.02em; }
+header .sub { opacity:.85; font-size:.85rem; flex:1 1 12rem; }
+.controls { display:flex; gap:.4rem; align-items:center; flex-wrap:wrap; }
+.controls input { width:6.5rem; padding:.35rem .5rem; border:0; border-radius:6px; font:inherit; }
+button { font:inherit; padding:.35rem .7rem; border-radius:6px; border:1px solid rgba(0,0,0,.15); background:var(--card); color:var(--ink); cursor:pointer; }
+button.on { background:var(--acc2); color:#fff; }
+main { display:grid; grid-template-columns: minmax(16rem, 1fr) minmax(16rem, 1.3fr); gap:1rem; padding:1rem; max-width:80rem; margin:0 auto; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; padding:.6rem; } }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem; min-width:0; }
+section.wide { grid-column: 1 / -1; }
+h2 { margin:.1rem 0 .6rem; font-size:1.05rem; color:var(--acc); }
+.meta { color:var(--mut); font-size:.85rem; margin:.2rem 0 .6rem; }
+.meta.fair { border-left:3px solid var(--mut); padding-left:.5rem; font-style:italic; }
+.ipa { font-family: "Charis SIL", "Doulos SIL", "Gentium Plus", "Noto Serif", Georgia, serif; }
+/* tree */
+ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:1.1rem; }
+ul.tree { padding-left:0; }
+ul.tree ul { border-left:2px solid var(--line); margin-left:.45rem; }
+ul.tree li { position:relative; padding:.15rem 0 .15rem .5rem; }
+ul.tree ul > li::before { content:""; position:absolute; left:-1.1rem; top:1rem; width:1.4rem; border-top:2px solid var(--line); }
+.node { display:inline-flex; gap:.4rem; align-items:baseline; padding:.15rem .5rem; border-radius:6px; border:1px solid transparent; cursor:pointer; background:none; text-align:left; }
+.node:hover { border-color:var(--line); }
+.node.sel { background:var(--acc); color:#fff; }
+.node.sel .yr { color:#e6efe9; }
+.node .yr { color:var(--mut); font-size:.8rem; }
+.node.leaf .nm { font-weight:600; }
+/* rules */
+ol.rules { margin:.2rem 0; padding-left:1.4rem; }
+ol.rules li { margin:.35rem 0; }
+ol.rules .from { color:var(--mut); font-size:.8rem; }
+.rdesc { display:block; color:var(--acc2); }
+/* table */
+.scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+table { border-collapse:collapse; min-width:100%; }
+th, td { padding:.3rem .55rem; border-bottom:1px solid #ebe5d6; text-align:left; white-space:nowrap; }
+th { position:sticky; top:0; background:var(--card); font-size:.85rem; }
+th.sel { color:var(--acc2); }
+td.m { color:var(--mut); position:sticky; left:0; background:var(--card); }
+td.p { color:var(--acc); }
+td.w { cursor:pointer; }
+td.w:hover, td.w.hot { background:#f1e6cf; }
+td.nc { font-style:italic; }
+td.cs1 { background:#dcebf7; } td.cs2 { background:#e6f2dc; } td.cs3 { background:#f3e0ef; } td.cs4 { background:#eeeacd; }
+td.nc:hover, td.nc.hot { outline:2px solid var(--acc2); }
+sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1rem; font-weight:700; }
+#deriv .step.new .rn, #deriv .step.shift .rn { color:#f3c58a; opacity:1; }
+/* derivation panel */
+#deriv { position:fixed; left:0; right:0; bottom:0; background:#2b2a26; color:#f7f4ec; padding:.6rem 1rem; font-size:.95rem; min-height:4rem; box-shadow:0 -4px 14px rgba(0,0,0,.2); }
+#deriv .hint { opacity:.7; }
+#deriv .chain { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .4rem; margin-top:.2rem; }
+#deriv .step { display:inline-flex; flex-direction:column; align-items:center; }
+#deriv .form { font-size:1.15rem; }
+#deriv .rn { font-size:.7rem; opacity:.75; max-width:10rem; text-align:center; }
+#deriv .arr { opacity:.6; }
+#deriv b { color:#f3c58a; }
+/* puzzle mode */
+body.pz #secRules, body.pz #secCog, body.pz #secBot, body.pz #deriv { display:none; }
+body:not(.pz) #secPuzzle { display:none; }
+body.pz { padding-bottom:2rem; }
+#secPuzzle { grid-row:1; }
+.dlist { display:flex; flex-wrap:wrap; gap:.4rem; margin:.3rem 0 .7rem; padding:0; list-style:none; }
+.dlist li { background:#f1ead8; border-radius:8px; padding:.3rem .6rem; display:flex; flex-direction:column; }
+.dlist li .ipa { font-size:1.25rem; }
+.dlist li small { color:var(--mut); font-size:.75rem; }
+.dlist li.nc { opacity:.45; }
+.guessrow { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
+#pzIn { flex:1 1 10rem; font-size:1.3rem; padding:.35rem .6rem; border:1px solid var(--line); border-radius:6px; min-width:0; }
+.pal { display:flex; flex-wrap:wrap; gap:.3rem; margin:.5rem 0; }
+.pal button { min-width:2.6rem; min-height:2.6rem; font-size:1.2rem; padding:.2rem .4rem; }
+button.go { background:var(--acc); color:#fff; }
+.hints { margin:.6rem 0; } .hints ol { margin:.3rem 0; padding-left:1.3rem; } .hints li { margin:.25rem 0; }
+.hints .sm { font-size:.85rem; color:var(--mut); }
+.diff { display:flex; flex-wrap:wrap; gap:.25rem; margin:.5rem 0; }
+.seg { display:inline-flex; flex-direction:column; align-items:center; min-width:2.2rem; padding:.2rem .3rem; border-radius:6px; font-size:1.2rem; border:2px solid transparent; }
+.seg small { font-size:.7rem; color:var(--mut); }
+.seg.ok { background:#d8eed8; border-color:#7fb77f; } .seg.sub { background:#f6d8cc; border-color:#d0805c; }
+.seg.missing { border:2px dashed #b9ae95; color:var(--mut); } .seg.extra { background:#eee; text-decoration:line-through; color:var(--mut); }
+.score { font-size:1.4rem; font-weight:700; color:var(--acc2); }
+.stats { color:var(--mut); font-size:.9rem; margin-left:auto; }
+.pzderiv { margin:.3rem 0; font-size:.95rem; } .pzderiv .ipa { font-size:1.05rem; } .pzderiv .rn { color:var(--mut); font-size:.75rem; }
+/* bot linguist */
+h3 { margin:.6rem 0 .3rem; font-size:.95rem; color:var(--acc2); }
+.bottrees { display:grid; grid-template-columns:1fr 1fr; gap:.5rem 1rem; }
+@media (max-width: 520px) { .bottrees { grid-template-columns:1fr; } }
+.cl { display:inline-block; padding:.05rem .45rem; border-radius:6px; font-size:.85rem; }
+.cl.hit { background:#d8eed8; } .cl.miss { background:#f6d8cc; } .cl.root { background:#eee; }
+.lf { font-weight:600; padding:.05rem .3rem; }
+td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { background:#f6d8cc; }
+.vs { display:flex; flex-wrap:wrap; gap:.3rem 1.2rem; align-items:baseline; margin:.6rem 0 .2rem; padding:.5rem .7rem; background:#f1ead8; border-radius:8px; }
+.vs .score { font-size:1.2rem; }
+.toprow { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+</style>
+</head>
+<body>
+<header>
+  <a id="back" href="../" data-t="back" style="color:#fff;text-decoration:none;font-size:.9rem;opacity:.9"></a>
+  <h1>Sprachbaum</h1>
+  <span class="sub" data-t="subtitle"></span>
+  <div class="controls">
+    <label for="seed" data-t="seed"></label>
+    <input id="seed" type="number" min="1" step="1" value="1">
+    <button id="go" data-t="show"></button>
+    <button id="rnd" data-t="newSeed"></button>
+    <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
+    <button id="lang-en">EN</button><button id="lang-de">DE</button>
+  </div>
+</header>
+<main>
+  <section id="secPuzzle" class="wide"></section>
+  <section>
+    <h2 data-t="tree"></h2>
+    <div id="proto" class="meta"></div>
+    <ul id="tree" class="tree"></ul>
+  </section>
+  <section id="secRules">
+    <h2 id="rulesTitle"></h2>
+    <div id="rulesMeta" class="meta"></div>
+    <ol id="rules" class="rules"></ol>
+  </section>
+  <section class="wide" id="secBot">
+    <h2 data-t="botTitle"></h2>
+    <div class="meta" data-t="botIntro"></div>
+    <div class="bottrees">
+      <div><h3 data-t="botTree"></h3><ul id="botTree" class="tree"></ul></div>
+      <div><h3 data-t="trueTree"></h3><ul id="botTrue" class="tree"></ul></div>
+    </div>
+    <div id="botTreeScore" class="meta"></div>
+    <h3 data-t="botWords"></h3>
+    <div id="botScore" class="toprow"></div>
+    <div class="scroll"><table id="botTab"></table></div>
+  </section>
+  <section class="wide" id="secCog">
+    <h2 data-t="cognates"></h2>
+    <div class="meta" data-t="cognateHint"></div>
+    <div class="meta" data-t="cogLegend"></div>
+    <div class="scroll"><table id="cog"></table></div>
+  </section>
+</main>
+<div id="deriv"><span class="hint" data-t="derivHint"></span></div>
+<script>
+'use strict';
+// Sprachbaum engine, step 1: seeded proto-language + ordered sound changes + family tree.
+// Plain Node, no dependencies. Words are arrays of segment symbols; every symbol has a feature bundle.
+
+// ---------- seeded RNG (mulberry32) ----------
+function makeRng(seed) {
+  let a = (seed >>> 0) || 1;
+  const next = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const r = {
+    next,
+    int: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)),
+    pick: (arr) => arr[Math.floor(next() * arr.length)],
+    chance: (p) => next() < p,
+    shuffle: (arr) => { const b = arr.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; },
+  };
+  return r;
+}
+
+// ---------- phoneme feature table ----------
+// Consonants: place (lab, dent, alv, pal, vel, glot), manner (stop, affr, fric, nasal, lat, rhot, glide), voice.
+// Vowels: height (high, mid, low), back (front, central, back), round.
+const SEG = {};
+function C(sym, place, manner, voice) { SEG[sym] = { type: 'C', place, manner, voice }; }
+function V(sym, height, back, round, long) { SEG[sym] = { type: 'V', height, back, round, long: !!long }; }
+// diphthong = ONE vowel segment (one syllable nucleus) with its two parts; no height/back of its own, so feature-based
+// vowel rules (raising, umlaut, apocope ...) leave it alone; map rules and the step-2c templates handle it explicitly.
+function D(sym, v1, v2) { SEG[sym] = { type: 'V', diph: true, parts: [v1, v2] }; }
+C('p','lab','stop',false); C('b','lab','stop',true);
+C('t','alv','stop',false); C('d','alv','stop',true);
+C('k','vel','stop',false); C('g','vel','stop',true);
+C('f','lab','fric',false); C('v','lab','fric',true);
+C('θ','dent','fric',false); C('ð','dent','fric',true);
+C('s','alv','fric',false); C('z','alv','fric',true);
+C('ʃ','pal','fric',false); C('ʒ','pal','fric',true);
+C('x','vel','fric',false); C('ɣ','vel','fric',true);
+C('h','glot','fric',false);
+C('ts','alv','affr',false); C('dz','alv','affr',true);
+C('tʃ','pal','affr',false); C('dʒ','pal','affr',true);
+C('m','lab','nasal',true); C('n','alv','nasal',true); C('ɲ','pal','nasal',true); C('ŋ','vel','nasal',true);
+C('l','alv','lat',true); C('r','alv','rhot',true);
+C('j','pal','glide',true); C('w','lab','glide',true);
+V('i','high','front',false); V('y','high','front',true); V('u','high','back',true);
+V('e','mid','front',false); V('ø','mid','front',true); V('o','mid','back',true);
+V('ə','mid','central',false); V('a','low','central',false);
+// step 2c: long vowels (one segment each, ː is part of the symbol) and diphthongs
+V('aː','low','central',false,true); V('eː','mid','front',false,true); V('iː','high','front',false,true);
+V('oː','mid','back',true,true); V('uː','high','back',true,true);
+D('ai','a','i'); D('au','a','u'); D('ei','e','i'); D('ou','o','u');
+const LONG = { a: 'aː', e: 'eː', i: 'iː', o: 'oː', u: 'uː' };
+const SHORT = Object.fromEntries(Object.entries(LONG).map(([k, v]) => [v, k]));
+
+const isV = (s) => SEG[s] && SEG[s].type === 'V';
+const isC = (s) => SEG[s] && SEG[s].type === 'C';
+const OBSTRUENT = ['stop', 'affr', 'fric'];
+
+// Find the symbol whose features equal base+change (null if the language has no such sound).
+function withFeatures(sym, change) {
+  const want = Object.assign({}, SEG[sym], change);
+  for (const s of Object.keys(SEG)) {
+    const f = SEG[s]; let ok = true;
+    for (const k of Object.keys(want)) if (f[k] !== want[k]) { ok = false; break; }
+    if (ok) return s;
+  }
+  return null;
+}
+
+// ---------- matching ----------
+// A "cond" is: '#' (word edge), 'V', 'C', 'C*' (zero or more consonants), or a feature object
+// whose values may be a single value or an array of allowed values (e.g. {manner:['stop','affr']}).
+function segMatches(sym, cond) {
+  if (cond === 'V') return isV(sym);
+  if (cond === 'C') return isC(sym);
+  const f = SEG[sym]; if (!f) return false;
+  for (const k of Object.keys(cond)) {
+    const want = cond[k];
+    if (Array.isArray(want) ? !want.includes(f[k]) : f[k] !== want) return false;
+  }
+  return true;
+}
+function sideMatches(word, idx, dir, conds) {
+  let pos = idx + dir;
+  for (const c of conds || []) {
+    if (c === 'C*') { while (pos >= 0 && pos < word.length && isC(word[pos])) pos += dir; continue; }
+    if (c === '#') { if (pos >= 0 && pos < word.length) return false; continue; }
+    if (pos < 0 || pos >= word.length) return false;
+    if (!segMatches(word[pos], c)) return false;
+    pos += dir;
+  }
+  return true;
+}
+
+// ---------- applying one rule ----------
+// rule = { id, name, desc, target: cond, change: {features} | {map:{a:'b'}} | 'delete',
+//          left: [conds nearest-first], right: [conds nearest-first], minVowels?, exceptLeft? }
+// Applied simultaneously over the word (all matches read the input form). If the result
+// would have no vowel the word keeps its old form (a "pronounceability" guard).
+// Stress: a word may carry `word.stress` = index of its stressed vowel (a parallel index, so words stay plain
+// segment arrays). Rules with `unstressedOnly` (reduction, syncope, apocope) skip the stressed vowel; the index is
+// remapped through deletions; a rule with change 'stress' re-assigns stress by a new fixed-stress rule (stress shift).
+const STRESS_RULES = ['initial', 'penult', 'final'];
+function computeStress(word, kind) {
+  const vs = []; word.forEach((s, i) => { if (isV(s)) vs.push(i); });
+  if (!vs.length) return undefined;
+  if (kind === 'final') return vs[vs.length - 1];
+  if (kind === 'penult') return vs.length > 1 ? vs[vs.length - 2] : vs[0];
+  return vs[0];
+}
+function withStress(word, idx) { if (idx !== undefined) word.stress = idx; return word; }
+// IPA-style display: ˈ before the stressed syllable (onset = last consonant before the vowel, or stop+liquid);
+// monosyllables stay unmarked, as in IPA practice.
+function fmt(word) {
+  const si = word.stress;
+  if (si === undefined || word.filter(isV).length < 2) return word.join('');
+  let k = si;
+  if (k > 0 && isC(word[k - 1])) {
+    k--;
+    if (k > 0 && isC(word[k - 1]) && SEG[word[k - 1]].manner === 'stop' && ['lat', 'rhot'].includes(SEG[word[k]].manner)) k--;
+  }
+  let pv = si - 1; while (pv >= 0 && !isV(word[pv])) pv--;
+  if (k <= pv) k = pv + 1; // never cross the previous vowel
+  return word.slice(0, k).join('') + 'ˈ' + word.slice(k).join('');
+}
+function applyRule(rule, word) {
+  const vowels = word.filter(isV).length;
+  if (rule.minVowels && vowels < rule.minVowels) return word;
+  if (rule.change === 'stress') {
+    if (word.stress === undefined) return word;
+    const ns = computeStress(word, rule.stressRule);
+    return ns === word.stress ? word : withStress(word.slice(), ns);
+  }
+  const out = []; const map = [];
+  let changed = false;
+  for (let i = 0; i < word.length; i++) {
+    const s = word[i];
+    map[i] = out.length;
+    if (!segMatches(s, rule.target) || !sideMatches(word, i, -1, rule.left) || !sideMatches(word, i, +1, rule.right) ||
+        (rule.exceptLeft && sideMatches(word, i, -1, rule.exceptLeft)) ||
+        (rule.unstressedOnly && i === word.stress) || (rule.stressedOnly && i !== word.stress)) { out.push(s); continue; }
+    if (rule.change === 'compLen') { // V C → Vː: the coda consonant (word[i+1], matched by right[0]) is lost, the vowel lengthens
+      const ln = LONG[s]; if (!ln) { out.push(s); continue; }
+      out.push(ln); changed = true; map[i + 1] = -1; i++; continue;
+    }
+    if (rule.change === 'delete') { changed = true; map[i] = -1; continue; }
+    if (rule.change === 'copyNext') { const n = word[i + 1]; out.push(n); changed = changed || n !== s; continue; }
+    let ns;
+    if (rule.change.map) ns = rule.change.map[s] || null; else ns = withFeatures(s, rule.change);
+    if (ns === null || ns === undefined) { out.push(s); continue; }
+    if (ns !== s) changed = true;
+    out.push(ns);
+  }
+  if (!changed) return word;
+  if (out.length === 0 || !out.some(isV)) return word;
+  if (word.stress !== undefined) {
+    let si = map[word.stress];
+    if (si === -1 || !isV(out[si])) { // stressed vowel lost (e.g. hiatus): stress moves to the nearest earlier vowel, else later
+      si = undefined;
+      for (let j = word.stress; j >= 0 && si === undefined; j--) if (map[j] >= 0 && isV(out[map[j]])) si = map[j];
+      for (let j = word.stress; j < word.length && si === undefined; j++) if (map[j] >= 0 && isV(out[map[j]])) si = map[j];
+    }
+    out.stress = si;
+  }
+  return out;
+}
+
+// ---------- sound-change templates (parameterized) ----------
+// Each template returns a rule given an rng. Names are short labels used in the tree printout.
+const VOI_STOP = { type: 'C', manner: 'stop', voice: true };
+const VL_STOP = { type: 'C', manner: 'stop', voice: false };
+const FRONT_V = { type: 'V', back: 'front' };
+const TEMPLATES = {
+  voicing: () => ({ name: 'intervocalic voicing', desc: 'p t k → b d g / V_V', target: VL_STOP, change: { voice: true }, left: ['V'], right: ['V'] }),
+  spirant: (r) => {
+    const all = r.chance(0.4);
+    return { name: all ? 'spirantization' : 'intervocalic spirantization', desc: (all ? 'b d g → v ð ɣ' : 'b d g → v ð ɣ / V_V'),
+      target: VOI_STOP, change: { map: { b: 'v', d: 'ð', g: 'ɣ' } }, left: all ? [] : ['V'], right: all ? [] : ['V'] };
+  },
+  palatal: (r) => {
+    const v = r.pick([
+      { name: 'velar palatalization', desc: 'k g → tʃ dʒ / _i e', target: { type: 'C', place: 'vel', manner: 'stop' }, change: { map: { k: 'tʃ', g: 'dʒ' } } },
+      { name: 'velar assibilation', desc: 'k g → ts dz / _i e', target: { type: 'C', place: 'vel', manner: 'stop' }, change: { map: { k: 'ts', g: 'dz' } } },
+      { name: 'coronal palatalization', desc: 't d s n → tʃ dʒ ʃ ɲ / _i', target: { type: 'C', place: 'alv', manner: ['stop', 'fric', 'nasal'] }, change: { map: { t: 'tʃ', d: 'dʒ', s: 'ʃ', n: 'ɲ', z: 'ʒ' } }, high: true },
+    ]);
+    return { name: v.name, desc: v.desc, target: v.target, change: v.change, left: [], right: [v.high ? { type: 'V', back: 'front', height: 'high' } : FRONT_V] };
+  },
+  devoice: () => ({ name: 'final devoicing', desc: 'voiced obstruents → voiceless / _#', target: { type: 'C', manner: OBSTRUENT, voice: true }, change: { voice: false }, left: [], right: ['#'] }),
+  apocope: (r) => {
+    const onlyHigh = r.chance(0.35);
+    return { name: onlyHigh ? 'loss of final high vowels' : 'apocope', desc: (onlyHigh ? 'unstressed i u → ∅ / VC_#' : 'unstressed V → ∅ / VC_#'),
+      target: onlyHigh ? { type: 'V', height: 'high' } : { type: 'V', height: ['high', 'mid'] }, change: 'delete', left: ['C', 'V'], right: ['#'], minVowels: 2, unstressedOnly: true };
+  },
+  vshift: (r) => r.pick([
+    { name: 'mid vowel raising', desc: 'e o → i u', target: { type: 'V', height: 'mid', back: ['front', 'back'] }, change: { height: 'high' }, left: [], right: [] },
+    { name: 'a-fronting chain', desc: 'a → e, e → i', target: { type: 'V' }, change: { map: { a: 'e', e: 'i' } }, left: [], right: [] },
+    { name: 'a-rounding chain', desc: 'a → o, o → u', target: { type: 'V' }, change: { map: { a: 'o', o: 'u' } }, left: [], right: [] },
+    { name: 'high vowel lowering', desc: 'i u → e o', target: { type: 'V', height: 'high' }, change: { map: { i: 'e', u: 'o', y: 'ø' } }, left: [], right: [] },
+    { name: 'u-fronting', desc: 'u → y', target: { type: 'V' }, change: { map: { u: 'y' } }, left: [], right: [] },
+  ]),
+  cluster: (r) => r.chance(0.5)
+    ? { name: 'cluster simplification', desc: 'C → ∅ / V_C (first of two)', target: { type: 'C', manner: OBSTRUENT }, change: 'delete', left: ['V'], right: ['C'] }
+    : { name: 'regressive assimilation', desc: 'stop C → geminate (kt → tt)', target: { type: 'C', manner: 'stop' }, change: 'copyNext', left: ['V'], right: [{ type: 'C', manner: OBSTRUENT }] },
+  umlaut: () => ({ name: 'i-umlaut', desc: 'u o a → y ø e / _C*i', target: { type: 'V', back: ['back', 'central'], height: ['high', 'mid', 'low'] },
+    change: { map: { u: 'y', o: 'ø', a: 'e' } }, left: [], right: ['C*', { type: ['V', 'C'], place: 'pal', back: undefined }].slice(0, 1).concat([{ type: 'V', height: 'high', back: 'front' }]) }),
+  grimm: () => ({ name: 'stop spirantization (Grimm-like)', desc: 'p t k → f θ x (not after s)', target: VL_STOP, change: { map: { p: 'f', t: 'θ', k: 'x' } }, left: [], right: [], exceptLeft: [{ type: 'C', manner: 'fric' }] }),
+  debuccal: (r) => r.chance(0.5)
+    ? { name: 's-debuccalization', desc: 's → h / #_V', target: { type: 'C', place: 'alv', manner: 'fric', voice: false }, change: { map: { s: 'h' } }, left: ['#'], right: ['V'] }
+    : { name: 'h-loss', desc: 'h x → ∅ / V_', target: { type: 'C', manner: 'fric', place: ['glot', 'vel'], voice: false }, change: 'delete', left: ['V'], right: [] },
+  rhotacism: () => ({ name: 'rhotacism', desc: 's z → r / V_V', target: { type: 'C', place: 'alv', manner: 'fric' }, change: { map: { s: 'r', z: 'r' } }, left: ['V'], right: ['V'] }),
+  reduction: (r) => (r.chance(0.6)
+    ? { name: 'final vowel reduction', desc: 'unstressed V → ə / VC_#', target: { type: 'V', height: ['low', 'mid', 'high'] }, change: { map: { a: 'ə', e: 'ə', o: 'ə', i: 'ə', u: 'ə' } }, left: ['C', 'V'], right: ['#'], minVowels: 2, unstressedOnly: true }
+    : { name: 'unstressed vowel reduction', desc: 'unstressed a e o → ə', target: { type: 'V', height: ['low', 'mid'] }, change: { map: { a: 'ə', e: 'ə', o: 'ə' } }, left: [], right: [], minVowels: 2, unstressedOnly: true }),
+  syncope: () => ({ name: 'syncope', desc: 'unstressed V → ∅ / VC_CV', target: { type: 'V', height: ['high', 'mid'] }, change: 'delete', left: ['C', 'V'], right: ['C', 'V'], minVowels: 3, unstressedOnly: true }),
+  stress: (r) => { const k = r.pick(STRESS_RULES);
+    return { name: 'stress shift', desc: `stress → ${k === 'penult' ? 'penultimate' : k} syllable`, target: 'V', change: 'stress', stressRule: k, left: [], right: [] }; },
+  nasassim: () => ({ name: 'nasal place assimilation', desc: 'n → m / _labial, ŋ / _velar', target: { type: 'C', manner: 'nasal' }, change: { map: { n: 'm' } }, left: [], right: [{ type: 'C', place: 'lab' }] }),
+  glide: (r) => r.chance(0.5)
+    ? { name: 'w-fortition', desc: 'w → v', target: { type: 'C', manner: 'glide', place: 'lab' }, change: { map: { w: 'v' } }, left: [], right: [] }
+    : { name: 'j-fortition', desc: 'j → dʒ / #_', target: { type: 'C', manner: 'glide', place: 'pal' }, change: { map: { j: 'dʒ' } }, left: ['#'], right: [] },
+  finalC: (r) => r.chance(0.5)
+    ? { name: 'loss of final consonants', desc: 'C → ∅ / V_#', target: { type: 'C', manner: ['stop', 'fric', 'affr', 'nasal'] }, change: 'delete', left: ['V'], right: ['#'] }
+    : { name: 'loss of final stops', desc: 'p t k d g b → ∅ / _#', target: { type: 'C', manner: 'stop' }, change: 'delete', left: ['V'], right: ['#'] },
+  liquid: (r) => r.chance(0.5)
+    ? { name: 'l → r merger', desc: 'l → r', target: { type: 'C', manner: 'lat' }, change: { map: { l: 'r' } }, left: [], right: [] }
+    : { name: 'r → l merger', desc: 'r → l', target: { type: 'C', manner: 'rhot' }, change: { map: { r: 'l' } }, left: [], right: [] },
+  lowering: (r) => r.pick([
+    { name: 'e-lowering', desc: 'e → a / _C#', target: { type: 'V', height: 'mid', back: 'front', round: false }, change: { map: { e: 'a' } }, left: [], right: ['C', '#'] },
+    { name: 'o-unrounding', desc: 'o → a', target: { type: 'V', height: 'mid', back: 'back' }, change: { map: { o: 'a' } }, left: [], right: [] },
+    { name: 'u-lowering', desc: 'u → o / _C', target: { type: 'V', height: 'high', back: 'back' }, change: { map: { u: 'o' } }, left: [], right: ['C'] },
+  ]),
+  // ---- step 2c: vowel length + diphthongs ----
+  complen: (r) => r.pick([
+    { name: 'compensatory lengthening (s-loss)', desc: 'Vs → Vː / _C (Latin *nisdus → nīdus)', target: { type: 'V', long: false }, change: 'compLen', left: [], right: [{ type: 'C', place: 'alv', manner: 'fric' }, 'C'] },
+    { name: 'compensatory lengthening (nasal loss)', desc: 'Vn Vm → Vː / _fricative (Germanic *gans → gōs)', target: { type: 'V', long: false }, change: 'compLen', left: [], right: [{ type: 'C', manner: 'nasal' }, { type: 'C', manner: 'fric' }] },
+    { name: 'compensatory lengthening (r-loss)', desc: 'Vr → Vː / _C (non-rhotic English car, cart)', target: { type: 'V', long: false }, change: 'compLen', left: [], right: [{ type: 'C', manner: 'rhot' }, 'C'] },
+    { name: 'compensatory lengthening (coda loss)', desc: 'V + coda n s r l → Vː / _C', target: { type: 'V', long: false }, change: 'compLen', left: [], right: [{ type: 'C', manner: ['nasal', 'fric', 'rhot', 'lat'], place: 'alv' }, 'C'] },
+  ]),
+  monoph: (r) => (r.chance(0.6)
+    ? { name: 'monophthongization', desc: 'ai au ei ou → eː oː iː uː (Latin ae → ē)', target: { type: 'V', diph: true }, change: { map: { ai: 'eː', au: 'oː', ei: 'iː', ou: 'uː' } }, left: [], right: [] }
+    : { name: 'conditioned monophthongization', desc: 'ai au → eː oː / _r h w + dentals (Old High German)', target: { type: 'V', diph: true }, change: { map: { ai: 'eː', au: 'oː' } }, left: [], right: [{ type: 'C', place: ['alv', 'dent', 'glot', 'vel'], manner: ['stop', 'fric', 'rhot', 'nasal'] }] }),
+  diphth: (r) => (r.chance(0.65)
+    ? { name: 'diphthongization (Great Vowel Shift)', desc: 'iː uː → ai au (Middle English mīs → mice)', target: { type: 'V', long: true, height: 'high' }, change: { map: { 'iː': 'ai', 'uː': 'au' } }, left: [], right: [] }
+    : { name: 'diphthongization of long mid vowels', desc: 'stressed eː oː → ei ou', target: { type: 'V', long: true, height: 'mid' }, change: { map: { 'eː': 'ei', 'oː': 'ou' } }, left: [], right: [], stressedOnly: true }),
+  shorten: (r) => (r.chance(0.5)
+    ? { name: 'unstressed shortening', desc: 'unstressed Vː → V', target: { type: 'V', long: true }, change: { map: SHORT }, left: [], right: [], unstressedOnly: true }
+    : { name: 'pre-cluster shortening', desc: 'Vː → V / _CC (Old English cēpte → kepte)', target: { type: 'V', long: true }, change: { map: SHORT }, left: [], right: ['C', 'C'] }),
+  lengthen: () => ({ name: 'open syllable lengthening', desc: 'stressed V → Vː / _CV (Middle English name)', target: { type: 'V', long: false, height: ['low', 'mid'] }, change: { map: LONG }, left: [], right: ['C', 'V'], stressedOnly: true, minVowels: 2 }),
+  hiatus: () => ({ name: 'hiatus resolution', desc: 'V → ∅ / V_ (second of two vowels)', target: { type: 'V' }, change: 'delete', left: ['V'], right: [] }),
+};
+// umlaut: simpler, explicit right context (C* then front high vowel)
+TEMPLATES.umlaut = () => ({ name: 'i-umlaut', desc: 'u o a → y ø e / _C*i', target: { type: 'V', back: ['back', 'central'], height: ['high', 'mid', 'low'] },
+  change: { map: { u: 'y', o: 'ø', a: 'e' } }, left: [], right: ['C*', { type: 'V', height: 'high', back: 'front' }] });
+const TEMPLATE_IDS = Object.keys(TEMPLATES);
+
+function makeRule(id, rng) { const r = TEMPLATES[id](rng); r.id = id; return r; }
+
+// ---------- proto-language ----------
+const MEANINGS = ['water', 'fire', 'mother', 'father', 'stone', 'two', 'three', 'one', 'eye', 'hand',
+  'foot', 'heart', 'sun', 'moon', 'star', 'night', 'day', 'tree', 'wolf', 'fish',
+  'bird', 'dog', 'name', 'blood', 'bone', 'salt', 'wind', 'snow', 'house', 'mountain',
+  'river', 'to eat', 'to drink', 'to see', 'to go', 'new', 'red', 'cold', 'people', 'tongue'];
+
+function makeProto(rng) {
+  const stops = ['p', 't', 'k'].concat(rng.shuffle(['b', 'd', 'g']).slice(0, rng.int(1, 3)));
+  const frics = ['s'].concat(rng.chance(0.5) ? ['h'] : []).concat(rng.chance(0.3) ? ['x'] : []);
+  const nasals = ['m', 'n'];
+  const res = rng.shuffle(['l', 'r', 'j', 'w']).slice(0, rng.int(2, 4));
+  const consonants = stops.concat(frics, nasals, res);
+  const vowels = ['a', 'i', 'u'].concat(rng.chance(0.7) ? ['e', 'o'] : (rng.chance(0.5) ? ['e'] : ['o']));
+  const liquids = res.filter((s) => s === 'l' || s === 'r');
+  const allowCoda = rng.chance(0.8);
+  const allowCluster = liquids.length > 0 && rng.chance(0.7);
+  const codas = ['n', 'm', 's'].concat(liquids, rng.chance(0.5) ? ['k', 't'] : []);
+  // weighted consonant pick: common consonants (stops, nasals) more often
+  const syll = (first) => {
+    const s = [];
+    if (!first || rng.chance(0.75)) {
+      const c = rng.chance(0.6) ? rng.pick(stops.concat(nasals)) : rng.pick(consonants);
+      s.push(c);
+      if (allowCluster && SEG[c].manner === 'stop' && rng.chance(0.15)) s.push(rng.pick(liquids));
+    }
+    s.push(rng.pick(vowels));
+    if (allowCoda && rng.chance(0.3)) s.push(rng.pick(codas));
+    return s;
+  };
+  const lexicon = {}; const seen = new Set();
+  for (const m of MEANINGS) {
+    let w; let tries = 0;
+    do {
+      const n = rng.chance(0.15) ? 1 : (rng.chance(0.7) ? 2 : 3);
+      w = []; for (let i = 0; i < n; i++) w.push(...syll(i === 0));
+      // avoid doubled identical consonants across syllable joins (e.g. n+n) in the proto
+      for (let i = 1; i < w.length; i++) if (w[i] === w[i - 1] && isC(w[i])) { w.splice(i, 1); i--; }
+      if (w.length < 2) w.push(rng.pick(vowels));
+      tries++;
+    } while (seen.has(w.join('')) && tries < 50);
+    seen.add(w.join('')); lexicon[m] = w;
+  }
+  // step 2c: some proto-languages have contrastive vowel length and/or diphthongs (own rng stream, modest rate)
+  const lrng = rng.lengthRng ? { next: rng.lengthRng, chance: (p) => rng.lengthRng() < p, pick: (a) => a[Math.floor(rng.lengthRng() * a.length)] } : null;
+  const longs = []; const diphs = [];
+  if (lrng) {
+    if (lrng.chance(0.5)) longs.push(...vowels.filter((v) => LONG[v]).map((v) => LONG[v]));
+    if (lrng.chance(0.4)) diphs.push(...['ai', 'au', 'ei', 'ou'].filter((d) => SEG[d].parts.every((p) => vowels.includes(p))));
+    for (const m of MEANINGS) {
+      const w = lexicon[m];
+      for (let i = 0; i < w.length; i++) {
+        if (!isV(w[i]) || isV(w[i - 1]) || isV(w[i + 1])) continue;
+        if (longs.length && LONG[w[i]] && lrng.chance(0.12)) w[i] = LONG[w[i]];
+        else if (diphs.length && lrng.chance(0.06)) { const ds = diphs.filter((d) => SEG[d].parts[0] === w[i]); if (ds.length) w[i] = lrng.pick(ds); }
+      }
+    }
+  }
+  // fixed stress rule of the proto-language (own rng stream, so the proto lexicon per seed stays as before)
+  const stress = STRESS_RULES[Math.floor((rng.stressRng || rng.next)() * 3)];
+  for (const m of MEANINGS) withStress(lexicon[m], computeStress(lexicon[m], stress));
+  return { consonants, vowels: vowels.concat(longs, diphs), syllable: (allowCluster ? '(C)(L)V' : '(C)V') + (allowCoda ? '(C)' : ''), stress, lexicon };
+}
+
+// de-CH names + descriptions of the sound-change templates (Swiss spelling: ss, never ß), keyed by the English name /
+// English description; the web view (app.js) shows them when the language is de. test.js checks completeness + no ß.
+const RULE_NAME_DE = {
+  'intervocalic voicing': 'Stimmhaftwerden zwischen Vokalen', 'intervocalic spirantization': 'Spirantisierung zwischen Vokalen',
+  'spirantization': 'Spirantisierung', 'velar palatalization': 'Palatalisierung der Velare', 'coronal palatalization': 'Palatalisierung der Koronale',
+  'velar assibilation': 'Assibilierung der Velare', 'final devoicing': 'Auslautverhärtung', 'apocope': 'Apokope',
+  'loss of final high vowels': 'Schwund hoher Endvokale', 'u-fronting': 'u-Fronting', 'a-rounding chain': 'a-Rundungskette',
+  'mid vowel raising': 'Hebung der mittleren Vokale', 'high vowel lowering': 'Senkung der hohen Vokale', 'a-fronting chain': 'a-Fronting-Kette',
+  'regressive assimilation': 'regressive Assimilation', 'cluster simplification': 'Vereinfachung von Konsonantengruppen', 'i-umlaut': 'i-Umlaut',
+  'stop spirantization (Grimm-like)': 'Spirantisierung der Verschlusslaute (wie bei Grimm)', 's-debuccalization': 's-Debukkalisierung', 'h-loss': 'h-Schwund',
+  'rhotacism': 'Rhotazismus', 'unstressed vowel reduction': 'Reduktion unbetonter Vokale', 'final vowel reduction': 'Reduktion der Endvokale',
+  'syncope': 'Synkope', 'stress shift': 'Betonungswechsel', 'nasal place assimilation': 'Ortsassimilation der Nasale',
+  'w-fortition': 'w-Verstärkung', 'j-fortition': 'j-Verstärkung', 'loss of final stops': 'Schwund auslautender Verschlusslaute',
+  'loss of final consonants': 'Schwund auslautender Konsonanten', 'l → r merger': 'Zusammenfall l → r', 'r → l merger': 'Zusammenfall r → l',
+  'o-unrounding': 'o-Entrundung', 'e-lowering': 'e-Senkung', 'u-lowering': 'u-Senkung',
+  'compensatory lengthening (s-loss)': 'Ersatzdehnung (s-Schwund)', 'compensatory lengthening (nasal loss)': 'Ersatzdehnung (Nasalschwund)',
+  'compensatory lengthening (r-loss)': 'Ersatzdehnung (r-Schwund)', 'compensatory lengthening (coda loss)': 'Ersatzdehnung (Kodaschwund)',
+  'monophthongization': 'Monophthongierung', 'conditioned monophthongization': 'bedingte Monophthongierung',
+  'diphthongization (Great Vowel Shift)': 'Diphthongierung (Grosse Vokalverschiebung)', 'diphthongization of long mid vowels': 'Diphthongierung langer mittlerer Vokale',
+  'unstressed shortening': 'Kürzung unbetonter Vokale', 'pre-cluster shortening': 'Kürzung vor Konsonantengruppen',
+  'open syllable lengthening': 'Dehnung in offener Silbe', 'hiatus resolution': 'Hiatustilgung',
+};
+const RULE_DESC_DE = {
+  'voiced obstruents → voiceless / _#': 'stimmhafte Obstruenten → stimmlos / _#',
+  'stop C → geminate (kt → tt)': 'Verschlusslaut + C → Doppelkonsonant (kt → tt)',
+  'p t k → f θ x (not after s)': 'p t k → f θ x (nicht nach s)',
+  'unstressed V → ∅ / VC_#': 'unbetonter V → ∅ / VC_#', 'unstressed i u → ∅ / VC_#': 'unbetontes i u → ∅ / VC_#',
+  'unstressed a e o → ə': 'unbetontes a e o → ə', 'unstressed V → ə / VC_#': 'unbetonter V → ə / VC_#',
+  'unstressed V → ∅ / VC_CV': 'unbetonter V → ∅ / VC_CV',
+  'stress → final syllable': 'Betonung → letzte Silbe', 'stress → penultimate syllable': 'Betonung → vorletzte Silbe', 'stress → initial syllable': 'Betonung → erste Silbe',
+  'n → m / _labial, ŋ / _velar': 'n → m / _Labial, ŋ / _Velar',
+  'C → ∅ / V_C (first of two)': 'C → ∅ / V_C (der erste von zwei)', 'V → ∅ / V_ (second of two vowels)': 'V → ∅ / V_ (der zweite von zwei Vokalen)',
+  'Vs → Vː / _C (Latin *nisdus → nīdus)': 'Vs → Vː / _C (Latein *nisdus → nīdus)',
+  'Vn Vm → Vː / _fricative (Germanic *gans → gōs)': 'Vn Vm → Vː / _Frikativ (Germanisch *gans → gōs)',
+  'Vr → Vː / _C (non-rhotic English car, cart)': 'Vr → Vː / _C (nichtrhotisches Englisch car, cart)',
+  'V + coda n s r l → Vː / _C': 'V + Koda n s r l → Vː / _C',
+  'ai au ei ou → eː oː iː uː (Latin ae → ē)': 'ai au ei ou → eː oː iː uː (Latein ae → ē)',
+  'ai au → eː oː / _r h w + dentals (Old High German)': 'ai au → eː oː / _r h w + Dentale (Althochdeutsch)',
+  'iː uː → ai au (Middle English mīs → mice)': 'iː uː → ai au (Mittelenglisch mīs → mice)',
+  'stressed eː oː → ei ou': 'betontes eː oː → ei ou', 'unstressed Vː → V': 'unbetonter Vː → V',
+  'Vː → V / _CC (Old English cēpte → kepte)': 'Vː → V / _CC (Altenglisch cēpte → kepte)',
+  'stressed V → Vː / _CV (Middle English name)': 'betonter V → Vː / _CV (Mittelenglisch name)',
+};
+
+// ---------- tree ----------
+function romanize(word) { // ASCII-ish name form
+  const m = { 'θ': 'th', 'ð': 'dh', 'ʃ': 'sh', 'ʒ': 'zh', 'x': 'kh', 'ɣ': 'gh', 'tʃ': 'ch', 'dʒ': 'j', 'ɲ': 'ny', 'ŋ': 'ng', 'j': 'y', 'ə': 'e', 'ø': 'oe', 'y': 'ue', 'ts': 'ts', 'dz': 'dz' };
+  return word.map((s) => (m[s] !== undefined ? m[s] : s.replace('ː', ''))).join('');
+}
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function evolve(lexicon, rules) {
+  const out = {};
+  for (const m of Object.keys(lexicon)) { let w = lexicon[m]; for (const r of rules) w = applyRule(r, w); out[m] = w; }
+  return out;
+}
+
+// ---------- lexical replacement + semantic shift (step 2b) ----------
+// At every node, each meaning has a small chance to get a new word before the node's sound changes apply:
+// either a fresh native coinage (built from the segments the parent language actually uses) or a semantic shift
+// (the word of a related meaning takes over). Each word belongs to a cognate set: the proto meaning it descends
+// from, or '<nodeId>:<meaning>' for a coinage. Basic meanings (numbers, kin terms, body parts) are more stable.
+const STABLE = new Set(['one', 'two', 'three', 'mother', 'father', 'name', 'eye', 'heart', 'tongue', 'blood', 'water']);
+const REPLACE_RATE = { stable: 0.008, normal: 0.03 };
+const SHIFT_PAIRS = [['stone', 'mountain'], ['sun', 'day'], ['moon', 'night'], ['wolf', 'dog'], ['river', 'water'],
+  ['snow', 'cold'], ['fire', 'red'], ['blood', 'red'], ['house', 'people'], ['tree', 'mountain'], ['bird', 'fish'],
+  ['wind', 'cold'], ['star', 'sun'], ['bone', 'stone'], ['foot', 'to go'], ['eye', 'to see'], ['heart', 'blood'], ['new', 'day']];
+const RELATED = {};
+for (const [a, b] of SHIFT_PAIRS) { (RELATED[a] = RELATED[a] || []).push(b); (RELATED[b] = RELATED[b] || []).push(a); }
+function coinWord(rng, lex, stressKind) {
+  const cs = new Set(); const vs = new Set(); const fin = new Set();
+  for (const w of Object.values(lex)) { w.forEach((x) => (isV(x) ? vs : cs).add(x)); if (isC(w[w.length - 1])) fin.add(w[w.length - 1]); }
+  const C = [...cs].sort(); const Vv = [...vs].sort(); const F = [...fin].sort();
+  const taken = new Set(Object.values(lex).map((w) => w.join('')));
+  let w; let tries = 0;
+  do {
+    w = []; const n = rng.chance(0.25) ? 1 : 2;
+    for (let i = 0; i < n; i++) { if (i > 0 || rng.chance(0.8)) w.push(rng.pick(C)); w.push(rng.pick(Vv)); }
+    if (F.length && rng.chance(0.3)) w.push(rng.pick(F));
+    if (w.length < 2) w.push(rng.pick(C));
+    tries++;
+  } while (taken.has(w.join('')) && tries < 30);
+  return withStress(w, computeStress(w, stressKind));
+}
+function replaceWords(rng, node, parentLex, parentCog, stressKind) {
+  const lex = Object.assign({}, parentLex); const cog = Object.assign({}, parentCog); const replaced = {};
+  for (const m of MEANINGS) {
+    if (!rng.chance(STABLE.has(m) ? REPLACE_RATE.stable : REPLACE_RATE.normal)) continue;
+    const rel = (RELATED[m] || []).filter((x) => parentCog[x] !== parentCog[m]);
+    if (rel.length && rng.chance(0.5)) {
+      const from = rng.pick(rel);
+      lex[m] = parentLex[from]; cog[m] = parentCog[from]; replaced[m] = { kind: 'shift', from };
+    } else {
+      const w = coinWord(rng, parentLex, stressKind);
+      lex[m] = w; cog[m] = node.id + ':' + m; replaced[m] = { kind: 'new', form: w };
+    }
+  }
+  return { lex, cog, replaced };
+}
+
+function buildFamily(seed) {
+  const rng = makeRng(seed);
+  const srng = makeRng((seed * 7919 + 17) >>> 0); rng.stressRng = srng.next;
+  const lrng = makeRng((seed * 104729 + 29) >>> 0); rng.lengthRng = lrng.next;
+  const proto = makeProto(rng);
+  const nameWord = (lex) => cap(romanize(lex.people)).replace(/(.)\1+/g, '$1');
+  const root = { id: 'P', name: 'Proto-' + nameWord(proto.lexicon), depth: 0, year: -3000, rules: [], lexicon: proto.lexicon, children: [],
+    cog: Object.fromEntries(MEANINGS.map((m) => [m, m])), replaced: {}, _stressKind: proto.stress };
+  let nextId = 1;
+  const usedOnPath = (node) => node._used || new Set();
+  const spawn = (parent, depth, nRules, yearsSpan) => {
+    const used = new Set(usedOnPath(parent));
+    const pool = rng.shuffle(TEMPLATE_IDS.filter((t) => !used.has(t)));
+    // prefer rules that change at least 3 words at this point of the history (later rules see earlier output)
+    const rules = []; let lex = parent.lexicon;
+    for (const id of pool) {
+      if (rules.length >= nRules) break;
+      const r = makeRule(id, rng); const next = evolve(lex, [r]);
+      const hits = Object.keys(lex).filter((m) => next[m] !== lex[m]).length;
+      if (hits >= 3) { rules.push(r); lex = next; }
+    }
+    rules.forEach((r) => used.add(r.id));
+    const node = { id: 'L' + (nextId++), name: null, depth, year: parent.year + yearsSpan, rules, lexicon: null, children: [], _used: used };
+    // lexical replacement uses its own rng stream per node, so rule choice and tree shape per seed stay as before
+    const rep = replaceWords(makeRng((seed * 2654435761 + nextId * 40503 + 7) >>> 0), node, parent.lexicon, parent.cog, parent._stressKind);
+    node.lexicon = evolve(rep.lex, rules); node.cog = rep.cog; node.replaced = rep.replaced;
+    node._stressKind = rules.reduce((k, r) => (r.id === 'stress' ? r.stressRule : k), parent._stressKind);
+    parent.children.push(node);
+    return node;
+  };
+  // Level 1: 2-3 branches; level 2: each splits into 1-3; level 3: some leaves split again; target 5-8 leaves.
+  const n1 = rng.int(2, 3);
+  for (let i = 0; i < n1; i++) spawn(root, 1, rng.int(2, 3), rng.int(8, 12) * 100);
+  // each level-1 branch either stays a single language (an isolate branch) or splits into 2-3; at least 3 level-2 languages
+  for (const b of root.children) { const n2 = rng.pick([0, 2, 2, 3]); for (let j = 0; j < n2; j++) spawn(b, 2, rng.int(2, 4), rng.int(8, 14) * 100); }
+  let lvl2 = () => root.children.reduce((a, b) => a + b.children.length, 0);
+  while (lvl2() < 3) { const b = rng.pick(root.children); const k = b.children.length ? 1 : 2; for (let j = 0; j < k; j++) spawn(b, 2, rng.int(2, 4), rng.int(8, 14) * 100); }
+  const leaves = () => { const L = []; const walk = (n) => (n.children.length ? n.children.forEach(walk) : L.push(n)); walk(root); return L; };
+  // level 3 splits until at least 5 leaves (and maybe one extra split for variety)
+  let guard = 0;
+  while ((leaves().length < 5 || (leaves().length < 8 && rng.chance(0.35))) && guard++ < 10) {
+    const cand = leaves().filter((n) => n.depth === 2);
+    if (!cand.length) break;
+    const leaf = rng.pick(cand);
+    for (let k = 0; k < 2; k++) spawn(leaf, 3, rng.int(1, 3), rng.int(5, 9) * 100);
+  }
+  // trim to at most 8 leaves: drop extra (extinct) daughters of the deepest nodes
+  while (leaves().length > 8) {
+    const L = leaves(); const victim = L[L.length - 1]; const p = findParent(root, victim);
+    if (p && p.children.length > 1) p.children.splice(p.children.indexOf(victim), 1); else break;
+  }
+  // names
+  const used = new Set([root.name]);
+  const NAME_WORDS = ['people', 'tongue', 'house', 'river', 'mountain', 'sun', 'name', 'heart', 'day', 'tree'];
+  const walk = (n) => {
+    if (n !== root) {
+      let nm = null;
+      for (const w of NAME_WORDS) {
+        const base = cap(romanize(n.lexicon[w])).replace(/(.)\1+/g, '$1');
+        const c = n.children.length ? 'Proto-' + base : base + (/[aeiou]$/.test(base) ? 'n' : 'ic');
+        if (!used.has(c)) { nm = c; break; }
+      }
+      if (!nm) nm = n.id;
+      used.add(nm); n.name = nm;
+    }
+    delete n._used; delete n._stressKind; n.children.forEach(walk);
+  };
+  walk(root);
+  return { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS };
+}
+function findParent(node, target) {
+  for (const c of node.children) { if (c === target) return node; const p = findParent(c, target); if (p) return p; }
+  return null;
+}
+function leavesOf(tree) { const L = []; const walk = (n) => (n.children.length ? n.children.forEach(walk) : L.push(n)); walk(tree); return L; }
+function nodesOf(tree) { const L = []; const walk = (n) => { L.push(n); n.children.forEach(walk); }; walk(tree); return L; }
+
+// JSON form: words as strings with segments joined (segments are recoverable via SEG table greedy parse).
+function toJSON(family) {
+  const conv = (n) => ({ id: n.id, name: n.name, depth: n.depth, year: n.year,
+    rules: n.rules.map((r) => ({ id: r.id, name: r.name, desc: r.desc })),
+    lexicon: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.join('')])),
+    segments: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.slice()])),
+    stress: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.stress])),
+    marked: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, fmt(w)])),
+    cognate: Object.assign({}, n.cog),
+    replaced: Object.fromEntries(Object.entries(n.replaced).map(([m, r]) => [m, r.kind === 'new' ? { kind: 'new', form: r.form.join('') } : { kind: 'shift', from: r.from }])),
+    children: n.children.map(conv) });
+  return { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
+}
+
+// Derivation chain for one meaning: from the proto form down the path to `nodeId`, one step per rule that changed it.
+function pathTo(tree, nodeId) {
+  if (tree.id === nodeId) return [tree];
+  for (const c of tree.children) { const p = pathTo(c, nodeId); if (p) return [tree].concat(p); }
+  return null;
+}
+// A replaced word starts at the replacing node: a coinage starts with its new form there; a semantic shift continues
+// the derivation of the source meaning up to the parent and then adds a 'shift' step (same form, new meaning).
+function derivation(tree, nodeId, meaning) {
+  const path = pathTo(tree, nodeId); if (!path) return null;
+  let start = 0;
+  path.forEach((n, i) => { if (i > 0 && n.replaced && n.replaced[meaning]) start = i; });
+  const mk = (w, node, extra) => Object.assign({ form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: null }, extra);
+  let cur; let steps;
+  if (start === 0) { cur = tree.lexicon[meaning]; steps = [mk(cur, tree, { meaning })]; }
+  else {
+    const node = path[start]; const rep = node.replaced[meaning];
+    if (rep.kind === 'new') { cur = rep.form; steps = [mk(cur, node, { meaning, kind: 'new' })]; }
+    else {
+      steps = derivation(tree, path[start - 1].id, rep.from); cur = path[start - 1].lexicon[rep.from];
+      steps.push(mk(cur, node, { kind: 'shift', from: rep.from, meaning }));
+    }
+  }
+  for (const node of path.slice(Math.max(1, start))) for (const r of node.rules) {
+    const w = applyRule(r, cur);
+    if (w.join('') !== cur.join('') || w.stress !== cur.stress) steps.push({ form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc });
+    cur = w;
+  }
+  return steps;
+}
+
+const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
+  buildFamily, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation };
+if (typeof module !== 'undefined' && module.exports) module.exports = API;
+else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
+
+</script>
+<script>
+'use strict';
+// Sprachbaum puzzle mode (step 4 v1): pick a mostly-cognate meaning, parse a typed reconstruction, align it with the
+// hidden proto form segment by segment, score it, and build hints. Works in Node (require) and browser (global SprachbaumPuzzle).
+(function (root) {
+  const E = root.Sprachbaum || (typeof require !== 'undefined' ? require('./engine') : null);
+  const STRESS_MARK = /[ˈ']/;
+  const SYMS = Object.keys(E.SEG).sort((a, b) => b.length - a.length); // longest first (tʃ before t)
+
+  // "*ˈpaˈ ta" → segments + stress index. ˈ (or ') marks the next vowel as stressed; without a mark the proto stress
+  // rule applies (stress is optional). splitAffr: parse "ts" as t+s (used as a second reading for ambiguous input).
+  function parseGuess(str, stressKind, splitAffr) {
+    const s = String(str || '').normalize('NFC').replace(/[*\s.\-ˌ]/g, '').replace(/\u0261/g, 'g').replace(/[:ːˑ]/g, 'ː')
+      .replace(/[āēīōū]/g, (c) => ({ ā: 'aː', ē: 'eː', ī: 'iː', ō: 'oː', ū: 'uː' })[c]);
+    const segs = []; let mark = false; let stress; const unknown = [];
+    for (let i = 0; i < s.length;) {
+      if (STRESS_MARK.test(s[i])) { mark = true; i++; continue; }
+      // splitAffr = second reading: affricates as stop+fricative and diphthongs as two vowels (hiatus a.i)
+      const sym = SYMS.find((k) => (!splitAffr || k.length === 1 || !E.SEG[k] || (E.SEG[k].manner !== 'affr' && !E.SEG[k].diph)) && s.startsWith(k, i));
+      if (!sym) { unknown.push(s[i]); segs.push('?'); i++; continue; }
+      if (mark && E.isV(sym) && stress === undefined) { stress = segs.length; mark = false; }
+      segs.push(sym); i += sym.length;
+    }
+    if (stress === undefined && segs.some(E.isV)) stress = E.computeStress(segs, stressKind || 'initial');
+    segs.stress = stress;
+    return { segs, stress, unknown, explicitStress: /[ˈ']/.test(s) };
+  }
+
+  // Edit-distance alignment on segment arrays. Ops: ok | sub | missing (target segment not in guess) | extra (guess only).
+  function align(guess, target, cost) {
+    const subC = cost || ((a, b) => (a === b ? 0 : 1));
+    const n = guess.length, m = target.length;
+    const D = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: m + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+      D[i][j] = Math.min(D[i - 1][j - 1] + subC(guess[i - 1], target[j - 1]), D[i - 1][j] + 1, D[i][j - 1] + 1);
+    }
+    const ops = []; let i = n, j = m;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + subC(guess[i - 1], target[j - 1])) {
+        ops.push({ op: guess[i - 1] === target[j - 1] ? 'ok' : 'sub', g: guess[i - 1], t: target[j - 1], gi: i - 1, ti: j - 1 }); i--; j--;
+      } else if (j > 0 && (i === 0 || D[i][j] === D[i][j - 1] + 1)) { ops.push({ op: 'missing', t: target[j - 1], ti: j - 1 }); j--; }
+      else { ops.push({ op: 'extra', g: guess[i - 1], gi: i - 1 }); i--; }
+    }
+    ops.reverse();
+    return { dist: D[n][m], ops };
+  }
+  // feature-aware cost (vowels align with vowels): used for correspondence sets, not for scoring
+  const featCost = (a, b) => (a === b ? 0 : E.isV(a) === E.isV(b) ? 0.6 : 1.4);
+  const vowelOrd = (w, idx) => w.slice(0, idx + 1).filter(E.isV).length - 1;
+
+  // Score 0..100: 90 points for segments (1 - edits / longer length), 10 points stress bonus (same nth vowel stressed).
+  function scoreGuess(input, target, stressKind) {
+    const tryParse = (split) => {
+      const p = parseGuess(input, stressKind, split);
+      const a = align(p.segs, target);
+      const segPart = Math.max(0, 1 - a.dist / Math.max(target.length, p.segs.length, 1));
+      const nV = target.filter(E.isV).length;
+      const stressOk = nV <= 1 || (p.stress !== undefined && vowelOrd(p.segs, p.stress) === vowelOrd(target, target.stress));
+      const score = Math.round(90 * segPart + (stressOk && a.dist < target.length ? 10 : 0));
+      return { score, segScore: segPart, stressOk, ops: a.ops, dist: a.dist, parsed: p };
+    };
+    const a = tryParse(false), b = tryParse(true);
+    return b.score > a.score ? b : a;
+  }
+
+  // meanings whose leaf words are mostly (≥75 %) cognate with the proto word and not all identical to it
+  function candidates(fam) {
+    const L = E.leavesOf(fam.tree);
+    return fam.meanings.filter((m) => {
+      const cog = L.filter((l) => l.cog[m] === m);
+      if (cog.length / L.length < 0.75) return false;
+      const p = fam.tree.lexicon[m].join('');
+      return cog.some((l) => l.lexicon[m].join('') !== p) && fam.tree.lexicon[m].length >= 3;
+    });
+  }
+  function pickMeaning(fam, seed, round) {
+    const c = candidates(fam); if (!c.length) return fam.meanings[0];
+    const rng = E.makeRng(((seed >>> 0) * 7919 + 104729 + (round || 0) * 31337) >>> 0);
+    return c[Math.floor(rng.next() * c.length)];
+  }
+
+  // the full puzzle: daughter forms (cognate ones), hidden answer, three hints
+  function makePuzzle(fam, meaning) {
+    const L = E.leavesOf(fam.tree); const target = fam.tree.lexicon[meaning];
+    const daughters = L.map((l) => ({ id: l.id, name: l.name, form: E.fmt(l.lexicon[meaning]), segs: l.lexicon[meaning], cognate: l.cog[meaning] === meaning }));
+    const cog = daughters.filter((d) => d.cognate);
+    // hint 2: the branch (root → leaf) with the fewest sound changes among cognate leaves
+    let best = null;
+    for (const d of cog) {
+      const rules = []; for (const n of E.pathTo(fam.tree, d.id).slice(1)) for (const r of n.rules) rules.push({ name: r.name, desc: r.desc, node: n.name });
+      if (!best || rules.length < best.rules.length) best = { leaf: d.name, rules };
+    }
+    // hint 3: one correspondence set column — the proto position whose reflexes vary most across the daughters
+    const cols = target.map(() => ({}));
+    for (const d of cog) {
+      const a = align(target, d.segs, featCost).ops; // here "guess" = proto
+      for (const o of a) if (o.op !== 'missing') cols[o.gi][d.name] = o.op === 'extra' ? '∅' : o.t;
+    }
+    let ci = 0, cv = -1;
+    cols.forEach((c, i) => { const v = new Set(Object.values(c)).size + (Object.values(c).includes('∅') ? 0.5 : 0); if (v > cv) { cv = v; ci = i; } });
+    return { meaning, target, answer: E.fmt(target), stressKind: fam.proto.stress, daughters,
+      hints: { length: target.length, branch: best, corr: { pos: ci, set: cog.map((d) => ({ name: d.name, seg: cols[ci][d.name] || '∅' })) } } };
+  }
+
+  // special (non-ASCII-letter) sounds for the IPA palette: everything in proto + daughters that is not plain a–z
+  function palette(fam) {
+    const set = new Set();
+    for (const n of E.nodesOf(fam.tree)) for (const w of Object.values(n.lexicon)) for (const s of w) if (!/^[a-z]$/.test(s)) set.add(s);
+    // ː (length mark) always available, so any vowel can be typed long (a + ː = aː)
+    return ['ˈ', 'ː'].concat([...set].sort());
+  }
+
+  const API = { parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumPuzzle = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
+// Sprachbaum comparative-method solver (step 5 v1). Sees ONLY the leaf languages' word lists (observe(fam) strips
+// tree, rules, proto, cognate ids): cognate detection per meaning → progressive multiple alignment → correspondence
+// sets → per-column reconstruction with directional ("natural change") costs → proto guesses.
+// Node: require('./solver'); browser: global SprachbaumSolver (needs Sprachbaum for the public phonetic feature table).
+(function (root) {
+  const E = root.Sprachbaum || (typeof require !== 'undefined' ? require('./engine') : null);
+  const SEG = E.SEG; // general phonetics only (feature bundles), no family data
+  const isV = (s) => SEG[s] && SEG[s].type === 'V';
+  const GAP = 0.5;
+  const MANNER = { stop: 0, affr: 1, fric: 2, nasal: 3, lat: 4, rhot: 4, glide: 5 };
+  const OBS = { stop: 1, affr: 1, fric: 1 };
+
+  // the only thing the solver gets: leaf names + their plain word lists (segments + observed stress)
+  function observe(fam) {
+    return { meanings: fam.meanings.slice(), languages: E.leavesOf(fam.tree).map((l) => ({ name: l.name,
+      words: Object.fromEntries(fam.meanings.map((m) => [m, { segs: l.lexicon[m].slice(), stress: l.lexicon[m].stress }])) })) };
+  }
+
+  // feature-weighted segment distance (symmetric, 0..1.2)
+  function segDist(a, b) {
+    if (a === b) return 0;
+    const A = SEG[a], B = SEG[b];
+    if (A.type !== B.type) return 1.2;
+    if (A.type === 'V') {
+      if (A.diph || B.diph) { // diphthong = its two parts in sequence; a monophthong counts as [v, v]
+        const pa = A.diph ? A.parts : [a, a], pb = B.diph ? B.parts : [b, b];
+        return Math.min(0.8, 0.12 + 0.5 * (segDist(pa[0], pb[0]) + segDist(pa[1], pb[1])));
+      }
+      if (a === 'ə' || b === 'ə') return 0.3;
+      return Math.min(0.8, (A.height !== B.height ? 0.2 : 0) + (A.back !== B.back ? 0.15 : 0) + (A.round !== B.round ? 0.1 : 0) + (A.long !== B.long ? 0.1 : 0));
+    }
+    let d = 0;
+    if (A.place !== B.place) d += (A.place === 'glot' || B.place === 'glot') ? 0.2 : 0.25;
+    if (A.manner !== B.manner) d += OBS[A.manner] && OBS[B.manner] ? 0.15 : 0.35;
+    if (A.voice !== B.voice) d += 0.1;
+    return Math.min(0.9, d);
+  }
+
+  // generic DP alignment of two sequences of "items" with a substitution cost; returns cost + pairs (null = gap)
+  function dp(xs, ys, sub, gapX, gapY) {
+    const n = xs.length, m = ys.length;
+    const D = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+    for (let i = 1; i <= n; i++) D[i][0] = D[i - 1][0] + gapX(xs[i - 1]);
+    for (let j = 1; j <= m; j++) D[0][j] = D[0][j - 1] + gapY(ys[j - 1]);
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+      D[i][j] = Math.min(D[i - 1][j - 1] + sub(xs[i - 1], ys[j - 1]), D[i - 1][j] + gapX(xs[i - 1]), D[i][j - 1] + gapY(ys[j - 1]));
+    }
+    const pairs = []; let i = n, j = m; const eq = (a, b) => Math.abs(a - b) < 1e-9;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && eq(D[i][j], D[i - 1][j - 1] + sub(xs[i - 1], ys[j - 1]))) { pairs.push([i - 1, j - 1]); i--; j--; }
+      else if (i > 0 && (j === 0 || eq(D[i][j], D[i - 1][j] + gapX(xs[i - 1])))) { pairs.push([i - 1, null]); i--; }
+      else { pairs.push([null, j - 1]); j--; }
+    }
+    return { cost: D[n][m], pairs: pairs.reverse() };
+  }
+  const wordDist = (a, b) => dp(a, b, segDist, () => GAP, () => GAP).cost / Math.max(a.length, b.length, 1);
+
+  // cognate detection: single-linkage clusters under a distance threshold, largest cluster wins (tie: tighter cluster)
+  function cognateSet(forms, thr) {
+    const n = forms.length; const par = forms.map((_, i) => i);
+    const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])));
+    const D = forms.map((a) => forms.map((b) => wordDist(a, b)));
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (D[i][j] <= thr) par[find(i)] = find(j);
+    const groups = {}; forms.forEach((_, i) => (groups[find(i)] = groups[find(i)] || []).push(i));
+    const spread = (g) => { let s = 0, c = 0; for (const i of g) for (const j of g) if (i < j) { s += D[i][j]; c++; } return c ? s / c : 0; };
+    return Object.values(groups).sort((a, b) => b.length - a.length || spread(a) - spread(b) || a[0] - b[0])[0].map((i) => ({ i, D }));
+  }
+
+  // progressive alignment: start from the medoid, add members by distance; profile column = array of segs (null = gap)
+  function multiAlign(forms) {
+    const n = forms.length;
+    const sumD = forms.map((a) => forms.reduce((s, b) => s + wordDist(a, b), 0));
+    const order = forms.map((_, i) => i).sort((a, b) => sumD[a] - sumD[b] || a - b);
+    const med = order[0];
+    const rest = order.slice(1).sort((a, b) => wordDist(forms[med], forms[a]) - wordDist(forms[med], forms[b]) || a - b);
+    let cols = forms[med].map((s) => { const c = new Array(n).fill(null); c[med] = s; return c; });
+    const colCost = (col, s) => { let t = 0, k = 0; for (const x of col) { if (x === null) continue; t += segDist(x, s); k++; } return k ? t / k : GAP; };
+    for (const w of rest) {
+      const { pairs } = dp(cols, forms[w], colCost, () => GAP, () => GAP);
+      cols = pairs.map(([ci, si]) => { const c = ci === null ? new Array(n).fill(null) : cols[ci].slice(); if (si !== null) c[w] = forms[w][si]; return c; });
+    }
+    return cols;
+  }
+
+  // directional cost of proto p → daughter reflex r (natural changes are cheap, their reverse is not)
+  function changeCost(p, r) {
+    if (r === null) return 0.55; // loss is common
+    if (p === r) return 0;
+    const P = SEG[p], R = SEG[r]; const d = segDist(p, r);
+    if (P.type !== R.type) return (P.type === 'V' && R.manner === 'glide') ? 0.6 : 1.4; // i→j, u→w
+    if (P.type === 'V') {
+      if (r === 'ə') return 0.15; // reduction is the default direction
+      // step 2c: shortening, monophthongization (ai → eː) and high-vowel diphthongization (iː → ai) are natural
+      if (P.long && !P.diph && E.SHORT[p] === r) return 0.12;
+      if (P.diph && R.long && !R.diph && segDist(P.parts[1], E.SHORT[r]) <= 0.2 + 1e-9) return 0.2;
+      if (P.long && P.height === 'high' && R.diph && R.parts[1] === E.SHORT[p]) return 0.22;
+      if (!P.long && E.LONG[p] === r) return 0.25; // lengthening (compensatory / open syllable)
+      return d * 0.8;
+    }
+    let nat = false;
+    if (P.manner === R.manner && P.place === R.place) nat = true; // voicing / devoicing
+    if (MANNER[R.manner] > MANNER[P.manner] && (OBS[P.manner] && OBS[R.manner]) && (P.place === R.place || R.place === 'dent' || R.place === 'pal')) nat = true; // lenition, spirantization, palatalization
+    if ((P.manner === 'stop' || P.place === 'alv' || P.place === 'vel') && (R.manner === 'affr' || R.place === 'pal') && OBS[P.manner]) nat = true; // k/t/s → tʃ/ts/ʃ
+    if (OBS[P.manner] && P.manner === 'fric' && r === 'h') nat = true; // debuccalization
+    if ((p === 's' || p === 'z') && r === 'r') nat = true; // rhotacism
+    if (P.manner === 'nasal' && R.manner === 'nasal') nat = true; // nasal place assimilation
+    if ((p === 'l' && r === 'r') || (p === 'r' && r === 'l')) nat = true;
+    return nat ? d * 0.45 : d * 1.1 + 0.1;
+  }
+  const MARKED = { e: 0.03, o: 0.03, ə: 0.15, y: 0.1, ø: 0.1, h: 0.05, ɣ: 0.05, ð: 0.05, ʒ: 0.05, dz: 0.05, dʒ: 0.05, 'aː': 0.06, 'eː': 0.08, 'iː': 0.06, 'oː': 0.08, 'uː': 0.06, ai: 0.08, au: 0.08, ei: 0.1, ou: 0.1 }; // small prior
+
+  function reconstructColumn(col) {
+    const present = col.filter((x) => x !== null);
+    const cands = [...new Set(Object.keys(SEG))];
+    let best = null, bestC = Infinity;
+    for (const c of cands) {
+      let cost = MARKED[c] || 0; for (const r of col) cost += changeCost(c, r);
+      if (cost < bestC - 1e-9) { bestC = cost; best = c; }
+    }
+    const dropCost = present.length * 0.9; // ∅ in proto = insertion in every daughter that has it (rare)
+    return dropCost < bestC ? { seg: null, cost: dropCost } : { seg: best, cost: bestC };
+  }
+
+  // ---- v3 experiments: tree-aware reconstruction. `clades` = arrays of leaf indices (normally from tree.js inferTree,
+  // i.e. inferred from leaves only; the report script may pass true clades as an upper bound — never the solver itself).
+  const STATES = Object.keys(SEG); const NS = STATES.length; // state NS = ∅ (segment absent)
+  let CM = null; // CM[p*(NS+1)+c] = directional cost of parent state p → child state c
+  function costMatrix() {
+    if (CM) return CM; const K = NS + 1; CM = new Float64Array(K * K);
+    for (let p = 0; p < K; p++) for (let c = 0; c < K; c++) {
+      CM[p * K + c] = p === NS ? (c === NS ? 0 : 0.9) : changeCost(STATES[p], c === NS ? null : STATES[c]); // insertion expensive
+    }
+    return CM;
+  }
+  // rooted tree over the cognate members: node = { kids: [node], leaf: j (index into column) }
+  function subTree(members, clades) {
+    const pos = new Map(members.map((g, j) => [g, j])); const seen = new Set(); const sets = [];
+    for (const c of clades || []) { const s = c.filter((g) => pos.has(g)).map((g) => pos.get(g)).sort((a, b) => a - b); const k = s.join(); if (s.length >= 2 && s.length < members.length && !seen.has(k)) { seen.add(k); sets.push(s); } }
+    sets.sort((a, b) => b.length - a.length);
+    const rootN = { kids: [], set: members.map((_, j) => j) }; const nodes = [rootN];
+    const smallest = (s) => { let best = rootN; for (const n of nodes) if (n.set.length < best.set.length && s.every((x) => n.set.includes(x))) best = n; return best; };
+    for (const s of sets) { const par = smallest(s); if (par.set.length === s.length) continue; const n = { kids: [], set: s }; par.kids.push(n); nodes.push(n); }
+    members.forEach((_, j) => smallest([j]).kids.push({ leaf: j }));
+    return rootN;
+  }
+  // Sankoff small parsimony with the directional cost matrix; root state (+ markedness prior) = proto sound
+  function sankoffColumn(col, tree) {
+    const K = NS + 1; const C = costMatrix();
+    const idx = (r) => (r === null ? NS : STATES.indexOf(r));
+    const up = (n) => {
+      const v = new Float64Array(K);
+      for (const k of n.kids) {
+        if (k.leaf !== undefined) { const c = idx(col[k.leaf]); for (let p = 0; p < K; p++) v[p] += C[p * K + c]; continue; }
+        const w = up(k);
+        for (let p = 0; p < K; p++) { let mn = Infinity; for (let c = 0; c < K; c++) { const x = C[p * K + c] + w[c]; if (x < mn) mn = x; } v[p] += mn; }
+      }
+      return v;
+    };
+    const v = up(tree); let best = NS, bestC = v[NS];
+    for (let p = 0; p < NS; p++) { const x = v[p] + (MARKED[STATES[p]] || 0); if (x < bestC - 1e-9) { bestC = x; best = p; } }
+    return best === NS ? { seg: null, cost: bestC } : { seg: STATES[best], cost: bestC };
+  }
+  // light variant: v1 vote, each daughter weighted 1 / size of its inferred subgroup (top = largest clade below root, low = smallest)
+  function weightedColumn(col, w) {
+    let best = null, bestC = Infinity;
+    for (const c of STATES) { let cost = MARKED[c] || 0; col.forEach((r, j) => (cost += w[j] * changeCost(c, r))); if (cost < bestC - 1e-9) { bestC = cost; best = c; } }
+    let drop = 0; col.forEach((r, j) => { if (r !== null) drop += w[j] * 0.9; });
+    return drop < bestC ? { seg: null, cost: drop } : { seg: best, cost: bestC };
+  }
+  function subgroupWeights(members, clades, mode) {
+    return members.map((g) => {
+      let sz = 1;
+      for (const c of clades || []) {
+        if (!c.includes(g)) continue; const k = c.filter((x) => members.includes(x)).length; if (k < 2 || k >= members.length) continue;
+        sz = mode === 'low' ? (sz === 1 ? k : Math.min(sz, k)) : Math.max(sz, k);
+      }
+      return 1 / sz;
+    });
+  }
+
+  // ---- tree-weighted stress (2026-12-06): stress shifts in the engine are WHOLE-LANGUAGE rules (initial / penult / final),
+  // so instead of a per-word majority over leaves: (1) fit each leaf's stress rule = mismatch fraction per rule over its
+  // words with ≥2 vowels; (2) Sankoff over the 3 rule states on the (inferred) tree, leaf cost = W·mismatch, change cost 1
+  // (shared shifts in a clade count once); (3) root rule → stress of each reconstructed word via computeStress.
+  const SR = E.STRESS_RULES;
+  function stressFit(l, meanings) {
+    const miss = SR.map(() => 0); let n = 0;
+    for (const m of meanings) { const w = l.words[m]; if (w.stress === undefined || w.segs.filter(isV).length < 2) continue; n++;
+      SR.forEach((k, i) => { if (E.computeStress(w.segs, k) !== w.stress) miss[i]++; }); }
+    return miss.map((x) => (n ? x / n : 0));
+  }
+  function protoStressRule(data, clades, W, tieAgree, trace) {
+    W = W || 3; const lang = data.languages; const fit = lang.map((l) => stressFit(l, data.meanings));
+    const t = subTree(lang.map((_, i) => i), clades || []);
+    const up = (n) => { const v = SR.map(() => 0);
+      for (const k of n.kids) { const w = k.leaf !== undefined ? fit[k.leaf].map((f) => W * f) : up(k);
+        SR.forEach((_, p) => { v[p] += Math.min(...w.map((c, q) => c + (p === q ? 0 : 1))); }); }
+      return v; };
+    // tie (typical: root splits into two subgroups with different rules) → prefer the rule that agrees best with the
+    // per-word majority vote (opts.tieAgree[k] = #words whose voted stress matches rule k), else star sum of mismatches
+    // trace evidence: reduction to ə only hits UNSTRESSED vowels, so a leaf with several stressed ə words got its current
+    // stress rule AFTER the reduction → that rule is an innovation, not the proto rule (penalty once per rule, opts.stressTrace)
+    const v = up(t); const TR = trace === undefined ? 1.5 : trace;
+    if (TR) { const pen = SR.map(() => 0); lang.forEach((l, i) => { const se = data.meanings.filter((m) => { const w = l.words[m]; return w.stress !== undefined && w.segs[w.stress] === 'ə' && w.segs.filter(isV).length > 1; }).length;
+      if (se >= 2) { const f = fit[i]; pen[f.indexOf(Math.min(...f))] = TR; } }); pen.forEach((x, k) => (v[k] += x)); }
+    const mn = Math.min(...v); const tie = (i) => (tieAgree ? -tieAgree[i] : fit.reduce((s, f) => s + f[i], 0));
+    let best = -1; v.forEach((c, i) => { if (c < mn + 1e-9 && (best < 0 || tie(i) < tie(best) - 1e-9)) best = i; });
+    return { rule: SR[best], cost: v, fit };
+  }
+
+  function solveMeaning(lang, m, thr, opts) {
+    const forms = lang.map((l) => l.words[m].segs);
+    const members = cognateSet(forms, thr).map((x) => x.i);
+    const sub = members.map((i) => forms[i]);
+    const cols = multiAlign(sub);
+    const mode = opts && opts.recon; let recon;
+    if (mode === 'sankoff') { const t = subTree(members, opts.clades); recon = cols.map((c) => sankoffColumn(c, t)); }
+    else if (mode === 'weighted' || mode === 'weighted-low') { const w = subgroupWeights(members, opts.clades, mode === 'weighted-low' ? 'low' : 'top'); recon = cols.map((c) => weightedColumn(c, w)); }
+    else recon = cols.map(reconstructColumn);
+    const segs = []; const colOfSeg = [];
+    recon.forEach((r, ci) => { if (r.seg) { segs.push(r.seg); colOfSeg.push(ci); } });
+    // stress: majority of the cognate daughters' stressed-vowel ordinal (counted from the start)
+    const votes = {};
+    for (const i of members) { const w = lang[i].words[m]; const o = w.segs.slice(0, w.stress + 1).filter(isV).length - 1; votes[o] = (votes[o] || 0) + 1; }
+    const vIdx = segs.map((s, i) => (isV(s) ? i : -1)).filter((i) => i >= 0);
+    if (!vIdx.length) return { segs: sub[0].slice(), stress: lang[members[0]].words[m].stress, members, cols, fallback: true };
+    const ord = Math.min(vIdx.length - 1, +Object.entries(votes).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]);
+    const st = opts && opts.stressRule ? E.computeStress(segs, opts.stressRule) : vIdx[ord];
+    return { segs, stress: st, members: members.map((i) => lang[i].name), cols, colSeg: recon.map((r) => r.seg) }; // colSeg: reconstructed proto sound per column (null = dropped)
+  }
+
+  // the solver: data = observe(fam) (or anything of that shape); returns proto guesses + correspondence sets
+  function solve(data, opts) {
+    const thr = (opts && opts.threshold) || 0.3;
+    const lang = data.languages; const guesses = {}; const corr = {};
+    let psr = null; // opts.stress === 'tree': whole-language stress rule by Sankoff on opts.clades (star if none)
+    if (opts && opts.stress === 'tree') { // first pass with the per-word vote → tie-break counts, then whole-language rule
+      const pre = data.meanings.map((m) => solveMeaning(lang, m, thr, Object.assign({}, opts, { stressRule: null })));
+      const agree = SR.map((k) => pre.filter((g) => g.segs.filter(isV).length > 1 && E.computeStress(g.segs, k) === g.stress).length);
+      psr = protoStressRule(data, opts.clades, opts.stressW, agree, opts.stressTrace); opts = Object.assign({}, opts, { stressRule: psr.rule });
+    }
+    for (const m of data.meanings) {
+      const r = solveMeaning(lang, m, thr, opts); guesses[m] = r;
+      if (r.cols && r.members.length === lang.length) for (const c of r.cols) { const k = c.map((x) => x || '∅').join(':'); corr[k] = (corr[k] || 0) + 1; }
+    }
+    const correspondences = Object.entries(corr).filter(([k, n]) => n >= 2 && new Set(k.split(':')).size > 1).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    return { guesses, correspondences, languages: lang.map((l) => l.name), stressRule: psr ? psr.rule : null };
+  }
+
+  // 2026-12-06: v3/v4/v5 use the tree-weighted whole-language stress rule by default (300 seeds: avg 83.4 → 83.7, exact
+  // 41.6 → 43.6 %); pass { stress: 'vote' } for the old per-word majority vote
+  const STRESS_DEFAULT = { stress: 'tree', stressW: 10 };
+  // solver v3 (default best, 300 seeds avg 83.3 vs v1 80.0): v1 pass → infer the tree from the leaves (tree.js hybrid) →
+  // Sankoff parsimony per aligned column on that inferred tree with the directional change costs; root state = proto sound
+  function solve3(data, opts) {
+    const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null); // lazy: tree.js requires solver.js
+    const v1 = solve(data, opts); const tree = T.inferTree(data, { sol: v1 });
+    const r = solve(data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; return r;
+  }
+
+  // solver v4 experiment (ITERATIVE REFINEMENT): v3, then re-infer the tree with innovations measured against the v3
+  // (Sankoff) reconstruction instead of the v1 vote, reconstruct again on the new tree; repeat until the clades stop
+  // changing or `rounds` is reached. opts.rounds (default 3). Returns r.rounds = number of re-inference rounds run.
+  function solve4(data, opts) {
+    const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null);
+    const o = Object.assign({ rounds: 3 }, opts); let r = solve3(data, opts); let k = 0;
+    for (; k < o.rounds; k++) {
+      const tree = T.inferTree(data, Object.assign({ sol: r }, o.treeOpts || {}));
+      if (JSON.stringify(tree.clades) === JSON.stringify(r.clades)) break; // converged
+      r = solve(data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades;
+    }
+    r.rounds = k; return r;
+  }
+
+
+  // solver v5 experiment (PARSIMONY TREE SEARCH, opt-in): v1 pass → tree.searchTree (NNI / collapse / resolve hill-climb on
+  // the total Sankoff cost, start = inferTree hybrid) → Sankoff reconstruction on the searched tree. opts.treeOpts → searchTree.
+  function solve5(data, opts) {
+    const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null);
+    const v1 = solve(data, opts); const tree = T.searchTree(data, Object.assign({ sol: v1 }, (opts && opts.treeOpts) || {}));
+    const r = solve(data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; r.treeCost = tree.cost; return r;
+  }
+
+  // baseline: copy the most conservative daughter (the leaf closest on average to all others over the whole list)
+  function baseline(data) {
+    const lang = data.languages; let best = 0, bestS = Infinity;
+    lang.forEach((a, i) => { let s = 0; for (const b of lang) for (const m of data.meanings) s += wordDist(a.words[m].segs, b.words[m].segs); if (s < bestS) { bestS = s; best = i; } });
+    return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
+  }
+
+  const API = { observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
+// Sprachbaum solver v2: TREE INFERENCE from leaves only. Uses the v1 reconstruction (solver.solve) + its alignments:
+// every aligned column where daughters deviate from the reconstructed proto sound IN THE SAME WAY is a shared innovation;
+// its set of daughters is a candidate clade. Two tree builders:
+//  - 'splits'  : weight each candidate clade by how many innovations support it, then accept clades greedily (heaviest
+//                first) if compatible (nested or disjoint) with all accepted ones and weight ≥ minW → rooted (multifurcating) tree
+//  - 'upgma'   : UPGMA on a distance 1 − shared innovations / max possible (binary tree)
+// Baseline: UPGMA on plain average word distance (wordDist over all meanings).
+// Node: require('./tree'); browser: global SprachbaumTree.
+(function (root) {
+  const S = root.SprachbaumSolver || (typeof require !== 'undefined' ? require('./solver') : null);
+  const key = (set) => set.slice().sort((a, b) => a - b).join(',');
+
+  // shared innovations: { clades: Map key → weight, pair: n×n shared counts }
+  function innovations(data, sol) {
+    const names = data.languages.map((l) => l.name); const n = names.length; const idx = Object.fromEntries(names.map((x, i) => [x, i]));
+    const clades = new Map(); const pair = names.map(() => new Array(n).fill(0)); const types = new Map(); // set → Map(change → count)
+    for (const m of data.meanings) {
+      const g = sol.guesses[m]; if (!g.cols || g.fallback) continue;
+      const mem = g.members.map((x) => idx[x]);
+      if (mem.length < 3) continue;
+      g.cols.forEach((col, ci) => {
+        const present = col.filter((x) => x !== null); if (present.length < 2) return;
+        // proto sound for this column = the solver's own reconstruction of it (v1 vote, or Sankoff when iterating);
+        // older results without colSeg fall back to recomputing the v1 vote (identical for v1)
+        const p = g.colSeg ? g.colSeg[ci] : S.reconstructColumn(col).seg;
+        const groups = {};
+        col.forEach((r, j) => { if (r !== p) (groups[r === null ? '∅' : r] = groups[r === null ? '∅' : r] || []).push(mem[j]); });
+        for (const grp of Object.values(groups)) {
+          if (grp.length < 2 || grp.length >= mem.length) continue;
+          const k = key(grp); clades.set(k, (clades.get(k) || 0) + 1);
+          const ch = (p || '∅') + '>' + (col[mem.indexOf(grp[0])] || '∅'); const t = types.get(k) || new Map(); t.set(ch, (t.get(ch) || 0) + 1); types.set(k, t);
+          for (const a of grp) for (const b of grp) if (a !== b) pair[a][b]++;
+        }
+      });
+    }
+    // regular-change weight: distinct changes p>r seen ≥2 times for exactly this set (a sound law, not a one-off)
+    const regular = new Map(); for (const [k, t] of types) regular.set(k, [...t.values()].filter((c) => c >= 2).length + 0.25 * [...t.values()].filter((c) => c < 2).length);
+    return { clades, pair, n, names, regular };
+  }
+
+  const compatible = (A, B) => { const b = new Set(B); const inter = A.filter((x) => b.has(x)).length; return inter === 0 || inter === A.length || inter === B.length; };
+
+  // greedy compatible splits → list of clades (arrays of leaf indices, size 2..n-1)
+  function splitsTree(inv, minW, useRegular) {
+    const cand = [...(useRegular ? inv.regular : inv.clades).entries()].map(([k, w]) => ({ set: k.split(',').map(Number), w }))
+      .filter((c) => c.set.length < inv.n && c.w >= minW).sort((a, b) => b.w - a.w || a.set.length - b.set.length || (key(a.set) < key(b.set) ? -1 : 1));
+    const acc = [];
+    for (const c of cand) if (acc.every((a) => compatible(a, c.set))) acc.push(c.set);
+    return acc;
+  }
+
+  // UPGMA on a distance matrix → clades
+  function upgma(D) {
+    let clusters = D.map((_, i) => ({ set: [i] })); const out = [];
+    const d = (A, B) => { let s = 0; for (const a of A.set) for (const b of B.set) s += D[a][b]; return s / (A.set.length * B.set.length); };
+    while (clusters.length > 2) {
+      let bi = 0, bj = 1, bd = Infinity;
+      for (let i = 0; i < clusters.length; i++) for (let j = i + 1; j < clusters.length; j++) { const x = d(clusters[i], clusters[j]); if (x < bd - 1e-12) { bd = x; bi = i; bj = j; } }
+      const merged = { set: clusters[bi].set.concat(clusters[bj].set) }; out.push(merged.set);
+      clusters = clusters.filter((_, k) => k !== bi && k !== bj).concat([merged]);
+    }
+    return out; // the final 2-way root merge is the trivial full set
+  }
+
+  function innovationDist(inv) {
+    let mx = 1; for (const r of inv.pair) for (const v of r) mx = Math.max(mx, v);
+    return inv.pair.map((r, i) => r.map((v, j) => (i === j ? 0 : 1 - v / mx)));
+  }
+  function wordDistMatrix(data) {
+    const L = data.languages;
+    return L.map((a) => L.map((b) => (a === b ? 0 : data.meanings.reduce((s, m) => s + S.wordDist(a.words[m].segs, b.words[m].segs), 0) / data.meanings.length)));
+  }
+
+  // newick-like string with leaf names
+  function toNewick(clades, names) {
+    const all = names.map((_, i) => i); const sets = clades.slice().sort((a, b) => b.length - a.length);
+    const build = (S0) => {
+      const kids = []; let rest = S0.slice();
+      for (const c of sets) {
+        if (c.length >= S0.length || !c.every((x) => S0.includes(x))) continue;
+        if (c.every((x) => rest.includes(x)) && !kids.some((k) => compatible(k, c) && c.every((x) => k.includes(x)))) { kids.push(c); rest = rest.filter((x) => !c.includes(x)); }
+      }
+      return '(' + kids.map(build).concat(rest.map((i) => names[i])).join(',') + ')';
+    };
+    return build(all);
+  }
+
+  function inferTree(data, opts) {
+    const o = Object.assign({ method: 'hybrid', lambda: 0.5, prune: 0.25 }, opts || {}); // default = best measured (see PLAN.md)
+    const sol = o.sol || S.solve(data); const inv = innovations(data, sol);
+    let clades;
+    if (o.method === 'upgma') clades = upgma(innovationDist(inv));
+    else if (o.method === 'hybrid') { const W = wordDistMatrix(data); const I = innovationDist(inv); let mw = 1e-9; W.forEach((r) => r.forEach((v) => (mw = Math.max(mw, v)))); clades = upgma(W.map((r, i) => r.map((v, j) => v / mw + o.lambda * I[i][j])));
+      if (o.prune !== undefined) clades = clades.filter((c) => (inv.regular.get(key(c)) || 0) >= o.prune); } // collapse unsupported nodes
+    else clades = splitsTree(inv, o.minW, o.method === 'regular');
+    return { clades: clades.map((c) => c.slice().sort((a, b) => a - b)), names: inv.names, newick: toNewick(clades, inv.names), support: o.method === 'splits' || o.method === 'regular' ? clades.map((c) => (o.method === 'regular' ? inv.regular : inv.clades).get(key(c))) : null };
+  }
+  function baselineTree(data) {
+    const clades = upgma(wordDistMatrix(data)); const names = data.languages.map((l) => l.name);
+    return { clades: clades.map((c) => c.slice().sort((a, b) => a - b)), names, newick: toNewick(clades, names) };
+  }
+
+  // scoring helper (needs the true clades, given as arrays of leaf indices; caller computes them from the hidden tree)
+  function scoreClades(inferred, truth) {
+    const T = new Set(truth.map(key)); const I = new Set(inferred.map(key));
+    const tp = [...I].filter((k) => T.has(k)).length;
+    const precision = I.size ? tp / I.size : 1, recall = T.size ? tp / T.size : 1;
+    const f1 = precision + recall ? 2 * precision * recall / (precision + recall) : 0;
+    const rf = (I.size - tp) + (T.size - tp); // Robinson-Foulds-like (rooted clades)
+    return { precision, recall, f1, rf, tp, nI: I.size, nT: T.size };
+  }
+
+
+  // ---- solver v5 experiment: PARSIMONY TREE SEARCH. Start from inferTree (hybrid) and hill-climb on the total Sankoff
+  // cost (solver.sankoffColumn = the same directional changeCost model + markedness prior, ∅ allowed) summed over all
+  // aligned columns of all meanings with ≥3 cognate members (v1 alignments; identical columns deduplicated with counts).
+  // Moves on the rooted, possibly multifurcating clade set: remove a clade (collapse), add a clade that groups two
+  // children of a node with ≥3 children (resolve), NNI = swap one child of a clade with one sibling of that clade.
+  // Every clade costs opts.delta (a branch must save at least that much change cost, otherwise it is collapsed — plain
+  // parsimony would always prefer fully binary trees). Best-improvement, capped at opts.maxIter steps; cost per
+  // (column pattern, projected topology) is memoised.
+  function childrenOf(clades, n) {
+    const all = { set: [...Array(n).keys()] }; const nodes = [all].concat(clades.map((c) => ({ set: c }))).sort((a, b) => b.set.length - a.set.length);
+    for (const x of nodes) { x.kids = []; x.leaves = []; }
+    for (let i = 1; i < nodes.length; i++) { let par = all; for (let j = 0; j < i; j++) { const q = nodes[j]; if (q.set.length > nodes[i].set.length && nodes[i].set.every((v) => q.set.includes(v)) && q.set.length < par.set.length) par = q; } par.kids.push(nodes[i]); nodes[i].par = par; }
+    for (let v = 0; v < n; v++) { let par = all; for (const q of nodes) if (q.set.includes(v) && q.set.length < par.set.length) par = q; par.leaves.push(v); }
+    return nodes; // nodes[0] = root; child units of a node = its kids (clades) + its leaves
+  }
+  function searchTree(data, opts) {
+    const o = Object.assign({ delta: 1, maxIter: 30 }, opts || {});
+    const sol = o.sol || S.solve(data); const start = o.start || inferTree(data, { sol }).clades;
+    const names = data.languages.map((l) => l.name); const n = names.length; const idx = Object.fromEntries(names.map((x, i) => [x, i]));
+    const groups = new Map(); // member-set key → { mem, pats: Map colKey → { col, w } }
+    for (const m of data.meanings) {
+      const g = sol.guesses[m]; if (!g.cols || g.fallback || g.members.length < 3) continue;
+      const mem = g.members.map((x) => idx[x]); const mk = mem.join(); const G = groups.get(mk) || { mem, pats: new Map() }; groups.set(mk, G);
+      for (const col of g.cols) { const ck = col.map((x) => x || '∅').join(':'); const P = G.pats.get(ck) || { col, w: 0 }; P.w++; G.pats.set(ck, P); }
+    }
+    const G = [...groups.values()].map((x) => ({ mem: x.mem, pats: [...x.pats.values()], memo: new Map() }));
+    const norm = (cl) => { const seen = new Set(); const out = []; for (const c of cl) { const s = c.slice().sort((a, b) => a - b); const k = s.join(); if (s.length >= 2 && s.length < n && !seen.has(k)) { seen.add(k); out.push(s); } } return out.sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0)); };
+    let evals = 0;
+    const cost = (cl) => {
+      let t = 0;
+      for (const g of G) {
+        const pos = new Set(g.mem); const proj = [];
+        for (const c of cl) { const s = c.filter((v) => pos.has(v)); if (s.length >= 2 && s.length < g.mem.length) proj.push(s.join()); }
+        const pk = [...new Set(proj)].sort().join('|'); let v = g.memo.get(pk);
+        if (v === undefined) { evals++; const tr = S.subTree(g.mem, cl); v = 0; for (const p of g.pats) v += p.w * S.sankoffColumn(p.col, tr).cost; g.memo.set(pk, v); }
+        t += v;
+      }
+      return t + o.delta * cl.length;
+    };
+    const neighbours = (cl) => {
+      const out = []; const nodes = childrenOf(cl, n); const key = (s) => s.join();
+      cl.forEach((_, i) => out.push(cl.filter((__, j) => j !== i))); // collapse
+      for (const x of nodes) {
+        const units = x.kids.map((k) => k.set).concat(x.leaves.map((v) => [v]));
+        if (units.length >= 3) for (let a = 0; a < units.length; a++) for (let b = a + 1; b < units.length; b++) out.push(cl.concat([units[a].concat(units[b])])); // resolve
+        if (x === nodes[0]) continue; const par = x.par; // NNI: swap a child unit of x with a sibling unit of x
+        const mine = x.kids.map((k) => k.set).concat(x.leaves.map((v) => [v]));
+        const sibs = par.kids.filter((k) => k !== x).map((k) => k.set).concat(par.leaves.map((v) => [v]));
+        for (const u of mine) for (const s of sibs) { const ns = x.set.filter((v) => !u.includes(v)).concat(s); if (ns.length < 2) continue; const bad = new Set([key(x.set)]); out.push(cl.filter((c) => !bad.has(key(c))).concat([ns])); }
+      }
+      return out.map(norm);
+    };
+    let cur = norm(start), curC = cost(cur), it = 0;
+    for (; it < o.maxIter; it++) {
+      let best = null, bestC = curC - 1e-9; const seen = new Set();
+      for (const nb of neighbours(cur)) { const k = nb.map((c) => c.join()).join('|'); if (seen.has(k)) continue; seen.add(k); const c = cost(nb); if (c < bestC) { bestC = c; best = nb; } }
+      if (!best) break; cur = best; curC = bestC;
+    }
+    return { clades: cur, names, newick: toNewick(cur, names), cost: curC, iters: it, evals };
+  }
+
+  const API = { searchTree, childrenOf, innovations, inferTree, baselineTree, scoreClades, upgma, splitsTree, toNewick };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumTree = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
+// Sprachbaum browser view (step 3 v1). Needs engine.js loaded first (global Sprachbaum).
+(function () {
+  const E = window.Sprachbaum;
+  const T = {
+    en: { back: '← Arcade', subtitle: 'a seeded language family: one proto-language, ordered sound changes, many daughters',
+      seed: 'Seed', show: 'Show', newSeed: 'New seed', tree: 'Family tree', cognates: 'Cognate table',
+      cognateHint: 'Rows = meanings, columns = living (leaf) languages. Hover or tap a word to see how it developed.',
+      derivHint: 'Hover or tap a word in the table to see its derivation step by step.',
+      rulesOf: (n) => `Sound changes of ${n}`, rulesProto: (n) => `${n} — the proto-language`,
+      protoInfo: (c, v, s, st) => `Consonants: ${c} · Vowels: ${v} · Syllable: ${s} · Stress: ${st} (ˈ marks the stressed syllable)`,
+      stress: { initial: 'first syllable', penult: 'second-to-last syllable', final: 'last syllable' },
+      inherited: 'inherited from', noRules: 'No sound changes of its own.', own: 'own changes',
+      protoRules: 'The proto-language has no sound changes; pick a daughter language in the tree.',
+      unchanged: 'unchanged since the proto-language', meaning: 'meaning', proto: 'proto', bce: 'BCE', ce: 'CE', c: 'c.',
+      in: 'in', from: 'from',
+      cogLegend: 'Coloured cells with a letter are not cognate with the proto word: the word was replaced (new word or semantic shift). Same letter = same cognate set.',
+      newWord: (n) => `replaced at ${n} (new word)`, shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
+      botTitle: 'The linguist bot tries too',
+      botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
+      botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
+      cladeHit: 'subgroup also in the true tree', cladeMiss: 'subgroup not in the true tree', cladeFound: 'found by the bot', cladeMissed: 'missed by the bot',
+      treeScore: (tp, nI, nT) => `Subgroups: ${tp} of ${nI} inferred are real · ${tp} of ${nT} real ones found (green = match, red = no match).`,
+      botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`,
+      botGuess: 'bot', truth: 'truth', pts: 'score' },
+    de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
+      seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', cognates: 'Tabelle der verwandten Wörter',
+      cognateHint: 'Zeilen = Bedeutungen, Spalten = heute gesprochene Sprachen (Blätter). Fahre über ein Wort oder tippe darauf, um seine Entwicklung zu sehen.',
+      derivHint: 'Fahre über ein Wort in der Tabelle oder tippe darauf, um seine Herleitung Schritt für Schritt zu sehen.',
+      rulesOf: (n) => `Lautwandel von ${n}`, rulesProto: (n) => `${n} – die Ursprache`,
+      protoInfo: (c, v, s, st) => `Konsonanten: ${c} · Vokale: ${v} · Silbe: ${s} · Betonung: ${st} (ˈ markiert die betonte Silbe)`,
+      stress: { initial: 'erste Silbe', penult: 'vorletzte Silbe', final: 'letzte Silbe' },
+      inherited: 'geerbt von', noRules: 'Keine eigenen Lautwandel.', own: 'eigene Lautwandel',
+      protoRules: 'Die Ursprache hat keine Lautwandel; wähle im Stammbaum eine Tochtersprache.',
+      unchanged: 'seit der Ursprache unverändert', meaning: 'Bedeutung', proto: 'Ursprache', bce: 'v. Chr.', ce: 'n. Chr.', c: 'um',
+      in: 'in', from: 'aus',
+      cogLegend: 'Farbige Zellen mit Buchstaben sind nicht mit dem Wort der Ursprache verwandt: Das Wort wurde ersetzt (neues Wort oder Bedeutungswandel). Gleicher Buchstabe = gleiche Wortfamilie.',
+      newWord: (n) => `ersetzt in ${n} (neues Wort)`, shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
+      botTitle: 'Der Linguistik-Bot versucht es auch',
+      botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
+      botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
+      cladeHit: 'Untergruppe auch im echten Stammbaum', cladeMiss: 'Untergruppe nicht im echten Stammbaum', cladeFound: 'vom Bot gefunden', cladeMissed: 'vom Bot verpasst',
+      treeScore: (tp, nI, nT) => `Untergruppen: ${tp} von ${nI} erschlossenen sind echt · ${tp} von ${nT} echten gefunden (grün = passt, rot = passt nicht).`,
+      botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`,
+      botGuess: 'Bot', truth: 'Wahrheit', pts: 'Punkte' },
+  };
+  const MEAN_DE = { water: 'Wasser', fire: 'Feuer', mother: 'Mutter', father: 'Vater', stone: 'Stein', two: 'zwei', three: 'drei',
+    one: 'eins', eye: 'Auge', hand: 'Hand', foot: 'Fuss', heart: 'Herz', sun: 'Sonne', moon: 'Mond', star: 'Stern', night: 'Nacht',
+    day: 'Tag', tree: 'Baum', wolf: 'Wolf', fish: 'Fisch', bird: 'Vogel', dog: 'Hund', name: 'Name', blood: 'Blut', bone: 'Knochen',
+    salt: 'Salz', wind: 'Wind', snow: 'Schnee', house: 'Haus', mountain: 'Berg', river: 'Fluss', 'to eat': 'essen', 'to drink': 'trinken',
+    'to see': 'sehen', 'to go': 'gehen', new: 'neu', red: 'rot', cold: 'kalt', people: 'Volk', tongue: 'Zunge' };
+
+  let lang = 'en';
+  try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* storage blocked */ }
+  let fam = null, selId = null, pinned = null;
+  const $ = (id) => document.getElementById(id);
+  const t = (k) => T[lang][k];
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const yr = (y) => `${t('c')} ${Math.abs(y)} ${y < 0 ? t('bce') : t('ce')}`;
+  const mean = (m) => (lang === 'de' ? MEAN_DE[m] || m : m);
+  const rn = (x) => (lang === 'de' && x ? E.RULE_NAME_DE[x] || x : x); // rule name / description in the UI language (engine.js maps)
+  const rd = (x) => (lang === 'de' && x ? E.RULE_DESC_DE[x] || x : x);
+  const nodeById = (id) => E.nodesOf(fam.tree).find((n) => n.id === id);
+
+  function applyLang() {
+    document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
+    document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
+    $('lang-en').classList.toggle('on', lang === 'en'); $('lang-de').classList.toggle('on', lang === 'de');
+  }
+  function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
+
+  function load(seed, puzzleMeaning) {
+    seed = Math.max(1, Math.floor(Number(seed)) || 1);
+    $('seed').value = seed; fam = E.buildFamily(seed); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
+    renderAll();
+    if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
+  }
+  function renderAll() { renderTree(); renderRules(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+
+  // ---------- the linguist bot (solver v3 + inferred tree), computed from observe(fam) only ----------
+  const S = window.SprachbaumSolver, TI = window.SprachbaumTree;
+  let botCache = null;
+  const ckey = (a) => a.slice().sort((x, y) => x - y).join(',');
+  function bot() {
+    if (!S || !TI) return null;
+    if (botCache && botCache.seed === fam.seed) return botCache;
+    const sol = S.solve3(S.observe(fam)); const leaves = E.leavesOf(fam.tree); const ix = new Map(leaves.map((l, i) => [l, i]));
+    const truth = []; for (const n of E.nodesOf(fam.tree)) { const c = E.leavesOf(n).map((l) => ix.get(l)); if (c.length >= 2 && c.length < leaves.length && !truth.some((x) => ckey(x) === ckey(c))) truth.push(c); }
+    const words = {}; let sum = 0, exact = 0;
+    for (const m of fam.meanings) {
+      const g = sol.guesses[m]; const form = E.fmt(E.withStress(g.segs.slice(), g.stress));
+      const r = P.scoreGuess(form, fam.tree.lexicon[m], fam.proto.stress); words[m] = { form, score: r.score, result: r };
+      sum += r.score; if (r.score === 100) exact++;
+    }
+    botCache = { seed: fam.seed, sol, leaves, truth, words, avg: Math.round(sum / fam.meanings.length), exact, tree: TI.scoreClades(sol.clades, truth) };
+    return botCache;
+  }
+  function renderBot() {
+    const b = bot(); const sec = $('secBot'); if (!sec) return;
+    if (!b) { sec.style.display = 'none'; return; }
+    const trueSet = new Set(b.truth.map(ckey)), infSet = new Set(b.sol.clades.map(ckey)); const names = b.sol.languages;
+    // inferred tree: nest clades (largest first) under the root
+    const nest = (set, isRoot) => {
+      const li = el('li'); const k = ckey(set);
+      li.append(isRoot ? el('span', 'cl root', '*' + t('proto')) : el('span', 'cl ' + (trueSet.has(k) ? 'hit' : 'miss'), '◆'));
+      if (!isRoot) li.lastChild.title = trueSet.has(k) ? t('cladeHit') : t('cladeMiss');
+      const inner = b.sol.clades.filter((c) => c.length < set.length && c.every((x) => set.includes(x)))
+        .filter((c, _, arr) => !arr.some((d) => d.length > c.length && c.every((x) => d.includes(x))));
+      const ul = el('ul'); const used = new Set();
+      inner.sort((a, c) => c.length - a.length).forEach((c) => { c.forEach((x) => used.add(x)); ul.append(nest(c, false)); });
+      set.filter((x) => !used.has(x)).forEach((x) => { const l = el('li'); l.append(el('span', 'lf', names[x])); ul.append(l); });
+      li.append(ul); return li;
+    };
+    const bt = $('botTree'); bt.textContent = ''; bt.append(nest(names.map((_, i) => i), true));
+    // true tree (same shape as the main tree, compact): internal nodes marked found / missed
+    const ix = new Map(b.leaves.map((l, i) => [l, i]));
+    const tnode = (n) => {
+      const li = el('li');
+      if (!n.children.length) { li.append(el('span', 'lf', n.name)); return li; }
+      const set = E.leavesOf(n).map((l) => ix.get(l)); const isRoot = n === fam.tree; const hit = infSet.has(ckey(set));
+      const lab = el('span', 'cl ' + (isRoot || set.length >= b.leaves.length ? 'root' : hit ? 'hit' : 'miss'), n.name); if (!isRoot && set.length < b.leaves.length) lab.title = hit ? t('cladeFound') : t('cladeMissed');
+      li.append(lab); const ul = el('ul'); n.children.forEach((c) => ul.append(tnode(c))); li.append(ul); return li;
+    };
+    const tt = $('botTrue'); tt.textContent = ''; tt.append(tnode(fam.tree));
+    $('botTreeScore').textContent = t('treeScore')(b.tree.tp, b.tree.nI, b.tree.nT);
+    const sc = $('botScore'); sc.textContent = ''; sc.append(el('span', 'score', t('botAvg')(b.avg, b.exact, fam.meanings.length)));
+    const tab = $('botTab'); tab.textContent = '';
+    const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('botGuess')), el('th', null, '*' + t('truth')), el('th', null, t('pts')));
+    const th = el('thead'); th.append(hr); tab.append(th); const tb = el('tbody');
+    for (const m of fam.meanings) {
+      const w = b.words[m]; const cls = w.score === 100 ? 'ok' : w.score >= 70 ? 'near' : 'bad';
+      const tr = el('tr'); tr.append(el('td', 'm', mean(m)), el('td', 'ipa ' + cls, '*' + w.form), el('td', 'p ipa', '*' + E.fmt(fam.tree.lexicon[m])), el('td', cls, (w.score === 100 ? '✓ ' : '') + w.score + ' %'));
+      tb.append(tr);
+    }
+    tab.append(tb);
+  }
+
+  function renderTree() {
+    const p = fam.proto;
+    $('proto').textContent = t('protoInfo')(p.consonants.join(' '), p.vowels.join(' '), p.syllable, t('stress')[p.stress]);
+    const ul = $('tree'); ul.textContent = '';
+    const build = (n) => {
+      const li = el('li');
+      const b = el('button', 'node' + (n.children.length ? '' : ' leaf') + (n.id === selId ? ' sel' : ''));
+      b.append(el('span', 'nm', n.name), el('span', 'yr', yr(n.year)));
+      b.addEventListener('click', () => { selId = n.id; renderTree(); renderRules(); renderTable(); });
+      li.append(b);
+      if (n.children.length) { const sub = el('ul'); n.children.forEach((c) => sub.append(build(c))); li.append(sub); }
+      return li;
+    };
+    ul.append(build(fam.tree));
+  }
+
+  function renderRules() {
+    const n = nodeById(selId); const ol = $('rules'); ol.textContent = '';
+    if (n === fam.tree) { $('rulesTitle').textContent = t('rulesProto')(n.name); $('rulesMeta').textContent = t('protoRules'); return; }
+    $('rulesTitle').textContent = t('rulesOf')(n.name);
+    $('rulesMeta').textContent = `${yr(n.year)} · ${n.rules.length} ${t('own')}`;
+    // inherited rules (ancestors) first, in historical order, then the node's own
+    const path = E.pathTo(fam.tree, n.id).slice(1);
+    for (const a of path) for (const r of a.rules) {
+      const li = el('li');
+      li.append(el('strong', null, rn(r.name)), el('span', 'rdesc ipa', rd(r.desc)));
+      if (a !== n) li.append(el('span', 'from', `${t('inherited')} ${a.name}`));
+      ol.append(li);
+    }
+    if (!n.rules.length) ol.append(el('li', null, t('noRules')));
+  }
+
+  function renderTable() {
+    const tab = $('cog'); tab.textContent = '';
+    const leaves = E.leavesOf(fam.tree);
+    const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('proto')));
+    leaves.forEach((l) => { const th = el('th', l.id === selId ? 'sel' : null, l.name); hr.append(th); });
+    const thead = el('thead'); thead.append(hr); tab.append(thead);
+    const tb = el('tbody');
+    for (const m of fam.meanings) {
+      const tr = el('tr');
+      tr.append(el('td', 'm', mean(m)), el('td', 'p ipa', '*' + E.fmt(fam.tree.lexicon[m])));
+      const sets = [m]; leaves.forEach((l) => { if (!sets.includes(l.cog[m])) sets.push(l.cog[m]); });
+      for (const l of leaves) {
+        const ci = sets.indexOf(l.cog[m]);
+        const td = el('td', 'w ipa' + (ci ? ' nc cs' + (((ci - 1) % 4) + 1) : ''), E.fmt(l.lexicon[m]));
+        if (ci) { td.append(el('sup', 'cm', String.fromCharCode(97 + ci))); }
+        const key = { id: l.id, m };
+        td.addEventListener('mouseenter', () => renderDeriv(key));
+        td.addEventListener('mouseleave', () => renderDeriv(pinned));
+        td.addEventListener('click', () => { pinned = key; document.querySelectorAll('td.hot').forEach((x) => x.classList.remove('hot')); td.classList.add('hot'); renderDeriv(key); });
+        if (pinned && pinned.id === l.id && pinned.m === m) td.classList.add('hot');
+        tr.append(td);
+      }
+      tb.append(tr);
+    }
+    tab.append(tb);
+  }
+
+  function renderDeriv(key) {
+    const box = $('deriv'); box.textContent = '';
+    if (!key) { box.append(el('span', 'hint', t('derivHint'))); return; }
+    const n = nodeById(key.id); const steps = E.derivation(fam.tree, key.id, key.m);
+    const head = el('div'); const b = el('b', null, `«${mean(key.m)}»`);
+    head.append(b, document.createTextNode(` ${t('in')} ${n.name}` + (steps.length === 1 ? ` — ${t('unchanged')}` : '')));
+    box.append(head);
+    const chain = el('div', 'chain');
+    steps.forEach((s, i) => {
+      if (i) chain.append(el('span', 'arr', '→'));
+      const st = el('span', 'step');
+      const star = !i && !s.kind && s.nodeId === fam.tree.id;
+      if (s.kind) st.classList.add(s.kind);
+      st.append(el('span', 'form ipa', (star ? '*' : '') + s.form));
+      st.append(el('span', 'rn', s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
+      if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
+      chain.append(st);
+    });
+    box.append(chain);
+  }
+
+
+  // ---------- puzzle mode (step 4 v1) ----------
+  const P = window.SprachbaumPuzzle;
+  const PT = {
+    en: { title: (m) => `Reconstruct the proto-word for «${m}»`,
+      intro: 'These are the words for this meaning in the living languages. Most of them go back to one hidden proto-word. Type your reconstruction (ˈ before the stressed syllable is optional, a bonus).',
+      notCog: 'not cognate', check: 'Check', hint: (i) => `Hint ${i}/3`, noHints: 'No more hints', newPz: 'New puzzle',
+      h1: (n) => `The proto-word has ${n} sounds (segments).`,
+      h2: (l) => `Sound changes on the way to ${l}, in order:`,
+      h3: (k, n) => `Correspondence set for sound ${k} of ${n} (∅ = lost):`,
+      score: 'Score', answer: 'Proto-word', stressOk: 'stress correct (+10)', stressNo: 'stress not correct',
+      legend: 'green = correct · red = wrong sound (yours → real) · dashed = missing · struck = extra',
+      derivs: 'How each daughter developed:', stats: (r, s, b) => `Round ${r} · streak ${s} · best ${b}`,
+      solved: 'Solved!', close: 'Not quite.', unknown: (c) => `unknown symbols ignored: ${c}`, empty: 'Type a reconstruction first.',
+      vs: (y, b) => `You ${y} % vs Bot ${b} %`, botSaid: 'The linguist bot reconstructed', botWin: 'The bot wins this one.', youWin: 'You beat the bot!', tie: 'A draw.',
+      botNote: 'The bot sees only the word lists of all living languages (all meanings), not the hints.',
+      palNote: 'ː after a vowel makes it long (aː, also a: or ā). ai au ei ou are diphthongs: one sound each.',
+      fair: (n) => `ⓘ Fair play: the bot rival works like a real linguist with the comparative method. It compares the full word lists (all ${n} meanings) of every living language to find the regular sound laws. You see only this one meaning plus the hints.` },
+    de: { title: (m) => `Rekonstruiere das Urwort für «${m}»`,
+      intro: 'Das sind die Wörter für diese Bedeutung in den heutigen Sprachen. Die meisten gehen auf ein verstecktes Urwort zurück. Tippe deine Rekonstruktion ein (ˈ vor der betonten Silbe ist freiwillig, ein Bonus).',
+      notCog: 'nicht verwandt', check: 'Prüfen', hint: (i) => `Tipp ${i}/3`, noHints: 'Keine Tipps mehr', newPz: 'Neues Rätsel',
+      h1: (n) => `Das Urwort hat ${n} Laute (Segmente).`,
+      h2: (l) => `Lautwandel auf dem Weg nach ${l}, der Reihe nach:`,
+      h3: (k, n) => `Entsprechungsreihe für Laut ${k} von ${n} (∅ = verloren):`,
+      score: 'Punkte', answer: 'Urwort', stressOk: 'Betonung richtig (+10)', stressNo: 'Betonung nicht richtig',
+      legend: 'grün = richtig · rot = falscher Laut (deiner → echter) · gestrichelt = fehlt · durchgestrichen = zu viel',
+      derivs: 'So hat sich jede Tochtersprache entwickelt:', stats: (r, s, b) => `Runde ${r} · Serie ${s} · Bestwert ${b}`,
+      solved: 'Gelöst!', close: 'Noch nicht ganz.', unknown: (c) => `unbekannte Zeichen ignoriert: ${c}`, empty: 'Tippe zuerst eine Rekonstruktion ein.',
+      vs: (y, b) => `Du ${y} % gegen Bot ${b} %`, botSaid: 'Der Linguistik-Bot hat rekonstruiert', botWin: 'Diesmal gewinnt der Bot.', youWin: 'Du hast den Bot geschlagen!', tie: 'Unentschieden.',
+      botNote: 'Der Bot sieht nur die Wortlisten aller heutigen Sprachen (alle Bedeutungen), nicht die Tipps.',
+      palNote: 'ː nach einem Vokal macht ihn lang (aː, auch a: oder ā). ai au ei ou sind Diphthonge: je ein Laut.',
+      fair: (n) => `ⓘ Fairness: Der Bot arbeitet wie ein echter Sprachforscher mit der vergleichenden Methode. Er vergleicht die ganzen Wortlisten (alle ${n} Bedeutungen) aller heutigen Sprachen, um die regelmässigen Lautgesetze zu finden. Du siehst nur diese eine Bedeutung und die Tipps.` },
+  };
+  const pt = (k) => PT[lang][k];
+  let mode = 'explore', pz = null; // pz = { meaning, puzzle, hints, result, guess }
+  const STATS_KEY = 'sprachbaum-puzzle';
+  const getStats = () => { try { return Object.assign({ rounds: 0, streak: 0, best: 0 }, JSON.parse(localStorage.getItem(STATS_KEY) || '{}')); } catch (e) { return { rounds: 0, streak: 0, best: 0 }; } };
+  const setStats = (st) => { try { localStorage.setItem(STATS_KEY, JSON.stringify(st)); } catch (e) { /* ignore */ } };
+  function setHash() {
+    try { history.replaceState(null, '', '#seed=' + fam.seed + (mode === 'puzzle' && pz ? '&puzzle=' + encodeURIComponent(pz.meaning) : '')); } catch (e) { /* file:// */ }
+  }
+  function setMode(m, meaning) {
+    mode = m; document.body.classList.toggle('pz', m === 'puzzle');
+    $('mode-ex').classList.toggle('on', m === 'explore'); $('mode-pz').classList.toggle('on', m === 'puzzle');
+    if (m === 'puzzle') startPuzzle(meaning); else setHash();
+  }
+  function startPuzzle(meaning) {
+    if (!meaning || !fam.meanings.includes(meaning)) meaning = P.pickMeaning(fam, fam.seed, 0);
+    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '' };
+    setHash(); renderPuzzle();
+  }
+  function renderPuzzle() {
+    const sec = $('secPuzzle'); sec.textContent = '';
+    if (!pz) return;
+    const z = pz.puzzle; const st = getStats();
+    const top = el('div', 'toprow'); top.append(el('h2', null, pt('title')(mean(z.meaning))));
+    top.append(el('span', 'stats', pt('stats')(st.rounds, st.streak, st.best)));
+    const nb = el('button', null, pt('newPz')); nb.id = 'pzNew'; nb.addEventListener('click', () => { load(1 + Math.floor(Math.random() * 99999), true); });
+    top.append(nb); sec.append(top);
+    sec.append(el('div', 'meta', pt('intro')));
+    const fair = el('div', 'meta fair', pt('fair')(fam.meanings.length)); fair.id = 'pzFair'; sec.append(fair);
+    const ul = el('ul', 'dlist');
+    for (const d of z.daughters) {
+      const li = el('li', d.cognate ? null : 'nc'); li.append(el('span', 'ipa', d.form), el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
+      ul.append(li);
+    }
+    sec.append(ul);
+    // input + palette
+    const row = el('div', 'guessrow'); const inp = el('input', 'ipa'); inp.id = 'pzIn'; inp.value = pz.guess;
+    inp.setAttribute('autocomplete', 'off'); inp.setAttribute('autocapitalize', 'off'); inp.spellcheck = false; inp.placeholder = '*…';
+    inp.addEventListener('input', () => { pz.guess = inp.value; });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') check(); });
+    const cb = el('button', 'go', pt('check')); cb.id = 'pzCheck'; cb.addEventListener('click', check);
+    row.append(el('span', 'ipa', '*'), inp, cb); sec.append(row);
+    const pal = el('div', 'pal');
+    const insert = (txt) => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + txt + inp.value.slice(b); pz.guess = inp.value; inp.focus(); inp.setSelectionRange(a + txt.length, a + txt.length); };
+    for (const s of P.palette(fam)) { const b = el('button', 'ipa', s); b.addEventListener('click', () => insert(s)); pal.append(b); }
+    const bs = el('button', null, '⌫'); bs.addEventListener('click', () => { const segs = [...inp.value]; segs.pop(); inp.value = segs.join(''); pz.guess = inp.value; }); pal.append(bs);
+    sec.append(pal);
+    const pn = el('div', 'meta', pt('palNote')); pn.id = 'pzPalNote'; sec.append(pn);
+    // hints
+    const hb = el('div', 'hints');
+    const hbtn = el('button', null, pz.hints < 3 ? pt('hint')(pz.hints + 1) : pt('noHints')); hbtn.id = 'pzHint'; hbtn.disabled = pz.hints >= 3;
+    hbtn.addEventListener('click', () => { pz.hints = Math.min(3, pz.hints + 1); renderPuzzle(); });
+    hb.append(hbtn);
+    const hl = el('ol');
+    if (pz.hints >= 1) hl.append(el('li', null, pt('h1')(z.hints.length)));
+    if (pz.hints >= 2) {
+      const li = el('li', null, pt('h2')(z.hints.branch.leaf)); const ol = el('ol', 'sm');
+      z.hints.branch.rules.forEach((r) => { const x = el('li'); x.append(el('b', null, rn(r.name) + ': '), el('span', 'ipa', rd(r.desc)), el('span', null, ` (${r.node})`)); ol.append(x); });
+      li.append(ol); hl.append(li);
+    }
+    if (pz.hints >= 3) {
+      const c = z.hints.corr; const li = el('li', null, pt('h3')(c.pos + 1, z.hints.length) + ' ');
+      li.append(el('span', 'ipa', c.set.map((x) => `${x.name} ${x.seg}`).join(' · '))); hl.append(li);
+    }
+    if (pz.hints) hb.append(hl);
+    sec.append(hb);
+    if (pz.result) renderResult(sec);
+  }
+  function renderResult(sec) {
+    const r = pz.result; const z = pz.puzzle; const box = el('div'); box.id = 'pzResult';
+    const head = el('div', 'toprow');
+    head.append(el('span', 'score', `${pt('score')}: ${r.score} %`), el('span', null, r.score >= 80 ? pt('solved') : pt('close')),
+      el('span', 'meta', r.stressOk ? pt('stressOk') : pt('stressNo')));
+    box.append(head);
+    const diff = el('div', 'diff');
+    for (const o of r.ops) {
+      const d = el('span', 'seg ipa ' + o.op);
+      if (o.op === 'ok') d.append(document.createTextNode(o.t));
+      else if (o.op === 'sub') { d.append(document.createTextNode(o.t)); d.append(el('small', null, o.g + ' → ' + o.t)); }
+      else if (o.op === 'missing') d.append(document.createTextNode(o.t));
+      else d.append(document.createTextNode(o.g));
+      diff.append(d);
+    }
+    box.append(diff, el('div', 'meta', pt('legend')));
+    if (r.parsed.unknown.length) box.append(el('div', 'meta', pt('unknown')(r.parsed.unknown.join(' '))));
+    const ans = el('div'); ans.append(el('b', null, pt('answer') + ': '), el('span', 'ipa score', '*' + z.answer)); box.append(ans);
+    const bb = bot();
+    if (bb && bb.words[z.meaning]) {
+      const bw = bb.words[z.meaning]; const br = P.scoreGuess(bw.form, z.target, z.stressKind);
+      const vs = el('div', 'vs'); vs.id = 'pzVs';
+      vs.append(el('span', 'score', pt('vs')(r.score, br.score)), el('span', null, r.score > br.score ? pt('youWin') : r.score < br.score ? pt('botWin') : pt('tie')));
+      const bl = el('div'); bl.append(el('b', null, pt('botSaid') + ': '), el('span', 'ipa', '*' + bw.form));
+      const bd = el('div', 'diff');
+      for (const o of br.ops) { const d = el('span', 'seg ipa ' + o.op); d.append(document.createTextNode(o.op === 'extra' ? o.g : o.t)); if (o.op === 'sub') d.append(el('small', null, o.g + ' → ' + o.t)); bd.append(d); }
+      box.append(vs, bl, bd, el('div', 'meta', pt('botNote')));
+    }
+    box.append(el('h2', null, pt('derivs')));
+    for (const d of z.daughters) {
+      if (!d.cognate) continue;
+      const line = el('div', 'pzderiv'); line.append(el('b', null, d.name + ': '));
+      E.derivation(fam.tree, d.id, z.meaning).forEach((s, i) => {
+        if (i) line.append(document.createTextNode(' → '));
+        line.append(el('span', 'ipa', (i ? '' : '*') + s.form));
+        if (i && s.rule) line.append(el('span', 'rn', ` (${rn(s.rule)})`));
+      });
+      box.append(line);
+    }
+    sec.append(box);
+  }
+  function check() {
+    if (!pz || pz.result) { if (pz && pz.result) renderPuzzle(); return; }
+    if (!pz.guess.trim()) { alert(pt('empty')); return; }
+    const r = P.scoreGuess(pz.guess, pz.puzzle.target, pz.puzzle.stressKind);
+    pz.result = r;
+    const st = getStats(); st.rounds++; st.streak = r.score >= 80 ? st.streak + 1 : 0; st.best = Math.max(st.best, st.streak); setStats(st);
+    renderPuzzle();
+    const res = $('pzResult'); if (res && res.scrollIntoView) res.scrollIntoView({ block: 'nearest' });
+  }
+
+  $('mode-ex').addEventListener('click', () => setMode('explore'));
+  $('mode-pz').addEventListener('click', () => setMode('puzzle'));
+  $('go').addEventListener('click', () => load($('seed').value));
+  $('seed').addEventListener('keydown', (e) => { if (e.key === 'Enter') load($('seed').value); });
+  $('rnd').addEventListener('click', () => load(1 + Math.floor(Math.random() * 99999)));
+  $('lang-en').addEventListener('click', () => setLang('en'));
+  $('lang-de').addEventListener('click', () => setLang('de'));
+  applyLang();
+  const m = /seed=(\d+)/.exec(location.hash); const pm = /puzzle=([^&]+)/.exec(location.hash);
+  $('mode-ex').classList.add('on');
+  load(m ? m[1] : 1, pm ? decodeURIComponent(pm[1]) : null);
+})();
+
+</script>
+</body>
+</html>
