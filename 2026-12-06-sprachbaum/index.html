@@ -95,6 +95,13 @@ body.pz { padding-bottom:2rem; }
 .node.sel .ct { color:#ffd9b0; }
 #deriv .step.loan .rn { color:#b5651d; font-weight:600; }
 #contact.on { background:#b5651d; color:#fff; }
+#writing.on { background:#5a4a8a; color:#fff; }
+#cog td .spell { display:block; font-family: Georgia, "Noto Serif", serif; font-style:italic; font-size:.75rem; color:#5a4a8a; line-height:1.1; }
+#cog td .spell .fossil { color:#c0392b; font-weight:bold; text-decoration: underline dotted; cursor:help; }
+.node .wr { display:block; font-size:.7rem; color:#5a4a8a; }
+.node.sel .wr { color:#e0d8ff; }
+#deriv .step.writing .rn { color:#c9b8ff; font-weight:600; }
+#scriptMeta { color:#5a4a8a; }
 .dlist li .ipa.earhid { font-size:.95rem; font-style:italic; }
 #secPuzzle button.ear.on { background:#4a6b4f; color:#fff; }
 .guessrow { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
@@ -136,7 +143,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <button id="go" data-t="show"></button>
     <button id="rnd" data-t="newSeed"></button>
     <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
-    <button id="contact" data-t="contact"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
+    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
   </div>
 </header>
 <main>
@@ -692,7 +699,113 @@ function buildFamily(seed, opts) {
   };
   walk(root);
   const contacts = opts.contact ? addContact(seed, root) : [];
-  return { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
+  const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
+  if (opts.writing) fam.scripts = addWriting(seed, root);
+  return fam;
+}
+// ---------- writing & spelling fossils (step 7a, opt-in: buildFamily(seed, { writing: true })) ----------
+// 1-3 nodes (inner or leaf, never one inside another's subtree) adopt a script at step k of their own rule list (k = 0 → before
+// the node's first rule, k = rules.length → after the last). Spelling = transcription of the form at that moment through the
+// script's grapheme map; later sound changes (in the node and all descendants) do NOT update it, so the spelling fossilizes
+// the older pronunciation. Words that enter later get spelled from their form when they enter: a coinage from its coined form,
+// a semantic shift takes the source word's spelling, a loan takes the donor's spelling (or is spelled as heard if the donor is
+// unwritten). Own rng stream: tree, rules, words and contacts stay exactly as without writing. Reforms come in 7e.
+const SCRIPT_MAPS = {
+  // English-like: sh, th, kh ...; long vowels doubled
+  latin: { 'θ': 'th', 'ð': 'dh', 'ʃ': 'sh', 'ʒ': 'zh', 'x': 'kh', 'ɣ': 'gh', 'tʃ': 'ch', 'dʒ': 'j', 'ɲ': 'ny', 'ŋ': 'ng', 'j': 'y', 'ə': 'e', 'ø': 'oe', 'y': 'ue', 'h': 'h' },
+  // German-like: sch, ch, tsch, j; long vowels doubled
+  germanic: { 'θ': 'th', 'ð': 'dh', 'ʃ': 'sch', 'ʒ': 'zh', 'x': 'ch', 'ɣ': 'gh', 'tʃ': 'tsch', 'dʒ': 'dsch', 'ɲ': 'nj', 'ŋ': 'ng', 'j': 'j', 'w': 'w', 'ə': 'e', 'ø': 'ö', 'y': 'ü', 'v': 'w', 'ts': 'z', 'dz': 'ds' },
+  // Slavic/Czech-like: one letter with a háček where it can
+  hacek: { 'θ': 'ţ', 'ð': 'đ', 'ʃ': 'š', 'ʒ': 'ž', 'x': 'ch', 'ɣ': 'ğ', 'tʃ': 'č', 'dʒ': 'dž', 'ɲ': 'ň', 'ŋ': 'ŋ', 'j': 'j', 'ə': 'ë', 'ø': 'ö', 'y': 'ü', 'ts': 'c', 'dz': 'dz' },
+};
+const SCRIPT_NAMES = Object.keys(SCRIPT_MAPS);
+function transcribe(word, mapName) { // ˈ (stress) is never written; long vowels are doubled (aː → aa)
+  const m = SCRIPT_MAPS[mapName];
+  return word.map((s) => {
+    if (m[s] !== undefined) return m[s];
+    if (SEG[s] && SEG[s].long) { const b = SHORT[s]; const g = m[b] !== undefined ? m[b] : b; return g + g; }
+    return s;
+  }).join('');
+}
+// step 7b+: spelling fossils. Split a spelling into grapheme units (greedy longest match over the map's letters), align it with
+// the transcription of the CURRENT pronunciation (edit distance over units) and flag the units that no longer match.
+function graphemes(str, mapName) {
+  const units = [...new Set(Object.values(SCRIPT_MAPS[mapName] || {}))].filter((g) => [...g].length > 1).sort((a, b) => b.length - a.length);
+  const out = []; let i = 0;
+  while (i < str.length) { const u = units.find((g) => str.startsWith(g, i)); if (u) { out.push(u); i += u.length; } else { const c = String.fromCodePoint(str.codePointAt(i)); out.push(c); i += c.length; } }
+  return out;
+}
+function scriptMapOf(fam, id) { // the script a node writes in (its own or an ancestor's adoption), or null
+  if (!fam.scripts) return null; const byId = Object.fromEntries(nodesOf(fam.tree).map((n) => [n.id, n]));
+  const s = fam.scripts.find((x) => x.node === id || (byId[x.node] && pathTo(byId[x.node], id))); return s ? s.map : null;
+}
+function fossilMarks(spelling, current, mapName) { // → [{ g, fossil }] over the spelling's graphemes; all false if spelling = transcription
+  const a = graphemes(spelling, mapName); const now = transcribe(current, mapName);
+  if (spelling === now) return a.map((g) => ({ g, fossil: false }));
+  const b = graphemes(now, mapName); const D = [];
+  for (let i = 0; i <= a.length; i++) { D.push([]); for (let j = 0; j <= b.length; j++) D[i][j] = !i ? j : !j ? i : Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); }
+  const res = a.map((g) => ({ g, fossil: true })); let i = a.length, j = b.length;
+  while (i > 0 && j > 0) {
+    if (a[i - 1] === b[j - 1] && D[i][j] === D[i - 1][j - 1]) { res[i - 1].fossil = false; i--; j--; }
+    else if (D[i][j] === D[i - 1][j - 1] + 1) { i--; j--; } else if (D[i][j] === D[i - 1][j] + 1) i--; else j--;
+  }
+  return res;
+}
+// the node's lexicon BEFORE its own sound changes (after lexical replacement), rebuilt from the parent + node.replaced
+function preRuleLexicon(parent, node) {
+  if (!parent) return node.lexicon;
+  const out = {};
+  for (const m of Object.keys(node.lexicon)) {
+    const r = node.replaced[m];
+    if (r && r.kind === 'new') out[m] = r.form;
+    else if (r && r.kind === 'shift') out[m] = parent.lexicon[r.from];
+    else out[m] = parent.lexicon[m];
+  }
+  return out;
+}
+function addWriting(seed, root) {
+  const rng = makeRng((seed * 3266489917 + 211) >>> 0);
+  const parentOf = new Map(); nodesOf(root).forEach((n) => n.children.forEach((c) => parentOf.set(c, n)));
+  const cands = nodesOf(root).filter((n) => n !== root); const chosen = [];
+  const nW = rng.int(1, 3);
+  for (const n of rng.shuffle(cands)) {
+    if (chosen.length >= nW) break;
+    if (chosen.some((c) => pathTo(c, n.id) || pathTo(n, c.id))) continue; // no nesting (reforms are 7e)
+    chosen.push(n);
+  }
+  chosen.sort((a, b) => (a.id < b.id ? -1 : 1));
+  const scripts = [];
+  for (const w of chosen) {
+    const step = rng.int(0, w.rules.length); const map = rng.pick(SCRIPT_NAMES);
+    const lex = evolve(preRuleLexicon(parentOf.get(w), w), w.rules.slice(0, step));
+    w.writing = { step, map, year: w.year - Math.round((w.rules.length - step) / Math.max(1, w.rules.length) * 400) };
+    w.spelling = Object.fromEntries(Object.keys(lex).map((m) => [m, transcribe(lex[m], map)]));
+    w.writing.adoptedForms = Object.fromEntries(Object.keys(lex).map((m) => [m, lex[m].join('')]));
+    scripts.push({ node: w.id, nodeName: w.name, step, map, rules: w.rules.length });
+    // descendants inherit the spelling; new words are spelled when they enter
+    const down = (p) => p.children.forEach((c) => {
+      c.spelling = {};
+      for (const m of Object.keys(c.lexicon)) {
+        const r = c.replaced[m];
+        if (!r) c.spelling[m] = p.spelling[m];
+        else if (r.kind === 'shift') c.spelling[m] = p.spelling[r.from];
+        else if (r.kind === 'new') c.spelling[m] = transcribe(r.form, map);
+        else c.spelling[m] = null; // loan: filled below
+      }
+      down(c);
+    });
+    down(w);
+  }
+  // unwritten nodes: spelling null for every word; loans: donor's spelling, else spelled as heard if the recipient writes
+  for (const n of nodesOf(root)) if (!n.spelling) n.spelling = Object.fromEntries(Object.keys(n.lexicon).map((m) => [m, null]));
+  const byId = Object.fromEntries(nodesOf(root).map((n) => [n.id, n]));
+  const mapOf = (n) => { const s = scripts.find((x) => x.node === n.id || pathTo(byId[x.node], n.id)); return s ? s.map : null; };
+  for (const n of leavesOf(root)) for (const m of Object.keys(n.replaced)) {
+    const r = n.replaced[m]; if (r.kind !== 'loan') continue;
+    const d = byId[r.from]; const mp = mapOf(n);
+    n.spelling[m] = mp ? (d && d.spelling[m] !== null ? d.spelling[m] : transcribe(n.lexicon[m], mp)) : null;
+  }
+  return scripts;
 }
 // ---------- language contact / loanwords (step 6, opt-in: buildFamily(seed, { contact: true })) ----------
 // After the whole history, 1-2 living languages borrow a handful of ordinary (non-STABLE) words from a living language in
@@ -735,8 +848,11 @@ function toJSON(family) {
     marked: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, fmt(w)])),
     cognate: Object.assign({}, n.cog),
     replaced: Object.fromEntries(Object.entries(n.replaced).map(([m, r]) => [m, r.kind === 'new' ? { kind: 'new', form: r.form.join('') } : { kind: 'shift', from: r.from }])),
+    ...(n.spelling ? { spelling: Object.assign({}, n.spelling) } : {}), ...(n.writing ? { writing: { step: n.writing.step, map: n.writing.map, year: n.writing.year } } : {}),
     children: n.children.map(conv) });
-  return { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
+  const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
+  if (family.scripts) out.scripts = family.scripts;
+  return out;
 }
 
 // Derivation chain for one meaning: from the proto form down the path to `nodeId`, one step per rule that changed it.
@@ -772,7 +888,12 @@ function derivation(tree, nodeId, meaning) {
   // bleeding (2026-12-06): a later rule that leaves the form unchanged but WOULD have changed the form before the last
   // change is listed in that change's step as `bleeds` (the earlier change removed its input)
   let last = null; // { rule, before, step }
-  for (const node of path.slice(Math.max(1, start))) for (const r of node.rules) {
+  // step 7a: a 'writing' marker step where the path's script was adopted (only if the word was already there)
+  const wmark = (node) => { steps.push(Object.assign(mk(cur, node, { kind: 'writing', map: node.writing.map, spelling: transcribe(cur, node.writing.map) }))); };
+  for (const node of path.slice(Math.max(1, start))) for (let ri = 0; ri <= node.rules.length; ri++) {
+    if (node.writing && node.writing.step === ri) wmark(node);
+    if (ri === node.rules.length) break;
+    const r = node.rules[ri];
     const w = applyRule(r, cur);
     if (!same(w, cur)) {
       const st = { form: fmt(w), plain: w.join(''), segs: w.slice(), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
@@ -785,7 +906,8 @@ function derivation(tree, nodeId, meaning) {
 }
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
-  buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation };
+  buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
+  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, preRuleLexicon, addWriting };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
@@ -1505,7 +1627,64 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     }
     return { flags, sol, history: hist };
   }
-  const API = { detect, detect2, detectIter, mask };
+  // v3c tree-cost test (step 6d, 2026-12-06, opt-in): leave-one-out Sankoff saving per cell. For meaning m: cognate set
+  // (or all present words, opts.members 'all') → multiAlign → Sankoff over the inferred clades; saving[i][m] = cost with
+  // the cell − cost with the cell missing (alignment kept fixed). Cells outside the set save 0. A loan should save far
+  // more than an average cell of its language (it forces extra changes on the tree).
+  function treeSavings(data, clades, opts) {
+    const o = Object.assign({ members: 'cog', thr: 0.3 }, opts); const L = data.languages; const sav = L.map(() => ({}));
+    for (const m of data.meanings) {
+      const pres = L.map((l, i) => (l.words[m] ? i : -1)).filter((i) => i >= 0); for (const i of pres) sav[i][m] = 0;
+      if (pres.length < 3) continue;
+      const forms = pres.map((i) => L[i].words[m].segs);
+      const mem = o.members === 'all' ? pres : S.cognateSet(forms, o.thr).map((x) => pres[x.i]);
+      if (mem.length < 3) continue;
+      const cols = S.multiAlign(mem.map((i) => L[i].words[m].segs)); const t = S.subTree(mem, clades);
+      const cost = (drop) => cols.reduce((a, c) => a + S.sankoffColumn(drop < 0 ? c : c.map((x, j) => (j === drop ? undefined : x)), t).cost, 0);
+      const full = cost(-1); mem.forEach((i, j) => { sav[i][m] = full - cost(j); });
+    }
+    return sav;
+  }
+  // detectTC(data, clades, opts): candidates = detect2(opts.det) flags; keep a candidate only if its saving passes ALL set
+  // thresholds: opts.z (z-score vs the language's non-candidate cells), opts.ratio (saving / mean non-candidate saving of
+  // the same meaning), opts.k (absolute saving). Returns flags with { sav, z, ratio }.
+  function detectTC(data, clades, opts) {
+    const o = Object.assign({ det: { maxOut: 0.1, rare: 1 }, z: null, ratio: null, k: null }, opts); const key = (i, m) => i + '|' + m;
+    const cand = detect2(data, clades, o.det); const cs = new Set(cand.map((f) => key(f.lang, f.m)));
+    const sav = o.sav || treeSavings(data, clades, o); const L = data.languages;
+    const st = (xs) => { const mu = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length); const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mu) ** 2, 0) / Math.max(1, xs.length)); return { mu, sd }; };
+    const byL = L.map((_, i) => st(data.meanings.filter((m) => sav[i][m] !== undefined && !cs.has(key(i, m))).map((m) => sav[i][m])));
+    const byM = {}; for (const m of data.meanings) byM[m] = st(L.map((_, i) => i).filter((i) => sav[i][m] !== undefined && !cs.has(key(i, m))).map((i) => sav[i][m]));
+    const out = []; const left = {}; for (const m of data.meanings) left[m] = L.filter((l) => l.words[m]).length;
+    for (const f of cand) {
+      if (left[f.m] <= 2) continue; // never mask a meaning down to < 2 words (solver needs a cognate set)
+      const s = sav[f.lang][f.m] || 0; const z = (s - byL[f.lang].mu) / Math.max(0.05, byL[f.lang].sd); const ratio = s / Math.max(0.05, byM[f.m].mu);
+      if ((o.z === null || z >= o.z) && (o.ratio === null || ratio >= o.ratio) && (o.k === null || s >= o.k)) { out.push(Object.assign({}, f, { sav: s, z, ratio })); left[f.m]--; }
+    }
+    return out;
+  }
+  // v3d combo (step 6d, 2026-12-06, opt-in): candidates from a LOOSER detect2 (opts.det, default maxOut 0.25 rare 2), then
+  // score = w[0]*exact (dOut === 0: identical to a word outside the own smallest inferred clade) + w[1]*clip(z of the
+  // leave-one-out tree saving, -2..4) + w[2]*min(nRare, 4). Keep candidates with score >= opts.thr (null = no threshold),
+  // and at most opts.k per language (best scores first; null = no cap). Same guard as detectTC: never leave < 2 words.
+  function detectCombo(data, clades, opts) {
+    const o = Object.assign({ det: { maxOut: 0.25, rare: 2 }, w: [3, 1, 0.5], thr: null, k: null, members: 'all' }, opts); const key = (i, m) => i + '|' + m;
+    const cand = detect2(data, clades, o.det); const cs = new Set(cand.map((f) => key(f.lang, f.m)));
+    const sav = o.sav || treeSavings(data, clades, o); const L = data.languages;
+    const st = (xs) => { const mu = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length); const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mu) ** 2, 0) / Math.max(1, xs.length)); return { mu, sd }; };
+    const byL = L.map((_, i) => st(data.meanings.filter((m) => sav[i][m] !== undefined && !cs.has(key(i, m))).map((m) => sav[i][m])));
+    const sc = cand.map((f) => { const s = sav[f.lang][f.m] || 0; const z = Math.max(-2, Math.min(4, (s - byL[f.lang].mu) / Math.max(0.05, byL[f.lang].sd)));
+      const exact = f.dOut === 0 ? 1 : 0; return Object.assign({}, f, { sav: s, z, exact, score: o.w[0] * exact + o.w[1] * z + o.w[2] * Math.min(f.nRare, 4) }); });
+    sc.sort((a, b) => b.score - a.score);
+    const out = []; const left = {}; for (const m of data.meanings) left[m] = L.filter((l) => l.words[m]).length; const perL = {};
+    for (const f of sc) {
+      if (o.thr !== null && f.score < o.thr) continue; if (o.k !== null && (perL[f.lang] || 0) >= o.k) continue;
+      if (left[f.m] <= 2) continue; // never mask a meaning down to < 2 words (empty-meaning guard, as in detectTC)
+      out.push(f); left[f.m]--; perL[f.lang] = (perL[f.lang] || 0) + 1;
+    }
+    return out;
+  }
+  const API = { detect, detect2, detectIter, treeSavings, detectTC, detectCombo, mask };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumLoans = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -1634,6 +1813,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'unchanged since the proto-language', meaning: 'meaning', proto: 'proto', bce: 'BCE', ce: 'CE', c: 'c.',
       in: 'in', from: 'from',
       cogLegend: 'Coloured cells with a letter are not cognate with the proto word: the word was replaced (new word or semantic shift). Same letter = same cognate set.',
+      writing: 'Writing', writingTitle: 'Some languages adopt a script at some point; later sound changes leave the spelling behind (spelling fossils, like English knight)', scriptName: { latin: 'latin script', germanic: 'germanic script', hacek: 'háček script' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} adopts the ${s} before its first own rule (0 of ${n})` : `✎ ${x} adopts the ${s} after rule ${k} of ${n}`, writingStep: (sp) => `✎ writing adopted: ⟨${sp}⟩`, writingStepTitle: 'From here on the word is written like this. Later sound changes alter the pronunciation but not the spelling, so the written form keeps an older stage (a spelling fossil, like the silent k and gh in English knight).', spellTitle: 'written form (spelling); it can preserve an older pronunciation', fossilTitle: 'letter kept from older pronunciation',
       contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
@@ -1654,6 +1834,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'seit der Ursprache unverändert', meaning: 'Bedeutung', proto: 'Ursprache', bce: 'v. Chr.', ce: 'n. Chr.', c: 'um',
       in: 'in', from: 'aus',
       cogLegend: 'Farbige Zellen mit Buchstaben sind nicht mit dem Wort der Ursprache verwandt: Das Wort wurde ersetzt (neues Wort oder Bedeutungswandel). Gleicher Buchstabe = gleiche Wortfamilie.',
+      writing: 'Schrift', writingTitle: 'Manche Sprachen führen irgendwann eine Schrift ein; spätere Lautwandel ändern die Schreibung nicht mehr (Schreibfossilien, wie englisch knight)', scriptName: { latin: 'Lateinschrift', germanic: 'germanische Schrift', hacek: 'Háček-Schrift' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} übernimmt die ${s} vor ihrer ersten eigenen Regel (0 von ${n})` : `✎ ${x} übernimmt die ${s} nach Regel ${k} von ${n}`, writingStep: (sp) => `✎ Schrift eingeführt: ⟨${sp}⟩`, writingStepTitle: 'Ab hier wird das Wort so geschrieben. Spätere Lautwandel ändern die Aussprache, aber nicht die Schreibung; die geschriebene Form bewahrt also eine ältere Stufe (ein Schreibfossil, wie das stumme k und gh in englisch knight).', spellTitle: 'geschriebene Form (Schreibung); sie kann eine ältere Aussprache bewahren', fossilTitle: 'Buchstabe aus älterer Aussprache',
       contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
@@ -1685,13 +1866,16 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
     document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
     $('lang-en').classList.toggle('on', lang === 'en'); $('contact').classList.toggle('on', contactOn); $('contact').title = t('contactTitle'); $('contact').setAttribute('aria-pressed', String(contactOn)); $('lang-de').classList.toggle('on', lang === 'de');
+    $('writing').classList.toggle('on', writingOn); $('writing').title = t('writingTitle'); $('writing').setAttribute('aria-pressed', String(writingOn));
   }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
 
   let contactOn = false; try { contactOn = localStorage.getItem('sprachbaum-contact') === '1' || /contact=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 7b: writing toggle (opt-in engine flag; spoken forms identical, so the bot and puzzles are unaffected)
+  let writingOn = false; try { writingOn = localStorage.getItem('sprachbaum-writing') === '1' || /writing=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
@@ -1775,12 +1959,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       const b = el('button', 'node' + (n.children.length ? '' : ' leaf') + (n.id === selId ? ' sel' : ''));
       b.append(el('span', 'nm', n.name), el('span', 'yr', yr(n.year)));
       for (const c of fam.contacts || []) if (c.to === n.id) { const ct = el('span', 'ct', t('ctTree')(c.fromName) + ' (' + c.meanings.length + ')'); ct.title = c.meanings.map(mean).join(', '); b.append(ct); }
+      if (n.writing) { const wt = el('span', 'wr', t('scriptTree')(t('scriptName')[n.writing.map] || n.writing.map)); wt.title = t('writingTitle'); b.append(wt); }
       b.addEventListener('click', () => { selId = n.id; renderTree(); renderRules(); renderTable(); });
       li.append(b);
       if (n.children.length) { const sub = el('ul'); n.children.forEach((c) => sub.append(build(c))); li.append(sub); }
       return li;
     };
     ul.append(build(fam.tree));
+    let sm = $('scriptMeta'); if (!sm) { sm = el('div', 'meta'); sm.id = 'scriptMeta'; ul.after(sm); }
+    sm.textContent = ''; for (const x of fam.scripts || []) sm.append(el('div', null, t('scriptMeta')(x.nodeName, t('scriptName')[x.map] || x.map, x.step, x.rules)));
   }
 
   function renderRules() {
@@ -1820,6 +2007,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         const ci = sets.indexOf(l.cog[m]);
         const td = el('td', 'w ipa' + gc(l) + (ci ? ' nc cs' + (((ci - 1) % 4) + 1) : ''), E.fmt(l.lexicon[m]));
         if (ci) { td.append(el('sup', 'cm', String.fromCharCode(97 + ci))); }
+        const sp = l.spelling && l.spelling[m]; if (sp) { const se = el('span', 'spell'); se.title = t('spellTitle'); se.append('⟨');
+          const mp = E.scriptMapOf(fam, l.id); // step 7b+: letters kept from an older pronunciation
+          (mp ? E.fossilMarks(sp, l.lexicon[m], mp) : [{ g: sp, fossil: false }]).forEach((u) => { if (u.fossil) { const f = el('span', 'fossil', u.g); f.title = t('fossilTitle'); se.append(f); } else se.append(u.g); });
+          se.append('⟩'); td.append(se); }
         const lr = l.replaced && l.replaced[m]; if (lr && lr.kind === 'loan') { td.classList.add('loan'); td.title = t('loanCell')(lr.fromName); }
         const sf = bs && bs.map.get(leaves.indexOf(l) + '|' + m);
         if (sf) { td.classList.add('sus'); const bd = el('span', 'susb', '🔍'); bd.title = t('susTitle') + t('susBadge')(leaves[sf.donor].name); td.append(bd); td.title = (td.title ? td.title + ' · ' : '') + t('susTitle'); }
@@ -1863,7 +2054,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const head = el('div'); const b = el('b', null, `«${mean(key.m)}»`);
     head.append(b, document.createTextNode(` ${t('in')} ${n.name}` + (steps.length === 1 ? ` — ${t('unchanged')}` : '')));
     const nodes = [];
-    if (VO && steps[0].segs) { const pb = el('button', 'play', t('playAll')); pb.title = t('playTitle'); pb.addEventListener('click', (ev) => { ev.stopPropagation(); playChain(steps, nodes); }); head.append(pb); }
+    if (VO && steps[0].segs) { const pb = el('button', 'play', t('playAll')); pb.title = t('playTitle'); pb.addEventListener('click', (ev) => { ev.stopPropagation(); const keep = steps.map((x, k) => k).filter((k) => steps[k].kind !== 'writing'); playChain(keep.map((k) => steps[k]), keep.map((k) => nodes[k])); }); head.append(pb); }
     box.append(head);
     const chain = el('div', 'chain');
     steps.forEach((s, i) => {
@@ -1875,7 +2066,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       if (VO && s.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', (ev) => { ev.stopPropagation(); playTok++; playSegs(s.segs, s.stress, 0, s.nodeId); }); }
       st.append(fm); nodes.push(st);
       if (s.kind === 'loan') st.title = t('loanTitle');
-      st.append(el('span', 'rn', s.kind === 'loan' ? t('loanFrom')(s.donor) : s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
+      if (s.kind === 'writing') st.title = t('writingStepTitle');
+      st.append(el('span', 'rn', s.kind === 'writing' ? t('writingStep')(s.spelling) : s.kind === 'loan' ? t('loanFrom')(s.donor) : s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
       if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
       if (s.bleeds) { const b = el('span', 'bled', t('bleeds')(s.bleeds.map(rn).join(', '))); b.title = t('bleedTitle'); st.append(b); }
@@ -2027,7 +2219,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     for (const d of z.daughters) {
       if (!d.cognate) continue;
       const line = el('div', 'pzderiv'); line.append(el('b', null, d.name + ': '));
-      E.derivation(fam.tree, d.id, z.meaning).forEach((s, i) => {
+      E.derivation(fam.tree, d.id, z.meaning).filter((s) => s.kind !== 'writing').forEach((s, i) => {
         if (i) line.append(document.createTextNode(' → '));
         line.append(el('span', 'ipa', (i ? '' : '*') + s.form));
         if (i && s.rule) line.append(el('span', 'rn', ` (${rn(s.rule)})`));
@@ -2052,6 +2244,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   $('seed').addEventListener('keydown', (e) => { if (e.key === 'Enter') load($('seed').value); });
   $('rnd').addEventListener('click', () => load(1 + Math.floor(Math.random() * 99999)));
   $('contact').addEventListener('click', () => { contactOn = !contactOn; try { localStorage.setItem('sprachbaum-contact', contactOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
+  $('writing').addEventListener('click', () => { writingOn = !writingOn; try { localStorage.setItem('sprachbaum-writing', writingOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('lang-en').addEventListener('click', () => setLang('en'));
   $('lang-de').addEventListener('click', () => setLang('de'));
   applyLang();
