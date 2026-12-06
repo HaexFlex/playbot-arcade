@@ -1270,10 +1270,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     recon.forEach((r, ci) => { if (r.seg) { segs.push(r.seg); colOfSeg.push(ci); } });
     // stress: majority of the cognate daughters' stressed-vowel ordinal (counted from the start)
     const votes = {};
-    for (const i of members) { const w = lang[i].words[m]; const o = w.segs.slice(0, w.stress + 1).filter(isV).length - 1; votes[o] = (votes[o] || 0) + 1; }
+    for (const i of members) { const w = lang[i].words[m]; if (w.stress === undefined) continue; const o = w.segs.slice(0, w.stress + 1).filter(isV).length - 1; votes[o] = (votes[o] || 0) + 1; }
     const vIdx = segs.map((s, i) => (isV(s) ? i : -1)).filter((i) => i >= 0);
     if (!vIdx.length) return { segs: sub[0].slice(), stress: lang[members[0]].words[m].stress, members, cols, fallback: true };
-    const ord = Math.min(vIdx.length - 1, +Object.entries(votes).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]);
+    const ve = Object.entries(votes); const ord = Math.min(vIdx.length - 1, ve.length ? +ve.sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0] : 0); // no votes only for pseudo-leaf-only sets (7c)
     const st = opts && opts.stressRule ? E.computeStress(segs, opts.stressRule) : vIdx[ord];
     return { segs, stress: st, members: members.map((i) => lang[i].name), cols, colSeg: recon.map((r) => r.seg) }; // colSeg: reconstructed proto sound per column (null = dropped)
   }
@@ -1345,6 +1345,60 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const r = solve(data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; r.treeCost = tree.cost; return r;
   }
 
+  // ---- step 7c (opt-in): SPELLINGS as evidence. observe7(fam) = observe(fam) + data.spellings[leafName] = { script, words }
+  // for written leaves only — what a linguist sees: the leaf's spellings and which script (NOT adoption time, NOT the tree).
+  function observe7(fam) {
+    const d = observe(fam); d.spellings = {};
+    for (const l of E.leavesOf(fam.tree)) { const mp = E.scriptMapOf(fam, l.id); if (!mp || !l.spelling) continue;
+      d.spellings[l.name] = { script: mp, words: Object.fromEntries(fam.meanings.map((m) => [m, l.spelling[m] == null ? null : l.spelling[m]])) }; }
+    return d;
+  }
+  // read a spelling back through the inverse script map: greedy longest match over the script's letters; a letter that is also
+  // a plain segment reads as itself (latin 'e' = e, not ə; germanic 'w' = w, not v); doubled vowel → long vowel; vowel pairs that
+  // form a diphthong merge (ai, au, ei, ou). Lossy where the script is (ə/e, v/w, ts/z, hiatus vs diphthong).
+  const DEC = {};
+  function decoder(mapName) {
+    if (DEC[mapName]) return DEC[mapName]; const M = E.SCRIPT_MAPS[mapName]; const inv = {};
+    for (const s of Object.keys(SEG)) if (!SEG[s].long && !SEG[s].diph && E.transcribe([s], mapName) === s) inv[s] = s;
+    for (const [s, g] of Object.entries(M)) if (inv[g] === undefined) inv[g] = s;
+    return (DEC[mapName] = { inv, units: Object.keys(inv).sort((a, b) => b.length - a.length) });
+  }
+  function decodeSpelling(str, mapName) {
+    const { inv, units } = decoder(mapName); const out = []; let i = 0;
+    while (i < str.length) { const u = units.find((g) => str.startsWith(g, i)); if (u) { out.push(inv[u]); i += u.length; } else i += String.fromCodePoint(str.codePointAt(i)).length; }
+    const res = [];
+    for (const s of out) { const p = res[res.length - 1];
+      if (p !== undefined && p === s && isV(s) && E.LONG[s]) res[res.length - 1] = E.LONG[s];
+      else if (p !== undefined && isV(p) && isV(s) && SEG[p + s] && SEG[p + s].diph) res[res.length - 1] = p + s;
+      else res.push(s); }
+    return res;
+  }
+  // add one pseudo-leaf «name✎» per written leaf whose words = decoded spellings (no stress: spellings drop ˈ)
+  function augmentSpellings(data) {
+    const sp = data.spellings || {}; const lang = data.languages.slice(); const pseudo = [];
+    data.languages.forEach((l, i) => { const s = sp[l.name]; if (!s) return; const words = {}; let any = false;
+      for (const m of data.meanings) { const segs = s.words[m] ? decodeSpelling(s.words[m], s.script) : []; words[m] = segs.length ? { segs, stress: undefined } : null; if (segs.length) any = true; }
+      if (any) { pseudo.push([i, lang.length]); lang.push({ name: l.name + '✎', words, pseudo: true }); } });
+    return { data: Object.assign({}, data, { languages: lang }), pseudo };
+  }
+  // solver v7 (opt-in): tree as v3 — from the spoken lists only (spellTree 'base', default) or inferred WITH the pseudo-leaves
+  // and projected back to the real leaves ('aug') — then Sankoff with each pseudo-leaf as SISTER of its leaf (a two-member
+  // clade {leaf, leaf✎} inside every clade holding the leaf; the shared parent can take the old spelled state at zero cost →
+  // the spelling acts like a dated ancestor of that leaf). Without data.spellings it equals solve3.
+  function solve7(data, opts) {
+    const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null);
+    const o = Object.assign({ spellTree: 'base' }, opts); const A = augmentSpellings(data); const n = data.languages.length;
+    if (!A.pseudo.length) return solve3(data, opts);
+    let clades;
+    if (o.spellTree === 'aug') { const t = T.inferTree(A.data, { sol: solve(A.data, opts) }); const seen = new Set(); clades = [];
+      for (const c of t.clades) { const s = c.filter((x) => x < n); const k = s.join(); if (s.length >= 2 && s.length < n && !seen.has(k)) { seen.add(k); clades.push(s); } } }
+    else clades = T.inferTree(data, { sol: solve(data, opts) }).clades;
+    const pOf = new Map(A.pseudo); const ext = clades.map((c) => c.concat(c.filter((x) => pOf.has(x)).map((x) => pOf.get(x))).sort((a, b) => a - b));
+    for (const [i, p] of A.pseudo) ext.push([i, p]);
+    const r = solve(A.data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: ext }));
+    r.languages = r.languages.slice(0, n); r.clades = clades; r.tree = T.toNewick(clades, data.languages.map((l) => l.name)); r.pseudo = A.pseudo.length; return r;
+  }
+
   // baseline: copy the most conservative daughter (the leaf closest on average to all others over the whole list)
   function baseline(data) {
     const lang = data.languages; let best = 0, bestS = Infinity;
@@ -1352,7 +1406,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
-  const API = { setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -1821,7 +1875,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       cladeHit: 'subgroup also in the true tree', cladeMiss: 'subgroup not in the true tree', cladeFound: 'found by the bot', cladeMissed: 'missed by the bot',
       treeScore: (tp, nI, nT) => `Subgroups: ${tp} of ${nI} inferred are real · ${tp} of ${nT} real ones found (green = match, red = no match).`,
       botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, playAll: '▶ hear the change', playTitle: 'Plays every stage of the word in order (synthetic voice, a rough approximation)', sayTitle: 'tap to hear this form', botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`, susLine: (n, x, y, z) => `Bot suspects ${n} loan${n === 1 ? '' : 's'}: ${x} right, ${y} wrong, ${z} missed`, susTitle: 'The linguist bot suspects a loanword here: the word matches a language from another branch (almost) exactly but has rare, irregular sound correspondences with its closest sister. It only sees the word lists.', susLineTitle: '🔍 badge in the cognate table = suspected by the bot (dotted purple); dashed orange ⇠ = true loan. right = also a true loan, wrong = not a loan, missed = true loan the bot did not flag.', susBadge: (d) => ' (bot guess: from ' + d + ')',
-      botGuess: 'bot', truth: 'truth', pts: 'score' },
+      botGuess: 'bot', truth: 'truth', pts: 'score',
+      spellLine: (nb, nw) => `✎ The bot also read the old spellings: ${nb} proto-word${nb === 1 ? '' : 's'} improved, ${nw} worse`, spellLineTitle: 'With Writing on, the bot also sees how the written languages spell their words. A spelling keeps an older pronunciation, like a dated ancestor of that language. Counted against the same bot without the spellings (same family): improved = higher score, worse = lower score.' },
     de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
       seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', cognates: 'Tabelle der verwandten Wörter',
       cognateHint: 'Zeilen = Bedeutungen, Spalten = heute gesprochene Sprachen (Blätter). Fahre über ein Wort oder tippe darauf, um seine Entwicklung zu sehen.',
@@ -1842,7 +1897,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       cladeHit: 'Untergruppe auch im echten Stammbaum', cladeMiss: 'Untergruppe nicht im echten Stammbaum', cladeFound: 'vom Bot gefunden', cladeMissed: 'vom Bot verpasst',
       treeScore: (tp, nI, nT) => `Untergruppen: ${tp} von ${nI} erschlossenen sind echt · ${tp} von ${nT} echten gefunden (grün = passt, rot = passt nicht).`,
       botStress: (k, sure, alt, ok) => `Betonungsregel des Bots: ${k} ${sure ? '(sicher)' : `(unsicher: vielleicht ${alt} – die Daten entscheiden kaum)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Hervorgehoben: die ${n} Tochtersprachen von ${g} (Ursprache antippen zum Aufheben)`, playAll: '▶ Wandel anhören', playTitle: 'Spielt alle Stufen des Worts nacheinander ab (künstliche Stimme, nur eine grobe Annäherung)', sayTitle: 'antippen zum Anhören', botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`, susLine: (n, x, y, z) => `Der Bot vermutet ${n} Lehnw${n === 1 ? 'ort' : 'örter'}: ${x} richtig, ${y} falsch, ${z} übersehen`, susTitle: 'Der Linguistik-Bot vermutet hier ein Lehnwort: Das Wort passt (fast) genau zu einer Sprache aus einem anderen Zweig, zeigt aber zur nächsten Schwestersprache seltene, unregelmässige Lautentsprechungen. Er sieht nur die Wortlisten.', susLineTitle: '🔍 in der Tabelle = vom Bot vermutet (lila gepunktet); orange gestrichelt ⇠ = echtes Lehnwort. richtig = wirklich entlehnt, falsch = kein Lehnwort, übersehen = echtes Lehnwort, das der Bot nicht gefunden hat.', susBadge: (d) => ' (Vermutung des Bots: aus ' + d + ')',
-      botGuess: 'Bot', truth: 'Wahrheit', pts: 'Punkte' },
+      botGuess: 'Bot', truth: 'Wahrheit', pts: 'Punkte',
+      spellLine: (nb, nw) => `✎ Der Bot hat auch die alten Schreibungen gelesen: ${nb} Urw${nb === 1 ? 'ort' : 'örter'} besser, ${nw} schlechter`, spellLineTitle: 'Mit «Schrift» sieht der Bot auch, wie die geschriebenen Sprachen ihre Wörter schreiben. Eine Schreibung bewahrt eine ältere Aussprache, wie ein datierter Vorfahre dieser Sprache. Verglichen mit demselben Bot ohne Schreibungen (gleiche Familie): besser = mehr Punkte, schlechter = weniger Punkte.' },
   };
   const MEAN_DE = { water: 'Wasser', fire: 'Feuer', mother: 'Mutter', father: 'Vater', stone: 'Stein', two: 'zwei', three: 'drei',
     one: 'eins', eye: 'Auge', hand: 'Hand', foot: 'Fuss', heart: 'Herz', sun: 'Sonne', moon: 'Mond', star: 'Stern', night: 'Nacht',
@@ -1888,14 +1944,25 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   const ckey = (a) => a.slice().sort((x, y) => x - y).join(',');
   function bot() {
     if (!S || !TI) return null;
-    if (botCache && botCache.fam === fam) return botCache;
+    if (botCache && botCache.fam === fam && botCache.writing === writingOn) return botCache;
     const data = S.observe(fam); const sol = S.solve3(data); const leaves = E.leavesOf(fam.tree); const ix = new Map(leaves.map((l, i) => [l, i]));
     const truth = []; for (const n of E.nodesOf(fam.tree)) { const c = E.leavesOf(n).map((l) => ix.get(l)); if (c.length >= 2 && c.length < leaves.length && !truth.some((x) => ckey(x) === ckey(c))) truth.push(c); }
-    const words = {}; let sum = 0, exact = 0;
-    for (const m of fam.meanings) {
-      const g = sol.guesses[m]; const form = E.fmt(E.withStress(g.segs.slice(), g.stress));
-      const r = P.scoreGuess(form, fam.tree.lexicon[m], fam.proto.stress); words[m] = { form, score: r.score, result: r };
-      sum += r.score; if (r.score === 100) exact++;
+    const scoreAll = (so) => { const words = {}; let sum = 0, exact = 0;
+      for (const m of fam.meanings) {
+        const g = so.guesses[m]; const form = E.fmt(E.withStress(g.segs.slice(), g.stress));
+        const r = P.scoreGuess(form, fam.tree.lexicon[m], fam.proto.stress); words[m] = { form, score: r.score, result: r };
+        sum += r.score; if (r.score === 100) exact++;
+      }
+      return { words, avg: Math.round(sum / fam.meanings.length), exact }; };
+    const base = scoreAll(sol); const words = base.words;
+    // step 7c web: with Writing ON the bot panel uses solve7 (base tree) on observe7 data (spellings as dated pseudo-leaves);
+    // compared per meaning with the solve3 result on the same family. Puzzle rival keeps using the solve3 words above.
+    let w7 = null;
+    if (writingOn && S.observe7 && S.solve7) {
+      const d7 = S.observe7(fam);
+      if (Object.keys(d7.spellings || {}).length) { const sol7 = S.solve7(d7, { spellTree: 'base' }); const s7 = scoreAll(sol7); let better = 0, worse = 0;
+        for (const m of fam.meanings) { if (s7.words[m].score > words[m].score) better++; else if (s7.words[m].score < words[m].score) worse++; }
+        w7 = { sol: sol7, words: s7.words, avg: s7.avg, exact: s7.exact, tree: TI.scoreClades(sol7.clades, truth), better, worse }; }
     }
     // step 6e: with contact ON the bot also flags suspected loans (loans.detect2 'r1 out0' on its own clades; tree/recon unchanged)
     let sus = null;
@@ -1905,12 +1972,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       let fn = 0; for (const k of truthL) if (!map.has(k)) fn++;
       sus = { map, n: map.size, tp, fp: map.size - tp, fn };
     }
-    botCache = { fam, seed: fam.seed, sus, sol, leaves, truth, words, avg: Math.round(sum / fam.meanings.length), exact, tree: TI.scoreClades(sol.clades, truth) };
+    botCache = { fam, writing: writingOn, seed: fam.seed, sus, sol, leaves, truth, words, avg: base.avg, exact: base.exact, tree: TI.scoreClades(sol.clades, truth), w7 };
     return botCache;
   }
   function renderBot() {
-    const b = bot(); const sec = $('secBot'); if (!sec) return;
-    if (!b) { sec.style.display = 'none'; return; }
+    const b0 = bot(); const sec = $('secBot'); if (!sec) return;
+    if (!b0) { sec.style.display = 'none'; return; }
+    const b = b0.w7 ? Object.assign({}, b0, b0.w7) : b0; // panel shows the spelling-aware bot when Writing is on
     const trueSet = new Set(b.truth.map(ckey)), infSet = new Set(b.sol.clades.map(ckey)); const names = b.sol.languages;
     // inferred tree: nest clades (largest first) under the root
     const nest = (set, isRoot) => {
@@ -1938,6 +2006,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     $('botTreeScore').textContent = t('treeScore')(b.tree.tp, b.tree.nI, b.tree.nT);
     const sc = $('botScore'); sc.textContent = ''; sc.append(el('span', 'score', t('botAvg')(b.avg, b.exact, fam.meanings.length)));
     if (b.sus) { const sl = el('div', 'meta sus-line', t('susLine')(b.sus.n, b.sus.tp, b.sus.fp, b.sus.fn)); sl.id = 'botSus'; sl.title = t('susLineTitle'); sc.append(sl); }
+    if (b0.w7) { const wl = el('div', 'meta spell-line', t('spellLine')(b0.w7.better, b0.w7.worse)); wl.id = 'botSpell'; wl.title = t('spellLineTitle'); sc.append(wl); }
     if (b.sol.stressRule) sc.append(el('div', 'meta', t('botStress')(t('stress')[b.sol.stressRule], b.sol.stressSure, t('stress')[b.sol.stressAlt], b.sol.stressRule === fam.proto.stress)));
     const tab = $('botTab'); tab.textContent = '';
     const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('botGuess')), el('th', null, '*' + t('truth')), el('th', null, t('pts')));
