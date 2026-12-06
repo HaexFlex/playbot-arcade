@@ -68,6 +68,9 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #cog th.ing { box-shadow: inset 0 -3px 0 #ffd66e; }
 #cog .outg { opacity:.55; }
 #deriv .bled { font-size:.65rem; color:#e0a07a; max-width:10rem; text-align:center; }
+#deriv .play { margin-left:.6rem; font-size:.8rem; background:#4a6b4f; color:#fff; border:0; border-radius:.3rem; padding:.15rem .5rem; cursor:pointer; }
+#deriv .say { cursor:pointer; border-bottom:1px dotted rgba(255,255,255,.4); }
+#deriv .step.playing .form { color:#ffd66e; }
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
@@ -708,7 +711,7 @@ function derivation(tree, nodeId, meaning) {
   const path = pathTo(tree, nodeId); if (!path) return null;
   let start = 0;
   path.forEach((n, i) => { if (i > 0 && n.replaced && n.replaced[meaning]) start = i; });
-  const mk = (w, node, extra) => Object.assign({ form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: null }, extra);
+  const mk = (w, node, extra) => Object.assign({ form: fmt(w), plain: w.join(''), segs: w.slice(), stress: w.stress, node: node.name, nodeId: node.id, rule: null }, extra);
   let cur; let steps;
   if (start === 0) { cur = tree.lexicon[meaning]; steps = [mk(cur, tree, { meaning })]; }
   else {
@@ -728,7 +731,7 @@ function derivation(tree, nodeId, meaning) {
   for (const node of path.slice(Math.max(1, start))) for (const r of node.rules) {
     const w = applyRule(r, cur);
     if (!same(w, cur)) {
-      const st = { form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
+      const st = { form: fmt(w), plain: w.join(''), segs: w.slice(), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
       if (last && same(applyRule(r, last.before), last.before)) st.fedBy = last.rule;
       steps.push(st); last = { rule: r.name, before: cur, step: st };
     } else if (last && !same(applyRule(r, last.before), last.before)) (last.step.bleeds = last.step.bleeds || []).push(r.name);
@@ -1367,6 +1370,98 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 </script>
 <script>
 'use strict';
+// Sprachbaum voice (2026-12-06): a tiny formant synthesizer so proto-words and their descendants can be HEARD.
+// render(segs, stress, opts) → Float32Array mono PCM. No samples, no libraries: a glottal pulse train (pitch contour,
+// higher and longer on the stressed vowel) through three cascaded 2-pole resonators (F1–F3, smoothly interpolated
+// between segments), plus filtered noise for fricatives / bursts. Works in Node (tests, WAV export) and in the browser.
+(function () {
+  // vowel targets (Hz) – rough adult averages, enough to tell the vowels apart
+  const VF = { i: [280, 2250, 2900], y: [280, 1850, 2400], u: [310, 870, 2250], e: [420, 2050, 2650], 'ø': [420, 1600, 2400],
+    o: [450, 850, 2450], 'ə': [500, 1450, 2500], a: [750, 1300, 2500] };
+  // consonant classes: place → F2 locus (Hz) and fricative noise centre (Hz)
+  const LOCUS = { lab: 900, dent: 1500, alv: 1750, pal: 2200, vel: 1600, glot: 1400 };
+  const NOISE = { lab: [1200, 0.25], dent: [5000, 0.3], alv: [6000, 0.9], pal: [3000, 0.8], vel: [1800, 0.45], glot: [1500, 0.2] };
+  const CONS = {
+    p: ['lab', 'stop', 0], b: ['lab', 'stop', 1], t: ['alv', 'stop', 0], d: ['alv', 'stop', 1], k: ['vel', 'stop', 0], g: ['vel', 'stop', 1],
+    f: ['lab', 'fric', 0], v: ['lab', 'fric', 1], 'θ': ['dent', 'fric', 0], 'ð': ['dent', 'fric', 1], s: ['alv', 'fric', 0], z: ['alv', 'fric', 1],
+    'ʃ': ['pal', 'fric', 0], 'ʒ': ['pal', 'fric', 1], x: ['vel', 'fric', 0], 'ɣ': ['vel', 'fric', 1], h: ['glot', 'fric', 0],
+    ts: ['alv', 'affr', 0], dz: ['alv', 'affr', 1], 'tʃ': ['pal', 'affr', 0], 'dʒ': ['pal', 'affr', 1],
+    m: ['lab', 'nasal', 1], n: ['alv', 'nasal', 1], 'ɲ': ['pal', 'nasal', 1], 'ŋ': ['vel', 'nasal', 1],
+    l: ['alv', 'lat', 1], r: ['alv', 'rhot', 1], j: ['pal', 'glide', 1], w: ['lab', 'glide', 1] };
+
+  // one segment → list of frames { dur (s), F:[3], voice (0..1), noise (0..1), nf (noise Hz), bw (noise Q-ish) }
+  function frames(sym, stressed) {
+    const base = sym.replace('ː', ''); const long = sym.endsWith('ː');
+    if (VF[base]) { const d = (stressed ? 0.17 : 0.11) * (long ? 1.7 : 1);
+      return [{ dur: d, F: VF[base], voice: stressed ? 1 : 0.8, noise: 0, vowel: true }]; }
+    if (sym.length === 2 && VF[sym[0]] && VF[sym[1]]) { // diphthong: glide from part 1 to part 2
+      const d = stressed ? 0.12 : 0.09;
+      return [{ dur: d, F: VF[sym[0]], voice: 1, noise: 0, vowel: true }, { dur: d, F: VF[sym[1]], voice: 0.9, noise: 0, vowel: true }]; }
+    const c = CONS[sym]; if (!c) return [{ dur: 0.06, F: VF['ə'], voice: 0.5, noise: 0 }];
+    const [place, manner, voiced] = c; const L = LOCUS[place]; const [nf, na] = NOISE[place];
+    const Fc = [300, L, 2500];
+    switch (manner) {
+      case 'stop': return [{ dur: 0.07, F: Fc, voice: voiced ? 0.25 : 0, noise: 0 }, { dur: 0.018, F: Fc, voice: voiced ? 0.4 : 0, noise: 0.9, nf: nf + 800, burst: true }]
+        .concat(voiced ? [] : [{ dur: 0.035, F: Fc, voice: 0, noise: 0.35, nf: 1500 }]); // aspiration
+      case 'fric': return [{ dur: 0.11, F: Fc, voice: voiced ? 0.5 : 0, noise: na, nf }];
+      case 'affr': return [{ dur: 0.05, F: Fc, voice: voiced ? 0.25 : 0, noise: 0 }, { dur: 0.08, F: Fc, voice: voiced ? 0.4 : 0, noise: na, nf }];
+      case 'nasal': return [{ dur: 0.08, F: [250, L, 2300], voice: 0.55, noise: 0, nasal: true }];
+      case 'lat': return [{ dur: 0.07, F: [360, 1100, 2700], voice: 0.7, noise: 0 }];
+      case 'rhot': return [{ dur: 0.025, F: [420, 1300, 1700], voice: 0.7, noise: 0 }, { dur: 0.015, F: [420, 1300, 1700], voice: 0.15, noise: 0 }, { dur: 0.025, F: [420, 1300, 1700], voice: 0.7, noise: 0 }];
+      case 'glide': return [{ dur: 0.05, F: place === 'pal' ? [270, 2200, 3000] : [300, 700, 2200], voice: 0.75, noise: 0 }];
+    }
+    return [];
+  }
+
+  // 2-pole resonator (Klatt style)
+  function res(f, bw, sr) { const C = -Math.exp(-2 * Math.PI * bw / sr), B = 2 * Math.exp(-Math.PI * bw / sr) * Math.cos(2 * Math.PI * f / sr), A = 1 - B - C; return { A, B, C }; }
+
+  function render(segs, stress, opts) {
+    opts = opts || {}; const sr = opts.sampleRate || 22050; const f0 = opts.pitch || 120; const rate = opts.rate || 1;
+    let seed = opts.seed || 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff * 2 - 1; };
+    const fr = []; segs.forEach((s, i) => frames(s, i === stress).forEach((f) => fr.push(Object.assign({ stressed: i === stress }, f))));
+    fr.unshift({ dur: 0.04, F: VF['ə'], voice: 0, noise: 0 }); fr.push({ dur: 0.08, F: fr[fr.length - 1].F, voice: 0, noise: 0 });
+    const total = fr.reduce((a, f) => a + f.dur / rate, 0); const N = Math.ceil(total * sr); const out = new Float32Array(N);
+    const st = [[0, 0], [0, 0], [0, 0]]; let nz1 = 0, nz2 = 0; let phase = 0; let t0 = 0; let fi = 0; let fs = 0;
+    const cur = { F: fr[0].F.slice(), voice: 0, noise: 0, nf: 3000 };
+    const smooth = 1 - Math.exp(-1 / (0.012 * sr)); // ~12 ms transitions
+    for (let n = 0; n < N; n++) {
+      while (fi < fr.length - 1 && n >= fs + fr[fi].dur / rate * sr) { fs += fr[fi].dur / rate * sr; fi++; }
+      const f = fr[fi]; const tt = n / N;
+      for (let k = 0; k < 3; k++) cur.F[k] += (f.F[k] - cur.F[k]) * smooth;
+      cur.voice += (f.voice - cur.voice) * smooth * 1.5; cur.noise += (f.noise - cur.noise) * (f.burst ? 0.5 : smooth * 2); cur.nf += ((f.nf || cur.nf) - cur.nf) * smooth;
+      // pitch: gentle declination, a rise on the stressed vowel
+      const pitch = f0 * (1.08 - 0.18 * tt) * (f.stressed && f.vowel ? 1.18 : 1);
+      phase += pitch / sr; let g = 0; if (phase >= 1) { phase -= 1; } g = phase < 0.6 ? Math.sin(Math.PI * phase / 0.6) ** 2 - 0.35 : -0.35; // glottal pulse
+      let x = g * cur.voice * 0.6;
+      for (let k = 0; k < 3; k++) { const r = res(cur.F[k], [70, 100, 150][k] * (f.nasal && k === 0 ? 2 : 1), sr); const y = r.A * x + r.B * st[k][0] + r.C * st[k][1]; st[k][1] = st[k][0]; st[k][0] = y; x = y; }
+      if (f.nasal) x *= 0.6;
+      // noise: 2-pole band around nf
+      const nr = res(cur.nf, cur.nf * 0.35, sr); const nzIn = rnd() * cur.noise; const ny = nr.A * nzIn + nr.B * nz1 + nr.C * nz2; nz2 = nz1; nz1 = ny;
+      out[n] = x + ny * 0.8;
+    }
+    let peak = 0; for (let n = 0; n < N; n++) peak = Math.max(peak, Math.abs(out[n]));
+    if (peak > 0) { const gn = 0.85 / peak; const fade = Math.floor(0.005 * sr); for (let n = 0; n < N; n++) out[n] *= gn * Math.min(1, n / fade, (N - 1 - n) / fade); }
+    return out;
+  }
+
+  // 16-bit PCM WAV bytes (Uint8Array) – for tests and download
+  function wav(pcm, sr) {
+    sr = sr || 22050; const b = new Uint8Array(44 + pcm.length * 2); const dv = new DataView(b.buffer);
+    const s = (o, str) => { for (let i = 0; i < str.length; i++) b[o + i] = str.charCodeAt(i); };
+    s(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); s(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); s(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+    return b;
+  }
+
+  const API = { render, wav, frames, VF, CONS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else globalThis.SprachbaumVoice = API;
+})();
+
+</script>
+<script>
+'use strict';
 // Sprachbaum browser view (step 3 v1). Needs engine.js loaded first (global Sprachbaum).
 (function () {
   const E = window.Sprachbaum;
@@ -1389,7 +1484,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
       cladeHit: 'subgroup also in the true tree', cladeMiss: 'subgroup not in the true tree', cladeFound: 'found by the bot', cladeMissed: 'missed by the bot',
       treeScore: (tp, nI, nT) => `Subgroups: ${tp} of ${nI} inferred are real · ${tp} of ${nT} real ones found (green = match, red = no match).`,
-      botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`,
+      botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, playAll: '▶ hear the change', playTitle: 'Plays every stage of the word in order (synthetic voice, a rough approximation)', sayTitle: 'tap to hear this form', botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`,
       botGuess: 'bot', truth: 'truth', pts: 'score' },
     de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
       seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', cognates: 'Tabelle der verwandten Wörter',
@@ -1409,7 +1504,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
       cladeHit: 'Untergruppe auch im echten Stammbaum', cladeMiss: 'Untergruppe nicht im echten Stammbaum', cladeFound: 'vom Bot gefunden', cladeMissed: 'vom Bot verpasst',
       treeScore: (tp, nI, nT) => `Untergruppen: ${tp} von ${nI} erschlossenen sind echt · ${tp} von ${nT} echten gefunden (grün = passt, rot = passt nicht).`,
-      botStress: (k, sure, alt, ok) => `Betonungsregel des Bots: ${k} ${sure ? '(sicher)' : `(unsicher: vielleicht ${alt} – die Daten entscheiden kaum)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Hervorgehoben: die ${n} Tochtersprachen von ${g} (Ursprache antippen zum Aufheben)`, botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`,
+      botStress: (k, sure, alt, ok) => `Betonungsregel des Bots: ${k} ${sure ? '(sicher)' : `(unsicher: vielleicht ${alt} – die Daten entscheiden kaum)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Hervorgehoben: die ${n} Tochtersprachen von ${g} (Ursprache antippen zum Aufheben)`, playAll: '▶ Wandel anhören', playTitle: 'Spielt alle Stufen des Worts nacheinander ab (künstliche Stimme, nur eine grobe Annäherung)', sayTitle: 'antippen zum Anhören', botAvg: (a, e, n) => `Punkte des Bots: ${a} % im Schnitt · ${e} von ${n} Wörtern genau richtig`,
       botGuess: 'Bot', truth: 'Wahrheit', pts: 'Punkte' },
   };
   const MEAN_DE = { water: 'Wasser', fire: 'Feuer', mother: 'Mutter', father: 'Vater', stone: 'Stein', two: 'zwei', three: 'drei',
@@ -1568,12 +1663,32 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     tab.append(tb);
   }
 
+  // ---------- voice (2026-12-06): synth.js formant synthesizer, WebAudio playback ----------
+  const VO = window.SprachbaumVoice; let actx = null; let playTok = 0;
+  function playSegs(segs, stress, when) {
+    if (!VO) return 0; actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const pcm = VO.render(segs, stress, { sampleRate: actx.sampleRate });
+    const buf = actx.createBuffer(1, pcm.length, actx.sampleRate); buf.getChannelData(0).set(pcm);
+    const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination); src.start(actx.currentTime + (when || 0));
+    return pcm.length / actx.sampleRate;
+  }
+  function playChain(steps, nodes) { // every step in order, the sounding one highlighted
+    const tok = ++playTok; let t0 = 0;
+    steps.forEach((s, i) => { const d = playSegs(s.segs, s.stress, t0);
+      setTimeout(() => { if (tok !== playTok) return; nodes.forEach((x, k) => x.classList.toggle('playing', k === i)); }, t0 * 1000);
+      t0 += d + 0.25; });
+    setTimeout(() => { if (tok === playTok) nodes.forEach((x) => x.classList.remove('playing')); }, t0 * 1000);
+  }
+
   function renderDeriv(key) {
     const box = $('deriv'); box.textContent = '';
     if (!key) { box.append(el('span', 'hint', t('derivHint'))); return; }
     const n = nodeById(key.id); const steps = E.derivation(fam.tree, key.id, key.m);
     const head = el('div'); const b = el('b', null, `«${mean(key.m)}»`);
     head.append(b, document.createTextNode(` ${t('in')} ${n.name}` + (steps.length === 1 ? ` — ${t('unchanged')}` : '')));
+    const nodes = [];
+    if (VO && steps[0].segs) { const pb = el('button', 'play', t('playAll')); pb.title = t('playTitle'); pb.addEventListener('click', (ev) => { ev.stopPropagation(); playChain(steps, nodes); }); head.append(pb); }
     box.append(head);
     const chain = el('div', 'chain');
     steps.forEach((s, i) => {
@@ -1581,7 +1696,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       const st = el('span', 'step');
       const star = !i && !s.kind && s.nodeId === fam.tree.id;
       if (s.kind) st.classList.add(s.kind);
-      st.append(el('span', 'form ipa', (star ? '*' : '') + s.form));
+      const fm = el('span', 'form ipa', (star ? '*' : '') + s.form);
+      if (VO && s.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', (ev) => { ev.stopPropagation(); playTok++; playSegs(s.segs, s.stress); }); }
+      st.append(fm); nodes.push(st);
       st.append(el('span', 'rn', s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
       if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
