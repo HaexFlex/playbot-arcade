@@ -77,7 +77,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
-body.pz #secRules, body.pz #secCog, body.pz #secBot, body.pz #deriv { display:none; }
+body.pz #secRules, body.pz #secCog, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
@@ -96,6 +96,16 @@ body.pz { padding-bottom:2rem; }
 #deriv .step.loan .rn { color:#b5651d; font-weight:600; }
 #contact.on { background:#b5651d; color:#fff; }
 #writing.on { background:#5a4a8a; color:#fff; }
+#waves.on { background:#2e7d9a; color:#fff; }
+#isoMap { display:grid; gap:2px 3px; align-items:end; min-width:max-content; padding-bottom:.3rem; }
+#isoMap .isoL { font-size:.72rem; font-weight:600; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:.15rem .1rem; border-bottom:2px solid var(--line); cursor:pointer; }
+#isoMap .isoL.sel { background:var(--acc2); color:#fff; border-radius:4px 4px 0 0; }
+#isoMap .isoLab { font-size:.78rem; margin-top:.35rem; white-space:normal; position:sticky; left:0; max-width:min(100%, calc(100vw - 4rem)); }
+#isoMap .isoBand { display:flex; gap:3px; height:1.3rem; border:2px solid; border-radius:9px; padding:1px; }
+#isoMap .isoC { flex:1; border-radius:6px; color:#fff; font-size:.7rem; text-align:center; line-height:1.1rem; }
+#wavesLegend { font-size:.75rem; }
+#deriv .step.wave .rn { color:#9be3ff; font-weight:600; }
+#deriv .step .wv { display:block; font-size:.72rem; color:#9be3ff; cursor:help; }
 #cog td .spell { display:block; font-family: Georgia, "Noto Serif", serif; font-style:italic; font-size:.75rem; color:#5a4a8a; line-height:1.1; }
 #cog td .spell .fossil { color:#c0392b; font-weight:bold; text-decoration: underline dotted; cursor:help; }
 .node .wr { display:block; font-size:.7rem; color:#5a4a8a; }
@@ -152,7 +162,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <button id="go" data-t="show"></button>
     <button id="rnd" data-t="newSeed"></button>
     <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
-    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
+    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
   </div>
 </header>
 <main>
@@ -166,6 +176,12 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <h2 id="rulesTitle"></h2>
     <div id="rulesMeta" class="meta"></div>
     <ol id="rules" class="rules"></ol>
+  </section>
+  <section class="wide" id="secWaves" hidden>
+    <h2 data-t="wavesH"></h2>
+    <div id="wavesMeta" class="meta"></div>
+    <div id="wavesLegend" class="meta"></div>
+    <div class="scroll"><div id="isoMap"></div></div>
   </section>
   <section class="wide" id="secBot">
     <h2 data-t="botTitle"></h2>
@@ -707,8 +723,10 @@ function buildFamily(seed, opts) {
     delete n._used; delete n._stressKind; n.children.forEach(walk);
   };
   walk(root);
+  const waves = opts.waves ? addWaves(seed, root) : null; // step 8a: before contact/writing (they see the wave-changed words)
   const contacts = opts.contact ? addContact(seed, root) : [];
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
+  if (waves) fam.waves = waves;
   if (opts.writing) fam.scripts = addWriting(seed, root);
   if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
@@ -954,6 +972,73 @@ function addBorrowedScripts(seed, root, scripts) {
   fillLoanSpellings(root, scripts);
   return scripts;
 }
+// ---------- wave model / dialect continuum (step 8a, opt-in: buildFamily(seed, { waves: true })) ----------
+// Schmidt's wave theory: a sound change that starts in one language after a split can spread to NEIGHBOURING languages of
+// other branches. Map position = leaf order in the tree (DFS; neighbouring leaves are neighbours on the map, also across
+// branch boundaries). Per family 1-3 wave events: origin node O (non-root) with one of its own rules r (not a stress shift);
+// a contiguous run of 1-3 leaves right next to O's leaf span
+// (75 %: O must sit at a branch boundary and the run goes across it, i.e. the first neighbour is outside O's parent) (left or right, outside O's subtree) catches r. Each caught leaf
+// climbs to the highest node whose leaves all lie in the run (not the root, not an ancestor of O, still alive after r began);
+// there r is inserted into the node's rule list at a point not earlier than r's time in O and where it still changes >= 2
+// words (conditions still apply), unless the template is already on that node's root path or in its subtree. The node and
+// all its descendants are then re-evolved, so later languages inherit the wave change. Inserted rule = copy of r with
+// { wave: true, origin, originName }. Own rng stream; tree shape, names and the non-wave rules stay as with waves off.
+const WAVE_RATE = { events: [1, 3], span: [1, 3], minHits: 2, cross: 0.75 };
+function addWaves(seed, root) {
+  const rng = makeRng((seed * 1597334677 + 307) >>> 0);
+  const parentOf = new Map(); nodesOf(root).forEach((n) => n.children.forEach((c) => parentOf.set(c, n)));
+  const L = leavesOf(root); const ix = new Map(L.map((l, i) => [l, i]));
+  const span = (n) => { const s = leavesOf(n).map((l) => ix.get(l)); return [Math.min(...s), Math.max(...s)]; };
+  const isAnc = (a, n) => { for (let p = parentOf.get(n); p; p = parentOf.get(p)) if (p === a) return true; return false; };
+  const ruleTime = (n, k) => { const p = parentOf.get(n); return Math.round(p.year + (n.year - p.year) * (k + 0.5) / (n.rules.length + (n.rules.length ? 0 : 1))); };
+  const insTime = (n, k) => { const p = parentOf.get(n); return Math.round(p.year + (n.year - p.year) * (k + 0.5) / (n.rules.length + 1)); };
+  const lineIds = (n) => { const s = new Set(); for (let p = n; p; p = parentOf.get(p)) p.rules.forEach((r) => s.add(r.id)); nodesOf(n).forEach((d) => d.rules.forEach((r) => s.add(r.id))); return s; };
+  const relex = (n) => { n.lexicon = evolve(preRuleLexicon(parentOf.get(n), n), n.rules); n.children.forEach(relex); };
+  const out = []; const nEv = rng.int(WAVE_RATE.events[0], WAVE_RATE.events[1]); const usedO = new Set();
+  const inside = (anc, i) => !!anc && leavesOf(anc).includes(L[i]);
+  const boundaryDirs = (n) => { const [a, b] = span(n); const p = parentOf.get(n); return [-1, 1].filter((d) => { const i = d < 0 ? a - 1 : b + 1; return i >= 0 && i < L.length && !inside(p, i); }); };
+  for (let tries = 0; out.length < nEv && tries < 25; tries++) {
+    let cands = nodesOf(root).filter((n) => n !== root && !usedO.has(n) && n.rules.some((r) => !r.wave && r.id !== 'stress'));
+    // most waves cross a branch boundary (the first neighbour is not inside the origin's parent = real conflict with the tree)
+    const cross = rng.chance(WAVE_RATE.cross); if (cross) cands = cands.filter((n) => boundaryDirs(n).length);
+    if (!cands.length) continue;
+    const O = rng.pick(cands); const ri = rng.pick(O.rules.map((r, i) => i).filter((i) => !O.rules[i].wave && O.rules[i].id !== 'stress'));
+    const r = O.rules[ri]; const t0 = ruleTime(O, ri); const [a, b] = span(O); const k = rng.int(WAVE_RATE.span[0], WAVE_RATE.span[1]);
+    let dirs = rng.chance(0.5) ? [-1, 1] : [1, -1]; if (cross) dirs = dirs.filter((d) => boundaryDirs(O).includes(d));
+    let run = [];
+    for (const d of dirs) { run = []; for (let j = 1; j <= k; j++) { const i = d < 0 ? a - j : b + j; if (i < 0 || i >= L.length) break; run.push(i); } if (run.length) break; }
+    if (!run.length) continue;
+    const inRun = new Set(run); const targets = [];
+    for (const i of run) { // nearest first; the wave stops at the first language it cannot reach (keeps the isogloss contiguous)
+      let n = L[i]; if (n.year <= t0) break;
+      for (let p = parentOf.get(n); p && p !== root && !isAnc(p, O) && p.year > t0 && leavesOf(p).every((l) => inRun.has(ix.get(l))); p = parentOf.get(p)) n = p;
+      if (!targets.includes(n)) targets.push(n);
+    }
+    const hit = [];
+    for (const T of targets) {
+      if (lineIds(T).has(r.id)) break;
+      const pre = preRuleLexicon(parentOf.get(T), T); let best = null;
+      for (const kk of rng.shuffle(Array.from({ length: T.rules.length + 1 }, (_, i) => i))) {
+        if (insTime(T, kk) < t0) continue;
+        const before = evolve(pre, T.rules.slice(0, kk)); const after = evolve(before, [r]);
+        if (Object.keys(before).filter((m) => after[m].join('') !== before[m].join('') || after[m].stress !== before[m].stress).length >= WAVE_RATE.minHits) { best = kk; break; }
+      }
+      if (best === null) break;
+      const time = insTime(T, best); const wr = Object.assign({}, r, { wave: true, origin: O.id, originName: O.name, time });
+      T.rules.splice(best, 0, wr); relex(T);
+      hit.push({ node: T.id, nodeName: T.name, step: best, time, _rule: wr, _node: T });
+    }
+    if (!hit.length) continue;
+    usedO.add(O);
+    const leafIds = [...leavesOf(O), ...hit.flatMap((h) => leavesOf(h._node))].sort((x, y) => ix.get(x) - ix.get(y)).map((l) => l.id);
+    out.push({ rule: r.name, ruleId: r.id, desc: r.desc, origin: O.id, originName: O.name, originStep: ri, _o: O, _r: r, time: t0, cross: !!cross,
+      langs: hit.map((h) => h.node), langNames: hit.map((h) => h.nodeName), targets: hit, leaves: leafIds });
+  }
+  // final step indices (a later wave into the same node shifts earlier insert positions)
+  for (const w of out) { w.originStep = w._o.rules.indexOf(w._r); delete w._o; delete w._r; }
+  for (const w of out) for (const h of w.targets) { h.step = h._node.rules.indexOf(h._rule); delete h._rule; delete h._node; }
+  return out;
+}
 // ---------- language contact / loanwords (step 6, opt-in: buildFamily(seed, { contact: true })) ----------
 // After the whole history, 1-2 living languages borrow a handful of ordinary (non-STABLE) words from a living language in
 // ANOTHER top-level branch. The loan is recent: it keeps the donor's form exactly, so none of the recipient's own sound laws
@@ -988,7 +1073,7 @@ function nodesOf(tree) { const L = []; const walk = (n) => { L.push(n); n.childr
 // JSON form: words as strings with segments joined (segments are recoverable via SEG table greedy parse).
 function toJSON(family) {
   const conv = (n) => ({ id: n.id, name: n.name, depth: n.depth, year: n.year,
-    rules: n.rules.map((r) => ({ id: r.id, name: r.name, desc: r.desc })),
+    rules: n.rules.map((r) => Object.assign({ id: r.id, name: r.name, desc: r.desc }, r.wave ? { wave: true, origin: r.origin, originName: r.originName, time: r.time } : {})),
     lexicon: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.join('')])),
     segments: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.slice()])),
     stress: Object.fromEntries(Object.entries(n.lexicon).map(([m, w]) => [m, w.stress])),
@@ -1002,6 +1087,7 @@ function toJSON(family) {
   const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
   if (family.scripts) out.scripts = family.scripts;
   if (family.reforms) out.reforms = family.reforms;
+  if (family.waves) out.waves = family.waves;
   return out;
 }
 
@@ -1048,6 +1134,7 @@ function derivation(tree, nodeId, meaning) {
     const w = applyRule(r, cur);
     if (!same(w, cur)) {
       const st = { form: fmt(w), plain: w.join(''), segs: w.slice(), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
+      if (r.wave) Object.assign(st, { kind: 'wave', origin: r.origin, originName: r.originName, time: r.time });
       if (last && same(applyRule(r, last.before), last.before)) st.fedBy = last.rule;
       steps.push(st); last = { rule: r.name, before: cur, step: st };
     } else if (last && !same(applyRule(r, last.before), last.before)) (last.step.bleeds = last.step.bleeds || []).push(r.name);
@@ -1058,7 +1145,7 @@ function derivation(tree, nodeId, meaning) {
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
   buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
-  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings };
+  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
@@ -2026,6 +2113,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       writing: 'Writing', writingTitle: 'Some languages adopt a script at some point; later sound changes leave the spelling behind (spelling fossils, like English knight)', scriptName: { latin: 'latin script', germanic: 'germanic script', hacek: 'háček script' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} adopts the ${s} before its first own rule (0 of ${n})` : `✎ ${x} adopts the ${s} after rule ${k} of ${n}`, writingStep: (sp) => `✎ writing adopted: ⟨${sp}⟩`, writingStepTitle: 'From here on the word is written like this. Later sound changes alter the pronunciation but not the spelling, so the written form keeps an older stage (a spelling fossil, like the silent k and gh in English knight).', spellTitle: 'written form (spelling); it can preserve an older pronunciation', fossilTitle: 'letter kept from older pronunciation',
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Borrowed script: this language took over the letters of ${y}. Sounds the donor had no letter for are written with the nearest letter, so some letters stand for several sounds.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Script change: this language gave up the script inherited from ${w} and took over the letters of ${y}.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} borrows the script of ${y} (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} changes its script (before: the script of ${w})`, mergerMeta: (l) => '   letters for several sounds: ' + l, substMeta: (l) => '   missing letters replaced: ' + l, borrowStep: (y) => ` - borrowed from ${y}`, borrowStepTitle: (y) => ` The letters are borrowed from ${y}: sounds that ${y} had no letter for get the letter of the nearest sound, so the spelling can merge different sounds.`,
       reformTree: '✎↻ reform', reformTreeTitle: 'Spelling reform: this language later re-spelled its words to match the pronunciation of that time', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reforms its spelling (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`) + (pa ? ` - partial: ${w} word${w === 1 ? '' : 's'}` : ''), reformStep: (sp, pa) => `✎ spelling reform${pa ? ' (partial)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'A spelling reform: from here on the word is written the way it was pronounced at this moment. The old spelling fossils disappear; later sound changes start to leave the new spelling behind again. A partial reform re-spells only some of the words.',
+      waves: 'Waves', wavesTitle: 'Wave model: some sound changes spread from one language to its map neighbours, even across branches of the tree', wavesH: 'Isogloss map (waves)', wavesIntro: 'Schmidt’s wave theory (1872): after a split, a sound change can still spread to neighbouring languages, even across branches. So the lines around the languages that share a change (isoglosses) can cross the family tree. Columns = living languages in map order; each band = one change and the languages it reached.', waveFrom: (x) => 'from ' + x, waveMark: (x) => '≈ wave from ' + x, waveTip: (x, d) => `Wave: this change did not come down the family tree. It began in ${x} and spread to this neighbouring language (${d}).`, waveOrigin: 'darker = where the change began (origin branch), lighter = neighbours it spread to', waveCross: 'crosses a branch boundary', waveSister: 'stays inside one branch', waveLeaves: (n) => `${n} language${n === 1 ? '' : 's'}`,
       contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
@@ -2050,6 +2138,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       writing: 'Schrift', writingTitle: 'Manche Sprachen führen irgendwann eine Schrift ein; spätere Lautwandel ändern die Schreibung nicht mehr (Schreibfossilien, wie englisch knight)', scriptName: { latin: 'Lateinschrift', germanic: 'germanische Schrift', hacek: 'Háček-Schrift' }, scriptTree: (s) => '✎ ' + s, scriptMeta: (x, s, k, n) => k === 0 ? `✎ ${x} übernimmt die ${s} vor ihrer ersten eigenen Regel (0 von ${n})` : `✎ ${x} übernimmt die ${s} nach Regel ${k} von ${n}`, writingStep: (sp) => `✎ Schrift eingeführt: ⟨${sp}⟩`, writingStepTitle: 'Ab hier wird das Wort so geschrieben. Spätere Lautwandel ändern die Aussprache, aber nicht die Schreibung; die geschriebene Form bewahrt also eine ältere Stufe (ein Schreibfossil, wie das stumme k und gh in englisch knight).', spellTitle: 'geschriebene Form (Schreibung); sie kann eine ältere Aussprache bewahren', fossilTitle: 'Buchstabe aus älterer Aussprache',
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Entlehnte Schrift: Diese Sprache hat die Buchstaben von ${y} übernommen. Laute, für die es dort keinen Buchstaben gab, werden mit dem nächstliegenden Buchstaben geschrieben; manche Buchstaben stehen darum für mehrere Laute.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Schriftwechsel: Diese Sprache hat die von ${w} geerbte Schrift aufgegeben und die Buchstaben von ${y} übernommen.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} übernimmt die Schrift von ${y} (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} wechselt die Schrift (vorher: die Schrift von ${w})`, mergerMeta: (l) => '   Buchstaben für mehrere Laute: ' + l, substMeta: (l) => '   fehlende Buchstaben ersetzt: ' + l, borrowStep: (y) => ` – entlehnt von ${y}`, borrowStepTitle: (y) => ` Die Buchstaben sind von ${y} entlehnt: Laute, für die ${y} keinen Buchstaben hatte, bekommen den Buchstaben des nächstliegenden Lautes; so kann die Schreibung verschiedene Laute zusammenwerfen.`,
       reformTree: '✎↻ Reform', reformTreeTitle: 'Rechtschreibreform: Diese Sprache hat ihre Wörter später neu geschrieben, so wie man sie damals aussprach', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reformiert die Rechtschreibung (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`) + (pa ? ` – teilweise: ${w} ${w === 1 ? 'Wort' : 'Wörter'}` : ''), reformStep: (sp, pa) => `✎ Rechtschreibreform${pa ? ' (teilweise)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'Eine Rechtschreibreform: Ab hier wird das Wort so geschrieben, wie man es in diesem Moment aussprach. Die alten Schreibfossilien verschwinden; spätere Lautwandel lassen die neue Schreibung wieder hinter sich. Eine teilweise Reform schreibt nur einen Teil der Wörter neu.',
+      waves: 'Wellen', wavesTitle: 'Wellenmodell: manche Lautwandel breiten sich von einer Sprache zu ihren Nachbarn auf der Karte aus, auch über die Äste des Stammbaums hinweg', wavesH: 'Isoglossenkarte (Wellen)', wavesIntro: 'Schmidts Wellentheorie (1872): Auch nach einer Trennung kann sich ein Lautwandel zu benachbarten Sprachen ausbreiten, sogar über Äste hinweg. Die Linien um die Sprachen mit demselben Wandel (Isoglossen) können darum den Stammbaum kreuzen. Spalten = heute gesprochene Sprachen in Kartenreihenfolge; jedes Band = ein Wandel und die Sprachen, die er erreicht hat.', waveFrom: (x) => 'von ' + x, waveMark: (x) => '≈ Welle von ' + x, waveTip: (x, d) => `Welle: Dieser Wandel kam nicht über den Stammbaum. Er begann in ${x} und hat sich auf diese Nachbarsprache ausgebreitet (${d}).`, waveOrigin: 'dunkler = wo der Wandel begann (Ursprungsast), heller = Nachbarn, zu denen er sich ausgebreitet hat', waveCross: 'kreuzt eine Astgrenze', waveSister: 'bleibt in einem Ast', waveLeaves: (n) => `${n} Sprache${n === 1 ? '' : 'n'}`,
       contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
@@ -2083,20 +2172,51 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
     $('lang-en').classList.toggle('on', lang === 'en'); $('contact').classList.toggle('on', contactOn); $('contact').title = t('contactTitle'); $('contact').setAttribute('aria-pressed', String(contactOn)); $('lang-de').classList.toggle('on', lang === 'de');
     $('writing').classList.toggle('on', writingOn); $('writing').title = t('writingTitle'); $('writing').setAttribute('aria-pressed', String(writingOn));
+    $('waves').classList.toggle('on', wavesOn); $('waves').title = t('wavesTitle'); $('waves').setAttribute('aria-pressed', String(wavesOn));
   }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
 
   let contactOn = false; try { contactOn = localStorage.getItem('sprachbaum-contact') === '1' || /contact=1/.test(location.hash); } catch (e) { /* no storage */ }
   // step 7b: writing toggle (opt-in engine flag; spoken forms identical, so the bot and puzzles are unaffected)
   let writingOn = false; try { writingOn = localStorage.getItem('sprachbaum-writing') === '1' || /writing=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 8c: wave toggle (opt-in engine flag; isogloss panel + derivation «≈ wave from X»)
+  let wavesOn = false; try { wavesOn = localStorage.getItem('sprachbaum-waves') === '1' || /waves=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
-  function renderAll() { renderTree(); renderRules(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+
+  // ---------- step 8c: isogloss map (wave model) ----------
+  const WAVE_COL = ['#2e7d9a', '#c0632b', '#6a8a2a', '#8a3f9a', '#b8902a', '#3a5fb0'];
+  function renderWaves() {
+    const sec = $('secWaves'); const ws = (wavesOn && fam.waves) || [];
+    sec.hidden = !ws.length; if (!ws.length) return;
+    $('wavesMeta').textContent = t('wavesIntro'); $('wavesLegend').textContent = t('waveOrigin');
+    const leaves = E.leavesOf(fam.tree); const n = leaves.length; const ix = new Map(leaves.map((l, i) => [l.id, i]));
+    const g = $('isoMap'); g.textContent = ''; g.style.gridTemplateColumns = `repeat(${n}, minmax(2.6rem, 1fr))`;
+    leaves.forEach((l, i) => { const h = el('div', 'isoL', l.name); h.style.gridColumn = String(i + 1); h.style.gridRow = '1'; h.title = l.name; if (l.id === selId) h.classList.add('sel');
+      h.addEventListener('click', () => { selId = l.id; renderTree(); renderRules(); renderWaves(); }); g.append(h); });
+    ws.forEach((w, k) => {
+      const col = WAVE_COL[k % WAVE_COL.length]; const row = 2 + 2 * k;
+      const on = new Set(w.leaves); const org = nodeById(w.origin); const orgL = new Set(org ? E.leavesOf(org).map((l) => l.id) : []);
+      const lab = el('div', 'isoLab'); lab.style.gridColumn = `1 / ${n + 1}`; lab.style.gridRow = String(row); lab.style.color = col;
+      lab.append(el('b', null, rn(w.rule)), document.createTextNode(` — ${t('waveFrom')(w.originName)} · ${rd(w.desc)} · ${t('waveLeaves')(w.leaves.length)} · ${t(w.cross ? 'waveCross' : 'waveSister')}`)); g.append(lab);
+      // contiguous runs on the map become one band; origin leaves darker
+      let i = 0;
+      while (i < n) {
+        if (!on.has(leaves[i].id)) { i++; continue; }
+        let j = i; while (j + 1 < n && on.has(leaves[j + 1].id)) j++;
+        const band = el('div', 'isoBand'); band.style.gridColumn = `${i + 1} / ${j + 2}`; band.style.gridRow = String(row + 1); band.style.borderColor = col;
+        for (let q = i; q <= j; q++) { const c = el('span', 'isoC'); const o = orgL.has(leaves[q].id); c.style.background = col; c.style.opacity = o ? '0.9' : '0.4'; c.title = leaves[q].name + (o ? ' ★' : ''); if (o) c.textContent = '★'; band.append(c); }
+        band.title = `${rn(w.rule)} — ${t('waveFrom')(w.originName)}`; g.append(band); i = j + 1;
+      }
+    });
+    void ix;
+  }
 
   // ---------- the linguist bot (solver v3 + inferred tree), computed from observe(fam) only ----------
   const S = window.SprachbaumSolver, TI = window.SprachbaumTree, LN = window.SprachbaumLoans;
@@ -2312,6 +2432,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       st.append(el('span', 'rn', s.kind === 'writing' ? t('writingStep')(s.spelling) + (s.borrowedFrom ? t('borrowStep')(s.borrowedFromName) : '') : s.kind === 'reform' ? t('reformStep')(s.spelling, s.partial) : s.kind === 'loan' ? t('loanFrom')(s.donor) : s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
       if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
+      if (s.kind === 'wave') { const wm = el('span', 'wv', t('waveMark')(s.originName)); wm.title = t('waveTip')(s.originName, rd(s.desc)); st.title = wm.title; st.append(wm); }
       if (s.bleeds) { const b = el('span', 'bled', t('bleeds')(s.bleeds.map(rn).join(', '))); b.title = t('bleedTitle'); st.append(b); }
       chain.append(st);
     });
@@ -2511,6 +2632,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   $('rnd').addEventListener('click', () => load(1 + Math.floor(Math.random() * 99999)));
   $('contact').addEventListener('click', () => { contactOn = !contactOn; try { localStorage.setItem('sprachbaum-contact', contactOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('writing').addEventListener('click', () => { writingOn = !writingOn; try { localStorage.setItem('sprachbaum-writing', writingOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
+  $('waves').addEventListener('click', () => { wavesOn = !wavesOn; try { localStorage.setItem('sprachbaum-waves', wavesOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('lang-en').addEventListener('click', () => setLang('en'));
   $('lang-de').addEventListener('click', () => setLang('de'));
   applyLang();
