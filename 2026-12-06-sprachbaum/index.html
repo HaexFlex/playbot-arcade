@@ -63,6 +63,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .step { display:inline-flex; flex-direction:column; align-items:center; }
 #deriv .form { font-size:1.15rem; }
 #deriv .rn { font-size:.7rem; opacity:.75; max-width:10rem; text-align:center; }
+#deriv .fed { font-size:.65rem; color:#9fd6a8; max-width:10rem; text-align:center; }
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
@@ -206,6 +207,8 @@ V('oː','mid','back',true,true); V('uː','high','back',true,true);
 D('ai','a','i'); D('au','a','u'); D('ei','e','i'); D('ou','o','u');
 const LONG = { a: 'aː', e: 'eː', i: 'iː', o: 'oː', u: 'uː' };
 const SHORT = Object.fromEntries(Object.entries(LONG).map(([k, v]) => [v, k]));
+// glide vocalization: short V + j/w → diphthong (only the four diphthongs the engine knows)
+const GLIDE_DIPH = { a: { j: 'ai', w: 'au' }, e: { j: 'ei' }, o: { w: 'ou' } };
 
 const isV = (s) => SEG[s] && SEG[s].type === 'V';
 const isC = (s) => SEG[s] && SEG[s].type === 'C';
@@ -297,6 +300,11 @@ function applyRule(rule, word) {
     if (rule.change === 'compLen') { // V C → Vː: the coda consonant (word[i+1], matched by right[0]) is lost, the vowel lengthens
       const ln = LONG[s]; if (!ln) { out.push(s); continue; }
       out.push(ln); changed = true; map[i + 1] = -1; i++; continue;
+    }
+    if (rule.change === 'glideVoc') { // V j/w → diphthong / _C, _# (the glide merges into the nucleus)
+      const d = GLIDE_DIPH[s] && GLIDE_DIPH[s][word[i + 1]]; const nx = word[i + 2];
+      if (!d || (rule.only && !rule.only.includes(d)) || (nx !== undefined && !isC(nx))) { out.push(s); continue; }
+      out.push(d); changed = true; map[i + 1] = -1; i++; continue;
     }
     if (rule.change === 'delete') { changed = true; map[i] = -1; continue; }
     if (rule.change === 'copyNext') { const n = word[i + 1]; out.push(n); changed = changed || n !== s; continue; }
@@ -401,6 +409,10 @@ const TEMPLATES = {
     ? { name: 'unstressed shortening', desc: 'unstressed Vː → V', target: { type: 'V', long: true }, change: { map: SHORT }, left: [], right: [], unstressedOnly: true }
     : { name: 'pre-cluster shortening', desc: 'Vː → V / _CC (Old English cēpte → kepte)', target: { type: 'V', long: true }, change: { map: SHORT }, left: [], right: ['C', 'C'] }),
   lengthen: () => ({ name: 'open syllable lengthening', desc: 'stressed V → Vː / _CV (Middle English name)', target: { type: 'V', long: false, height: ['low', 'mid'] }, change: { map: LONG }, left: [], right: ['C', 'V'], stressedOnly: true, minVowels: 2 }),
+  // glide vocalization (2026-12-06): a natural source of diphthongs (Latin/Romance *lait- , Germanic *aiz, English day < dæg → dæj → dai)
+  glidevoc: (r) => (r.chance(0.6)
+    ? { name: 'glide vocalization', desc: 'Vj Vw → diphthong / _C, _# (aj aw ej ow → ai au ei ou)', target: { type: 'V', long: false }, change: 'glideVoc', left: [], right: [{ type: 'C', manner: 'glide' }] }
+    : { name: 'glide vocalization after a', desc: 'aj aw → ai au / _C, _#', target: { type: 'V', long: false }, change: 'glideVoc', only: ['ai', 'au'], left: [], right: [{ type: 'C', manner: 'glide' }] }),
   hiatus: () => ({ name: 'hiatus resolution', desc: 'V → ∅ / V_ (second of two vowels)', target: { type: 'V' }, change: 'delete', left: ['V'], right: [] }),
 };
 // umlaut: simpler, explicit right context (C* then front high vowel)
@@ -467,6 +479,19 @@ function makeProto(rng) {
       }
     }
   }
+  // 2026-12-06: proto words may contain VjC / VwC (or Vj# / Vw#) when the language has j / w — raw material for glide
+  // vocalization. Separate pass on the length stream AFTER the 2c pass, so earlier draws stay as they were.
+  if (lrng) {
+    const gl = consonants.filter((c) => c === 'j' || c === 'w');
+    if (gl.length && lrng.chance(0.6)) for (const m of MEANINGS) {
+      const w = lexicon[m];
+      for (let i = 0; i < w.length; i++) {
+        const g = GLIDE_DIPH[w[i]] ? gl.filter((x) => GLIDE_DIPH[w[i]][x]) : [];
+        if (!g.length || isV(w[i - 1]) || (i + 1 < w.length && (!isC(w[i + 1]) || SEG[w[i + 1]].manner === 'glide'))) continue;
+        if (lrng.chance(0.08)) { w.splice(i + 1, 0, lrng.pick(g)); i++; }
+      }
+    }
+  }
   // fixed stress rule of the proto-language (own rng stream, so the proto lexicon per seed stays as before)
   const stress = STRESS_RULES[Math.floor((rng.stressRng || rng.next)() * 3)];
   for (const m of MEANINGS) withStress(lexicon[m], computeStress(lexicon[m], stress));
@@ -494,6 +519,7 @@ const RULE_NAME_DE = {
   'diphthongization (Great Vowel Shift)': 'Diphthongierung (Grosse Vokalverschiebung)', 'diphthongization of long mid vowels': 'Diphthongierung langer mittlerer Vokale',
   'unstressed shortening': 'Kürzung unbetonter Vokale', 'pre-cluster shortening': 'Kürzung vor Konsonantengruppen',
   'open syllable lengthening': 'Dehnung in offener Silbe', 'hiatus resolution': 'Hiatustilgung',
+  'glide vocalization': 'Vokalisierung der Halbvokale', 'glide vocalization after a': 'Vokalisierung der Halbvokale nach a',
 };
 const RULE_DESC_DE = {
   'voiced obstruents → voiceless / _#': 'stimmhafte Obstruenten → stimmlos / _#',
@@ -515,6 +541,7 @@ const RULE_DESC_DE = {
   'stressed eː oː → ei ou': 'betontes eː oː → ei ou', 'unstressed Vː → V': 'unbetonter Vː → V',
   'Vː → V / _CC (Old English cēpte → kepte)': 'Vː → V / _CC (Altenglisch cēpte → kepte)',
   'stressed V → Vː / _CV (Middle English name)': 'betonter V → Vː / _CV (Mittelenglisch name)',
+  'Vj Vw → diphthong / _C, _# (aj aw ej ow → ai au ei ou)': 'Vj Vw → Diphthong / _C, _# (aj aw ej ow → ai au ei ou)',
 };
 
 // ---------- tree ----------
@@ -687,9 +714,17 @@ function derivation(tree, nodeId, meaning) {
       steps.push(mk(cur, node, { kind: 'shift', from: rep.from, meaning }));
     }
   }
+  // feeding (2026-12-06): a step is marked `fedBy` = the previous changing rule when it could NOT have applied to the
+  // form before that rule (the earlier change created its input, e.g. compensatory lengthening → Great Vowel Shift)
+  const same = (x, y) => x.join('') === y.join('') && x.stress === y.stress;
+  let last = null; // { rule, before }
   for (const node of path.slice(Math.max(1, start))) for (const r of node.rules) {
     const w = applyRule(r, cur);
-    if (w.join('') !== cur.join('') || w.stress !== cur.stress) steps.push({ form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc });
+    if (!same(w, cur)) {
+      const st = { form: fmt(w), plain: w.join(''), stress: w.stress, node: node.name, nodeId: node.id, rule: r.name, desc: r.desc };
+      if (last && same(applyRule(r, last.before), last.before)) st.fedBy = last.rule;
+      steps.push(st); last = { rule: r.name, before: cur };
+    }
     cur = w;
   }
   return steps;
@@ -1011,7 +1046,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       SR.forEach((k, i) => { if (E.computeStress(w.segs, k) !== w.stress) miss[i]++; }); }
     return miss.map((x) => (n ? x / n : 0));
   }
-  function protoStressRule(data, clades, W, tieAgree, trace) {
+  function protoStressRule(data, clades, W, tieAgree, trace, extra) {
     W = W || 3; const lang = data.languages; const fit = lang.map((l) => stressFit(l, data.meanings));
     const t = subTree(lang.map((_, i) => i), clades || []);
     const up = (n) => { const v = SR.map(() => 0);
@@ -1025,6 +1060,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const v = up(t); const TR = trace === undefined ? 1.5 : trace;
     if (TR) { const pen = SR.map(() => 0); lang.forEach((l, i) => { const se = data.meanings.filter((m) => { const w = l.words[m]; return w.stress !== undefined && w.segs[w.stress] === 'ə' && w.segs.filter(isV).length > 1; }).length;
       if (se >= 2) { const f = fit[i]; pen[f.indexOf(Math.min(...f))] = TR; } }); pen.forEach((x, k) => (v[k] += x)); }
+    if (extra) extra.forEach((x, k) => (v[k] += x));
     const mn = Math.min(...v); const tie = (i) => (tieAgree ? -tieAgree[i] : fit.reduce((s, f) => s + f[i], 0));
     let best = -1; v.forEach((c, i) => { if (c < mn + 1e-9 && (best < 0 || tie(i) < tie(best) - 1e-9)) best = i; });
     return { rule: SR[best], cost: v, fit };
@@ -1059,7 +1095,21 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     if (opts && opts.stress === 'tree') { // first pass with the per-word vote → tie-break counts, then whole-language rule
       const pre = data.meanings.map((m) => solveMeaning(lang, m, thr, Object.assign({}, opts, { stressRule: null })));
       const agree = SR.map((k) => pre.filter((g) => g.segs.filter(isV).length > 1 && E.computeStress(g.segs, k) === g.stress).length);
-      psr = protoStressRule(data, opts.clades, opts.stressW, agree, opts.stressTrace); opts = Object.assign({}, opts, { stressRule: psr.rule });
+      // old-stress traces from vowel LOSS (syncope / apocope only delete unstressed vowels): a leaf that lost the proto vowel
+      // that rule k would stress shows that k was not in force when the loss happened → penalty for k (opts.lossTrace = λ)
+      let extra = null; const LT = opts.lossTrace === undefined ? LOSS_TRACE : opts.lossTrace;
+      if (LT) {
+        const idx = Object.fromEntries(lang.map((l, i) => [l.name, i])); const cnt = lang.map(() => SR.map(() => 0));
+        for (const g of pre) {
+          if (!g.cols || g.segs.filter(isV).length < 2) continue;
+          const vcols = []; g.colSeg.forEach((x, c) => { if (x && isV(x)) vcols.push(c); });
+          SR.forEach((k, ki) => { const si = E.computeStress(g.segs, k); const o = g.segs.slice(0, si + 1).filter(isV).length - 1; const c = vcols[o];
+            if (c === undefined) return;
+            g.members.forEach((nm, r) => { if (g.cols[c][r] === null) cnt[idx[nm]][ki]++; }); });
+        }
+        extra = SR.map((_, k) => LT * cnt.reduce((a, c) => a + Math.min(1, c[k] / LOSS_MIN), 0));
+      }
+      psr = protoStressRule(data, opts.clades, opts.stressW, agree, opts.stressTrace, extra); opts = Object.assign({}, opts, { stressRule: psr.rule });
     }
     for (const m of data.meanings) {
       const r = solveMeaning(lang, m, thr, opts); guesses[m] = r;
@@ -1072,6 +1122,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   // 2026-12-06: v3/v4/v5 use the tree-weighted whole-language stress rule by default (300 seeds: avg 83.4 → 83.7, exact
   // 41.6 → 43.6 %); pass { stress: 'vote' } for the old per-word majority vote
   const STRESS_DEFAULT = { stress: 'tree', stressW: 10 };
+  let LOSS_TRACE = 0.5, LOSS_MIN = 2; // vowel-loss stress trace (2026-12-06 experiment, see PLAN.md)
   // solver v3 (default best, 300 seeds avg 83.3 vs v1 80.0): v1 pass → infer the tree from the leaves (tree.js hybrid) →
   // Sankoff parsimony per aligned column on that inferred tree with the directional change costs; root state = proto sound
   function solve3(data, opts) {
@@ -1110,7 +1161,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
-  const API = { observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  const API = { setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -1314,7 +1365,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'unchanged since the proto-language', meaning: 'meaning', proto: 'proto', bce: 'BCE', ce: 'CE', c: 'c.',
       in: 'in', from: 'from',
       cogLegend: 'Coloured cells with a letter are not cognate with the proto word: the word was replaced (new word or semantic shift). Same letter = same cognate set.',
-      newWord: (n) => `replaced at ${n} (new word)`, shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
+      newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
@@ -1334,7 +1385,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       unchanged: 'seit der Ursprache unverändert', meaning: 'Bedeutung', proto: 'Ursprache', bce: 'v. Chr.', ce: 'n. Chr.', c: 'um',
       in: 'in', from: 'aus',
       cogLegend: 'Farbige Zellen mit Buchstaben sind nicht mit dem Wort der Ursprache verwandt: Das Wort wurde ersetzt (neues Wort oder Bedeutungswandel). Gleicher Buchstabe = gleiche Wortfamilie.',
-      newWord: (n) => `ersetzt in ${n} (neues Wort)`, shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
+      newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
@@ -1510,6 +1561,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       st.append(el('span', 'form ipa', (star ? '*' : '') + s.form));
       st.append(el('span', 'rn', s.kind === 'new' ? t('newWord')(s.node) : s.kind === 'shift' ? `${t('shiftFrom')(mean(s.from))} (${s.node})` : i ? rn(s.rule) : s.node));
       if (s.desc) st.title = `${rd(s.desc)} (${s.node})`;
+      if (s.fedBy) { const f = el('span', 'fed', t('fedBy')(rn(s.fedBy))); f.title = t('fedTitle'); st.append(f); st.classList.add('isfed'); }
       chain.append(st);
     });
     box.append(chain);
