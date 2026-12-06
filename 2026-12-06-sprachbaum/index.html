@@ -103,6 +103,9 @@ body.pz { padding-bottom:2rem; }
 #deriv .step.writing .rn { color:#c9b8ff; font-weight:600; }
 #scriptMeta { color:#5a4a8a; }
 .dlist li .ipa.earhid { font-size:.95rem; font-style:italic; }
+.dlist li .pzspell { display:block; font-family: Georgia, "Noto Serif", serif; font-style:italic; font-size:.8rem; color:#5a4a8a; line-height:1.1; }
+.dlist li .pzspell .fossil { color:#c0392b; font-weight:bold; text-decoration: underline dotted; cursor:help; }
+.pzdet { margin:.5rem 0; }
 #secPuzzle button.ear.on { background:#4a6b4f; color:#fff; }
 .guessrow { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
 #pzIn { flex:1 1 10rem; font-size:1.3rem; padding:.35rem .6rem; border:1px solid var(--line); border-radius:6px; min-width:0; }
@@ -2159,8 +2162,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       legend: 'green = correct · red = wrong sound (yours → real) · dashed = missing · struck = extra',
       derivs: 'How each daughter developed:', stats: (r, s, b) => `Round ${r} · streak ${s} · best ${b}`,
       solved: 'Solved!', close: 'Not quite.', unknown: (c) => `unknown symbols ignored: ${c}`, empty: 'Type a reconstruction first.',
+      spellNote: '✎ Spellings are frozen older pronunciations - use them as clues.', spellNoteTitle: 'With Writing on, written languages also show how they spell the word. The spelling was fixed when the script was adopted; later sound changes left it behind, so it shows an older stage of the word. The bot rival reads the same spellings.',
+      detTitle: '✎ Spelling detective', detAfter: (n, sp, rs) => `${n} ⟨${sp}⟩: after writing came ${rs}`, detNone: (n, sp) => `${n} ⟨${sp}⟩: no sound change after writing - spelling = speech`,
       vs: (y, b) => `You ${y} % vs Bot ${b} %`, botSaid: 'The linguist bot reconstructed', botWin: 'The bot wins this one.', youWin: 'You beat the bot!', tie: 'A draw.',
-      botNote: 'The bot sees only the word lists of all living languages (all meanings), not the hints.',
+      botNote: 'The bot sees only the word lists of all living languages (all meanings), not the hints.', botNoteW: 'The bot sees only the word lists of all living languages (all meanings) plus the spellings of the written ones, not the hints.',
       palNote: 'ː after a vowel makes it long (aː, also a: or ā). ai au ei ou are diphthongs: one sound each.',
       fair: (n) => `ⓘ Fair play: the bot rival works like a real linguist with the comparative method. It compares the full word lists (all ${n} meanings) of every living language to find the regular sound laws. You see only this one meaning plus the hints.` },
     de: { title: (m) => `Rekonstruiere das Urwort für «${m}»`,
@@ -2173,8 +2178,10 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       legend: 'grün = richtig · rot = falscher Laut (deiner → echter) · gestrichelt = fehlt · durchgestrichen = zu viel',
       derivs: 'So hat sich jede Tochtersprache entwickelt:', stats: (r, s, b) => `Runde ${r} · Serie ${s} · Bestwert ${b}`,
       solved: 'Gelöst!', close: 'Noch nicht ganz.', unknown: (c) => `unbekannte Zeichen ignoriert: ${c}`, empty: 'Tippe zuerst eine Rekonstruktion ein.',
+      spellNote: '✎ Schreibungen sind eingefrorene ältere Aussprachen - nutze sie als Hinweise.', spellNoteTitle: 'Mit «Schrift» zeigen geschriebene Sprachen auch, wie sie das Wort schreiben. Die Schreibung wurde bei der Einführung der Schrift festgelegt; spätere Lautwandel haben sie nicht mehr verändert, sie zeigt also eine ältere Stufe des Worts. Der Bot liest dieselben Schreibungen.',
+      detTitle: '✎ Schrift-Detektiv', detAfter: (n, sp, rs) => `${n} ⟨${sp}⟩: nach der Einführung der Schrift kam ${rs}`, detNone: (n, sp) => `${n} ⟨${sp}⟩: kein Lautwandel nach der Einführung der Schrift – Schreibung = Aussprache`,
       vs: (y, b) => `Du ${y} % gegen Bot ${b} %`, botSaid: 'Der Linguistik-Bot hat rekonstruiert', botWin: 'Diesmal gewinnt der Bot.', youWin: 'Du hast den Bot geschlagen!', tie: 'Unentschieden.',
-      botNote: 'Der Bot sieht nur die Wortlisten aller heutigen Sprachen (alle Bedeutungen), nicht die Tipps.',
+      botNote: 'Der Bot sieht nur die Wortlisten aller heutigen Sprachen (alle Bedeutungen), nicht die Tipps.', botNoteW: 'Der Bot sieht nur die Wortlisten aller heutigen Sprachen (alle Bedeutungen) und die Schreibungen der geschriebenen, nicht die Tipps.',
       palNote: 'ː nach einem Vokal macht ihn lang (aː, auch a: oder ā). ai au ei ou sind Diphthonge: je ein Laut.',
       fair: (n) => `ⓘ Fairness: Der Bot arbeitet wie ein echter Sprachforscher mit der vergleichenden Methode. Er vergleicht die ganzen Wortlisten (alle ${n} Bedeutungen) aller heutigen Sprachen, um die regelmässigen Lautgesetze zu finden. Du siehst nur diese eine Bedeutung und die Tipps.` },
   };
@@ -2197,6 +2204,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '' };
     setHash(); renderPuzzle();
   }
+  const pzSpell = (d) => { const l = E.leavesOf(fam.tree).find((x) => x.id === d.id); return (l && l.spelling && l.spelling[pz.puzzle.meaning]) || null; };
+  // step 7d: Schrift-Detektiv: the sound changes of this word that came after its language adopted writing
+  function detective(d) {
+    const sp = pzSpell(d); if (!sp) return null;
+    const steps = E.derivation(fam.tree, d.id, pz.puzzle.meaning); let wi = -1; steps.forEach((s, i) => { if (s.kind === 'writing') wi = i; });
+    if (wi < 0 || steps[wi].spelling !== sp) return null; // spelled on entry (loan / new word): no dated writing step
+    const after = steps.slice(wi + 1); if (after.some((s) => s.kind)) return null;
+    return { name: d.name, sp, rules: after.map((s) => rn(s.rule)) };
+  }
   function renderPuzzle() {
     const sec = $('secPuzzle'); sec.textContent = '';
     if (!pz) return;
@@ -2210,15 +2226,22 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     sec.append(el('div', 'meta', pt('intro')));
     const fair = el('div', 'meta fair', pt('fair')(fam.meanings.length)); fair.id = 'pzFair'; sec.append(fair);
     const ul = el('ul', 'dlist');
-    const dNodes = [];
+    const dNodes = []; let nSpell = 0;
     for (const d of z.daughters) {
       const hide = VO && pzEar && !pz.result; const li = el('li', d.cognate ? null : 'nc'); const fm = el('span', 'ipa' + (hide ? ' earhid' : ''), hide ? pt('earHidden') : d.form);
       if (VO && d.segs) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', () => { playTok++; playSegs(d.segs, d.segs.stress, 0, d.id); }); }
-      li.append(fm, el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
+      li.append(fm);
+      // step 7d: with Writing on, written daughters also show their spelling (hidden in ear mode until Check)
+      const sp = writingOn && pzSpell(d); if (sp && !hide) { const se = el('span', 'spell pzspell'); se.title = t('spellTitle'); se.append('⟨');
+        const mp = E.scriptMapOf(fam, d.id); (mp ? E.fossilMarks(sp, d.segs, mp) : [{ g: sp, fossil: false }]).forEach((u) => { if (u.fossil) { const f = el('span', 'fossil', u.g); f.title = t('fossilTitle'); se.append(f); } else se.append(u.g); });
+        se.append('⟩'); li.append(se); }
+      if (sp) nSpell++;
+      li.append(el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
       ul.append(li); dNodes.push(li);
     }
     if (VO) { const pb = el('button', 'play', pt('pzPlayAll')); pb.id = 'pzPlay'; pb.title = pt('pzPlayTitle'); pb.addEventListener('click', () => playChain(z.daughters.map((d) => ({ segs: d.segs, stress: d.segs.stress, nodeId: d.id })), dNodes)); sec.append(pb); }
     sec.append(ul);
+    if (nSpell) { const sn = el('div', 'meta'); sn.id = 'pzSpellNote'; sn.textContent = pt('spellNote'); sn.title = pt('spellNoteTitle'); sec.append(sn); }
     if (VO && pzEar && !pz.result) { const en = el('div', 'meta'); en.id = 'pzEarNote'; en.textContent = pt('earNote'); sec.append(en); }
     // input + palette
     const row = el('div', 'guessrow'); const inp = el('input', 'ipa'); inp.id = 'pzIn'; inp.value = pz.guess;
@@ -2276,14 +2299,18 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       const a = el('button', 'play', pt('hearAnswer')); a.addEventListener('click', () => { playTok++; playSegs(z.target, z.target.stress); }); hb.append(a); box.append(hb); }
     const bb = bot();
     if (bb && bb.words[z.meaning]) {
-      const bw = bb.words[z.meaning]; const br = P.scoreGuess(bw.form, z.target, z.stressKind);
+      const bw = (writingOn && bb.w7 ? bb.w7.words : bb.words)[z.meaning]; const br = P.scoreGuess(bw.form, z.target, z.stressKind);
       const vs = el('div', 'vs'); vs.id = 'pzVs';
       vs.append(el('span', 'score', pt('vs')(r.score, br.score)), el('span', null, r.score > br.score ? pt('youWin') : r.score < br.score ? pt('botWin') : pt('tie')));
       const bl = el('div'); bl.append(el('b', null, pt('botSaid') + ': '), el('span', 'ipa', '*' + bw.form));
       const bd = el('div', 'diff');
       for (const o of br.ops) { const d = el('span', 'seg ipa ' + o.op); d.append(document.createTextNode(o.op === 'extra' ? o.g : o.t)); if (o.op === 'sub') d.append(el('small', null, o.g + ' → ' + o.t)); bd.append(d); }
-      box.append(vs, bl, bd, el('div', 'meta', pt('botNote')));
+      box.append(vs, bl, bd, el('div', 'meta', pt(writingOn && bb.w7 ? 'botNoteW' : 'botNote')));
     }
+    const dets = writingOn ? z.daughters.filter((d) => d.cognate).map(detective).filter(Boolean) : [];
+    if (dets.length) { const db = el('div', 'pzdet'); db.id = 'pzDetective'; db.append(el('b', null, pt('detTitle')));
+      for (const x of dets) db.append(el('div', 'meta', x.rules.length ? pt('detAfter')(x.name, x.sp, x.rules.join(', ')) : pt('detNone')(x.name, x.sp)));
+      box.append(db); }
     box.append(el('h2', null, pt('derivs')));
     for (const d of z.daughters) {
       if (!d.cognate) continue;
