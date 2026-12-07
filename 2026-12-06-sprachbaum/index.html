@@ -81,6 +81,15 @@ body.pz #secRules, body.pz #secCog, body.pz #secBot, body.pz #secWaves, body.pz 
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
+#pzWave { margin:.8rem 0; padding:.6rem .7rem; border:1px solid rgba(255,255,255,.15); border-radius:.4rem; }
+#pzWave .wqItem { margin:.6rem 0; overflow-wrap:anywhere; }
+#pzWave .wqRow { display:flex; flex-wrap:wrap; gap:.4rem; margin:.35rem 0; }
+#pzWave button { padding:.3rem .8rem; border-radius:.3rem; cursor:pointer; }
+#pzWave button.on { background:#4a6b4f; color:#fff; }
+#pzWave .wqMap { display:flex; flex-wrap:wrap; gap:.25rem; margin:.25rem 0; }
+#pzWave .wqL { padding:.1rem .4rem; border-radius:.25rem; background:rgba(255,255,255,.06); opacity:.7; }
+#pzWave .wqL.hit { background:#7a5a2a; color:#fff; opacity:1; font-weight:bold; }
+#pzWave .wqFb.right b { color:#8fd18f; } #pzWave .wqFb.wrong b { color:#f08a8a; }
 .dlist { display:flex; flex-wrap:wrap; gap:.4rem; margin:.3rem 0 .7rem; padding:0; list-style:none; }
 .dlist li { background:#f1ead8; border-radius:8px; padding:.3rem .6rem; display:flex; flex-direction:column; }
 .dlist li .ipa { font-size:1.25rem; }
@@ -1262,7 +1271,47 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return ['ˈ', 'ː'].concat([...set].sort());
   }
 
-  const API = { parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost };
+  // step 8e: «Wave or inheritance?» questions. Wave events (answer 'wave') whose leaf set is NOT a clade, plus genuine shared
+  // innovations of inner nodes with ≥ 2 leaves (answer 'tree'). 2-3 per family, deterministic from the seed, both answers mixed.
+  // Each question: { kind, ruleName, desc, leaves [ids, map order], node (Erbe: ancestor name) / origin (Welle), cross, cuts }.
+  // cuts = other shared-change sets (from the leaves: which languages show which change) that partly overlap this set.
+  function waveQuestions(fam, seed) {
+    if (!fam.waves || !fam.waves.length) return [];
+    const L = E.leavesOf(fam.tree); const order = L.map((l) => l.id); const all = E.nodesOf(fam.tree);
+    const leafIds = (n) => E.leavesOf(n).map((l) => l.id);
+    const key = (ids) => ids.slice().sort().join(',');
+    const clades = new Set(all.filter((n) => n !== fam.tree && n.children && n.children.length).map((n) => key(leafIds(n))));
+    const sets = []; // every shared change visible in the leaves
+    for (const n of all) if (n !== fam.tree && n.children && n.children.length) for (const r of n.rules) if (!r.wave) sets.push({ name: r.name, ids: leafIds(n) });
+    for (const w of fam.waves) sets.push({ name: w.rule, ids: w.leaves.slice() });
+    const cutsOf = (ids) => { const S = new Set(ids); return sets.filter((x) => { const k = x.ids.filter((i) => S.has(i)).length; return k > 0 && k < ids.length && k < x.ids.length; }).map((x) => ({ name: x.name, ids: x.ids })); };
+    const ruleOf = (nodeId, rid) => { const n = all.find((x) => x.id === nodeId); return n && n.rules.find((r) => r.id === rid && !r.wave); };
+    const waves = [], erbe = [];
+    for (const w of fam.waves) {
+      const ids = order.filter((i) => w.leaves.includes(i));
+      if (ids.length < 2 || ids.length === L.length || clades.has(key(ids))) continue;
+      const r = ruleOf(w.origin, w.ruleId);
+      waves.push({ kind: 'wave', ruleName: (r && r.name) || w.rule, desc: w.desc, leaves: ids, origin: w.originName, cross: !!w.cross });
+    }
+    for (const n of all) {
+      if (n === fam.tree || !n.children || !n.children.length) continue;
+      const ids = leafIds(n); if (ids.length < 2) continue;
+      for (const r of n.rules) if (!r.wave && !/stress/i.test(r.id || '')) erbe.push({ kind: 'tree', ruleName: r.name, desc: r.desc, leaves: order.filter((i) => ids.includes(i)), node: n.name });
+    }
+    if (!waves.length) return [];
+    const rng = E.makeRng(((seed >>> 0) * 2654435761 + 8059) >>> 0);
+    const used = new Set();
+    const pick = (arr) => { const q = arr.splice(Math.floor(rng.next() * arr.length), 1)[0]; used.add(key(q.leaves));
+      for (const a of [waves, erbe]) for (let i = a.length - 1; i >= 0; i--) if (used.has(key(a[i].leaves))) a.splice(i, 1); return q; };
+    const total = Math.min(waves.length + erbe.length, 2 + (rng.next() < 0.5 ? 1 : 0));
+    const out = [pick(waves)]; if (erbe.length) out.push(pick(erbe));
+    while (out.length < total && (waves.length || erbe.length)) out.push(pick(waves.length && (!erbe.length || rng.next() < 0.5) ? waves : erbe));
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rng.next() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+    for (const q of out) q.cuts = cutsOf(q.leaves);
+    return out;
+  }
+
+  const API = { parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumPuzzle = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -2215,6 +2264,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
     $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
+    pz = null; // 8e fix: the old puzzle (maybe with a result) must not be rendered against the new family
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
@@ -2473,7 +2523,16 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   // ---------- puzzle mode (step 4 v1) ----------
   const P = window.SprachbaumPuzzle;
   const PT = {
-    en: { title: (m) => `Reconstruct the proto-word for «${m}»`,
+    en: {
+      wqTitle: 'Wave or inheritance?', wqIntro: 'Some languages share the same sound change. Did they inherit it from a common ancestor, or did it spread between neighbours on the map?',
+      wqQ: (i, n) => `Question ${i}/${n}`, wqShow: (k, n) => `shown by ${k} of ${n} languages:`, wqErbe: 'Inheritance', wqWelle: 'Wave', wqHint: 'Hint', wqScore: (k, n) => `Wave or inheritance: ${k}/${n} correct`,
+      wqHintMap: 'Map (left → right), affected languages highlighted:', wqCuts0: 'No other shared change cuts across this group: the languages agree with each other elsewhere too.',
+      wqCuts: (k, ex) => `${k} other shared change${k > 1 ? 's' : ''} cut${k > 1 ? '' : 's'} across this group (e.g. ${ex}): some members share it with languages outside the group - a sign that the group is not one branch.`,
+      wqRight: '✓ Right.', wqWrong: '✗ Not quite.',
+      wqExpWave: (o) => `These languages sit next to each other on the map but belong to different branches: the change began in ${o} and spread to its neighbours.`,
+      wqExpWaveIn: (o) => `The change began in ${o} and spread to its neighbours after they had split, so the set does not match one branch.`,
+      wqExpTree: (x) => `They all descend from ${x}, which already had the change.`,
+      title: (m) => `Reconstruct the proto-word for «${m}»`,
       intro: 'These are the words for this meaning in the living languages. Most of them go back to one hidden proto-word. Type your reconstruction (ˈ before the stressed syllable is optional, a bonus).',
       notCog: 'not cognate', check: 'Check', hint: (i) => `Hint ${i}/3`, noHints: 'No more hints', newPz: 'New puzzle', pzPlayAll: '▶ hear the daughters', pzPlayTitle: 'Plays every daughter word in turn (synthetic voice) — listen for what stays the same', hearGuess: '▶ your guess', hearAnswer: '▶ the answer', earOn: '🎧 Ear mode', earTitle: 'Hide the written daughter words: listen and reconstruct by ear (revealed after Check)', earHidden: '♪ tap to hear', earNote: 'Ear mode: the words stay hidden until you check. Each language speaks with its own voice; related ones sound alike.',
       h1: (n) => `The proto-word has ${n} sounds (segments).`,
@@ -2489,7 +2548,16 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botNote: 'The bot sees only the word lists of all living languages (all meanings), not the hints.', botNoteW: 'The bot sees only the word lists of all living languages (all meanings) plus the spellings of the written ones, not the hints.',
       palNote: 'ː after a vowel makes it long (aː, also a: or ā). ai au ei ou are diphthongs: one sound each.',
       fair: (n) => `ⓘ Fair play: the bot rival works like a real linguist with the comparative method. It compares the full word lists (all ${n} meanings) of every living language to find the regular sound laws. You see only this one meaning plus the hints.` },
-    de: { title: (m) => `Rekonstruiere das Urwort für «${m}»`,
+    de: {
+      wqTitle: 'Welle oder Erbe?', wqIntro: 'Einige Sprachen teilen denselben Lautwandel. Haben sie ihn von einer gemeinsamen Vorfahrin geerbt, oder hat er sich zwischen Nachbarn auf der Karte ausgebreitet?',
+      wqQ: (i, n) => `Frage ${i}/${n}`, wqShow: (k, n) => `zeigt sich in ${k} von ${n} Sprachen:`, wqErbe: 'Erbe', wqWelle: 'Welle', wqHint: 'Tipp', wqScore: (k, n) => `Welle oder Erbe: ${k}/${n} richtig`,
+      wqHintMap: 'Karte (links → rechts), betroffene Sprachen hervorgehoben:', wqCuts0: 'Kein anderer gemeinsamer Wandel schneidet quer durch diese Gruppe: Die Sprachen stimmen auch sonst überein.',
+      wqCuts: (k, ex) => `${k} ${k > 1 ? 'andere gemeinsame Wandel schneiden' : 'anderer gemeinsamer Wandel schneidet'} quer durch diese Gruppe (z. B. ${ex}): Einige Mitglieder teilen ihn mit Sprachen ausserhalb der Gruppe – ein Zeichen, dass die Gruppe kein einzelner Zweig ist.`,
+      wqRight: '✓ Richtig.', wqWrong: '✗ Leider falsch.',
+      wqExpWave: (o) => `Diese Sprachen liegen auf der Karte nebeneinander, gehören aber zu verschiedenen Zweigen: Der Wandel begann in ${o} und breitete sich zu den Nachbarn aus.`,
+      wqExpWaveIn: (o) => `Der Wandel begann in ${o} und breitete sich nach der Aufspaltung zu den Nachbarn aus, darum passt die Gruppe zu keinem einzelnen Zweig.`,
+      wqExpTree: (x) => `Sie stammen alle von ${x} ab, das den Wandel schon hatte.`,
+      title: (m) => `Rekonstruiere das Urwort für «${m}»`,
       intro: 'Das sind die Wörter für diese Bedeutung in den heutigen Sprachen. Die meisten gehen auf ein verstecktes Urwort zurück. Tippe deine Rekonstruktion ein (ˈ vor der betonten Silbe ist freiwillig, ein Bonus).',
       notCog: 'nicht verwandt', check: 'Prüfen', hint: (i) => `Tipp ${i}/3`, noHints: 'Keine Tipps mehr', newPz: 'Neues Rätsel', pzPlayAll: '▶ Tochterwörter anhören', pzPlayTitle: 'Spielt alle Tochterwörter nacheinander (synthetische Stimme) – hör hin, was gleich bleibt', hearGuess: '▶ dein Vorschlag', hearAnswer: '▶ die Lösung', earOn: '🎧 Hörmodus', earTitle: 'Tochterwörter verstecken: anhören und nach Gehör rekonstruieren (nach «Prüfen» sichtbar)', earHidden: '♪ antippen zum Hören', earNote: 'Hörmodus: Die Wörter bleiben versteckt, bis du prüfst. Jede Sprache spricht mit ihrer eigenen Stimme; verwandte klingen ähnlich.',
       h1: (n) => `Das Urwort hat ${n} Laute (Segmente).`,
@@ -2522,7 +2590,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   }
   function startPuzzle(meaning) {
     if (!meaning || !fam.meanings.includes(meaning)) meaning = P.pickMeaning(fam, fam.seed, 0);
-    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '' };
+    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '', wq: wavesOn && P.waveQuestions ? P.waveQuestions(fam, fam.seed) : [], wa: {}, wh: {} };
     setHash(); renderPuzzle();
   }
   const pzSpell = (d) => { const l = E.leavesOf(fam.tree).find((x) => x.id === d.id); return (l && l.spelling && l.spelling[pz.puzzle.meaning]) || null; };
@@ -2595,7 +2663,33 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     }
     if (pz.hints) hb.append(hl);
     sec.append(hb);
+    renderWaveQuiz(sec);
     if (pz.result) renderResult(sec);
+  }
+  // step 8e: «Welle oder Erbe?» — extra questions when waves are on (questions from puzzle.js waveQuestions, answers from the engine)
+  function renderWaveQuiz(sec) {
+    const qs = pz.wq || []; if (!qs.length) return;
+    const L = E.leavesOf(fam.tree); const nm = (id) => (L.find((l) => l.id === id) || {}).name || id;
+    const box = el('div', 'wq'); box.id = 'pzWave'; box.append(el('h2', null, pt('wqTitle')), el('div', 'meta', pt('wqIntro')));
+    qs.forEach((q, i) => {
+      const it = el('div', 'wqItem'); it.dataset.q = String(i);
+      const head = el('div'); head.append(el('b', null, pt('wqQ')(i + 1, qs.length) + ': '), el('b', null, rn(q.ruleName)), el('span', 'ipa', ' (' + rd(q.desc) + ') '), el('span', null, pt('wqShow')(q.leaves.length, L.length) + ' '), el('span', 'wqLangs', q.leaves.map(nm).join(', ')));
+      it.append(head);
+      const a = pz.wa[i]; const row = el('div', 'wqRow');
+      for (const [k, lab] of [['tree', pt('wqErbe')], ['wave', pt('wqWelle')]]) { const b = el('button', 'wqBtn' + (a === k ? ' on' : ''), lab); b.dataset.a = k; b.disabled = !!a;
+        b.addEventListener('click', () => { if (pz.wa[i]) return; pz.wa[i] = k; renderPuzzle(); const n = document.querySelector('#pzWave [data-q="' + i + '"]'); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'nearest' }); }); row.append(b); }
+      const hb = el('button', 'wqHintBtn', pt('wqHint')); hb.disabled = !!pz.wh[i] || !!a; hb.addEventListener('click', () => { pz.wh[i] = true; renderPuzzle(); }); row.append(hb);
+      it.append(row);
+      if (pz.wh[i] || a) { const h = el('div', 'wqHint meta'); h.append(el('div', null, pt('wqHintMap')));
+        const strip = el('div', 'wqMap'); for (const l of L) strip.append(el('span', 'wqL' + (q.leaves.includes(l.id) ? ' hit' : ''), l.name)); h.append(strip);
+        h.append(el('div', null, q.cuts.length ? pt('wqCuts')(q.cuts.length, rn(q.cuts[0].name)) : pt('wqCuts0'))); it.append(h); }
+      if (a) { const okA = a === q.kind; const fb = el('div', 'wqFb ' + (okA ? 'right' : 'wrong'));
+        fb.append(el('b', null, (okA ? pt('wqRight') : pt('wqWrong')) + ' ' + (q.kind === 'wave' ? pt('wqWelle') : pt('wqErbe')) + '. '), document.createTextNode(q.kind === 'wave' ? pt(q.cross ? 'wqExpWave' : 'wqExpWaveIn')(q.origin) : pt('wqExpTree')(q.node)));
+        it.append(fb); }
+      box.append(it);
+    });
+    const done = Object.keys(pz.wa).length; if (done) { const k = qs.filter((q, i) => pz.wa[i] === q.kind).length; const sc = el('div', 'score'); sc.id = 'pzWaveScore'; sc.textContent = pt('wqScore')(k, done) + (done < qs.length ? ' …' : ''); box.append(sc); }
+    sec.append(box);
   }
   function renderResult(sec) {
     const r = pz.result; const z = pz.puzzle; const box = el('div'); box.id = 'pzResult';
@@ -2603,6 +2697,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     head.append(el('span', 'score', `${pt('score')}: ${r.score} %`), el('span', null, r.score >= 80 ? pt('solved') : pt('close')),
       el('span', 'meta', r.stressOk ? pt('stressOk') : pt('stressNo')));
     box.append(head);
+    if (pz.wq && pz.wq.length && Object.keys(pz.wa).length) { const k = pz.wq.filter((q, i) => pz.wa[i] === q.kind).length; const ws = el('div', 'meta'); ws.id = 'pzResWave'; ws.textContent = pt('wqScore')(k, Object.keys(pz.wa).length); box.append(ws); }
     const diff = el('div', 'diff');
     for (const o of r.ops) {
       const d = el('span', 'seg ipa ' + o.op);
