@@ -3162,7 +3162,8 @@ function candidates(w, inv) {
   for (let v = 0; v < L; v++) if (S.isV(w[v]) && v !== st) { const x = w.slice(); x.stress = v; out.push(x); } // stress moves
   return out.filter((x) => x.some(S.isV));
 }
-function loop(fam, cands, rounds) {
+// 12c+: generator form so the web page can yield between steps (one yield per induced language / re-pick pass); loop() drains it.
+function* loopSteps(fam, cands, rounds) {
   const leaves = S.leavesOf(fam.tree); const sol = SV.solve3(SV.observe(fam));
   let P = Object.fromEntries(fam.meanings.map((m) => [m, toWord(sol.guesses[m])]));
   const inv = [...new Set([].concat(...leaves.map((l) => [].concat(...fam.meanings.map((m) => l.lexicon[m])))))];
@@ -3170,7 +3171,7 @@ function loop(fam, cands, rounds) {
   const total = (P, laws) => fam.meanings.reduce((s, m) => s + fit(P[m], m, leaves, laws), 0);
   let prev = null; const LH = []; // 12c: laws per round (web panel) // warm start (12b part 4): each round's induction starts from the previous round's laws (pruning drops stale ones)
   for (let r = 0; r <= rounds; r++) {
-    const laws = leaves.map((l, i) => RI.induce(P, l.lexicon, { cands, maxRules: 18, init: WARM && prev ? prev[i] : undefined }).rules); prev = laws; LH.push(laws);
+    const laws = []; for (let i = 0; i < leaves.length; i++) { laws.push(RI.induce(P, leaves[i].lexicon, { cands, maxRules: 18, init: WARM && prev ? prev[i] : undefined }).rules); yield { round: r, rounds, step: i + 1, steps: leaves.length + 1 }; } prev = laws; LH.push(laws);
     F.push(total(P, laws)); if (r === rounds) break;
     const Q = {};
     for (const m of fam.meanings) {
@@ -3180,14 +3181,15 @@ function loop(fam, cands, rounds) {
       for (const c of pool) { const v = fit(c, m, leaves, laws); if (v < bc - 1e-9) { bc = v; best = c; } }
       Q[m] = best;
     }
-    P = Q; hist.push(P);
+    P = Q; hist.push(P); yield { round: r, rounds, step: leaves.length + 1, steps: leaves.length + 1 };
   }
   let pick = 0; F.forEach((f, i) => { if (f < F[pick] - 1e-9) pick = i; }); // stop rule: the round whose laws explain the leaves best
   hist.F = F; hist.laws = LH; hist.pick = pick;
   return hist;
 }
+function loop(fam, cands, rounds) { const g = loopSteps(fam, cands, rounds); let x; do x = g.next(); while (!x.done); return x.value; }
 const evalP = (P, T, ms) => { let ex = 0, exs = 0, d = 0; for (const m of ms) { const same = P[m].join('.') === T[m].join('.'); if (same) ex++; if (same && P[m].stress === T[m].stress) exs++; d += SV.wordDist(P[m], T[m]); } return { ex: ex / ms.length, exs: exs / ms.length, d: d / ms.length }; };
-module.exports = { loop, fit, candidates, evalP };
+module.exports = { loop, loopSteps, fit, candidates, evalP };
 if (require.main === module) {
   const a = +(process.argv[2] || 1), b = +(process.argv[3] || 10), rounds = +(process.argv[4] || 2);
   const cands = RI.enumerateRules(); const t0 = Date.now(); const sum = Array.from({ length: rounds + 1 }, () => ({ ex: 0, exs: 0, d: 0 })); const ch = { ex: 0, exs: 0, d: 0 }; let n = 0;
@@ -3576,7 +3578,11 @@ globalThis.SprachbaumLoop=module.exports;})();
     sec.style.display = ''; if (lawsRes && lawsRes.fam !== fam) lawsRes = null;
     const btn = $('lawsRun');
     if (!btn._on) { btn._on = true; btn.addEventListener('click', () => { if (lawsBusy) return; lawsBusy = true; renderLaws();
-      setTimeout(() => { try { lawsCands = lawsCands || RI.enumerateRules(); const f = fam; lawsRes = { fam: f, hist: L.loop(f, lawsCands, 2) }; } finally { lawsBusy = false; renderLaws(); } }, 40); }); }
+      lawsCands = lawsCands || RI.enumerateRules(); const f = fam; const g = L.loopSteps(f, lawsCands, 2);
+      const tick = () => { let x; try { x = g.next(); } catch (e) { lawsBusy = false; renderLaws(); throw e; }
+        if (x.done) { lawsBusy = false; if (fam === f) lawsRes = { fam: f, hist: x.value }; renderLaws(); return; }
+        const v = x.value; const pct = Math.round(100 * (v.round * v.steps + v.step) / ((v.rounds + 1) * v.steps - 1)); btn.textContent = t('lawsBusy') + ' ' + Math.min(100, pct) + ' %'; setTimeout(tick, 0); };
+      setTimeout(tick, 40); }); }
     btn.textContent = lawsBusy ? t('lawsBusy') : lawsRes ? t('lawsAgain') : t('lawsRun'); btn.disabled = lawsBusy;
     const out = $('lawsOut'); out.textContent = ''; if (!lawsRes) return;
     const hist = lawsRes.hist; const P0 = hist[0], P = hist[hist.pick]; const ms = fam.meanings; const truth = fam.tree.lexicon;
