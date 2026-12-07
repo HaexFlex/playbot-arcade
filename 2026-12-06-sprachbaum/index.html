@@ -106,6 +106,10 @@ body.pz { padding-bottom:2rem; }
 .dlist li .ipa { font-size:1.25rem; }
 .dlist li small { color:var(--mut); font-size:.75rem; }
 .dlist li.nc { opacity:.45; }
+.dlist li.att, #cog th.att, #cog td.att { background:#f3e3bf; font-family: Georgia, "Noto Serif", serif; font-style:italic; color:#5a4022; }
+#cog th.att { border-left:2px solid #c9a96b; white-space:nowrap; } #cog td.att { border-left:2px solid #c9a96b; }
+.dlist li.att { border:1px dashed #c9a96b; } .node .att { display:block; font-size:.7rem; color:#8a5a1e; font-style:italic; } .node.sel .att { color:#f3e3bf; }
+.att-line { color:#8a5a1e; }
 #cog td.loan { outline:2px dashed #b5651d; outline-offset:-3px; }
 #cog td.loan::after { content:' ⇠'; color:#b5651d; font-size:.75em; }
 #cog td.sus { border:2px dotted #7b3fc4; }
@@ -813,6 +817,7 @@ function buildFamily(seed, opts) {
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
   if (waves) fam.waves = waves;
   if (opts.time) fam.time = timeSummary(root);
+  if (opts.attested) { const at = addAttested(seed, root); if (at) fam.attested = at; } // step 11e: purely additive, own rng
   if (opts.writing) fam.scripts = addWriting(seed, root);
   if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
@@ -1463,6 +1468,17 @@ function timeSummary(root) {
     rootYear: root.year, leafYears: leavesOf(root).map((l) => l.year), rate: { min: rates[0], median: rates[rates.length >> 1], max: rates[rates.length - 1] },
     bursts: ns.filter((n) => n.burst).map((n) => ({ node: n.id, factor: n.burst })) };
 }
+// step 11e (opt-in {attested:true}, usually with time): with ATTESTED_P one inner non-root node (an ancestor) left a dated text:
+// its full word list at its year (node.year = end of its branch, the forms it passes on). Own rng stream; reads only.
+const ATTESTED_P = 0.6;
+function addAttested(seed, root) {
+  const rng = makeRng((seed * 2246822519 + 1777) >>> 0);
+  if (!rng.chance(ATTESTED_P)) return null;
+  const cand = nodesOf(root).filter((n) => n !== root && n.children.length > 0); if (!cand.length) return null;
+  const n = rng.pick(cand);
+  return { node: n.id, nodeName: n.name, name: 'Old ' + n.name.replace(/^Proto-/, ''), year: n.year,
+    words: Object.fromEntries(Object.keys(n.lexicon).map((m) => [m, withStress(n.lexicon[m].slice(), n.lexicon[m].stress)])) };
+}
 function leavesOf(tree) { const L = []; const walk = (n) => (n.children.length ? n.children.forEach(walk) : L.push(n)); walk(tree); return L; }
 function nodesOf(tree) { const L = []; const walk = (n) => { L.push(n); n.children.forEach(walk); }; walk(tree); return L; }
 
@@ -1490,6 +1506,8 @@ function toJSON(family) {
   if (family.geo) out.geo = family.geo;
   if (family.time) out.time = family.time;
   if (family.morph) out.morph = family.morph;
+  if (family.attested) out.attested = { node: family.attested.node, nodeName: family.attested.nodeName, name: family.attested.name, year: family.attested.year,
+    words: Object.fromEntries(Object.entries(family.attested.words).map(([m, w]) => [m, w.join('')])) };
   return out;
 }
 
@@ -1546,7 +1564,7 @@ function derivation(tree, nodeId, meaning) {
 }
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
-  buildFamily, addContact, LOAN_RATE, STABLE, TIME_LAMBDA, TIME_PARAMS, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
+  buildFamily, addContact, ATTESTED_P, addAttested, LOAN_RATE, STABLE, TIME_LAMBDA, TIME_PARAMS, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
   SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings,
   addGeo, makeTerrain, geoTravel, geoCostAt, geoHabitable, GEO_SIZE, GEO_RATE, GEO_COST, WAVE_GEO, geoGrid, GEO_STAY,
   addMorph, makeSuffixes, morphEndings, morphIrr, morphStats, MORPH_INFL, MORPH_RATE, analogize, ANALOGY_RATE, FREQUENT };
@@ -1897,6 +1915,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       words: Object.fromEntries(fam.meanings.map((m) => [m, { segs: l.lexicon[m].slice(), stress: l.lexicon[m].stress }])) })) };
     // step 9d: the map of the LIVING languages is observable (terrain grid + leaf positions) - never homeland, moves, ancestors'
     // positions or fam.waves. Without fam.geo the output is exactly as before.
+    // step 11e: a dated ancestral text (fam.attested, opt-in) is observable as name + year + word list — never its tree position
+    if (fam.attested) out.attested = { name: fam.attested.name, year: fam.attested.year,
+      words: Object.fromEntries(fam.meanings.map((m) => [m, { segs: fam.attested.words[m].slice(), stress: undefined }])) }; // texts don't mark stress
     if (!fam.geo) return out;
     out.map = { w: fam.geo.w, h: fam.geo.h, rows: fam.geo.rows.slice(), rivers: fam.geo.rivers.map((r) => r.map((c) => c.slice())) };
     E.leavesOf(fam.tree).forEach((l, i) => { out.languages[i].pos = { x: l.geo.x, y: l.geo.y }; });
@@ -2318,6 +2339,38 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     r.languages = r.languages.slice(0, n); r.clades = clades; r.tree = T.toNewick(clades, data.languages.map((l) => l.name)); r.pseudo = A.pseudo.length; return r;
   }
 
+  // ---- step 11e (opt-in): an ATTESTED ANCIENT TEXT (data.attested = { name, year, words }) as an extra leaf. Tree from the
+  // living leaves (attTree 'base', default) or inferred with the text as a leaf and projected back ('aug'). Placement: the
+  // inferred clade C maximising mean wordDist(text, leaves outside C) − attBeta · mean wordDist(text, leaves in C) (no clade → root);
+  // the text becomes a direct daughter of C's node (attMode 'child', ≈ near-ancestor) or sister of C ('sister').
+  // Without data.attested it equals solve3. r.attPlace = leaf indices of C ([] = root).
+  const ATT_BOT = { beta: 2, mode: 'sister', tree: 'base' }; // tuned on seeds 1-150 (11e)
+  function placeAttested(data, clades, beta) {
+    const n = data.languages.length; const a = data.attested;
+    const d = data.languages.map((l) => { let s = 0, k = 0; for (const m of data.meanings) { if (!l.words[m] || !a.words[m]) continue; s += wordDist(a.words[m].segs, l.words[m].segs); k++; } return k ? s / k : 1; });
+    let best = [], bs = -Infinity;
+    for (const c of clades) { if (c.length < 2 || c.length >= n) continue; const inS = new Set(c);
+      const mi = c.reduce((t, i) => t + d[i], 0) / c.length; const out = d.filter((_, i) => !inS.has(i)); const mo = out.reduce((t, v) => t + v, 0) / out.length;
+      const sc = mo - beta * mi; if (sc > bs + 1e-12) { bs = sc; best = c.slice(); } }
+    return { clade: best, dist: d };
+  }
+  function solveAtt(data, opts) {
+    const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null);
+    if (!data.attested) return solve3(data, opts);
+    const o = Object.assign({}, ATT_BOT, opts && opts.att); const n = data.languages.length;
+    const A = Object.assign({}, data, { languages: data.languages.concat([{ name: data.attested.name, words: data.attested.words, pseudo: true }]) });
+    let clades;
+    if (o.tree === 'aug') { const t = T.inferTree(A, { sol: solve(A, opts) }); const seen = new Set(); clades = [];
+      for (const c of t.clades) { const s = c.filter((x) => x < n); const k = s.join(); if (s.length >= 2 && s.length < n && !seen.has(k)) { seen.add(k); clades.push(s); } } }
+    else clades = T.inferTree(data, { sol: solve(data, opts) }).clades;
+    const pl = placeAttested(data, clades, o.beta); const C = pl.clade; const key = C.join();
+    const sup = (c) => C.length > 0 && C.every((x) => c.includes(x));
+    const ext = clades.map((c) => (sup(c) && (o.mode === 'child' || c.join() !== key) ? c.concat([n]) : c.slice()));
+    if (o.mode === 'sister' && C.length) ext.push(C.concat([n]));
+    const r = solve(A, Object.assign({ waveAlpha: WAVE_ALPHA }, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: ext.map((c) => c.sort((x, y) => x - y)), waveN: n }));
+    r.languages = r.languages.slice(0, n); r.clades = clades; r.tree = T.toNewick(clades, data.languages.map((l) => l.name)); r.attPlace = C; r.attDist = pl.dist; return r;
+  }
+
   // ---- step 10c part 2 (opt-in): INFLECTED FORMS as evidence (internal reconstruction). observeMorph(fam) = observe(fam) +
   // data.forms[leafName][meaning] = { pl: segs, gen: segs[, acc] } — only what is heard at the leaf: no proto suffixes, no
   // hist / irr / cause, no ancestors. Without fam.morph it equals observe(fam).
@@ -2421,7 +2474,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const s = snapHabitable(G, P, cx, cy); return Object.assign({ method: o.method, raw: { x: cx, y: cy } }, s);
   }
 
-  const API = { observeMorph, morphPseudo, solveMorph, HOMELAND_BOT, cladeHierarchy, leafWeights, guessHomeland, observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, GEO_BOT, geoWave, geoCostMatrix, geoCompact, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  const API = { ATT_BOT, placeAttested, solveAtt, observeMorph, morphPseudo, solveMorph, HOMELAND_BOT, cladeHierarchy, leafWeights, guessHomeland, observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, GEO_BOT, geoWave, geoCostMatrix, geoCompact, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -3100,9 +3153,20 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   let morphOn = false; try { morphOn = localStorage.getItem('sprachbaum-morph') === '1' || /morph=1/.test(location.hash); } catch (e) { /* no storage */ }
   // step 11c: time axis toggle (engine {time:true}: real spans, lineage rates, bursts) + bot dating (dating.js)
   let timeOn = false; try { timeOn = localStorage.getItem('sprachbaum-time') === '1' || /time=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 11e web: attested ancient text (engine {attested:true}, only with Time on): table column, 📜 in tree + time axis, bot solveAtt line
+  Object.assign(T.en, { attName: (n) => n, attTitle: 'An ancient written text: the word list of one ancestor language, dated. Which ancestor wrote it is not written on it — the bot has to work it out.',
+    attTree: '📜 text', attTreeTitle: (n, y) => `An ancient text survives from this ancestor: ${n}, ${y}`, attAxis: (n, y) => `📜 ${n} (${y}): an ancient text written in this ancestor`,
+    attLine: (n, c, ok, b, w) => `📜 The bot read ${n} and placed it next to ${c}: ${ok ? 'right' : 'wrong'}; ${b} proto word${b === 1 ? '' : 's'} better, ${w} worse`,
+    attLineTitle: 'The bot treats the old text as one more (dated, older) language: it puts it beside the inferred subgroup it resembles most and reconstructs again. right = that subgroup is exactly the daughters of the ancestor that wrote it. Words compared with the bot without the text.' });
+  Object.assign(T.de, { attName: (n) => n.replace(/^Old /, 'Alt-'), attTitle: 'Ein alter Text: die Wortliste einer Vorfahrensprache, datiert. Welcher Vorfahr ihn geschrieben hat, steht nicht darauf – der Bot muss es herausfinden.',
+    attTree: '📜 Text', attTreeTitle: (n, y) => `Von diesem Vorfahren ist ein alter Text erhalten: ${n}, ${y}`, attAxis: (n, y) => `📜 ${n} (${y}): ein alter Text in dieser Vorfahrensprache`,
+    attLine: (n, c, ok, b, w) => `📜 Der Bot hat ${n} gelesen und neben ${c} gestellt: ${ok ? 'richtig' : 'falsch'}; ${b} Urwörter besser, ${w} schlechter`,
+    attLineTitle: 'Der Bot behandelt den alten Text wie eine weitere (datierte, ältere) Sprache: Er stellt ihn neben die erschlossene Untergruppe, der er am ähnlichsten ist, und rekonstruiert neu. richtig = diese Untergruppe sind genau die Töchter des Vorfahren, der ihn geschrieben hat. Wörter verglichen mit dem Bot ohne Text.' });
+  const attOn = () => timeOn && fam && fam.attested ? fam.attested : null;
+  const attLabel = (a) => t('attName')(a.name) + ', ' + fmtY(a.year);
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn, morph: morphOn, time: timeOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn, morph: morphOn, time: timeOn, attested: timeOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     pz = null; // 8e fix: the old puzzle (maybe with a result) must not be rendered against the new family
     renderAll();
@@ -3161,8 +3225,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       draw(est.sw[n.id], 'd', '#a23b72', 'tSw'); if (est.cal) draw(est.cal[n.id], 's', '#2e7d6b', 'tCal');
       const dot = mk('circle', { cx: x, cy: y, r: 4.5, fill: '#222', class: 'tTrue' }); dot.append(mk('title', {}, n.name + ' · ' + t('timeTrue') + ': ' + fmtY(n.year))); g.append(dot);
       g.append(mk('text', { x: x + 6, y: y - 6, 'font-size': 10, fill: '#222', class: 'tName' }, n.name + ' · ' + fmtY(n.year)));
+      const A = attOn(); if (A && A.node === n.id) { const am = mk('text', { x: X(A.year) - 7, y: y + 17, 'font-size': 13, class: 'tAtt' }, '📜'); am.append(mk('title', {}, t('attAxis')(t('attName')(A.name), fmtY(A.year)))); g.append(am); }
     }
-    $('timeLegend').textContent = `● ${t('timeTrue')} · ◇ ${t('timeSw')}` + (est.cal ? ` · ◻ ${t('timeCal')}` : '') + ` · ▪ ${t('timeLeaf')}`;
+    $('timeLegend').textContent = `● ${t('timeTrue')} · ◇ ${t('timeSw')}` + (est.cal ? ` · ◻ ${t('timeCal')}` : '') + ` · ▪ ${t('timeLeaf')}` + (attOn() ? ` · 📜 ${t('attName')(fam.attested.name)}` : '');
     $('timeExpH').textContent = t('timeExpH'); $('timeExp1').textContent = t('timeExp1'); $('timeExp2').textContent = t('timeExp2');
     $('timeErr').textContent = est.errSw == null ? t('timeNone') : t('timeErr')(est.errSw, est.errCal);
   }
@@ -3271,7 +3336,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   const ckey = (a) => a.slice().sort((x, y) => x - y).join(',');
   function bot() {
     if (!S || !TI) return null;
-    if (botCache && botCache.fam === fam && botCache.writing === writingOn) return botCache;
+    if (botCache && botCache.fam === fam && botCache.writing === writingOn && botCache.att === !!attOn()) return botCache;
     const data = S.observe(fam); const sol = S.solve3(data); const leaves = E.leavesOf(fam.tree); const ix = new Map(leaves.map((l, i) => [l, i]));
     const truth = []; for (const n of E.nodesOf(fam.tree)) { const c = E.leavesOf(n).map((l) => ix.get(l)); if (c.length >= 2 && c.length < leaves.length && !truth.some((x) => ckey(x) === ckey(c))) truth.push(c); }
     const scoreAll = (so) => { const words = {}; let sum = 0, exact = 0;
@@ -3291,6 +3356,14 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         for (const m of fam.meanings) { if (s7.words[m].score > words[m].score) better++; else if (s7.words[m].score < words[m].score) worse++; }
         w7 = { sol: sol7, words: s7.words, avg: s7.avg, exact: s7.exact, tree: TI.scoreClades(sol7.clades, truth), better, worse }; }
     }
+    // step 11e web: with an ancient text (Time on) the panel shows solveAtt (text = dated extra leaf beside its closest clade)
+    let att = null; const A = attOn();
+    if (A && S.solveAtt) { const sa = S.solveAtt(data); const sA = scoreAll(sa); let better = 0, worse = 0;
+      for (const m of fam.meanings) { if (sA.words[m].score > words[m].score) better++; else if (sA.words[m].score < words[m].score) worse++; }
+      const an = E.nodesOf(fam.tree).find((n) => n.id === A.node); const trueC = an ? E.leavesOf(an).map((l) => ix.get(l)).sort((x, y) => x - y) : [];
+      const C = (sa.attPlace || []).slice().sort((x, y) => x - y); const exact = E.nodesOf(fam.tree).find((n) => n.children.length && ckey(E.leavesOf(n).map((l) => ix.get(l))) === ckey(C));
+      const cname = !C.length ? '*' + t('proto') : exact && C.length > 1 ? exact.name : C.length === 1 ? leaves[C[0]].name : C.map((i) => leaves[i].name).join(' + ');
+      att = { sol: sa, words: sA.words, avg: sA.avg, exact: sA.exact, tree: TI.scoreClades(sa.clades, truth), better, worse, cname, ok: C.length > 0 && ckey(C) === ckey(trueC) }; }
     // step 6e: with contact ON the bot also flags suspected loans (loans.detect2 'r1 out0' on its own clades; tree/recon unchanged)
     let sus = null;
     if (contactOn && LN && (fam.contacts || []).length) {
@@ -3299,13 +3372,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       let fn = 0; for (const k of truthL) if (!map.has(k)) fn++;
       sus = { map, n: map.size, tp, fp: map.size - tp, fn };
     }
-    botCache = { fam, writing: writingOn, seed: fam.seed, sus, sol, leaves, truth, words, avg: base.avg, exact: base.exact, tree: TI.scoreClades(sol.clades, truth), w7 };
+    botCache = { fam, writing: writingOn, att: !!A, attR: att, seed: fam.seed, sus, sol, leaves, truth, words, avg: base.avg, exact: base.exact, tree: TI.scoreClades(sol.clades, truth), w7 };
     return botCache;
   }
   function renderBot() {
     const b0 = bot(); const sec = $('secBot'); if (!sec) return;
     if (!b0) { sec.style.display = 'none'; return; }
-    const b = b0.w7 ? Object.assign({}, b0, b0.w7) : b0; // panel shows the spelling-aware bot when Writing is on
+    const b = b0.attR ? Object.assign({}, b0, b0.attR) : b0.w7 ? Object.assign({}, b0, b0.w7) : b0; // panel shows the spelling-aware bot when Writing is on
     const trueSet = new Set(b.truth.map(ckey)), infSet = new Set(b.sol.clades.map(ckey)); const names = b.sol.languages;
     // inferred tree: nest clades (largest first) under the root
     const nest = (set, isRoot) => {
@@ -3334,6 +3407,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const sc = $('botScore'); sc.textContent = ''; sc.append(el('span', 'score', t('botAvg')(b.avg, b.exact, fam.meanings.length)));
     if (b.sus) { const sl = el('div', 'meta sus-line', t('susLine')(b.sus.n, b.sus.tp, b.sus.fp, b.sus.fn)); sl.id = 'botSus'; sl.title = t('susLineTitle'); sc.append(sl); }
     if (b0.w7) { const wl = el('div', 'meta spell-line', t('spellLine')(b0.w7.better, b0.w7.worse)); wl.id = 'botSpell'; wl.title = t('spellLineTitle'); sc.append(wl); }
+    if (b0.attR) { const al = el('div', 'meta att-line', t('attLine')(t('attName')(fam.attested.name), b0.attR.cname, b0.attR.ok, b0.attR.better, b0.attR.worse)); al.id = 'botAtt'; al.title = t('attLineTitle'); sc.append(al); }
     if (b.sol.stressRule) sc.append(el('div', 'meta', t('botStress')(t('stress')[b.sol.stressRule], b.sol.stressSure, t('stress')[b.sol.stressAlt], b.sol.stressRule === fam.proto.stress)));
     const tab = $('botTab'); tab.textContent = '';
     const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('botGuess')), el('th', null, '*' + t('truth')), el('th', null, t('pts')));
@@ -3360,6 +3434,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       if (n.writing) { const sn = t('scriptName')[n.writing.map] || n.writing.map, w = n.writing; const bw = w.borrowedFrom ? (w.nested ? 'nb' : 'bw') : '';
         const wt = el('span', 'wr' + (bw ? ' ' + bw : ''), w.borrowedFrom ? t(w.nested ? 'nestedTree' : 'borrowTree')(sn) : t('scriptTree')(sn));
         wt.title = w.borrowedFrom ? (w.nested ? t('nestedTreeTitle')(w.borrowedFromName, outerName(n)) : t('borrowTreeTitle')(w.borrowedFromName)) : t('writingTitle'); b.append(wt); }
+      const A = attOn(); if (A && A.node === n.id) { const at = el('span', 'att', t('attTree') + ' ' + fmtY(A.year)); at.id = 'treeAtt'; at.title = t('attTreeTitle')(t('attName')(A.name), fmtY(A.year)); b.append(at); }
       if (n.reform) { const rt = el('span', 'wr rf', t('reformTree')); rt.title = t('reformTreeTitle'); b.append(rt); }
       b.addEventListener('click', () => { selId = n.id; renderTree(); renderRules(); renderTable(); });
       li.append(b);
@@ -3411,6 +3486,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     if (cm) cm.textContent = (fam.contacts || []).length ? t('contactInfo') + fam.contacts.map((c) => c.fromName + ' → ' + c.toName + ' (' + c.meanings.map(mean).join(', ') + ')').join('; ') : '';
     const hr = el('tr'); hr.append(el('th', null, t('meaning')), el('th', null, '*' + t('proto')));
     leaves.forEach((l) => { const th = el('th', ((l.id === selId ? 'sel' : '') + gc(l)).trim() || null, l.name); hr.append(th); });
+    const A = attOn(); if (A) { const th = el('th', 'att', '📜 ' + attLabel(A)); th.id = 'cogAtt'; th.title = t('attTitle'); hr.append(th); }
     const thead = el('thead'); thead.append(hr); tab.append(thead);
     const tb = el('tbody'); const bs = contactOn ? (bot() || {}).sus : null;
     for (const m of fam.meanings) {
@@ -3437,6 +3513,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         if (pinned && pinned.id === l.id && pinned.m === m) td.classList.add('hot');
         tr.append(td);
       }
+      if (A) { const ta = el('td', 'w ipa att', E.fmt(A.words[m] || [])); ta.title = t('attTitle'); tr.append(ta); }
       tb.append(tr);
     }
     tab.append(tb);
@@ -3632,6 +3709,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       palNote: 'ː nach einem Vokal macht ihn lang (aː, auch a: oder ā). ai au ei ou sind Diphthonge: je ein Laut.',
       fair: (n) => `ⓘ Fairness: Der Bot arbeitet wie ein echter Sprachforscher mit der vergleichenden Methode. Er vergleicht die ganzen Wortlisten (alle ${n} Bedeutungen) aller heutigen Sprachen, um die regelmässigen Lautgesetze zu finden. Du siehst nur diese eine Bedeutung und die Tipps.` },
   };
+  Object.assign(PT.en, { pzAttPos: (n) => ` → written in ${n}`, pzAttNote: '📜 The last card is an ancient text (dated, older than the living languages). Which ancestor wrote it — its place in the tree — is revealed after «Check».', pzAttDone: (a, n) => `📜 ${a} was written in ${n}.` });
+  Object.assign(PT.de, { pzAttPos: (n) => ` → geschrieben in ${n}`, pzAttNote: '📜 Die letzte Karte ist ein alter Text (datiert, älter als die heutigen Sprachen). Welcher Vorfahr ihn geschrieben hat – sein Platz im Stammbaum – siehst du nach «Prüfen».', pzAttDone: (a, n) => `📜 ${a} wurde in ${n} geschrieben.` });
   const pt = (k) => PT[lang][k];
   let pzEar = false; try { pzEar = localStorage.getItem('sprachbaum-ear') === '1'; } catch (e) { /* no storage */ }
   let mode = 'explore', pz = null; // pz = { meaning, puzzle, hints, result, guess }
@@ -3687,9 +3766,14 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       li.append(el('small', null, d.name + (d.cognate ? '' : ' · ' + pt('notCog'))));
       ul.append(li); dNodes.push(li);
     }
+    const A = attOn(); if (A) { const aw = A.words[z.meaning] || []; const hide = VO && pzEar && !pz.result; const li = el('li', 'att'); li.id = 'pzAtt';
+      const fm = el('span', 'ipa' + (hide ? ' earhid' : ''), hide ? pt('earHidden') : E.fmt(aw)); li.title = t('attTitle');
+      if (VO && aw.length) { fm.classList.add('say'); fm.title = t('sayTitle'); fm.addEventListener('click', () => { playTok++; playSegs(aw, aw.stress, 0, A.node); }); }
+      li.append(fm, el('small', null, '📜 ' + attLabel(A) + (pz.result ? pt('pzAttPos')(A.nodeName) : ''))); ul.append(li); }
     if (VO) { const pb = el('button', 'play', pt('pzPlayAll')); pb.id = 'pzPlay'; pb.title = pt('pzPlayTitle'); pb.addEventListener('click', () => playChain(z.daughters.map((d) => ({ segs: d.segs, stress: d.segs.stress, nodeId: d.id })), dNodes)); sec.append(pb); }
     sec.append(ul);
     if (nSpell) { const sn = el('div', 'meta'); sn.id = 'pzSpellNote'; sn.textContent = pt('spellNote'); sn.title = pt('spellNoteTitle'); sec.append(sn); }
+    if (A) { const an = el('div', 'meta'); an.id = 'pzAttNote'; an.textContent = pz.result ? pt('pzAttDone')(t('attName')(A.name), A.nodeName) : pt('pzAttNote'); sec.append(an); }
     if (VO && pzEar && !pz.result) { const en = el('div', 'meta'); en.id = 'pzEarNote'; en.textContent = pt('earNote'); sec.append(en); }
     // input + palette
     const row = el('div', 'guessrow'); const inp = el('input', 'ipa'); inp.id = 'pzIn'; inp.value = pz.guess;
