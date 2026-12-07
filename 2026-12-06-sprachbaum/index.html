@@ -78,7 +78,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
-body.pz #secRules, body.pz #secTime, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
+body.pz #secRules, body.pz #secTime, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secLaws, body.pz #secWaves, body.pz #deriv { display:none; }
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
@@ -190,6 +190,8 @@ span.irrdot { color:var(--acc2); font-weight:700; margin-left:.15rem; cursor:hel
 td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { background:#f6d8cc; }
 .vs { display:flex; flex-wrap:wrap; gap:.3rem 1.2rem; align-items:baseline; margin:.6rem 0 .2rem; padding:.5rem .7rem; background:#f1ead8; border-radius:8px; }
 .vs .score { font-size:1.2rem; }
+#lawsOut .hit { color:#1b7a3a; } #lawsOut .miss { color:#b8601a; } #lawsOut li.hit strong { color:#1b7a3a; } #lawsOut li.miss strong { color:#b8601a; }
+.lawsGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:.6rem; } .lawsLang { border:1px solid #ddd; border-radius:6px; padding:.4rem .6rem; } .lawsMissed { font-size:.8rem; color:#777; } .lawsSum { font-weight:600; } #lawsRun { font-size:1rem; padding:.4rem .8rem; cursor:pointer; }
 .toprow { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 </style>
 </head>
@@ -250,6 +252,12 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <h3 data-t="botWords"></h3>
     <div id="botScore" class="toprow"></div>
     <div class="scroll"><table id="botTab"></table></div>
+  </section>
+  <section class="wide" id="secLaws">
+    <h2 data-t="lawsH"></h2>
+    <div class="meta" data-t="lawsIntro"></div>
+    <div class="toprow"><button id="lawsRun" type="button"></button></div>
+    <div id="lawsOut"></div>
   </section>
   <section class="wide" id="secCog">
     <h2 data-t="cognates"></h2>
@@ -3024,6 +3032,178 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
 </script>
 <script>
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:null;};require.main=null;var process={env:{},argv:[]};
+// Step 12a (2026-12-07): sound-law induction. Given an ancestor word list A and descendant list D (same meanings),
+// find an ordered list of template rules that turns A into D. Engine untouched.
+'use strict';
+const S = require('./engine.js');
+const SV = require('./solver.js');
+
+// all distinct rule variants per template: run the rng-driven template with many seeds, dedupe by desc
+function enumerateRules() {
+  const out = []; const seen = new Set();
+  for (const id of S.TEMPLATE_IDS) for (let s = 1; s <= 200; s++) {
+    const r = S.makeRule(id, S.makeRng(s * 7919 + 13));
+    const key = id + '|' + r.desc;
+    if (!seen.has(key)) { seen.add(key); out.push(r); }
+  }
+  return out;
+}
+const key = (w) => w.join('.') + (w.stress !== undefined ? '/' + w.stress : '');
+// objective: exact matches first, then closeness (sum of word distances, stress mismatch 0.3) so 2-step chains (s→r→l) get partial credit
+function scoreE(E, D, ms) {
+  let n = 0, d = 0;
+  for (const m of ms) { const a = E[m], b = D[m]; if (key(a) === key(b)) { n++; continue; }
+    d += SV.wordDist(a, b) + (a.stress !== b.stress ? 0.3 : 0); }
+  return { n, d, v: n - 0.5 * d };
+}
+function score(A, D, rules, ms) { return scoreE(S.evolve(A, rules), D, ms); }
+const better = (a, b) => a.v > b.v + 1e-9;
+
+// greedy insertion at the best position (one rule per template id, as in the engine), adjacent swaps, then pruning
+function induce(A, D, opts = {}) {
+  const ms = opts.meanings || Object.keys(D).filter((m) => A[m]);
+  const cands = opts.cands || enumerateRules();
+  let rules = (opts.init || []).slice(); let best = score(A, D, rules, ms);
+  const base = score(A, D, [], ms).n;
+  for (let step = 0; step < (opts.maxRules || 12); step++) {
+    let pick = null;
+    // prefix states: evolve is purely sequential, so inserting c at pos = suffix applied to (c applied to state[pos])
+    const states = [A]; for (const r of rules) states.push(S.evolve(states[states.length - 1], [r]));
+    for (const c of cands) {
+      if (rules.some((r) => r.id === c.id)) continue;
+      for (let pos = 0; pos <= rules.length; pos++) {
+        const st = states[pos]; const X = {}; let changed = false;
+        for (const m of ms) { const w = S.applyRule(c, st[m]); X[m] = w; if (w !== st[m]) changed = true; }
+        if (!changed) continue; // c does nothing here → same score as now, never better
+        const E = pos === rules.length ? X : S.evolve(X, rules.slice(pos));
+        const sc = scoreE(E, D, ms);
+        if (better(sc, best) && (!pick || better(sc, pick.s))) pick = { s: sc, rules: rules.slice(0, pos).concat([c], rules.slice(pos)) };
+      }
+    }
+    if (!pick) break;
+    rules = pick.rules; best = pick.s;
+    let improved = true;
+    while (improved) { improved = false;
+      for (let i = 0; i + 1 < rules.length; i++) { const t = rules.slice(); [t[i], t[i + 1]] = [t[i + 1], t[i]]; const s = score(A, D, t, ms); if (better(s, best)) { rules = t; best = s; improved = true; } } }
+  }
+  // prune: drop a rule if exact matches do not fall without it (closeness-only helpers that never completed a word)
+  for (let i = rules.length - 1; i >= 0; i--) { const t = rules.slice(0, i).concat(rules.slice(i + 1)); const s = score(A, D, t, ms); if (s.n >= best.n) { rules = t; best = s; } }
+  return { rules, matched: best.n, base, total: ms.length };
+}
+
+// order agreement only over INTERACTING true pairs: swapping them in the true list changes some word
+function orderScore(A, trueRules, botRules) {
+  const kb = botRules.map((r) => r.id + '|' + r.desc); let inter = 0, agree = 0;
+  const ref = S.evolve(A, trueRules); const ms = Object.keys(A);
+  for (let i = 0; i < trueRules.length; i++) for (let j = i + 1; j < trueRules.length; j++) {
+    const t = trueRules.slice(); [t[i], t[j]] = [t[j], t[i]]; const E = S.evolve(A, t);
+    if (!ms.some((m) => key(E[m]) !== key(ref[m]))) continue;
+    const bi = kb.indexOf(trueRules[i].id + '|' + trueRules[i].desc), bj = kb.indexOf(trueRules[j].id + '|' + trueRules[j].desc);
+    if (bi < 0 || bj < 0) continue;
+    inter++; if (bi < bj) agree++;
+  }
+  return { inter, agree };
+}
+
+function familyLaws(fam, cands) {
+  const all = S.nodesOf(fam.tree); const par = new Map(); for (const x of all) for (const c of x.children) par.set(c, x);
+  return all.filter((n) => par.has(n)).map((n) => {
+    const A = S.preRuleLexicon(par.get(n), n); const res = induce(A, n.lexicon, { cands });
+    return { node: n, A, res, ord: orderScore(A, n.rules, res.rules) };
+  });
+}
+
+module.exports = { enumerateRules, induce, score, scoreE, key, orderScore, familyLaws };
+
+if (require.main === module) {
+  const a = +(process.argv[2] || 1), b = +(process.argv[3] || a); const verbose = a === b;
+  const cands = enumerateRules();
+  let tp = 0, fp = 0, fn = 0, full = 0, br = 0, inter = 0, agree = 0, w = 0, wt = 0; const missed = {}, invented = {};
+  const t0 = Date.now();
+  for (let seed = a; seed <= b; seed++) {
+    for (const { node: n, res, ord } of familyLaws(S.buildFamily(seed), cands)) {
+      const tk = n.rules.map((r) => r.id + '|' + r.desc), ik = res.rules.map((r) => r.id + '|' + r.desc);
+      for (const k of ik) if (tk.includes(k)) tp++; else { fp++; invented[k] = (invented[k] || 0) + 1; }
+      for (const k of tk) if (!ik.includes(k)) { fn++; missed[k] = (missed[k] || 0) + 1; }
+      br++; if (res.matched === res.total) full++; w += res.matched; wt += res.total; inter += ord.inter; agree += ord.agree;
+      if (verbose) console.log(n.id, n.name, 'true:', n.rules.map((r) => r.id).join(' > ') || '-', '| bot:', res.rules.map((r) => r.id).join(' > ') || '-', '| match', res.base + '->' + res.matched + '/' + res.total);
+    }
+  }
+  const top = (o) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, v]) => v + '× ' + k).join('; ');
+  console.log('seeds ' + a + '-' + b + ': branches ' + br + ', fully explained ' + (100 * full / br).toFixed(1) + ' %, words ' + (100 * w / wt).toFixed(1) + ' %');
+  console.log('rule precision ' + (tp / (tp + fp)).toFixed(3) + ', recall ' + (tp / (tp + fn)).toFixed(3) + ' (tp ' + tp + ' fp ' + fp + ' fn ' + fn + ')');
+  console.log('order on interacting pairs: ' + agree + '/' + inter + ' = ' + (100 * agree / Math.max(1, inter)).toFixed(1) + ' %');
+  console.log('most missed: ' + top(missed)); console.log('most invented: ' + top(invented));
+  console.log('time ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+}
+
+globalThis.SprachbaumLaws=module.exports;})();
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:null;};require.main=null;var process={env:{},argv:[]};
+// Step 12b part 2 (2026-12-07): the comparative-method loop. Proto guess (solve3) → induce laws per leaf (proto → leaf) →
+// re-pick each proto word as the candidate whose law outputs best match all leaves → repeat. Measures proto accuracy vs truth.
+'use strict';
+const S = require('./engine.js'); const SV = require('./solver.js'); const RI = require('./rules-induce.js');
+const toWord = (g) => { const w = g.segs.slice(); if (g.stress !== undefined && g.stress !== null) w.stress = g.stress; return w; };
+const CAP = 0.6; let WARM = process.env.WARM === '1'; // 12b part 5: warm start off by default (costs ~1 pt exact OOS); // robust: a replaced word in one leaf costs at most CAP
+function fit(cand, m, leaves, laws) {
+  let c = 0; for (let i = 0; i < leaves.length; i++) { const out = S.evolve({ [m]: cand }, laws[i])[m]; const t = leaves[i].lexicon[m];
+    c += RI.key(out) === RI.key(t) ? 0 : Math.min(CAP, 0.15 + SV.wordDist(out, t) + (out.stress !== t.stress ? 0.2 : 0)); }
+  return c;
+}
+function candidates(w, inv) {
+  const out = [w]; const L = w.length; const st = w.stress;
+  const mk = (segs, s) => { const x = segs; if (s !== undefined && s >= 0 && s < segs.length && S.isV(segs[s])) x.stress = s; else { const v = segs.findIndex(S.isV); if (v >= 0) x.stress = v; } return x; };
+  for (let i = 0; i < L; i++) {
+    for (const s of inv) if (s !== w[i]) { const x = w.slice(); x[i] = s; out.push(mk(x, st)); }
+    if (L > 2) { const x = w.slice(); x.splice(i, 1); out.push(mk(x, st !== undefined && i < st ? st - 1 : st)); }
+  }
+  for (let i = 0; i <= L; i++) for (const s of inv) { const x = w.slice(); x.splice(i, 0, s); out.push(mk(x, st !== undefined && i <= st ? st + 1 : st)); }
+  for (let v = 0; v < L; v++) if (S.isV(w[v]) && v !== st) { const x = w.slice(); x.stress = v; out.push(x); } // stress moves
+  return out.filter((x) => x.some(S.isV));
+}
+function loop(fam, cands, rounds) {
+  const leaves = S.leavesOf(fam.tree); const sol = SV.solve3(SV.observe(fam));
+  let P = Object.fromEntries(fam.meanings.map((m) => [m, toWord(sol.guesses[m])]));
+  const inv = [...new Set([].concat(...leaves.map((l) => [].concat(...fam.meanings.map((m) => l.lexicon[m])))))];
+  const hist = [P]; const F = [];
+  const total = (P, laws) => fam.meanings.reduce((s, m) => s + fit(P[m], m, leaves, laws), 0);
+  let prev = null; const LH = []; // 12c: laws per round (web panel) // warm start (12b part 4): each round's induction starts from the previous round's laws (pruning drops stale ones)
+  for (let r = 0; r <= rounds; r++) {
+    const laws = leaves.map((l, i) => RI.induce(P, l.lexicon, { cands, maxRules: 18, init: WARM && prev ? prev[i] : undefined }).rules); prev = laws; LH.push(laws);
+    F.push(total(P, laws)); if (r === rounds) break;
+    const Q = {};
+    for (const m of fam.meanings) {
+      let best = P[m], bc = fit(P[m], m, leaves, laws);
+      if (bc === 0) { Q[m] = best; continue; } // already explains every leaf exactly
+      const pool = candidates(P[m], inv).concat(leaves.map((l) => l.lexicon[m]));
+      for (const c of pool) { const v = fit(c, m, leaves, laws); if (v < bc - 1e-9) { bc = v; best = c; } }
+      Q[m] = best;
+    }
+    P = Q; hist.push(P);
+  }
+  let pick = 0; F.forEach((f, i) => { if (f < F[pick] - 1e-9) pick = i; }); // stop rule: the round whose laws explain the leaves best
+  hist.F = F; hist.laws = LH; hist.pick = pick;
+  return hist;
+}
+const evalP = (P, T, ms) => { let ex = 0, exs = 0, d = 0; for (const m of ms) { const same = P[m].join('.') === T[m].join('.'); if (same) ex++; if (same && P[m].stress === T[m].stress) exs++; d += SV.wordDist(P[m], T[m]); } return { ex: ex / ms.length, exs: exs / ms.length, d: d / ms.length }; };
+module.exports = { loop, fit, candidates, evalP };
+if (require.main === module) {
+  const a = +(process.argv[2] || 1), b = +(process.argv[3] || 10), rounds = +(process.argv[4] || 2);
+  const cands = RI.enumerateRules(); const t0 = Date.now(); const sum = Array.from({ length: rounds + 1 }, () => ({ ex: 0, exs: 0, d: 0 })); const ch = { ex: 0, exs: 0, d: 0 }; let n = 0;
+  for (let seed = a; seed <= b; seed++) {
+    const fam = S.buildFamily(seed); const hist = loop(fam, cands, rounds);
+    const row = hist.map((P) => evalP(P, fam.tree.lexicon, fam.meanings)); row.forEach((e, i) => { sum[i].ex += e.ex; sum[i].exs += e.exs; sum[i].d += e.d; }); const c = row[hist.pick]; ch.ex += c.ex; ch.exs += c.exs; ch.d += c.d; n++;
+    if (b - a < 10) console.log('seed', seed, row.map((e) => (100 * e.ex).toFixed(0) + '%/' + e.d.toFixed(3)).join(' → '), 'F', hist.F.map((f) => f.toFixed(1)).join(' '), 'pick r' + hist.pick);
+  }
+  console.log('=== 12b loop seeds ' + a + '-' + b + ' (round 0 = solve3): ' + sum.map((s, i) => 'r' + i + ' exact ' + (100 * s.ex / n).toFixed(1) + ' % (+stress ' + (100 * s.exs / n).toFixed(1) + ' %) dist ' + (s.d / n).toFixed(3)).join(' | '));
+  console.log('chosen by lowest total fit: exact ' + (100 * ch.ex / n).toFixed(1) + ' % (+stress ' + (100 * ch.exs / n).toFixed(1) + ' %) dist ' + (ch.d / n).toFixed(3));
+  console.log('time ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+}
+
+globalThis.SprachbaumLoop=module.exports;})();
+</script>
+<script>
 'use strict';
 // Sprachbaum browser view (step 3 v1). Needs engine.js loaded first (global Sprachbaum).
 (function () {
@@ -3118,6 +3298,19 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     timeExp1: 'Morris Swadesh (1950er-Jahre): In einer Liste von Grundbedeutungen behält eine Sprache pro 1000 Jahre etwa r ≈ 86 % ihrer Wörter. Teilen zwei Schwestersprachen noch den Anteil c an verwandten Wörtern, so trennten sie sich vor etwa t = ln c / (2 · ln r) Jahrtausenden (beide Seiten verlieren Wörter, darum die 2).',
     timeExp2: 'Warum das schiefgeht: Sprachlinien wandeln sich verschieden schnell (hier ×0.4 bis ×2 und mehr, mit Schüben), Lehnwörter sehen verwandt aus oder verdecken Verwandtes, und stabile Wörter (Zahlen, Körperteile) werden viel seltener ersetzt als normale, darum ist der gemeinsame Anteil keine saubere Uhr.',
     timeErr: (m, c) => `Diese Familie: Der Bot liegt pro Trennung im Median ${m} Jahre daneben` + (c != null ? ` (mit datierten Texten kalibriert: ${c} Jahre).` : '.'), timeNone: 'Keine Trennungen zu datieren.' });
+  // 12c: sound-law panel strings (EN / de-CH)
+  Object.assign(T.en, { lawsH: 'Sound laws: the bot works out the rules', lawsIntro: 'Real linguists do not stop at guessing proto words. They write down the sound laws that turn each proto word into the daughter words, use those laws to correct their guesses, and go round again. Press the button and the bot does the same (takes a few seconds).',
+    lawsRun: '▶ Let the bot find the sound laws', lawsBusy: 'The bot is working …', lawsAgain: '↻ Run again',
+    lawsSum: (a, b, n, r) => 'Proto words exactly right: ' + a + '/' + n + ' from the word comparison alone → ' + b + '/' + n + ' after the bot ran its own sound laws backwards (' + r + ' round' + (r === 1 ? '' : 's') + ').',
+    lawsChanged: (n) => 'Proto words the laws changed (' + n + ')', lawsMeaning: 'meaning', lawsBefore: 'before', lawsAfter: 'after the loop', lawsTrue: 'true',
+    lawsPer: 'Sound laws the bot found, per language (green = really happened, orange = invented by the bot)', lawsFound: (a, n) => a + ' of ' + n + ' true changes found', lawsMissed: 'missed:',
+    lawsHit: 'this change really happened on the way to this language', lawsInvented: 'the bot invented this law: it explains some words, but it did not happen' });
+  Object.assign(T.de, { lawsH: 'Lautgesetze: der Bot findet die Regeln', lawsIntro: 'Echte Sprachforscher raten nicht nur Urwörter. Sie schreiben die Lautgesetze auf, die aus jedem Urwort die Tochterwörter machen, korrigieren mit diesen Gesetzen ihre Vermutungen und beginnen von vorn. Drück den Knopf, dann macht der Bot dasselbe (dauert ein paar Sekunden).',
+    lawsRun: '▶ Bot sucht die Lautgesetze', lawsBusy: 'Der Bot arbeitet …', lawsAgain: '↻ Nochmals',
+    lawsSum: (a, b, n, r) => 'Urwörter genau richtig: ' + a + '/' + n + ' nur aus dem Wortvergleich → ' + b + '/' + n + ', nachdem der Bot seine eigenen Lautgesetze rückwärts angewendet hat (' + r + ' Runde' + (r === 1 ? '' : 'n') + ').',
+    lawsChanged: (n) => 'Urwörter, die die Gesetze geändert haben (' + n + ')', lawsMeaning: 'Bedeutung', lawsBefore: 'vorher', lawsAfter: 'nach der Schleife', lawsTrue: 'wahr',
+    lawsPer: 'Gefundene Lautgesetze pro Sprache (grün = wirklich passiert, orange = vom Bot erfunden)', lawsFound: (a, n) => a + ' von ' + n + ' echten Wandeln gefunden', lawsMissed: 'übersehen:',
+    lawsHit: 'dieser Wandel ist auf dem Weg zu dieser Sprache wirklich passiert', lawsInvented: 'diesen Wandel hat der Bot erfunden: er erklärt einige Wörter, ist aber nicht passiert' });
   let lang = 'en';
   try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* storage blocked */ }
   let fam = null, selId = null, pinned = null;
@@ -3172,7 +3365,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
-  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); renderTime(); if (mode === 'puzzle') renderPuzzle(); }
+  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); renderLaws(); renderTime(); if (mode === 'puzzle') renderPuzzle(); }
 
 
 
@@ -3374,6 +3567,41 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     }
     botCache = { fam, writing: writingOn, att: !!A, attR: att, seed: fam.seed, sus, sol, leaves, truth, words, avg: base.avg, exact: base.exact, tree: TI.scoreClades(sol.clades, truth), w7 };
     return botCache;
+  }
+  // 12c: sound-law panel. The bot (proto-loop.js, inlined by build.js) induces ordered laws per language and repairs its proto words.
+  let lawsRes = null, lawsBusy = false, lawsCands = null;
+  function renderLaws() {
+    const sec = $('secLaws'); if (!sec) return; const L = window.SprachbaumLoop, RI = window.SprachbaumLaws;
+    if (!L || !RI || !fam) { sec.style.display = 'none'; return; }
+    sec.style.display = ''; if (lawsRes && lawsRes.fam !== fam) lawsRes = null;
+    const btn = $('lawsRun');
+    if (!btn._on) { btn._on = true; btn.addEventListener('click', () => { if (lawsBusy) return; lawsBusy = true; renderLaws();
+      setTimeout(() => { try { lawsCands = lawsCands || RI.enumerateRules(); const f = fam; lawsRes = { fam: f, hist: L.loop(f, lawsCands, 2) }; } finally { lawsBusy = false; renderLaws(); } }, 40); }); }
+    btn.textContent = lawsBusy ? t('lawsBusy') : lawsRes ? t('lawsAgain') : t('lawsRun'); btn.disabled = lawsBusy;
+    const out = $('lawsOut'); out.textContent = ''; if (!lawsRes) return;
+    const hist = lawsRes.hist; const P0 = hist[0], P = hist[hist.pick]; const ms = fam.meanings; const truth = fam.tree.lexicon;
+    const same = (a, b) => a.join('.') === b.join('.'); const rk = (r) => r.id + '|' + r.desc;
+    const n0 = ms.filter((m) => same(P0[m], truth[m])).length, n1 = ms.filter((m) => same(P[m], truth[m])).length;
+    out.append(el('p', 'lawsSum', t('lawsSum')(n0, n1, ms.length, hist.pick)));
+    const ch = ms.filter((m) => !same(P0[m], P[m]) || P0[m].stress !== P[m].stress);
+    if (ch.length) {
+      const tab = el('table', 'lawsTab'); const hr = el('tr'); [t('lawsMeaning'), t('lawsBefore'), t('lawsAfter'), t('lawsTrue')].forEach((h) => hr.append(el('th', null, h))); tab.append(hr);
+      for (const m of ch) { const ok0 = same(P0[m], truth[m]), ok1 = same(P[m], truth[m]); const tr = el('tr');
+        tr.append(el('td', 'm', mean(m)), el('td', 'ipa ' + (ok0 ? 'hit' : 'miss'), '*' + E.fmt(P0[m])), el('td', 'ipa ' + (ok1 ? 'hit' : 'miss'), '*' + E.fmt(P[m]) + (ok1 && !ok0 ? ' ✓' : '')), el('td', 'ipa p', '*' + E.fmt(truth[m]))); tab.append(tr); }
+      const sc = el('div', 'scroll'); sc.append(tab); out.append(el('h3', null, t('lawsChanged')(ch.length)), sc);
+    }
+    out.append(el('h3', null, t('lawsPer')));
+    const laws = hist.laws[hist.pick]; const grid = el('div', 'lawsGrid');
+    E.leavesOf(fam.tree).forEach((lf, i) => {
+      const trueRules = [].concat(...E.pathTo(fam.tree, lf.id).slice(1).map((a) => a.rules)); const tk = new Set(trueRules.map(rk)); const bk = new Set(laws[i].map(rk));
+      const box = el('div', 'lawsLang'); box.append(el('b', null, lf.name + ' '), el('span', 'meta', t('lawsFound')(laws[i].filter((r) => tk.has(rk(r))).length, trueRules.length)));
+      const ol = el('ol', 'rules');
+      laws[i].forEach((r) => { const h = tk.has(rk(r)); const li = el('li', h ? 'hit' : 'miss'); li.title = h ? t('lawsHit') : t('lawsInvented'); li.append(el('strong', null, rn(r.name)), el('span', 'rdesc ipa', rd(r.desc))); ol.append(li); });
+      box.append(ol); const missed = trueRules.filter((r) => !bk.has(rk(r)));
+      if (missed.length) box.append(el('div', 'lawsMissed', t('lawsMissed') + ' ' + missed.map((r) => rn(r.name)).join(', ')));
+      grid.append(box);
+    });
+    out.append(grid);
   }
   function renderBot() {
     const b0 = bot(); const sec = $('secBot'); if (!sec) return;
