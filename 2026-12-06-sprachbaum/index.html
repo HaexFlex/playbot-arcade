@@ -1415,14 +1415,16 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return rootN;
   }
   // Sankoff small parsimony with the directional cost matrix; root state (+ markedness prior) = proto sound
-  function sankoffColumn(col, tree) {
+  function sankoffColumn(col, tree, scale) { // scale (8d, opt-in): per-leaf factor on the leaf's change cost (p ≠ leaf state)
     const K = NS + 1; const C = costMatrix();
     const idx = (r) => (r === null ? NS : STATES.indexOf(r));
     const up = (n) => {
       const v = new Float64Array(K);
       for (const k of n.kids) {
         // col[leaf] === undefined = missing cell → any state, zero cost
-        if (k.leaf !== undefined) { if (col[k.leaf] === undefined) continue; const c = idx(col[k.leaf]); for (let p = 0; p < K; p++) v[p] += C[p * K + c]; continue; }
+        if (k.leaf !== undefined) { if (col[k.leaf] === undefined) continue; const c = idx(col[k.leaf]);
+          if (scale && scale[k.leaf] !== 1) { const f = scale[k.leaf]; for (let p = 0; p < K; p++) v[p] += C[p * K + c] * f; continue; }
+          for (let p = 0; p < K; p++) v[p] += C[p * K + c]; continue; }
         const w = up(k);
         for (let p = 0; p < K; p++) { let mn = Infinity; for (let c = 0; c < K; c++) { const x = C[p * K + c] + w[c]; if (x < mn) mn = x; } v[p] += mn; }
       }
@@ -1431,6 +1433,29 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const v = up(tree); let best = NS, bestC = v[NS];
     for (let p = 0; p < NS; p++) { const x = v[p] + (MARKED[STATES[p]] || 0); if (x < bestC - 1e-9) { bestC = x; best = p; } }
     return best === NS ? { seg: null, cost: bestC } : { seg: STATES[best], cost: bestC };
+  }
+  // ---- 8d (opt-in): wave-suspect leaves per aligned column. Leaf order = map order (languages are listed west → east).
+  // For each state in the column, its leaf set L (≥ 2 leaves, not all) is a wave suspect when it is INCOMPATIBLE with an
+  // inferred clade (overlaps without nesting) yet CONTIGUOUS on the map (no other member between its first and last leaf).
+  // Only if exactly one state qualifies: its leaves get their change cost scaled by alpha (cheap to gain → not pushed to
+  // the root). Uses only leaf forms + inferred clades + leaf order; never fam.waves or the true tree.
+  function waveScale(col, members, clades, alpha, realN) {
+    // realN (solve7): members >= realN are spelling pseudo-leaves - left out of the wave test, their scale stays 1
+    if (realN !== undefined && members.some((g) => g >= realN)) { const keep = members.map((g, j) => j).filter((j) => members[j] < realN);
+      const sub = waveScale(keep.map((j) => col[j]), keep.map((j) => members[j]), clades, alpha); const full = new Array(members.length).fill(1); keep.forEach((j, k) => (full[j] = sub[k])); return full; }
+    const n = members.length; const scale = new Array(n).fill(1); if (n < 3) return scale;
+    const rank = members.map((g, j) => [g, j]).sort((a, b) => a[0] - b[0]); const pos = new Array(n); rank.forEach(([, j], r) => (pos[j] = r));
+    const mpos = new Map(members.map((g, j) => [g, j]));
+    const cl = []; for (const c of clades || []) { const s = c.filter((g) => mpos.has(g)).map((g) => mpos.get(g)); if (s.length >= 2 && s.length < n) cl.push(s); }
+    const by = new Map(); col.forEach((x, j) => { if (x === undefined) return; const k = x === null ? '∅' : x; if (!by.has(k)) by.set(k, []); by.get(k).push(j); });
+    const sus = [];
+    for (const L of by.values()) {
+      if (L.length < 2 || L.length >= n) continue; const S = new Set(L);
+      const ps = L.map((j) => pos[j]); const lo = Math.min(...ps), hi = Math.max(...ps); if (hi - lo + 1 !== L.length) continue; // contiguous
+      if (cl.some((c) => { const i = c.filter((x) => S.has(x)).length; return i > 0 && i < c.length && i < L.length; })) sus.push(L);
+    }
+    if (sus.length === 1) for (const j of sus[0]) scale[j] = alpha;
+    return scale;
   }
   // light variant: v1 vote, each daughter weighted 1 / size of its inferred subgroup (top = largest clade below root, low = smallest)
   function weightedColumn(col, w) {
@@ -1501,7 +1526,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const sub = members.map((i) => forms[i]);
     const cols = multiAlign(sub);
     const mode = opts && opts.recon; let recon;
-    if (mode === 'sankoff') { const t = subTree(members, opts.clades); recon = cols.map((c) => sankoffColumn(c, t)); }
+    if (mode === 'sankoff') { const t = subTree(members, opts.clades); recon = cols.map((c) => sankoffColumn(c, t, opts.waveAlpha && opts.waveAlpha < 1 ? waveScale(c, members, opts.clades, opts.waveAlpha, opts.waveN) : undefined)); }
     else if (mode === 'weighted' || mode === 'weighted-low') { const w = subgroupWeights(members, opts.clades, mode === 'weighted-low' ? 'low' : 'top'); recon = cols.map((c) => weightedColumn(c, w)); }
     else recon = cols.map(reconstructColumn);
     const segs = []; const colOfSeg = [];
@@ -1557,8 +1582,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function solve3(data, opts) {
     const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null); // lazy: tree.js requires solver.js
     const v1 = solve(data, opts); const tree = T.inferTree(data, { sol: v1 });
-    const r = solve(data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; return r;
+    const r = solve(data, Object.assign({ waveAlpha: WAVE_ALPHA }, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; return r;
   }
+
+  // solver v8d (WAVE-AWARE, DEFAULT in solve3 / solve7 since 8d+ 2026-12-07): wave-suspect column states made cheap to gain
+  // (waveScale). opts.waveAlpha overrides the factor; waveAlpha: 1 = old pre-8d behaviour. solve8 kept as an alias.
+  let WAVE_ALPHA = 0.6; // tuned on seeds 1-150 (0.1-0.9 grid), see PLAN.md 8d
+  function solve8(data, opts) { return solve3(data, Object.assign({ waveAlpha: WAVE_ALPHA }, opts)); }
 
   // solver v4 experiment (ITERATIVE REFINEMENT): v3, then re-infer the tree with innovations measured against the v3
   // (Sankoff) reconstruction instead of the v1 vote, reconstruct again on the new tree; repeat until the clades stop
@@ -1638,7 +1668,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     else clades = T.inferTree(data, { sol: solve(data, opts) }).clades;
     const pOf = new Map(A.pseudo); const ext = clades.map((c) => c.concat(c.filter((x) => pOf.has(x)).map((x) => pOf.get(x))).sort((a, b) => a - b));
     for (const [i, p] of A.pseudo) ext.push([i, p]);
-    const r = solve(A.data, Object.assign({}, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: ext }));
+    const r = solve(A.data, Object.assign({ waveAlpha: WAVE_ALPHA }, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: ext, waveN: n }));
     r.languages = r.languages.slice(0, n); r.clades = clades; r.tree = T.toNewick(clades, data.languages.map((l) => l.name)); r.pseudo = A.pseudo.length; return r;
   }
 
@@ -1649,7 +1679,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
-  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
