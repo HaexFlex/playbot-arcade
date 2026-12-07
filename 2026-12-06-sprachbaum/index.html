@@ -111,6 +111,8 @@ body.pz { padding-bottom:2rem; }
 #mapSvg .lang text { pointer-events:none; }
 #mapLegend { display:flex; flex-wrap:wrap; gap:.2rem .8rem; font-size:.75rem; margin-top:.4rem; }
 #mapLegend .lgi { display:inline-flex; align-items:center; gap:.3rem; }
+#mapHome { margin-top:.5rem; padding:.4rem .6rem; border:1px solid var(--line); border-radius:6px; background:#fffdf3; }
+#mapHome .hmHint { font-size:.8rem; margin-top:.3rem; color:#555; }
 #mapLegend .sw { display:inline-block; min-width:.9rem; height:.9rem; border-radius:3px; text-align:center; line-height:.9rem; font-size:.8rem; color:#5a3a22; }
 #waves.on { background:#2e7d9a; color:#fff; }
 #isoMap { display:grid; gap:2px 3px; align-items:end; min-width:max-content; padding-bottom:.3rem; }
@@ -198,6 +200,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <div id="mapMeta" class="meta"></div>
     <svg id="mapSvg" xmlns="http://www.w3.org/2000/svg" role="img"></svg>
     <div id="mapLegend"></div>
+    <div id="mapHome" class="meta" hidden></div>
   </section>
   <section class="wide" id="secWaves" hidden>
     <h2 data-t="wavesH"></h2>
@@ -1449,7 +1452,19 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return out;
   }
 
-  const API = { parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
+  // step 9e: homeland puzzle «Wo lag die Urheimat?». Score by Euclidean grid distance from the true homeland: 100 at 0,
+  // linear down to 0 at HOMELAND_SCORE.zero cells. hint = i18n key (centre of greatest diversity, Sapir's principle).
+  const HOMELAND_SCORE = { zero: 8 };
+  const HOMELAND_HINT = { key: 'homelandHint',
+    en: 'Sapir\'s principle: the homeland usually lies near the centre of greatest diversity — between the branches that split off first.',
+    de: 'Sapirs Prinzip: Die Urheimat liegt meist nahe beim Zentrum der grössten Vielfalt — zwischen den Zweigen, die sich zuerst getrennt haben.' };
+  function scoreHomeland(fam, guess) {
+    const H = fam && fam.geo && fam.geo.homeland; if (!H || !guess) return null;
+    const dist = Math.hypot(guess.x - H.x, guess.y - H.y);
+    return { score: Math.max(0, Math.round(100 * (1 - dist / HOMELAND_SCORE.zero))), dist, homeland: { x: H.x, y: H.y }, hint: HOMELAND_HINT.key };
+  }
+
+  const API = { HOMELAND_SCORE, HOMELAND_HINT, scoreHomeland, parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumPuzzle = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -1902,7 +1917,53 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
-  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, GEO_BOT, geoWave, geoCostMatrix, geoCompact, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  // step 9e homeland bot («Wo lag die Urheimat?»): sees ONLY observable data (data.map + living leaf pos) and the bot's own
+  // inferred tree (clades = arrays of leaf indices; default = inferTree as in solve3). Never the true tree / homeland / moves.
+  // Methods: 'centroid' = mean of leaf positions; 'groups' = mean of the top-level subgroup centroids (deepest split, Sapir);
+  // 'balanced' = bottom-up ancestor midpoints (each branch counts equally at every split = centre of greatest diversity);
+  // 'gamma' = leaf weight Π(1/k)^γ over its ancestors' child counts (γ 0 = centroid, 1 = balanced); 'travel' = habitable cell
+  // minimising Σ balanced-weight × travel cost to each leaf. Every guess is snapped to habitable land reachable from the leaves.
+  const HOMELAND_BOT = { method: 'balanced', gamma: 1 };
+  function cladeHierarchy(n, clades) {
+    const sets = [[...Array(n).keys()]]; const seen = new Set([sets[0].join()]);
+    for (const c of clades || []) { const s = c.filter((i) => i < n).slice().sort((a, b) => a - b); const k = s.join(); if (s.length >= 2 && s.length < n && !seen.has(k)) { seen.add(k); sets.push(s); } }
+    sets.sort((a, b) => b.length - a.length);
+    const node = (set) => { const inner = sets.filter((s) => s.length < set.length && s.every((i) => set.includes(i)));
+      const top = inner.filter((s) => !inner.some((t) => t.length > s.length && s.every((i) => t.includes(i))));
+      const covered = new Set(top.flat()); const kids = top.map(node);
+      for (const i of set) if (!covered.has(i)) kids.push({ leaf: i, leaves: [i] });
+      return { leaves: set, kids }; };
+    return node(sets[0]);
+  }
+  function leafWeights(h, n, gamma) {
+    const w = new Array(n).fill(0);
+    const walk = (nd, f) => { if (nd.leaf !== undefined) { w[nd.leaf] += f; return; } const g = f * Math.pow(1 / nd.kids.length, gamma); for (const k of nd.kids) walk(k, g); };
+    walk(h, 1); const s = w.reduce((a, b) => a + b, 0) || 1; return w.map((v) => v / s);
+  }
+  function snapHabitable(G, P, cx, cy) {
+    const reach = E.geoTravel(G, P[0].x, P[0].y); let best = null, bd = Infinity;
+    for (let y = 0; y < G.h; y++) for (let x = 0; x < G.w; x++) { if (!E.geoHabitable(G, x, y) || !isFinite(reach[y * G.w + x])) continue;
+      const d = (x - cx) ** 2 + (y - cy) ** 2; if (d < bd - 1e-9) { bd = d; best = { x, y }; } }
+    return best;
+  }
+  function guessHomeland(data, opts) {
+    if (!data.map || !data.languages.every((l) => l.pos)) return null;
+    const o = Object.assign({}, HOMELAND_BOT, opts); const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null);
+    const n = data.languages.length; const P = data.languages.map((l) => l.pos); const G = E.geoGrid(data.map);
+    const clades = o.clades || (o.method === 'centroid' ? [] : T.inferTree(data, { sol: solve(data, o) }).clades);
+    const h = cladeHierarchy(n, clades);
+    const gamma = o.method === 'centroid' ? 0 : o.method === 'gamma' ? o.gamma : 1;
+    let w = leafWeights(h, n, gamma);
+    if (o.method === 'groups') { w = new Array(n).fill(0); for (const k of h.kids) for (const i of k.leaves) w[i] += 1 / h.kids.length / k.leaves.length; }
+    if (o.method === 'travel') { const D = P.map((p) => E.geoTravel(G, p.x, p.y)); let best = null, bc = Infinity;
+      for (let y = 0; y < G.h; y++) for (let x = 0; x < G.w; x++) { if (!E.geoHabitable(G, x, y)) continue; let c = 0; for (let i = 0; i < n; i++) c += w[i] * D[i][y * G.w + x];
+        if (c < bc - 1e-9) { bc = c; best = { x, y }; } }
+      return Object.assign({ method: o.method, raw: best }, best); }
+    let cx = 0, cy = 0; for (let i = 0; i < n; i++) { cx += w[i] * P[i].x; cy += w[i] * P[i].y; }
+    const s = snapHabitable(G, P, cx, cy); return Object.assign({ method: o.method, raw: { x: cx, y: cy } }, s);
+  }
+
+  const API = { HOMELAND_BOT, cladeHierarchy, leafWeights, guessHomeland, observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, GEO_BOT, geoWave, geoCostMatrix, geoCompact, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -2367,7 +2428,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Borrowed script: this language took over the letters of ${y}. Sounds the donor had no letter for are written with the nearest letter, so some letters stand for several sounds.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Script change: this language gave up the script inherited from ${w} and took over the letters of ${y}.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} borrows the script of ${y} (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} changes its script (before: the script of ${w})`, mergerMeta: (l) => '   letters for several sounds: ' + l, substMeta: (l) => '   missing letters replaced: ' + l, borrowStep: (y) => ` - borrowed from ${y}`, borrowStepTitle: (y) => ` The letters are borrowed from ${y}: sounds that ${y} had no letter for get the letter of the nearest sound, so the spelling can merge different sounds.`,
       reformTree: '✎↻ reform', reformTreeTitle: 'Spelling reform: this language later re-spelled its words to match the pronunciation of that time', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reforms its spelling (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`) + (pa ? ` - partial: ${w} word${w === 1 ? '' : 's'}` : ''), reformStep: (sp, pa) => `✎ spelling reform${pa ? ' (partial)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'A spelling reform: from here on the word is written the way it was pronounced at this moment. The old spelling fossils disappear; later sound changes start to leave the new spelling behind again. A partial reform re-spells only some of the words.',
       waves: 'Waves', wavesTitle: 'Wave model: some sound changes spread from one language to its map neighbours, even across branches of the tree', wavesH: 'Isogloss map (waves)', wavesIntro: 'Schmidt’s wave theory (1872): after a split, a sound change can still spread to neighbouring languages, even across branches. So the lines around the languages that share a change (isoglosses) can cross the family tree. Columns = living languages in map order; each band = one change and the languages it reached.', waveFrom: (x) => 'from ' + x, waveMark: (x) => '≈ wave from ' + x, waveTip: (x, d) => `Wave: this change did not come down the family tree. It began in ${x} and spread to this neighbouring language (${d}).`, waveOrigin: 'darker = where the change began (origin branch), lighter = neighbours it spread to', waveCross: 'crosses a branch boundary', waveSister: 'stays inside one branch', waveLeaves: (n) => `${n} language${n === 1 ? '' : 's'}`,
-      map: 'Map', mapTitle: 'Show where the languages live: terrain, migrations from the homeland, and wave regions', mapH: 'Map', mapIntro: 'Each split is a migration: daughter languages settled away from their parent. Arrows follow the family tree from the homeland (★).', mapHidden: 'Homeland, ancestors and migration routes revealed after «Check».', lgSea: 'sea', lgPlains: 'plains', lgHills: 'hills', lgMount: 'mountains', lgRiver: 'river', lgLang: 'living language', lgAnc: 'ancestor (proto-language)', lgHome: 'homeland', lgMove: 'migration', lgWave: 'wave region', contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
+      map: 'Map', mapTitle: 'Show where the languages live: terrain, migrations from the homeland, and wave regions', mapH: 'Map', mapIntro: 'Each split is a migration: daughter languages settled away from their parent. Arrows follow the family tree from the homeland (★).', mapHidden: 'Homeland, ancestors and migration routes revealed after «Check».', lgSea: 'sea', lgPlains: 'plains', lgHills: 'hills', lgMount: 'mountains', lgRiver: 'river', lgLang: 'living language', lgAnc: 'ancestor (proto-language)', lgHome: 'homeland', lgMove: 'migration', lgWave: 'wave region', hmQ: 'Where was the homeland?', hmClick: 'Click a land cell on the map to place your guess (✚), then «Check».', hmPlaced: (x, y) => `Your guess: cell ${x}, ${y} — change it with another click.`, hmNone: 'You placed no homeland guess.', hmYou: (d, sc) => `You: ${d} cells from the homeland ★ → ${sc} / 100`, hmBot: (d, sc) => `Bot (centre of greatest diversity, ◆): ${d} cells → ${sc} / 100`, hmHint: 'Sapir\'s principle: the homeland usually lies near the centre of greatest diversity — between the branches that split off first.', lgGuess: 'your guess', lgBot: 'bot guess', contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
@@ -2392,7 +2453,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Entlehnte Schrift: Diese Sprache hat die Buchstaben von ${y} übernommen. Laute, für die es dort keinen Buchstaben gab, werden mit dem nächstliegenden Buchstaben geschrieben; manche Buchstaben stehen darum für mehrere Laute.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Schriftwechsel: Diese Sprache hat die von ${w} geerbte Schrift aufgegeben und die Buchstaben von ${y} übernommen.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} übernimmt die Schrift von ${y} (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} wechselt die Schrift (vorher: die Schrift von ${w})`, mergerMeta: (l) => '   Buchstaben für mehrere Laute: ' + l, substMeta: (l) => '   fehlende Buchstaben ersetzt: ' + l, borrowStep: (y) => ` – entlehnt von ${y}`, borrowStepTitle: (y) => ` Die Buchstaben sind von ${y} entlehnt: Laute, für die ${y} keinen Buchstaben hatte, bekommen den Buchstaben des nächstliegenden Lautes; so kann die Schreibung verschiedene Laute zusammenwerfen.`,
       reformTree: '✎↻ Reform', reformTreeTitle: 'Rechtschreibreform: Diese Sprache hat ihre Wörter später neu geschrieben, so wie man sie damals aussprach', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reformiert die Rechtschreibung (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`) + (pa ? ` – teilweise: ${w} ${w === 1 ? 'Wort' : 'Wörter'}` : ''), reformStep: (sp, pa) => `✎ Rechtschreibreform${pa ? ' (teilweise)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'Eine Rechtschreibreform: Ab hier wird das Wort so geschrieben, wie man es in diesem Moment aussprach. Die alten Schreibfossilien verschwinden; spätere Lautwandel lassen die neue Schreibung wieder hinter sich. Eine teilweise Reform schreibt nur einen Teil der Wörter neu.',
       waves: 'Wellen', wavesTitle: 'Wellenmodell: manche Lautwandel breiten sich von einer Sprache zu ihren Nachbarn auf der Karte aus, auch über die Äste des Stammbaums hinweg', wavesH: 'Isoglossenkarte (Wellen)', wavesIntro: 'Schmidts Wellentheorie (1872): Auch nach einer Trennung kann sich ein Lautwandel zu benachbarten Sprachen ausbreiten, sogar über Äste hinweg. Die Linien um die Sprachen mit demselben Wandel (Isoglossen) können darum den Stammbaum kreuzen. Spalten = heute gesprochene Sprachen in Kartenreihenfolge; jedes Band = ein Wandel und die Sprachen, die er erreicht hat.', waveFrom: (x) => 'von ' + x, waveMark: (x) => '≈ Welle von ' + x, waveTip: (x, d) => `Welle: Dieser Wandel kam nicht über den Stammbaum. Er begann in ${x} und hat sich auf diese Nachbarsprache ausgebreitet (${d}).`, waveOrigin: 'dunkler = wo der Wandel begann (Ursprungsast), heller = Nachbarn, zu denen er sich ausgebreitet hat', waveCross: 'kreuzt eine Astgrenze', waveSister: 'bleibt in einem Ast', waveLeaves: (n) => `${n} Sprache${n === 1 ? '' : 'n'}`,
-      map: 'Karte', mapTitle: 'Zeigt, wo die Sprachen leben: Gelände, Wanderungen aus der Urheimat und Wellengebiete', mapH: 'Karte', mapIntro: 'Jede Aufspaltung ist eine Wanderung: Tochtersprachen siedelten sich abseits ihrer Muttersprache an. Die Pfeile folgen dem Stammbaum ab der Urheimat (★).', mapHidden: 'Urheimat, Vorfahren und Wanderwege werden nach «Prüfen» aufgedeckt.', lgSea: 'Meer', lgPlains: 'Ebene', lgHills: 'Hügel', lgMount: 'Gebirge', lgRiver: 'Fluss', lgLang: 'lebende Sprache', lgAnc: 'Vorfahr (Ursprache)', lgHome: 'Urheimat', lgMove: 'Wanderung', lgWave: 'Wellengebiet', contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
+      map: 'Karte', mapTitle: 'Zeigt, wo die Sprachen leben: Gelände, Wanderungen aus der Urheimat und Wellengebiete', mapH: 'Karte', mapIntro: 'Jede Aufspaltung ist eine Wanderung: Tochtersprachen siedelten sich abseits ihrer Muttersprache an. Die Pfeile folgen dem Stammbaum ab der Urheimat (★).', mapHidden: 'Urheimat, Vorfahren und Wanderwege werden nach «Prüfen» aufgedeckt.', lgSea: 'Meer', lgPlains: 'Ebene', lgHills: 'Hügel', lgMount: 'Gebirge', lgRiver: 'Fluss', lgLang: 'lebende Sprache', lgAnc: 'Vorfahr (Ursprache)', lgHome: 'Urheimat', lgMove: 'Wanderung', lgWave: 'Wellengebiet', hmQ: 'Wo lag die Urheimat?', hmClick: 'Klicke auf ein Landfeld der Karte, um deinen Tipp zu setzen (✚), dann «Prüfen».', hmPlaced: (x, y) => `Dein Tipp: Feld ${x}, ${y} – mit einem weiteren Klick änderst du ihn.`, hmNone: 'Du hast keinen Tipp für die Urheimat gesetzt.', hmYou: (d, sc) => `Du: ${d} Felder von der Urheimat ★ → ${sc} / 100`, hmBot: (d, sc) => `Bot (Zentrum der grössten Vielfalt, ◆): ${d} Felder → ${sc} / 100`, hmHint: 'Sapirs Prinzip: Die Urheimat liegt meist nahe beim Zentrum der grössten Vielfalt – zwischen den Zweigen, die sich zuerst getrennt haben.', lgGuess: 'dein Tipp', lgBot: 'Tipp des Bots', contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
@@ -2489,10 +2550,34 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       if (!hide) g.addEventListener('click', () => { selId = l.id; renderTree(); renderRules(); renderTable(); renderWaves(); });
       s.append(g);
     }
+    // step 9e: homeland question «Wo lag die Urheimat?» (puzzle mode): click a land cell; after Check: ★ + your score + bot's guess
+    const hmBox = $('mapHome'); const ask = mode === 'puzzle' && pz; if (hmBox) { hmBox.hidden = !ask; hmBox.textContent = ''; }
+    if (ask) {
+      if (!s._hm) { s._hm = true; s.addEventListener('click', (e) => { if (!(mode === 'puzzle' && pz && !pz.result && fam && fam.geo)) return;
+        const m = s.getScreenCTM(); if (!m) return; const q = s.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(m.inverse());
+        const x = Math.floor(r.x / 10), y = Math.floor(r.y / 10); if (x < 0 || y < 0 || x >= fam.geo.w || y >= fam.geo.h || fam.geo.rows[y][x] === '~') return;
+        pz.home = { x, y }; renderMap(); }); }
+      s.style.cursor = pz.result ? '' : 'crosshair';
+      const mark = (p, sym, col, cls, tip) => { const [cx, cy] = ctr(p); const tx = sv('text', { x: cx, y: cy + 4.5, 'text-anchor': 'middle', 'font-size': '13', 'font-weight': '700', fill: col, stroke: '#fff', 'stroke-width': '1.2', 'paint-order': 'stroke', class: cls }); tx.textContent = sym; const tt = sv('title', {}); tt.textContent = tip; tx.append(tt); s.append(tx); };
+      if (pz.home) mark(pz.home, '✚', '#c2185b', 'hmGuess', t('lgGuess'));
+      hmBox.append(el('b', null, t('hmQ') + ' '));
+      if (!pz.result) hmBox.append(document.createTextNode(pz.home ? t('hmPlaced')(pz.home.x + 1, pz.home.y + 1) : t('hmClick')));
+      else {
+        if (pz.botHome === undefined) { let g = null; try { g = S.guessHomeland(S.observe(fam)); } catch (e) { g = null; } pz.botHome = g; }
+        if (pz.botHome) mark(pz.botHome, '◆', '#5b3fa0', 'hmBot', t('lgBot'));
+        const hs = s.querySelector('.home'); if (hs) { hs.setAttribute('font-size', '17'); s.append(hs); } // ★ on top of labels / arrows
+        const you = pz.home ? P.scoreHomeland(fam, pz.home) : null; const bot = pz.botHome ? P.scoreHomeland(fam, pz.botHome) : null;
+        const d1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+        hmBox.append(el('div', 'hmYou', you ? t('hmYou')(d1(you.dist), you.score) : t('hmNone')));
+        if (bot) hmBox.append(el('div', 'hmBotT', t('hmBot')(d1(bot.dist), bot.score)));
+        hmBox.append(el('div', 'hmHint', t('hmHint')));
+      }
+    }
     const lg = $('mapLegend'); lg.textContent = '';
     const sw = (col, txt, sym) => { const sp = el('span', 'lgi'); const b = el('span', 'sw', sym || ''); if (col) b.style.background = col; sp.append(b, document.createTextNode(txt)); lg.append(sp); };
     sw(TER_COL['~'], t('lgSea')); sw(TER_COL['.'], t('lgPlains')); sw(TER_COL.h, t('lgHills')); sw(TER_COL['^'], t('lgMount')); sw('#3f7fb0', t('lgRiver')); sw('#2f6f5e', t('lgLang'));
     if (!hide) { sw(null, t('lgAnc'), '○'); sw(null, t('lgHome'), '★'); sw(null, t('lgMove'), '→'); if (wavesOn && (fam.waves || []).some((w) => w.geo)) sw(null, t('lgWave'), '◌'); }
+    if (ask && pz.home) sw(null, t('lgGuess'), '✚'); if (ask && pz.result && pz.botHome) sw(null, t('lgBot'), '◆');
   }
 
   // ---------- step 8c: isogloss map (wave model) ----------
@@ -2977,6 +3062,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     if (!pz.guess.trim()) { alert(pt('empty')); return; }
     const r = P.scoreGuess(pz.guess, pz.puzzle.target, pz.puzzle.stressKind);
     pz.result = r;
+    if (mapOn && fam.geo) renderMap();
     const st = getStats(); st.rounds++; st.streak = r.score >= 80 ? st.streak + 1 : 0; st.best = Math.max(st.best, st.streak); setStats(st);
     renderPuzzle();
     const res = $('pzResult'); if (res && res.scrollIntoView) res.scrollIntoView({ block: 'nearest' });
