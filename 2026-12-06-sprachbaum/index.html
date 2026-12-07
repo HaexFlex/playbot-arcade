@@ -78,7 +78,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
-body.pz #secRules, body.pz #secCog, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
+body.pz #secRules, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
@@ -159,6 +159,13 @@ button.go { background:var(--acc); color:#fff; }
 /* bot linguist */
 h3 { margin:.6rem 0 .3rem; font-size:.95rem; color:var(--acc2); }
 .bottrees { display:grid; grid-template-columns:1fr 1fr; gap:.5rem 1rem; }
+/* step 10d: forms */
+#secForms h3 { font-size:.95rem; margin:.4rem 0; } #secForms table { min-width:0; } #secForms .ptab td, #secForms .ptab th { padding:.2rem .6rem; text-align:left; }
+#secForms td.irr { background:#fbe3d6; color:var(--acc2); font-weight:700; outline:2px solid var(--acc2); outline-offset:-2px; } #secForms td.irrE { outline:1px dashed var(--mut); outline-offset:-2px; }
+#secForms .why { margin-top:.6rem; border-top:1px solid var(--line); padding-top:.3rem; } #secForms .wtab td, #secForms .wtab th { padding:.2rem .5rem; text-align:left; font-size:.88rem; vertical-align:top; }
+#secForms .wtab .old { color:var(--mut); } #secForms .wtab tr.broke td { background:#fbe3d6; } #secForms .brk { display:block; color:var(--acc2); font-weight:700; font-size:.78rem; }
+#secForms .wtab tr.ana td { background:#e2f0ea; } #secForms .anl { color:var(--acc); font-weight:700; } #secForms .mdl { display:block; font-size:.78rem; color:var(--mut); }
+span.irrdot { color:var(--acc2); font-weight:700; margin-left:.15rem; cursor:help; }
 @media (max-width: 520px) { .bottrees { grid-template-columns:1fr; } }
 .cl { display:inline-block; padding:.05rem .45rem; border-radius:6px; font-size:.85rem; }
 .cl.hit { background:#d8eed8; } .cl.miss { background:#f6d8cc; } .cl.root { background:#eee; }
@@ -180,7 +187,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <button id="go" data-t="show"></button>
     <button id="rnd" data-t="newSeed"></button>
     <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
-    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="map" data-t="map"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
+    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="map" data-t="map"></button><button id="morph" data-t="forms"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
   </div>
 </header>
 <main>
@@ -226,6 +233,11 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <div class="meta" data-t="cogLegend"></div>
     <div id="cogMeta" class="meta"></div>
     <div class="scroll"><table id="cog"></table></div>
+  </section>
+  <section class="wide" id="secForms" hidden>
+    <h2 data-t="formsH"></h2>
+    <div class="meta" data-t="formsIntro"></div>
+    <div id="formsBody"></div>
   </section>
 </main>
 <div id="deriv"><span class="hint" data-t="derivHint"></span></div>
@@ -750,7 +762,7 @@ function buildFamily(seed, opts) {
   walk(root);
   // step 9b: with geo + waves the map is made first (positions depend only on the tree shape + geo's own rng, so they are the
   // same as in 9a) and the waves spread over it by travel cost instead of leaf order
-  const geoEarly = opts.geo && opts.waves ? addGeo(seed, root) : null;
+  const geoEarly = opts.geo && opts.waves ? addGeo(seed, root, opts.migration) : null;
   const waves = opts.waves ? addWaves(seed, root, geoEarly) : null; // step 8a: before contact/writing (they see the wave-changed words)
   const contacts = opts.contact ? addContact(seed, root) : [];
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
@@ -758,7 +770,8 @@ function buildFamily(seed, opts) {
   if (opts.writing) fam.scripts = addWriting(seed, root);
   if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
-  if (opts.geo) fam.geo = geoEarly || addGeo(seed, root); // step 9a: purely additive (positions only), own rng stream
+  if (opts.geo) fam.geo = geoEarly || addGeo(seed, root, opts.migration); // step 9a: purely additive (positions only), own rng stream
+  if (opts.morph) fam.morph = addMorph(seed, root, proto.stress, opts.analogy !== false); // step 10a/10b: purely additive paradigms (+ analogy unless analogy:false), own rng streams, last
   return fam;
 }
 // ---------- geography (step 9a, opt-in: buildFamily(seed, { geo: true })) ----------
@@ -817,7 +830,14 @@ function makeTerrain(rng) {
   }
   return geo;
 }
-function addGeo(seed, root) {
+// step 9f (opt-in: { geo: true, migration: 'stay' | 'wave' }): at each split ONE daughter (random) stays near the parent
+// (short hop, travel cost ~GEO_STAY.R, may keep the parent cell) and the others migrate as before. 'wave' = 'stay' + migrants
+// keep moving on in roughly the same direction as their parent's own move (wave of advance). 'expand' = 'stay' but the daughter
+// with the FEWEST leaves stays (small relic branches near home, big expanding clades move out, Bantu-like). Default unchanged.
+const GEO_STAY = { R: 1.2, w: 2, dir: 1.6 };
+function addGeo(seed, root, migration) {
+  const mode = migration === 'stay' || migration === 'wave' || migration === 'expand' ? migration : null;
+  const nLeaves = (n) => n.children.length ? n.children.reduce((a, c) => a + nLeaves(c), 0) : 1;
   const rng = makeRng((seed * 2246822519 + 503) >>> 0);
   let geo = null; let comp = null;
   for (let tries = 0; tries < 20; tries++) { // largest connected habitable landmass must hold the family comfortably
@@ -844,17 +864,23 @@ function addGeo(seed, root) {
   while (queue.length) {
     const n = queue.shift(); if (!n.children.length) continue;
     alive.delete(n.id); const dist = geoTravel(geo, n.geo.x, n.geo.y);
+    let stayer = mode ? n.children[Math.floor(rng.next() * n.children.length)] : null;
+    if (mode === 'expand') { const m = Math.min(...n.children.map(nLeaves)); if (nLeaves(stayer) !== m) stayer = n.children.find((c) => nLeaves(c) === m); }
+    const pm = mode === 'wave' && n._from ? [n.geo.x - n._from.x, n.geo.y - n._from.y] : null; const pl = pm ? Math.hypot(pm[0], pm[1]) : 0;
     for (const c of n.children) {
-      const R = GEO_RATE.reach[c.depth] || 3; let best = null; let bs = -Infinity;
+      const stay = c === stayer;
+      const R = stay ? GEO_STAY.R : GEO_RATE.reach[c.depth] || 3; let best = null; let bs = -Infinity;
       const taken = new Set([...alive.values()].map((p) => p.y * w + p.x));
       for (let pass = 0; pass < 2 && !best; pass++) for (let i = 0; i < w * geo.h; i++) {
         const x = i % w, y = (i - x) / w;
         if (!geoHabitable(geo, x, y) || taken.has(i) || dist[i] === Infinity || (pass === 0 && dist[i] > GEO_RATE.maxReach * R)) continue;
         let md = 6; for (const p of alive.values()) md = Math.min(md, Math.hypot(p.x - x, p.y - y));
-        const s = -Math.abs(dist[i] - R) * 0.6 + Math.min(md, 4) * 0.8 + (geo.rows[y][x] === '.' ? 0.5 : 0) + (geo.river[i] ? 0.8 : 0) + rng.next() * 0.5 - (pass ? dist[i] : 0);
+        let s = -Math.abs(dist[i] - R) * 0.6 + Math.min(md, 4) * 0.8 + (geo.rows[y][x] === '.' ? 0.5 : 0) + (geo.river[i] ? 0.8 : 0) + rng.next() * 0.5 - (pass ? dist[i] : 0);
+        if (mode) { if (stay) s -= Math.abs(dist[i] - R) * GEO_STAY.w + Math.min(md, 4) * 0.6;
+          else if (pl > 0) { const vx = x - n.geo.x, vy = y - n.geo.y, vl = Math.hypot(vx, vy); if (vl > 0) s += GEO_STAY.dir * (vx * pm[0] + vy * pm[1]) / (vl * pl); } }
         if (s > bs) { bs = s; best = { x, y }; }
       }
-      c.geo = best; alive.set(c.id, best);
+      c.geo = best; alive.set(c.id, best); if (mode === 'wave') Object.defineProperty(c, '_from', { value: stay && n._from ? n._from : n.geo, enumerable: false, configurable: true });
       moves.push({ from: n.id, to: c.id, cost: Math.round(dist[best.y * w + best.x] * 10) / 10 });
       queue.push(c);
     }
@@ -1210,6 +1236,174 @@ function addContact(seed, root) {
   return out;
 }
 
+// ---------- morphology (step 10a, opt-in: buildFamily(seed, { morph: true })) ----------
+// The proto-language gets 2-3 inflectional suffixes (plural, genitive, sometimes accusative). Every meaning has a paradigm:
+// the base form (= the existing word, so the lexicon is unchanged) plus one suffixed form per inflection. Every sound change
+// of every node is applied to every form of the paradigm, so alternations arise by themselves (final devoicing in the base but
+// not before a vowel suffix → Rad/Räder; umlaut before -i → foot/feet; reduction moved by suffix stress ...). Purely additive,
+// own rng stream (suffix shapes only); a post-pass after everything else, so all other output stays byte-identical.
+// node.paradigm[m] = { forms: { pl: word, gen: word, ... }, hist: [steps], irr: { pl: null | { type, cause } } }
+// Irregularity per language: productive ending E_k = most frequent ending among words whose inflected form starts with the
+// base; a form is 'stem'-irregular if it does not start with the base (stem alternation), 'ending'-irregular if it starts
+// with the base but its ending ≠ E_k (an inflection class / suffix allomorph). The stem check ignores a base-final vowel
+// (stemCore): base potə ~ plural potai is 'ending' (themeVowel), not a stem alternation; rat ~ radai is 'stem'.
+const MORPH_INFL = [{ id: 'pl', name: 'plural', de: 'Plural' }, { id: 'gen', name: 'genitive', de: 'Genitiv' }, { id: 'acc', name: 'accusative', de: 'Akkusativ' }];
+const MORPH_RATE = { pluralI: 0.5, third: 0.4 };
+function makeSuffixes(rng, protoLex) {
+  const vs = new Set(), cs = new Set();
+  for (const w of Object.values(protoLex)) for (const s of w) { if (isV(s) && !SEG[s].long && !SEG[s].diph) vs.add(s); else if (isC(s)) cs.add(s); }
+  const V = [...vs].sort(); const C = ['n', 'm', 's', 'r', 'l', 'k', 't', 'd'].filter((c) => cs.has(c));
+  const shape = (forceI) => {
+    const v = forceI && vs.has('i') ? 'i' : rng.pick(V); const t = rng.int(0, 3);
+    if (forceI) return rng.chance(0.5) ? [v] : [v, rng.pick(C)];
+    return t === 0 ? [v] : t === 1 ? [v, rng.pick(C)] : [rng.pick(C), v];
+  };
+  const out = []; const n = rng.chance(MORPH_RATE.third) ? 3 : 2;
+  for (let k = 0; k < n; k++) {
+    let s; let tries = 0;
+    do { s = shape(k === 0 && rng.chance(MORPH_RATE.pluralI)); tries++; } while (out.some((o) => o.form.join('') === s.join('')) && tries < 20);
+    out.push(Object.assign({}, MORPH_INFL[k], { form: s }));
+  }
+  return out;
+}
+const startsWith = (w, b) => w.length >= b.length && b.every((s, i) => w[i] === s);
+const stemCore = (b) => (b.length > 1 && isV(b[b.length - 1]) ? b.slice(0, -1) : b); // base minus a final vowel (stem-final vowels count as ending zone)
+function morphEndings(lex, para, k) { // productive ending of inflection k in one language (most frequent; ties → shortest, then alphabetical)
+  const cnt = new Map();
+  for (const m of Object.keys(lex)) { const f = para[m].forms[k]; if (startsWith(f, lex[m])) { const e = f.slice(lex[m].length).join('|'); cnt.set(e, (cnt.get(e) || 0) + 1); } }
+  let best = null;
+  for (const [e, c] of cnt) if (!best || c > best[1] || (c === best[1] && (e.length < best[0].length || (e.length === best[0].length && e < best[0])))) best = [e, c];
+  return best ? (best[0] === '' ? [] : best[0].split('|')) : null;
+}
+// ---------- analogy (step 10b, part of morph unless { morph: true, analogy: false }) ----------
+// After a node's sound changes (own rng stream, seed·2654435761+1013): LEVELLING — a stem-irregular paradigm is rebuilt from
+// the base + the language's productive ending (chance ANALOGY_RATE.level per paradigm per node, much lower for FREQUENT core
+// meanings: frequent words keep their irregularity, man/men, be/was); EXTENSION — an alternation a→b (base tail → inflected
+// tail after the common prefix) shared by ≥ extendMin stem-irregular words spreads to a regular word whose base ends in the same
+// tail (proportional analogy a:b = c:x, chance ANALOGY_RATE.extend per eligible slot; only patterns whose inflected tail = altered
+// stem tail (≤ 3 segments of base) + the productive ending, i.e. foot:feet-type stem alternations). Each event is a hist step kind 'analogy'.
+const ANALOGY_RATE = { level: 0.2, levelFrequent: 0.03, extend: 0.3, extendMin: 2 };
+const FREQUENT = new Set(['one', 'two', 'three', 'eye', 'hand', 'foot', 'mother', 'father', 'water', 'day', 'to eat', 'to go', 'people']);
+function analogize(node, para, K, kind, arng, mkForm, snap) {
+  const E = node._E; const ms = Object.keys(para);
+  const isStem = (m, k) => !startsWith(para[m].forms[k], stemCore(para[m]._base));
+  const pats = Object.fromEntries(K.map((k) => [k, new Map()]));
+  for (const k of K) for (const m of ms) {
+    if (!isStem(m, k)) continue; const a = para[m]._base, b = para[m].forms[k];
+    let P = 0; while (P < a.length && P < b.length && a[P] === b[P]) P++;
+    const aT = a.slice(P), bT = b.slice(P); if (!aT.length || !bT.length || !E[k]) continue;
+    const eL = E[k].length; // only true stem alternations: the inflected tail = altered stem tail + the productive ending (umlaut-plural type)
+    if (bT.length <= eL || bT.slice(bT.length - eL).join('|') !== E[k].join('|') || aT.length > 3) continue;
+    const key = aT.join('|') + '>' + bT.join('|');
+    if (!pats[k].has(key)) pats[k].set(key, { aT, bT, models: [] }); pats[k].get(key).models.push(m);
+  }
+  const step = (m, sub, extra, before, base, forms) => Object.assign({ nodeId: node.id, node: node.name, rule: sub === 'level' ? 'analogy (levelling)' : 'analogy (extension)', kind: 'analogy', subtype: sub,
+    desc: sub === 'level' ? 'paradigm levelled: stem alternation replaced by base + productive ending' : 'alternation spread by proportional analogy' }, extra, snap(base, forms),
+    { before, intact: Object.fromEntries(K.map((k) => [k, startsWith(forms[k], stemCore(base))])), was: Object.fromEntries(K.map((k) => [k, startsWith(para[m].forms[k], stemCore(base))])) });
+  let level = 0, extend = 0;
+  const extended = new Set(); // extension first (models = alternations as they stand after this node's sound changes), then levelling
+  for (const m of ms) for (const k of K) { // extension
+    const base = para[m]._base; const f = para[m].forms[k];
+    if (!E[k] || !startsWith(f, base) || f.slice(base.length).join('|') !== E[k].join('|')) continue;
+    let best = null;
+    for (const pt of pats[k].values()) {
+      if (pt.models.filter((x) => x !== m).length < ANALOGY_RATE.extendMin || base.length <= pt.aT.length || !startsWith(base.slice(base.length - pt.aT.length), pt.aT)) continue;
+      if (!best || pt.models.length > best.models.length) best = pt;
+    }
+    if (!best || !arng.chance(ANALOGY_RATE.extend)) continue;
+    const nf = Object.assign({}, para[m].forms); nf[k] = mkForm(base.slice(0, base.length - best.aT.length), best.bT, kind);
+    const model = best.models.find((x) => x !== m);
+    para[m].hist = para[m].hist.concat([step(m, 'extend', { infl: k, model, modelForms: { base: fmt(para[model]._base), form: fmt(para[model].forms[k]) } }, snap(base, para[m].forms).forms, base, nf)]);
+    para[m].forms = nf; extend++; extended.add(m);
+  }
+  for (const m of ms) { // levelling
+    if (extended.has(m)) continue; const ks = K.filter((k) => isStem(m, k) && E[k]); if (!ks.length) continue;
+    if (!arng.chance(FREQUENT.has(m) ? ANALOGY_RATE.levelFrequent : ANALOGY_RATE.level)) continue;
+    const base = para[m]._base; const nf = Object.assign({}, para[m].forms);
+    for (const k of ks) nf[k] = mkForm(base.slice(), E[k], kind);
+    para[m].hist = para[m].hist.concat([step(m, 'level', { levelled: ks }, snap(base, para[m].forms).forms, base, nf)]); para[m].forms = nf; level++;
+  }
+  return { level, extend };
+}
+function addMorph(seed, root, protoStress, analogy) {
+  const rng = makeRng((seed * 3266489917 + 911) >>> 0);
+  const arng = analogy ? makeRng((seed * 2654435761 + 1013) >>> 0) : null;
+  const suf = makeSuffixes(rng, root.lexicon); const K = suf.map((s) => s.id);
+  const mkForm = (base, segs, kind) => { const w = base.concat(segs); return withStress(w, computeStress(w, kind)); };
+  const snap = (base, forms) => ({ base: fmt(base), forms: Object.fromEntries(K.map((k) => [k, fmt(forms[k])])) });
+  root.paradigm = {};
+  for (const m of Object.keys(root.lexicon)) {
+    const b = root.lexicon[m]; const forms = Object.fromEntries(suf.map((s) => [s.id, mkForm(b, s.form, protoStress)]));
+    root.paradigm[m] = { forms, hist: [Object.assign({ nodeId: root.id, node: root.name, rule: null, kind: 'proto' }, snap(b, forms))] };
+  }
+  root._E = Object.fromEntries(suf.map((s) => [s.id, s.form]));
+  const loans = [];
+  const walk = (parent, node, kind) => {
+    kind = node.rules.reduce((x, r) => (r.id === 'stress' ? r.stressRule : x), kind);
+    const pk = parent._kind || protoStress; const para = {};
+    for (const m of Object.keys(node.lexicon)) {
+      const rep = node.replaced[m]; let base, forms, hist;
+      if (rep && rep.kind === 'loan') loans.push([node, m, rep]);
+      if (rep && rep.kind === 'new') {
+        base = rep.form; forms = Object.fromEntries(K.map((k) => [k, mkForm(base, parent._E[k] || suf.find((s) => s.id === k).form, pk)]));
+        hist = [Object.assign({ nodeId: node.id, node: node.name, rule: null, kind: 'new' }, snap(base, forms))];
+      } else {
+        const src = parent.paradigm[rep && rep.kind === 'shift' ? rep.from : m]; base = parent.lexicon[rep && rep.kind === 'shift' ? rep.from : m];
+        forms = Object.assign({}, src.forms); hist = src.hist.slice();
+        if (rep && rep.kind === 'shift') hist.push(Object.assign({ nodeId: node.id, node: node.name, rule: null, kind: 'shift', from: rep.from }, snap(base, forms)));
+      }
+      node.rules.forEach((r, ri) => {
+        const nb = applyRule(r, base); const nf = {}; let ch = nb !== base;
+        for (const k of K) { nf[k] = applyRule(r, forms[k]); if (nf[k] !== forms[k]) ch = true; }
+        if (ch) hist.push(Object.assign({ nodeId: node.id, node: node.name, ri, rule: r.name, desc: r.desc }, r.wave ? { kind: 'wave' } : {}, snap(nb, nf),
+          { intact: Object.fromEntries(K.map((k) => [k, startsWith(nf[k], stemCore(nb))])), was: Object.fromEntries(K.map((k) => [k, startsWith(forms[k], stemCore(base))])) }));
+        base = nb; forms = nf;
+      });
+      para[m] = { forms, hist, _base: base };
+    }
+    node.paradigm = para; node._kind = kind;
+    const endings = () => Object.fromEntries(K.map((k) => [k, morphEndings(Object.fromEntries(Object.entries(para).map(([m, p]) => [m, p._base])), para, k)]));
+    node._E = endings();
+    if (arng) { analogize(node, para, K, kind, arng, mkForm, snap); node._E = endings(); } // step 10b
+    node.children.forEach((c) => walk(node, c, kind));
+  };
+  root.children.forEach((c) => walk(root, c, protoStress));
+  for (const [node, m, rep] of loans) { // recent loan: the donor's paradigm as it is now (the recipient's laws never touched it)
+    const dp = pathTo(root, rep.from).slice(-1)[0].paradigm[m];
+    node.paradigm[m] = { forms: Object.assign({}, dp.forms), hist: dp.hist.concat([Object.assign({ nodeId: node.id, node: node.name, rule: null, kind: 'loan', donor: rep.fromName }, snap(node.lexicon[m], dp.forms))]) };
+  }
+  for (const n of nodesOf(root)) {
+    for (const p of Object.values(n.paradigm)) delete p._base;
+    const E = Object.fromEntries(K.map((k) => [k, morphEndings(n.lexicon, n.paradigm, k)]));
+    for (const m of Object.keys(n.lexicon)) n.paradigm[m].irr = Object.fromEntries(K.map((k) => [k, morphIrr(n.lexicon[m], n.paradigm[m], k, E[k])]));
+    n.morphEnding = E; delete n._E; delete n._kind;
+  }
+  return { suffixes: suf.map((s) => ({ id: s.id, name: s.name, de: s.de, form: s.form.join('') })), infl: K };
+}
+function morphIrr(base, p, k, Ek) {
+  const f = p.forms[k];
+  if (!startsWith(f, stemCore(base))) { // stem alternation: the cause is the last sound change that broke "form = base + ending"
+    let cause = null; for (const st of p.hist) if (st.intact && st.was[k] && !st.intact[k]) cause = st;
+    return { type: 'stem', cause: cause ? { nodeId: cause.nodeId, node: cause.node, rule: cause.rule, desc: cause.desc, base: cause.base, form: cause.forms[k] } : null };
+  }
+  const full = startsWith(f, base); const e = full ? f.slice(base.length).join('|') : null;
+  if (full && Ek && e === Ek.join('|')) return null;
+  let cause = null; let prev = null; // ending allomorph: the last sound change that changed this word's ending
+  for (const st of p.hist) { const end = st.intact && st.intact[k] ? st.forms[k] : null; if (st.rule && end !== null && prev !== null && end !== prev) cause = st; if (st.forms) prev = st.forms[k]; }
+  return { type: 'ending', themeVowel: !full, ending: f.slice(full ? base.length : base.length - 1).join(''), productive: Ek ? Ek.join('') : null, cause: cause ? { nodeId: cause.nodeId, node: cause.node, rule: cause.rule, desc: cause.desc } : null };
+}
+// summary counts per family (for reports / tests)
+function morphStats(fam) {
+  const out = { nodes: 0, slots: 0, stem: 0, ending: 0, stemTraced: 0, leafSlots: 0, leafStem: 0, leafEnding: 0 };
+  const L = new Set(leavesOf(fam.tree));
+  for (const n of nodesOf(fam.tree)) { out.nodes++; for (const m of Object.keys(n.paradigm)) for (const k of fam.morph.infl) {
+    const ir = n.paradigm[m].irr[k]; out.slots++; if (L.has(n)) out.leafSlots++;
+    if (ir && ir.type === 'stem') { out.stem++; if (ir.cause) out.stemTraced++; if (L.has(n)) out.leafStem++; }
+    if (ir && ir.type === 'ending') { out.ending++; if (L.has(n)) out.leafEnding++; }
+  } }
+  return out;
+}
+
 function findParent(node, target) {
   for (const c of node.children) { if (c === target) return node; const p = findParent(c, target); if (p) return p; }
   return null;
@@ -1231,12 +1425,14 @@ function toJSON(family) {
       n.writing.borrowedFrom ? { borrowedFrom: n.writing.borrowedFrom, borrowedFromName: n.writing.borrowedFromName, nested: n.writing.nested, letters: n.writing.letters, mergers: n.writing.mergers, substitutions: n.writing.substitutions } : {}) } : {}),
     ...(n.reform ? { reform: { step: n.reform.step, map: n.reform.map, partial: n.reform.partial, meanings: n.reform.meanings.slice(), year: n.reform.year } } : {}),
     ...(n.geo ? { geo: { x: n.geo.x, y: n.geo.y } } : {}),
+    ...(n.paradigm ? { paradigm: Object.fromEntries(Object.entries(n.paradigm).map(([m, p]) => [m, Object.assign({ forms: Object.fromEntries(Object.entries(p.forms).map(([k, w]) => [k, w.join('')])), irr: p.irr }, p.hist.some((h) => h.kind === 'analogy' && h.nodeId === n.id) ? { analogy: p.hist.filter((h) => h.kind === 'analogy' && h.nodeId === n.id).map((h) => Object.assign({ subtype: h.subtype, before: h.before, after: h.forms }, h.model ? { model: h.model, infl: h.infl } : { levelled: h.levelled })) } : {})])), morphEnding: Object.fromEntries(Object.entries(n.morphEnding).map(([k, e]) => [k, e ? e.join('') : null])) } : {}),
     children: n.children.map(conv) });
   const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
   if (family.scripts) out.scripts = family.scripts;
   if (family.reforms) out.reforms = family.reforms;
   if (family.waves) out.waves = family.waves;
   if (family.geo) out.geo = family.geo;
+  if (family.morph) out.morph = family.morph;
   return out;
 }
 
@@ -1295,7 +1491,8 @@ function derivation(tree, nodeId, meaning) {
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
   buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
   SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings,
-  addGeo, makeTerrain, geoTravel, geoCostAt, geoHabitable, GEO_SIZE, GEO_RATE, GEO_COST, WAVE_GEO, geoGrid };
+  addGeo, makeTerrain, geoTravel, geoCostAt, geoHabitable, GEO_SIZE, GEO_RATE, GEO_COST, WAVE_GEO, geoGrid, GEO_STAY,
+  addMorph, makeSuffixes, morphEndings, morphIrr, morphStats, MORPH_INFL, MORPH_RATE, analogize, ANALOGY_RATE, FREQUENT };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
@@ -2412,7 +2609,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 (function () {
   const E = window.Sprachbaum;
   const T = {
-    en: { back: '← Arcade', subtitle: 'a seeded language family: one proto-language, ordered sound changes, many daughters',
+    en: { forms: 'Forms', formsTitle: 'Show word forms (plural, genitive, ...): regular sound change makes irregular forms, analogy repairs some', formsH: 'Word forms (paradigm)',
+      formsIntro: 'Sound change is regular, but it hits the base and the inflected forms in different surroundings (word end, before an ending, stressed or not), so regular change creates irregular forms, like foot / feet. Analogy works the other way: it levels irregular forms again or spreads a pattern to other words.',
+      formsHint: 'Tap a word in the cognate table to see its forms here.', slot: { base: 'base form', pl: 'plural', gen: 'genitive', acc: 'accusative' },
+      formsOf: (w, n) => `«${w}» in ${n}`, irrStem: 'irregular stem: the form no longer starts with the base', irrEnding: (e, p) => `other ending: -${e} instead of the usual -${p} (inflection class)`,
+      irrLegend: 'marked = irregular stem · dashed = other ending (inflection class)', allRegular: 'All forms are regular: base + the usual ending.',
+      whyH: 'Why irregular?', whyRegular: 'Why regular again?', chainOf: (sl, f) => `${sl} ${f}`, colLang: 'language', colRule: 'change', start: 'start',
+      brokeHere: '◀ made it irregular', levelled: '≈ levelled (analogy)', extended: (x) => `≈ extended after ${x}`, modelPair: (b, f) => `model: ${b} : ${f}`,
+      endingCause: (sl, e, p, r, n) => `${sl}: ending -${e} instead of -${p} since «${r}» (${n})`, irrDot: 'irregular forms (see the Forms panel)', slotEnding: (e) => `ending -${e}`,
+      back: '← Arcade', subtitle: 'a seeded language family: one proto-language, ordered sound changes, many daughters',
       seed: 'Seed', show: 'Show', newSeed: 'New seed', tree: 'Family tree', treeHidden: 'Tree revealed after «Check» (languages in map order, left → right)', cognates: 'Cognate table',
       cognateHint: 'Rows = meanings, columns = living (leaf) languages. Hover or tap a word to see how it developed.',
       derivHint: 'Hover or tap a word in the table to see its derivation step by step.',
@@ -2437,7 +2642,15 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botStress: (k, sure, alt, ok) => `Bot's stress rule: ${k} ${sure ? '(sure)' : `(unsure: maybe ${alt} — the data barely decide)`} ${ok ? '✓' : '✗'}`, grpInfo: (g, n) => `Highlighted: the ${n} daughter languages of ${g} (tap the proto-language to clear)`, playAll: '▶ hear the change', playTitle: 'Plays every stage of the word in order (synthetic voice, a rough approximation)', sayTitle: 'tap to hear this form', botAvg: (a, e, n) => `Bot score: ${a} % on average · ${e} of ${n} words exact`, susLine: (n, x, y, z) => `Bot suspects ${n} loan${n === 1 ? '' : 's'}: ${x} right, ${y} wrong, ${z} missed`, susTitle: 'The linguist bot suspects a loanword here: the word matches a language from another branch (almost) exactly but has rare, irregular sound correspondences with its closest sister. It only sees the word lists.', susLineTitle: '🔍 badge in the cognate table = suspected by the bot (dotted purple); dashed orange ⇠ = true loan. right = also a true loan, wrong = not a loan, missed = true loan the bot did not flag.', susBadge: (d) => ' (bot guess: from ' + d + ')',
       botGuess: 'bot', truth: 'truth', pts: 'score',
       spellLine: (nb, nw) => `✎ The bot also read the old spellings: ${nb} proto-word${nb === 1 ? '' : 's'} improved, ${nw} worse`, spellLineTitle: 'With Writing on, the bot also sees how the written languages spell their words. A spelling keeps an older pronunciation, like a dated ancestor of that language. Counted against the same bot without the spellings (same family): improved = higher score, worse = lower score.' },
-    de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
+    de: { forms: 'Formen', formsTitle: 'Zeigt die Wortformen (Mehrzahl, Genitiv, ...): regelmässiger Lautwandel macht unregelmässige Formen, Analogie repariert manche', formsH: 'Wortformen (Paradigma)',
+      formsIntro: 'Lautwandel ist regelmässig, trifft aber die Grundform und die gebeugten Formen in verschiedener Umgebung (Wortende, vor einer Endung, betont oder nicht). So entstehen aus regelmässigem Wandel unregelmässige Formen, wie Fuss / Füsse. Die Analogie wirkt umgekehrt: Sie gleicht unregelmässige Formen wieder aus oder überträgt ein Muster auf andere Wörter.',
+      formsHint: 'Tippe in der Tabelle der verwandten Wörter auf ein Wort, um hier seine Formen zu sehen.', slot: { base: 'Grundform', pl: 'Mehrzahl', gen: 'Genitiv', acc: 'Akkusativ' },
+      formsOf: (w, n) => `«${w}» in ${n}`, irrStem: 'unregelmässiger Stamm: die Form beginnt nicht mehr mit der Grundform', irrEnding: (e, p) => `andere Endung: -${e} statt der üblichen -${p} (Beugungsklasse)`,
+      irrLegend: 'markiert = unregelmässiger Stamm · gestrichelt = andere Endung (Beugungsklasse)', allRegular: 'Alle Formen sind regelmässig: Grundform + übliche Endung.',
+      whyH: 'Warum unregelmässig?', whyRegular: 'Warum wieder regelmässig?', chainOf: (sl, f) => `${sl} ${f}`, colLang: 'Sprache', colRule: 'Wandel', start: 'Anfang',
+      brokeHere: '◀ hier unregelmässig geworden', levelled: '≈ ausgeglichen (Analogie)', extended: (x) => `≈ übertragen nach Vorbild ${x}`, modelPair: (b, f) => `Vorbild: ${b} : ${f}`,
+      endingCause: (sl, e, p, r, n) => `${sl}: Endung -${e} statt -${p} seit «${r}» (${n})`, irrDot: 'unregelmässige Formen (siehe Wortformen)', slotEnding: (e) => `Endung -${e}`,
+      back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
       seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', treeHidden: 'Stammbaum wird nach «Prüfen» aufgedeckt (Sprachen in Kartenreihenfolge, links → rechts)', cognates: 'Tabelle der verwandten Wörter',
       cognateHint: 'Zeilen = Bedeutungen, Spalten = heute gesprochene Sprachen (Blätter). Fahre über ein Wort oder tippe darauf, um seine Entwicklung zu sehen.',
       derivHint: 'Fahre über ein Wort in der Tabelle oder tippe darauf, um seine Herleitung Schritt für Schritt zu sehen.',
@@ -2488,6 +2701,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     $('writing').classList.toggle('on', writingOn); $('writing').title = t('writingTitle'); $('writing').setAttribute('aria-pressed', String(writingOn));
     $('waves').classList.toggle('on', wavesOn); $('waves').title = t('wavesTitle'); $('waves').setAttribute('aria-pressed', String(wavesOn));
     $('map').classList.toggle('on', mapOn); $('map').title = t('mapTitle'); $('map').setAttribute('aria-pressed', String(mapOn));
+    $('morph').classList.toggle('on', morphOn); $('morph').title = t('formsTitle'); $('morph').setAttribute('aria-pressed', String(morphOn));
   }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
 
@@ -2498,15 +2712,17 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   let wavesOn = false; try { wavesOn = localStorage.getItem('sprachbaum-waves') === '1' || /waves=1/.test(location.hash); } catch (e) { /* no storage */ }
   // step 9c: map toggle (opt-in engine flag geo: terrain, homeland, migrations; with waves: geo wave regions)
   let mapOn = false; try { mapOn = localStorage.getItem('sprachbaum-map') === '1' || /map=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 10d: forms toggle (opt-in engine flag morph: paradigms + analogy; lexicon unchanged, so bot and puzzles are unaffected)
+  let morphOn = false; try { morphOn = localStorage.getItem('sprachbaum-morph') === '1' || /morph=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn, morph: morphOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     pz = null; // 8e fix: the old puzzle (maybe with a result) must not be rendered against the new family
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
-  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
 
 
   // ---------- step 9c: map panel (fam.geo); in puzzle mode homeland / ancestors / migrations / waves stay hidden until Check ----------
@@ -2771,16 +2987,68 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
         const lr = l.replaced && l.replaced[m]; if (lr && lr.kind === 'loan') { td.classList.add('loan'); td.title = t('loanCell')(lr.fromName); }
         const sf = bs && bs.map.get(leaves.indexOf(l) + '|' + m);
         if (sf) { td.classList.add('sus'); const bd = el('span', 'susb', '🔍'); bd.title = t('susTitle') + t('susBadge')(leaves[sf.donor].name); td.append(bd); td.title = (td.title ? td.title + ' · ' : '') + t('susTitle'); }
-        const key = { id: l.id, m };
+        const key = { id: l.id, m }; td.dataset.l = l.id; td.dataset.m = m;
+        const lp = morphOn && l.paradigm && l.paradigm[m];
+        if (lp && Object.values(lp.irr || {}).some((x) => x && x.type === 'stem')) { const d = el('span', 'irrdot', '•'); d.title = t('irrDot'); td.append(d); }
         td.addEventListener('mouseenter', () => renderDeriv(key));
         td.addEventListener('mouseleave', () => renderDeriv(pinned));
-        td.addEventListener('click', () => { pinned = key; document.querySelectorAll('td.hot').forEach((x) => x.classList.remove('hot')); td.classList.add('hot'); renderDeriv(key); });
+        td.addEventListener('click', () => { pinned = key; document.querySelectorAll('td.hot').forEach((x) => x.classList.remove('hot')); td.classList.add('hot'); renderDeriv(key); renderForms(); });
         if (pinned && pinned.id === l.id && pinned.m === m) td.classList.add('hot');
         tr.append(td);
       }
       tb.append(tr);
     }
     tab.append(tb);
+  }
+
+
+  // ---------- step 10d: paradigm panel + «Why irregular?» chain (node.paradigm[m] = { forms, hist, irr }) ----------
+  function renderForms() {
+    const sec = $('secForms'); sec.hidden = !(morphOn && fam && fam.tree.paradigm); if (sec.hidden) return;
+    const box = $('formsBody'); box.textContent = '';
+    const key = pinned; const n = key && nodeById(key.id); const P = n && n.paradigm && n.paradigm[key.m];
+    if (!P) { box.append(el('div', 'meta', t('formsHint'))); return; }
+    const sl = t('slot'); const slotName = (k) => sl[k] || k; const infl = fam.morph.infl;
+    const PP = fam.tree.paradigm[key.m]; const irr = P.irr || {};
+    box.append(el('h3', null, t('formsOf')(mean(key.m), n.name)));
+    const tab = el('table', 'ptab'); const hr = el('tr'); hr.append(el('th', null, ''), el('th', null, '*' + t('proto')), el('th', 'sel', n.name)); const th = el('thead'); th.append(hr); tab.append(th);
+    const tb = el('tbody');
+    const row = (lab, pf, f, ir) => { const tr = el('tr'); tr.append(el('td', 'm', lab), el('td', 'p ipa', pf ? '*' + pf : '–'));
+      const td = el('td', 'ipa pf' + (ir ? (ir.type === 'stem' ? ' irr' : ' irrE') : ''), f);
+      if (ir) td.title = ir.type === 'stem' ? t('irrStem') : t('irrEnding')(ir.ending, ir.productive);
+      tr.append(td); tb.append(tr); };
+    row(sl.base, PP && E.fmt(fam.tree.lexicon[key.m]), E.fmt(n.lexicon[key.m]), null);
+    for (const k of infl) row(slotName(k) + ' (-' + (fam.morph.suffixes.find((x) => x.id === k) || {}).form + ')', PP && PP.forms[k] && E.fmt(PP.forms[k]), P.forms[k] ? E.fmt(P.forms[k]) : '–', irr[k]);
+    tab.append(tb); const sc = el('div', 'scroll'); sc.append(tab); box.append(sc);
+    const anyIrr = infl.some((k) => irr[k]);
+    box.append(el('div', 'meta', anyIrr ? t('irrLegend') : t('allRegular')));
+    for (const k of infl) { const ir = irr[k]; if (ir && ir.type === 'ending' && ir.cause) box.append(el('div', 'meta', t('endingCause')(slotName(k), ir.ending, ir.productive, rn(ir.cause.rule), ir.cause.node))); }
+    // chains: stem-irregular slots, and slots an analogy step touched (levelled = repaired)
+    const H = P.hist || []; const touches = (h, k) => h.kind === 'analogy' && ((h.levelled || []).includes(k) || h.infl === k);
+    for (const k of infl) {
+      const ir = irr[k]; const stem = ir && ir.type === 'stem'; const ana = H.some((h) => touches(h, k)); if (!stem && !ana) continue;
+      const wrap = el('div', 'why'); wrap.append(el('h3', null, (stem ? t('whyH') : t('whyRegular')) + ' ' + t('chainOf')(slotName(k), P.forms[k] ? E.fmt(P.forms[k]) : '')));
+      const ct = el('table', 'wtab'); const h2 = el('tr'); h2.append(el('th', null, t('colLang')), el('th', null, t('colRule')), el('th', null, sl.base), el('th', null, slotName(k))); const ch = el('thead'); ch.append(h2); ct.append(ch);
+      const cb = el('tbody');
+      H.forEach((h, i) => {
+        const prev = i ? H[i - 1] : null; const fb = h.forms && h.forms[k];
+        if (prev && h.kind !== 'analogy' && h.base === prev.base && fb === (prev.forms && prev.forms[k])) return;
+        if (prev && h.kind === 'analogy' && !touches(h, k)) return;
+        const tr = el('tr', h.kind === 'analogy' ? 'ana' : null);
+        tr.append(el('td', null, h.node));
+        const rc = el('td', 'rr');
+        if (!prev) rc.textContent = h.kind === 'proto' ? '*' + t('proto') : t('start');
+        else if (h.kind === 'analogy') { rc.append(el('span', 'anl', h.subtype === 'extend' ? t('extended')('«' + mean(h.model) + '»') : t('levelled'))); if (h.subtype === 'extend' && h.modelForms) rc.append(el('span', 'mdl', t('modelPair')(h.modelForms.base, h.modelForms.form))); rc.title = h.desc || ''; }
+        else { rc.textContent = rn(h.rule); if (h.desc) rc.title = rd(h.desc); }
+        const wasOk = !prev || !prev.intact || prev.intact[k] !== false; const cause = (stem && ir.cause && ir.cause.nodeId === h.nodeId && ir.cause.rule === h.rule) || (prev && wasOk && h.intact && h.intact[k] === false); // every intact → broken step (a levelled form can break again)
+        if (cause) { tr.classList.add('broke'); rc.append(el('span', 'brk', t('brokeHere'))); }
+        tr.append(rc);
+        const cell = (a, b) => { const td = el('td', 'ipa'); if (a != null && a !== b) { td.append(el('span', 'old', a), document.createTextNode(' → ')); } td.append(el('b', null, b || '–')); return td; };
+        tr.append(cell(prev && prev.base, h.base), cell(prev && prev.forms && prev.forms[k], fb));
+        cb.append(tr);
+      });
+      ct.append(cb); const s2 = el('div', 'scroll'); s2.append(ct); wrap.append(s2); box.append(wrap);
+    }
   }
 
   // ---------- voice (2026-12-06): synth.js formant synthesizer, WebAudio playback ----------
@@ -3076,6 +3344,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   $('contact').addEventListener('click', () => { contactOn = !contactOn; try { localStorage.setItem('sprachbaum-contact', contactOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('writing').addEventListener('click', () => { writingOn = !writingOn; try { localStorage.setItem('sprachbaum-writing', writingOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('map').addEventListener('click', () => { mapOn = !mapOn; try { localStorage.setItem('sprachbaum-map', mapOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
+  $('morph').addEventListener('click', () => { morphOn = !morphOn; try { localStorage.setItem('sprachbaum-morph', morphOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('waves').addEventListener('click', () => { wavesOn = !wavesOn; try { localStorage.setItem('sprachbaum-waves', wavesOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('lang-en').addEventListener('click', () => setLang('en'));
   $('lang-de').addEventListener('click', () => setLang('de'));
