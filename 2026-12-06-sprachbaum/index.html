@@ -29,6 +29,7 @@ ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:1.1rem; }
 ul.tree { padding-left:0; }
 ul.tree ul { border-left:2px solid var(--line); margin-left:.45rem; }
 ul.tree li { position:relative; padding:.15rem 0 .15rem .5rem; }
+ul.tree.flat { display:flex; flex-wrap:wrap; gap:.2rem .4rem; } ul.tree.flat li { padding:.15rem 0; } ul.tree.flat .node { border-color:var(--line); cursor:default; }
 ul.tree ul > li::before { content:""; position:absolute; left:-1.1rem; top:1rem; width:1.4rem; border-top:2px solid var(--line); }
 .node { display:inline-flex; gap:.4rem; align-items:baseline; padding:.15rem .5rem; border-radius:6px; border:1px solid transparent; cursor:pointer; background:none; text-align:left; }
 .node:hover { border-color:var(--line); }
@@ -2178,7 +2179,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   const E = window.Sprachbaum;
   const T = {
     en: { back: '← Arcade', subtitle: 'a seeded language family: one proto-language, ordered sound changes, many daughters',
-      seed: 'Seed', show: 'Show', newSeed: 'New seed', tree: 'Family tree', cognates: 'Cognate table',
+      seed: 'Seed', show: 'Show', newSeed: 'New seed', tree: 'Family tree', treeHidden: 'Tree revealed after «Check» (languages in map order, left → right)', cognates: 'Cognate table',
       cognateHint: 'Rows = meanings, columns = living (leaf) languages. Hover or tap a word to see how it developed.',
       derivHint: 'Hover or tap a word in the table to see its derivation step by step.',
       rulesOf: (n) => `Sound changes of ${n}`, rulesProto: (n) => `${n} — the proto-language`,
@@ -2203,7 +2204,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       botGuess: 'bot', truth: 'truth', pts: 'score',
       spellLine: (nb, nw) => `✎ The bot also read the old spellings: ${nb} proto-word${nb === 1 ? '' : 's'} improved, ${nw} worse`, spellLineTitle: 'With Writing on, the bot also sees how the written languages spell their words. A spelling keeps an older pronunciation, like a dated ancestor of that language. Counted against the same bot without the spellings (same family): improved = higher score, worse = lower score.' },
     de: { back: '← Arcade', subtitle: 'eine Sprachfamilie aus einem Seed: eine Ursprache, geordnete Lautwandel, viele Tochtersprachen',
-      seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', cognates: 'Tabelle der verwandten Wörter',
+      seed: 'Seed', show: 'Zeigen', newSeed: 'Neuer Seed', tree: 'Stammbaum', treeHidden: 'Stammbaum wird nach «Prüfen» aufgedeckt (Sprachen in Kartenreihenfolge, links → rechts)', cognates: 'Tabelle der verwandten Wörter',
       cognateHint: 'Zeilen = Bedeutungen, Spalten = heute gesprochene Sprachen (Blätter). Fahre über ein Wort oder tippe darauf, um seine Entwicklung zu sehen.',
       derivHint: 'Fahre über ein Wort in der Tabelle oder tippe darauf, um seine Herleitung Schritt für Schritt zu sehen.',
       rulesOf: (n) => `Lautwandel von ${n}`, rulesProto: (n) => `${n} – die Ursprache`,
@@ -2398,9 +2399,14 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       if (n.children.length) { const sub = el('ul'); n.children.forEach((c) => sub.append(build(c))); li.append(sub); }
       return li;
     };
-    ul.append(build(fam.tree));
+    // 8e+: in puzzle mode the tree stays hidden until Check (it would give away the «Welle oder Erbe?» answers and the subgroups):
+    // only the leaf languages as a flat row in map order + a note; inner nodes, edges, script/reform notes come back after Check
+    const hideTree = mode === 'puzzle' && !(pz && pz.result); ul.classList.toggle('flat', hideTree);
+    let th = $('treeHidden'); if (!th) { th = el('div', 'meta'); th.id = 'treeHidden'; ul.before(th); } th.textContent = hideTree ? t('treeHidden') : ''; th.hidden = !hideTree;
+    if (hideTree) for (const l of E.leavesOf(fam.tree)) { const li = el('li'); const b = el('button', 'node leaf'); b.append(el('span', 'nm', l.name)); li.append(b); ul.append(li); }
+    else ul.append(build(fam.tree));
     let sm = $('scriptMeta'); if (!sm) { sm = el('div', 'meta'); sm.id = 'scriptMeta'; ul.after(sm); }
-    sm.textContent = ''; for (const x of fam.scripts || []) { const sn = t('scriptName')[x.map] || x.map;
+    sm.textContent = ''; if (hideTree) return; for (const x of fam.scripts || []) { const sn = t('scriptName')[x.map] || x.map;
       if (!x.borrowedFrom) { sm.append(el('div', null, t('scriptMeta')(x.nodeName, sn, x.step, x.rules))); continue; }
       // step 7f web: borrowed script, merged letters, substitutions, nested script change
       sm.append(el('div', 'bwmeta', t('borrowMeta')(x.nodeName, x.borrowedFromName, sn, x.step, x.rules)));
@@ -2584,7 +2590,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     try { history.replaceState(null, '', '#seed=' + fam.seed + (mode === 'puzzle' && pz ? '&puzzle=' + encodeURIComponent(pz.meaning) : '')); } catch (e) { /* file:// */ }
   }
   function setMode(m, meaning) {
-    mode = m; document.body.classList.toggle('pz', m === 'puzzle');
+    mode = m; document.body.classList.toggle('pz', m === 'puzzle'); if (m !== 'puzzle') renderTree(); // 8e+: tree back when leaving puzzle mode
     $('mode-ex').classList.toggle('on', m === 'explore'); $('mode-pz').classList.toggle('on', m === 'puzzle');
     if (m === 'puzzle') startPuzzle(meaning); else setHash();
   }
@@ -2604,6 +2610,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   }
   function renderPuzzle() {
     const sec = $('secPuzzle'); sec.textContent = '';
+    renderTree(); // 8e+: flat leaf list before Check, full tree after
     if (!pz) return;
     const z = pz.puzzle; const st = getStats();
     const top = el('div', 'toprow'); top.append(el('h2', null, pt('title')(mean(z.meaning))));
@@ -2654,7 +2661,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     if (pz.hints >= 1) hl.append(el('li', null, pt('h1')(z.hints.length)));
     if (pz.hints >= 2) {
       const li = el('li', null, pt('h2')(z.hints.branch.leaf)); const ol = el('ol', 'sm');
-      z.hints.branch.rules.forEach((r) => { const x = el('li'); x.append(el('b', null, rn(r.name) + ': '), el('span', 'ipa', rd(r.desc)), el('span', null, ` (${r.node})`)); ol.append(x); });
+      z.hints.branch.rules.forEach((r) => { const x = el('li'); x.append(el('b', null, rn(r.name) + ': '), el('span', 'ipa', rd(r.desc))); if (pz.result) x.append(el('span', null, ` (${r.node})`)); ol.append(x); }); // 8e+: ancestor names only after Check
       li.append(ol); hl.append(li);
     }
     if (pz.hints >= 3) {
