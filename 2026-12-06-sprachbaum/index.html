@@ -106,6 +106,12 @@ body.pz { padding-bottom:2rem; }
 #deriv .step.loan .rn { color:#b5651d; font-weight:600; }
 #contact.on { background:#b5651d; color:#fff; }
 #writing.on { background:#5a4a8a; color:#fff; }
+#map.on { background:#6b5a2e; color:#fff; }
+#mapSvg { display:block; width:100%; max-width:760px; height:auto; border:1px solid var(--line); border-radius:6px; background:#9cc3da; }
+#mapSvg .lang text { pointer-events:none; }
+#mapLegend { display:flex; flex-wrap:wrap; gap:.2rem .8rem; font-size:.75rem; margin-top:.4rem; }
+#mapLegend .lgi { display:inline-flex; align-items:center; gap:.3rem; }
+#mapLegend .sw { display:inline-block; min-width:.9rem; height:.9rem; border-radius:3px; text-align:center; line-height:.9rem; font-size:.8rem; color:#5a3a22; }
 #waves.on { background:#2e7d9a; color:#fff; }
 #isoMap { display:grid; gap:2px 3px; align-items:end; min-width:max-content; padding-bottom:.3rem; }
 #isoMap .isoL { font-size:.72rem; font-weight:600; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:.15rem .1rem; border-bottom:2px solid var(--line); cursor:pointer; }
@@ -172,7 +178,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <button id="go" data-t="show"></button>
     <button id="rnd" data-t="newSeed"></button>
     <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
-    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
+    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="map" data-t="map"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
   </div>
 </header>
 <main>
@@ -186,6 +192,12 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <h2 id="rulesTitle"></h2>
     <div id="rulesMeta" class="meta"></div>
     <ol id="rules" class="rules"></ol>
+  </section>
+  <section class="wide" id="secMap" hidden>
+    <h2 data-t="mapH"></h2>
+    <div id="mapMeta" class="meta"></div>
+    <svg id="mapSvg" xmlns="http://www.w3.org/2000/svg" role="img"></svg>
+    <div id="mapLegend"></div>
   </section>
   <section class="wide" id="secWaves" hidden>
     <h2 data-t="wavesH"></h2>
@@ -733,14 +745,118 @@ function buildFamily(seed, opts) {
     delete n._used; delete n._stressKind; n.children.forEach(walk);
   };
   walk(root);
-  const waves = opts.waves ? addWaves(seed, root) : null; // step 8a: before contact/writing (they see the wave-changed words)
+  // step 9b: with geo + waves the map is made first (positions depend only on the tree shape + geo's own rng, so they are the
+  // same as in 9a) and the waves spread over it by travel cost instead of leaf order
+  const geoEarly = opts.geo && opts.waves ? addGeo(seed, root) : null;
+  const waves = opts.waves ? addWaves(seed, root, geoEarly) : null; // step 8a: before contact/writing (they see the wave-changed words)
   const contacts = opts.contact ? addContact(seed, root) : [];
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
   if (waves) fam.waves = waves;
   if (opts.writing) fam.scripts = addWriting(seed, root);
   if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
+  if (opts.geo) fam.geo = geoEarly || addGeo(seed, root); // step 9a: purely additive (positions only), own rng stream
   return fam;
+}
+// ---------- geography (step 9a, opt-in: buildFamily(seed, { geo: true })) ----------
+// Small procedural map (GEO_SIZE w×h, two-octave value noise + coastal falloff → sea '~' / plains '.' / hills 'h' / mountains '^',
+// 1-2 rivers flowing downhill to the sea). The proto-language gets a homeland on the largest habitable landmass; every split is
+// a migration: each daughter settles a free habitable cell (plains/hills, never sea/mountains) at roughly a travel distance R
+// (by depth) from its parent, preferring plains and river banks and keeping away from the languages alive at that time.
+// Positions: node.geo = { x, y } (leaf positions = final map). Purely additive, own rng stream: everything else is unchanged.
+const GEO_SIZE = { w: 24, h: 16 };
+const GEO_RATE = { sea: 0.32, plains: 0.38, hills: 0.18, reach: { 1: 7, 2: 4.5, 3: 3 }, maxReach: 2 };
+const GEO_COST = { '.': 1, h: 2, '^': 6, '~': Infinity };
+function geoCostAt(geo, x, y) { const t = geo.rows[y][x]; const c = GEO_COST[t]; return geo.river[y * geo.w + x] && t !== '~' ? Math.min(c, 0.8) : c; }
+function geoHabitable(geo, x, y) { const t = geo.rows[y][x]; return t === '.' || t === 'h'; }
+// travel cost from (x0, y0) to every cell (Dijkstra, 4-neighbours, cost of the entered cell)
+function geoTravel(geo, x0, y0) {
+  const { w, h } = geo; const d = new Array(w * h).fill(Infinity); const done = new Array(w * h).fill(false);
+  d[y0 * w + x0] = 0;
+  for (;;) {
+    let bi = -1; for (let i = 0; i < w * h; i++) if (!done[i] && d[i] < Infinity && (bi < 0 || d[i] < d[bi])) bi = i;
+    if (bi < 0) break; done[bi] = true; const bx = bi % w, by = (bi - bx) / w;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = bx + dx, y = by + dy; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const c = d[bi] + geoCostAt(geo, x, y); if (c < d[y * w + x]) d[y * w + x] = c;
+    }
+  }
+  return d;
+}
+function makeTerrain(rng) {
+  const { w, h } = GEO_SIZE;
+  const lattice = (sp) => { const gw = Math.ceil(w / sp) + 2, gh = Math.ceil(h / sp) + 2; const g = []; for (let i = 0; i < gw * gh; i++) g.push(rng.next()); return { sp, gw, g }; };
+  const sample = (L, x, y) => { const fx = x / L.sp, fy = y / L.sp; const ix = Math.floor(fx), iy = Math.floor(fy); const s = (t) => t * t * (3 - 2 * t);
+    const tx = s(fx - ix), ty = s(fy - iy); const v = (a, b) => L.g[b * L.gw + a];
+    return (v(ix, iy) * (1 - tx) + v(ix + 1, iy) * tx) * (1 - ty) + (v(ix, iy + 1) * (1 - tx) + v(ix + 1, iy + 1) * tx) * ty; };
+  const L1 = lattice(6), L2 = lattice(3);
+  const elev = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const edge = Math.min(x, y, w - 1 - x, h - 1 - y); // 0 at the border
+    elev.push(0.65 * sample(L1, x, y) + 0.35 * sample(L2, x, y) - 0.45 * Math.max(0, 1 - edge / 3.5));
+  }
+  const sorted = elev.slice().sort((a, b) => a - b); const q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  const tSea = q(GEO_RATE.sea), tPl = q(GEO_RATE.sea + GEO_RATE.plains), tHi = q(GEO_RATE.sea + GEO_RATE.plains + GEO_RATE.hills);
+  const rows = []; for (let y = 0; y < h; y++) { let r = ''; for (let x = 0; x < w; x++) { const e = elev[y * w + x]; r += e < tSea ? '~' : e < tPl ? '.' : e < tHi ? 'h' : '^'; } rows.push(r); }
+  const geo = { w, h, rows, river: new Array(w * h).fill(false), rivers: [] };
+  // rivers: from a random mountain/hill cell downhill (lowest unvisited 4-neighbour) until the sea
+  const nR = rng.int(1, 2); const highs = []; for (let i = 0; i < w * h; i++) if ('^h'.includes(rows[Math.floor(i / w)][i % w])) highs.push(i);
+  for (let k = 0; k < nR && highs.length; k++) {
+    let i = highs[Math.floor(rng.next() * highs.length)]; const path = []; const seen = new Set();
+    for (let s = 0; s < 60; s++) {
+      const x = i % w, y = (i - x) / w; path.push([x, y]); seen.add(i);
+      if (rows[y][x] === '~') break;
+      let best = -1; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx; if (!seen.has(j) && (best < 0 || elev[j] < elev[best])) best = j; }
+      if (best < 0) break; i = best;
+    }
+    if (path.length >= 4 && rows[path[path.length - 1][1]][path[path.length - 1][0]] === '~') { geo.rivers.push(path); for (const [x, y] of path) geo.river[y * w + x] = true; }
+  }
+  return geo;
+}
+function addGeo(seed, root) {
+  const rng = makeRng((seed * 2246822519 + 503) >>> 0);
+  let geo = null; let comp = null;
+  for (let tries = 0; tries < 20; tries++) { // largest connected habitable landmass must hold the family comfortably
+    geo = makeTerrain(rng); const { w, h } = geo; const lab = new Array(w * h).fill(-1); let best = [];
+    for (let i = 0; i < w * h; i++) {
+      if (lab[i] >= 0 || !geoHabitable(geo, i % w, (i - i % w) / w)) continue;
+      const cc = []; const st = [i]; lab[i] = i;
+      while (st.length) { const j = st.pop(); cc.push(j); const x = j % w, y = (j - x) / w;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const k = ny * w + nx; if (lab[k] < 0 && geoHabitable(geo, nx, ny)) { lab[k] = i; st.push(k); } } }
+      if (cc.length > best.length) best = cc;
+    }
+    comp = best; if (comp.length >= 60) break;
+  }
+  const { w } = geo;
+  // homeland: a plains cell of the main landmass, preferring inland cells (away from the coast) and river banks
+  const coastD = (x, y) => { let m = 99; for (let yy = 0; yy < geo.h; yy++) for (let xx = 0; xx < w; xx++) if (geo.rows[yy][xx] === '~') m = Math.min(m, Math.abs(xx - x) + Math.abs(yy - y)); return m; };
+  let home = null; let hs = -Infinity;
+  for (const i of comp) { const x = i % w, y = (i - x) / w; const s = (geo.rows[y][x] === '.' ? 1 : 0) + Math.min(coastD(x, y), 4) * 0.4 + (geo.river[i] ? 0.6 : 0) + rng.next() * 1.5;
+    if (s > hs) { hs = s; home = { x, y }; } }
+  root.geo = { x: home.x, y: home.y };
+  const alive = new Map([[root.id, root.geo]]); const moves = [];
+  const queue = [root];
+  while (queue.length) {
+    const n = queue.shift(); if (!n.children.length) continue;
+    alive.delete(n.id); const dist = geoTravel(geo, n.geo.x, n.geo.y);
+    for (const c of n.children) {
+      const R = GEO_RATE.reach[c.depth] || 3; let best = null; let bs = -Infinity;
+      const taken = new Set([...alive.values()].map((p) => p.y * w + p.x));
+      for (let pass = 0; pass < 2 && !best; pass++) for (let i = 0; i < w * geo.h; i++) {
+        const x = i % w, y = (i - x) / w;
+        if (!geoHabitable(geo, x, y) || taken.has(i) || dist[i] === Infinity || (pass === 0 && dist[i] > GEO_RATE.maxReach * R)) continue;
+        let md = 6; for (const p of alive.values()) md = Math.min(md, Math.hypot(p.x - x, p.y - y));
+        const s = -Math.abs(dist[i] - R) * 0.6 + Math.min(md, 4) * 0.8 + (geo.rows[y][x] === '.' ? 0.5 : 0) + (geo.river[i] ? 0.8 : 0) + rng.next() * 0.5 - (pass ? dist[i] : 0);
+        if (s > bs) { bs = s; best = { x, y }; }
+      }
+      c.geo = best; alive.set(c.id, best);
+      moves.push({ from: n.id, to: c.id, cost: Math.round(dist[best.y * w + best.x] * 10) / 10 });
+      queue.push(c);
+    }
+  }
+  return { w: geo.w, h: geo.h, rows: geo.rows, rivers: geo.rivers, homeland: { x: home.x, y: home.y }, moves };
 }
 // ---------- writing & spelling fossils (step 7a, opt-in: buildFamily(seed, { writing: true })) ----------
 // 1-3 nodes (inner or leaf, never one inside another's subtree) adopt a script at step k of their own rule list (k = 0 → before
@@ -994,7 +1110,11 @@ function addBorrowedScripts(seed, root, scripts) {
 // all its descendants are then re-evolved, so later languages inherit the wave change. Inserted rule = copy of r with
 // { wave: true, origin, originName }. Own rng stream; tree shape, names and the non-wave rules stay as with waves off.
 const WAVE_RATE = { events: [1, 3], span: [1, 3], minHits: 2, cross: 0.75 };
-function addWaves(seed, root) {
+// step 9b: geography-driven waves (geo + waves). The run = the k nearest living leaves outside O by travel cost from O's
+// language area (min over O's leaves' cells; mountains 6, sea impassable), only those within WAVE_GEO.maxCost; ties by leaf order.
+const WAVE_GEO = { maxCost: 8 };
+function geoGrid(g) { const geo = Object.assign({}, g, { river: new Array(g.w * g.h).fill(false) }); for (const r of g.rivers) for (const [x, y] of r) geo.river[y * g.w + x] = true; return geo; }
+function addWaves(seed, root, geoFam) {
   const rng = makeRng((seed * 1597334677 + 307) >>> 0);
   const parentOf = new Map(); nodesOf(root).forEach((n) => n.children.forEach((c) => parentOf.set(c, n)));
   const L = leavesOf(root); const ix = new Map(L.map((l, i) => [l, i]));
@@ -1007,16 +1127,26 @@ function addWaves(seed, root) {
   const out = []; const nEv = rng.int(WAVE_RATE.events[0], WAVE_RATE.events[1]); const usedO = new Set();
   const inside = (anc, i) => !!anc && leavesOf(anc).includes(L[i]);
   const boundaryDirs = (n) => { const [a, b] = span(n); const p = parentOf.get(n); return [-1, 1].filter((d) => { const i = d < 0 ? a - 1 : b + 1; return i >= 0 && i < L.length && !inside(p, i); }); };
+  // 9b geo mode: travel cost from a node's area (its leaves' cells) to every leaf
+  const G = geoFam ? geoGrid(geoFam) : null; const travCache = new Map(); const areaCost = new Map();
+  const trav = (l) => { if (!travCache.has(l)) travCache.set(l, geoTravel(G, l.geo.x, l.geo.y)); return travCache.get(l); };
+  const costFrom = (n) => { if (!areaCost.has(n)) { const area = leavesOf(n); const m = new Map();
+    for (const l of L) m.set(l, Math.min(...area.map((a) => trav(a)[l.geo.y * G.w + l.geo.x]))); areaCost.set(n, m); } return areaCost.get(n); };
+  const geoPool = (n, cross) => { const own = new Set(leavesOf(n)); const p = parentOf.get(n); const c = costFrom(n);
+    return L.filter((l) => !own.has(l) && (!cross || !inside(p, ix.get(l))) && c.get(l) <= WAVE_GEO.maxCost).sort((x, y) => c.get(x) - c.get(y) || ix.get(x) - ix.get(y)); };
   for (let tries = 0; out.length < nEv && tries < 25; tries++) {
     let cands = nodesOf(root).filter((n) => n !== root && !usedO.has(n) && n.rules.some((r) => !r.wave && r.id !== 'stress'));
     // most waves cross a branch boundary (the first neighbour is not inside the origin's parent = real conflict with the tree)
-    const cross = rng.chance(WAVE_RATE.cross); if (cross) cands = cands.filter((n) => boundaryDirs(n).length);
+    const cross = rng.chance(WAVE_RATE.cross); if (cross) cands = cands.filter((n) => (G ? geoPool(n, true).length : boundaryDirs(n).length));
     if (!cands.length) continue;
     const O = rng.pick(cands); const ri = rng.pick(O.rules.map((r, i) => i).filter((i) => !O.rules[i].wave && O.rules[i].id !== 'stress'));
     const r = O.rules[ri]; const t0 = ruleTime(O, ri); const [a, b] = span(O); const k = rng.int(WAVE_RATE.span[0], WAVE_RATE.span[1]);
-    let dirs = rng.chance(0.5) ? [-1, 1] : [1, -1]; if (cross) dirs = dirs.filter((d) => boundaryDirs(O).includes(d));
     let run = [];
-    for (const d of dirs) { run = []; for (let j = 1; j <= k; j++) { const i = d < 0 ? a - j : b + j; if (i < 0 || i >= L.length) break; run.push(i); } if (run.length) break; }
+    if (G) run = geoPool(O, cross).slice(0, k).map((l) => ix.get(l)); // 9b: nearest by travel cost, too far = not reached
+    else {
+      let dirs = rng.chance(0.5) ? [-1, 1] : [1, -1]; if (cross) dirs = dirs.filter((d) => boundaryDirs(O).includes(d));
+      for (const d of dirs) { run = []; for (let j = 1; j <= k; j++) { const i = d < 0 ? a - j : b + j; if (i < 0 || i >= L.length) break; run.push(i); } if (run.length) break; }
+    }
     if (!run.length) continue;
     const inRun = new Set(run); const targets = [];
     for (const i of run) { // nearest first; the wave stops at the first language it cannot reach (keeps the isogloss contiguous)
@@ -1036,13 +1166,17 @@ function addWaves(seed, root) {
       if (best === null) break;
       const time = insTime(T, best); const wr = Object.assign({}, r, { wave: true, origin: O.id, originName: O.name, time });
       T.rules.splice(best, 0, wr); relex(T);
-      hit.push({ node: T.id, nodeName: T.name, step: best, time, _rule: wr, _node: T });
+      const h = { node: T.id, nodeName: T.name, step: best, time, _rule: wr, _node: T };
+      if (G) h.cost = Math.round(Math.max(...leavesOf(T).map((l) => costFrom(O).get(l))) * 10) / 10; // 9b: farthest leaf's travel cost
+      hit.push(h);
     }
     if (!hit.length) continue;
     usedO.add(O);
     const leafIds = [...leavesOf(O), ...hit.flatMap((h) => leavesOf(h._node))].sort((x, y) => ix.get(x) - ix.get(y)).map((l) => l.id);
-    out.push({ rule: r.name, ruleId: r.id, desc: r.desc, origin: O.id, originName: O.name, originStep: ri, _o: O, _r: r, time: t0, cross: !!cross,
-      langs: hit.map((h) => h.node), langNames: hit.map((h) => h.nodeName), targets: hit, leaves: leafIds });
+    const ev = { rule: r.name, ruleId: r.id, desc: r.desc, origin: O.id, originName: O.name, originStep: ri, _o: O, _r: r, time: t0, cross: !!cross,
+      langs: hit.map((h) => h.node), langNames: hit.map((h) => h.nodeName), targets: hit, leaves: leafIds };
+    if (G) ev.geo = true;
+    out.push(ev);
   }
   // final step indices (a later wave into the same node shifts earlier insert positions)
   for (const w of out) { w.originStep = w._o.rules.indexOf(w._r); delete w._o; delete w._r; }
@@ -1093,11 +1227,13 @@ function toJSON(family) {
     ...(n.spelling ? { spelling: Object.assign({}, n.spelling) } : {}), ...(n.writing ? { writing: Object.assign({ step: n.writing.step, map: n.writing.map, year: n.writing.year },
       n.writing.borrowedFrom ? { borrowedFrom: n.writing.borrowedFrom, borrowedFromName: n.writing.borrowedFromName, nested: n.writing.nested, letters: n.writing.letters, mergers: n.writing.mergers, substitutions: n.writing.substitutions } : {}) } : {}),
     ...(n.reform ? { reform: { step: n.reform.step, map: n.reform.map, partial: n.reform.partial, meanings: n.reform.meanings.slice(), year: n.reform.year } } : {}),
+    ...(n.geo ? { geo: { x: n.geo.x, y: n.geo.y } } : {}),
     children: n.children.map(conv) });
   const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
   if (family.scripts) out.scripts = family.scripts;
   if (family.reforms) out.reforms = family.reforms;
   if (family.waves) out.waves = family.waves;
+  if (family.geo) out.geo = family.geo;
   return out;
 }
 
@@ -1155,7 +1291,8 @@ function derivation(tree, nodeId, meaning) {
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
   buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
-  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings };
+  SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings,
+  addGeo, makeTerrain, geoTravel, geoCostAt, geoHabitable, GEO_SIZE, GEO_RATE, GEO_COST, WAVE_GEO, geoGrid };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
@@ -1333,8 +1470,19 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
   // the only thing the solver gets: leaf names + their plain word lists (segments + observed stress)
   function observe(fam) {
-    return { meanings: fam.meanings.slice(), languages: E.leavesOf(fam.tree).map((l) => ({ name: l.name,
+    const out = { meanings: fam.meanings.slice(), languages: E.leavesOf(fam.tree).map((l) => ({ name: l.name,
       words: Object.fromEntries(fam.meanings.map((m) => [m, { segs: l.lexicon[m].slice(), stress: l.lexicon[m].stress }])) })) };
+    // step 9d: the map of the LIVING languages is observable (terrain grid + leaf positions) - never homeland, moves, ancestors'
+    // positions or fam.waves. Without fam.geo the output is exactly as before.
+    if (!fam.geo) return out;
+    out.map = { w: fam.geo.w, h: fam.geo.h, rows: fam.geo.rows.slice(), rivers: fam.geo.rivers.map((r) => r.map((c) => c.slice())) };
+    E.leavesOf(fam.tree).forEach((l, i) => { out.languages[i].pos = { x: l.geo.x, y: l.geo.y }; });
+    return out;
+  }
+  // step 9d: leaf × leaf travel-cost matrix from the observed map (engine's terrain costs), null without a map
+  function geoCostMatrix(data) {
+    if (!data.map || !data.languages.every((l) => l.pos)) return null;
+    const G = E.geoGrid(data.map); return data.languages.map((a) => { const d = E.geoTravel(G, a.pos.x, a.pos.y); return data.languages.map((b) => d[b.pos.y * G.w + b.pos.x]); });
   }
 
   // feature-weighted segment distance (symmetric, 0..1.2)
@@ -1489,10 +1637,12 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   // inferred clade (overlaps without nesting) yet CONTIGUOUS on the map (no other member between its first and last leaf).
   // Only if exactly one state qualifies: its leaves get their change cost scaled by alpha (cheap to gain → not pushed to
   // the root). Uses only leaf forms + inferred clades + leaf order; never fam.waves or the true tree.
-  function waveScale(col, members, clades, alpha, realN) {
+  // 9d: geo = { C (leaf × leaf travel cost), thr, knn } → "contiguous" becomes "compact on the map": mean pairwise travel cost
+  // ≤ thr, or (knn) the set = one member + its |L|-1 nearest leaves (among this column's members). Without geo: 8d leaf order.
+  function waveScale(col, members, clades, alpha, realN, geo) {
     // realN (solve7): members >= realN are spelling pseudo-leaves - left out of the wave test, their scale stays 1
     if (realN !== undefined && members.some((g) => g >= realN)) { const keep = members.map((g, j) => j).filter((j) => members[j] < realN);
-      const sub = waveScale(keep.map((j) => col[j]), keep.map((j) => members[j]), clades, alpha); const full = new Array(members.length).fill(1); keep.forEach((j, k) => (full[j] = sub[k])); return full; }
+      const sub = waveScale(keep.map((j) => col[j]), keep.map((j) => members[j]), clades, alpha, undefined, geo); const full = new Array(members.length).fill(1); keep.forEach((j, k) => (full[j] = sub[k])); return full; }
     const n = members.length; const scale = new Array(n).fill(1); if (n < 3) return scale;
     const rank = members.map((g, j) => [g, j]).sort((a, b) => a[0] - b[0]); const pos = new Array(n); rank.forEach(([, j], r) => (pos[j] = r));
     const mpos = new Map(members.map((g, j) => [g, j]));
@@ -1501,11 +1651,23 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const sus = [];
     for (const L of by.values()) {
       if (L.length < 2 || L.length >= n) continue; const S = new Set(L);
-      const ps = L.map((j) => pos[j]); const lo = Math.min(...ps), hi = Math.max(...ps); if (hi - lo + 1 !== L.length) continue; // contiguous
+      const contig = () => { const ps = L.map((j) => pos[j]); return Math.max(...ps) - Math.min(...ps) + 1 === L.length; }; // leaf order
+      if (!geo) { if (!contig()) continue; }
+      else if (geo.mode === 'union') { if (!contig() && !geoCompact(L, members, geo)) continue; }
+      else if (geo.mode === 'and') { if (!contig() || !geoCompact(L, members, geo)) continue; }
+      else if (!geoCompact(L, members, geo)) continue;
       if (cl.some((c) => { const i = c.filter((x) => S.has(x)).length; return i > 0 && i < c.length && i < L.length; })) sus.push(L);
     }
     if (sus.length === 1) for (const j of sus[0]) scale[j] = alpha;
     return scale;
+  }
+  function geoCompact(L, members, geo) {
+    const C = geo.C; const g = L.map((j) => members[j]); let sum = 0, c = 0;
+    for (let a = 0; a < g.length; a++) for (let b = a + 1; b < g.length; b++) { sum += (C[g[a]][g[b]] + C[g[b]][g[a]]) / 2; c++; }
+    if (geo.thr !== undefined && sum / c <= geo.thr) return true;
+    if (geo.knn) { const S = new Set(g); for (const a of g) { const rest = members.filter((x) => x !== a).sort((x, y) => C[a][x] - C[a][y] || x - y);
+      const near = rest.slice(0, g.length - 1); if (near.every((x) => S.has(x)) && (rest.length === near.length || C[a][near[near.length - 1]] < C[a][rest[near.length]])) return true; } }
+    return false;
   }
   // light variant: v1 vote, each daughter weighted 1 / size of its inferred subgroup (top = largest clade below root, low = smallest)
   function weightedColumn(col, w) {
@@ -1576,7 +1738,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const sub = members.map((i) => forms[i]);
     const cols = multiAlign(sub);
     const mode = opts && opts.recon; let recon;
-    if (mode === 'sankoff') { const t = subTree(members, opts.clades); recon = cols.map((c) => sankoffColumn(c, t, opts.waveAlpha && opts.waveAlpha < 1 ? waveScale(c, members, opts.clades, opts.waveAlpha, opts.waveN) : undefined)); }
+    if (mode === 'sankoff') { const t = subTree(members, opts.clades); recon = cols.map((c) => sankoffColumn(c, t, opts.waveAlpha && opts.waveAlpha < 1 ? waveScale(c, members, opts.clades, opts.waveAlpha, opts.waveN, opts.waveGeo || undefined) : undefined)); }
     else if (mode === 'weighted' || mode === 'weighted-low') { const w = subgroupWeights(members, opts.clades, mode === 'weighted-low' ? 'low' : 'top'); recon = cols.map((c) => weightedColumn(c, w)); }
     else recon = cols.map(reconstructColumn);
     const segs = []; const colOfSeg = [];
@@ -1632,7 +1794,18 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   function solve3(data, opts) {
     const T = root.SprachbaumTree || (typeof require !== 'undefined' ? require('./tree') : null); // lazy: tree.js requires solver.js
     const v1 = solve(data, opts); const tree = T.inferTree(data, { sol: v1 });
-    const r = solve(data, Object.assign({ waveAlpha: WAVE_ALPHA }, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades })); r.tree = tree.newick; r.clades = tree.clades; return r;
+    const wg = geoWave(data, opts);
+    const r = solve(data, Object.assign({ waveAlpha: wg ? GEO_BOT.alpha : WAVE_ALPHA }, STRESS_DEFAULT, opts, { recon: 'sankoff', clades: tree.clades }, wg ? { waveGeo: wg } : {})); r.tree = tree.newick; r.clades = tree.clades; return r;
+  }
+  // step 9d map-aware bot: with an observed map (data.map + leaf pos) the wave-suspect test uses map compactness instead of leaf
+  // order. thr = q × median leaf-pair travel cost of this family. opts.geoBot: true/false forces on/off; default GEO_BOT.on.
+  const GEO_BOT = { on: false, q: 0, knn: true, alpha: 0.6, mode: "map" }; // best on seeds 1-150 (9d), loses 151-300 → opt-in
+  function geoWave(data, opts) {
+    const want = opts && opts.geoBot !== undefined ? opts.geoBot : GEO_BOT.on; if (!want || !data.map) return null;
+    const C = geoCostMatrix(data); if (!C) return null; const all = [];
+    C.forEach((row, i) => row.forEach((v, j) => { if (i < j && isFinite(v)) all.push((v + C[j][i]) / 2); })); all.sort((a, b) => a - b);
+    const med = all.length ? all[all.length >> 1] : 0; const P = Object.assign({}, GEO_BOT, opts && opts.geoParams);
+    return { C, thr: P.q > 0 ? P.q * med : undefined, knn: P.knn, mode: P.mode };
   }
 
   // solver v8d (WAVE-AWARE, DEFAULT in solve3 / solve7 since 8d+ 2026-12-07): wave-suspect column states made cheap to gain
@@ -1729,7 +1902,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { leaf: lang[best].name, guesses: Object.fromEntries(data.meanings.map((m) => [m, { segs: lang[best].words[m].segs, stress: lang[best].words[m].stress }])) };
   }
 
-  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
+  const API = { observe7, decodeSpelling, augmentSpellings, solve7, setLossTrace: (l, m) => { LOSS_TRACE = l; if (m) LOSS_MIN = m; }, observe, solve, solve3, solve8, setWaveAlpha: (a) => { WAVE_ALPHA = a; }, GEO_BOT, geoWave, geoCostMatrix, geoCompact, waveScale, solve4, solve5, baseline, protoStressRule, stressFit, segDist, wordDist, multiAlign, cognateSet, changeCost, reconstructColumn, sankoffColumn, weightedColumn, subTree };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumSolver = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -2194,7 +2367,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Borrowed script: this language took over the letters of ${y}. Sounds the donor had no letter for are written with the nearest letter, so some letters stand for several sounds.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Script change: this language gave up the script inherited from ${w} and took over the letters of ${y}.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} borrows the script of ${y} (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} changes its script (before: the script of ${w})`, mergerMeta: (l) => '   letters for several sounds: ' + l, substMeta: (l) => '   missing letters replaced: ' + l, borrowStep: (y) => ` - borrowed from ${y}`, borrowStepTitle: (y) => ` The letters are borrowed from ${y}: sounds that ${y} had no letter for get the letter of the nearest sound, so the spelling can merge different sounds.`,
       reformTree: '✎↻ reform', reformTreeTitle: 'Spelling reform: this language later re-spelled its words to match the pronunciation of that time', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reforms its spelling (${s}) ` + (k === 0 ? `before its first own rule (0 of ${n})` : `after rule ${k} of ${n}`) + (pa ? ` - partial: ${w} word${w === 1 ? '' : 's'}` : ''), reformStep: (sp, pa) => `✎ spelling reform${pa ? ' (partial)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'A spelling reform: from here on the word is written the way it was pronounced at this moment. The old spelling fossils disappear; later sound changes start to leave the new spelling behind again. A partial reform re-spells only some of the words.',
       waves: 'Waves', wavesTitle: 'Wave model: some sound changes spread from one language to its map neighbours, even across branches of the tree', wavesH: 'Isogloss map (waves)', wavesIntro: 'Schmidt’s wave theory (1872): after a split, a sound change can still spread to neighbouring languages, even across branches. So the lines around the languages that share a change (isoglosses) can cross the family tree. Columns = living languages in map order; each band = one change and the languages it reached.', waveFrom: (x) => 'from ' + x, waveMark: (x) => '≈ wave from ' + x, waveTip: (x, d) => `Wave: this change did not come down the family tree. It began in ${x} and spread to this neighbouring language (${d}).`, waveOrigin: 'darker = where the change began (origin branch), lighter = neighbours it spread to', waveCross: 'crosses a branch boundary', waveSister: 'stays inside one branch', waveLeaves: (n) => `${n} language${n === 1 ? '' : 's'}`,
-      contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
+      map: 'Map', mapTitle: 'Show where the languages live: terrain, migrations from the homeland, and wave regions', mapH: 'Map', mapIntro: 'Each split is a migration: daughter languages settled away from their parent. Arrows follow the family tree from the homeland (★).', mapHidden: 'Homeland, ancestors and migration routes revealed after «Check».', lgSea: 'sea', lgPlains: 'plains', lgHills: 'hills', lgMount: 'mountains', lgRiver: 'river', lgLang: 'living language', lgAnc: 'ancestor (proto-language)', lgHome: 'homeland', lgMove: 'migration', lgWave: 'wave region', contact: 'Language contact', contactTitle: 'Let one or two languages borrow everyday words from a distant branch (loanwords)', loanFrom: (d) => '⇠ borrowed from ' + d, loanTitle: 'loanword: taken over unchanged from another language, so none of this language’s own sound laws apply to it', loanCell: (d) => 'loanword from ' + d, contactInfo: 'Language contact: ', ctTree: (d) => '⇠ words from ' + d, newWord: (n) => `replaced at ${n} (new word)`, fedBy: (r) => `↳ fed by: ${r}`, fedTitle: 'feeding: this change could only apply because the previous change created its input', bleeds: (r) => `⊘ blocks: ${r}`, bleedTitle: 'bleeding: this change removed the input of a later change, which then had nothing to do', shiftFrom: (m) => `semantic shift from «${m}»`, newTitle: 'not cognate: a new native word', explore: 'Explore', puzzle: 'Puzzle',
       botTitle: 'The linguist bot tries too',
       botIntro: 'A comparative-method bot sees only the living languages\' word lists (no tree, no rules, no proto-language). From those it infers the family tree and reconstructs every proto-word. Here it is checked against the hidden truth.',
       botTree: 'Tree inferred by the bot', trueTree: 'True tree', botWords: 'Reconstructed proto-words',
@@ -2219,7 +2392,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       borrowTree: (s) => '✎⇠ ' + s, borrowTreeTitle: (y) => `Entlehnte Schrift: Diese Sprache hat die Buchstaben von ${y} übernommen. Laute, für die es dort keinen Buchstaben gab, werden mit dem nächstliegenden Buchstaben geschrieben; manche Buchstaben stehen darum für mehrere Laute.`, nestedTree: (s) => '✎⇄ ' + s, nestedTreeTitle: (y, w) => `Schriftwechsel: Diese Sprache hat die von ${w} geerbte Schrift aufgegeben und die Buchstaben von ${y} übernommen.`, borrowMeta: (x, y, s, k, n) => `✎⇠ ${x} übernimmt die Schrift von ${y} (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`), nestedMeta: (x, w) => `✎⇄ ${x} wechselt die Schrift (vorher: die Schrift von ${w})`, mergerMeta: (l) => '   Buchstaben für mehrere Laute: ' + l, substMeta: (l) => '   fehlende Buchstaben ersetzt: ' + l, borrowStep: (y) => ` – entlehnt von ${y}`, borrowStepTitle: (y) => ` Die Buchstaben sind von ${y} entlehnt: Laute, für die ${y} keinen Buchstaben hatte, bekommen den Buchstaben des nächstliegenden Lautes; so kann die Schreibung verschiedene Laute zusammenwerfen.`,
       reformTree: '✎↻ Reform', reformTreeTitle: 'Rechtschreibreform: Diese Sprache hat ihre Wörter später neu geschrieben, so wie man sie damals aussprach', reformMeta: (x, s, k, n, pa, w) => `✎↻ ${x} reformiert die Rechtschreibung (${s}) ` + (k === 0 ? `vor ihrer ersten eigenen Regel (0 von ${n})` : `nach Regel ${k} von ${n}`) + (pa ? ` – teilweise: ${w} ${w === 1 ? 'Wort' : 'Wörter'}` : ''), reformStep: (sp, pa) => `✎ Rechtschreibreform${pa ? ' (teilweise)' : ''}: ⟨${sp}⟩`, reformStepTitle: 'Eine Rechtschreibreform: Ab hier wird das Wort so geschrieben, wie man es in diesem Moment aussprach. Die alten Schreibfossilien verschwinden; spätere Lautwandel lassen die neue Schreibung wieder hinter sich. Eine teilweise Reform schreibt nur einen Teil der Wörter neu.',
       waves: 'Wellen', wavesTitle: 'Wellenmodell: manche Lautwandel breiten sich von einer Sprache zu ihren Nachbarn auf der Karte aus, auch über die Äste des Stammbaums hinweg', wavesH: 'Isoglossenkarte (Wellen)', wavesIntro: 'Schmidts Wellentheorie (1872): Auch nach einer Trennung kann sich ein Lautwandel zu benachbarten Sprachen ausbreiten, sogar über Äste hinweg. Die Linien um die Sprachen mit demselben Wandel (Isoglossen) können darum den Stammbaum kreuzen. Spalten = heute gesprochene Sprachen in Kartenreihenfolge; jedes Band = ein Wandel und die Sprachen, die er erreicht hat.', waveFrom: (x) => 'von ' + x, waveMark: (x) => '≈ Welle von ' + x, waveTip: (x, d) => `Welle: Dieser Wandel kam nicht über den Stammbaum. Er begann in ${x} und hat sich auf diese Nachbarsprache ausgebreitet (${d}).`, waveOrigin: 'dunkler = wo der Wandel begann (Ursprungsast), heller = Nachbarn, zu denen er sich ausgebreitet hat', waveCross: 'kreuzt eine Astgrenze', waveSister: 'bleibt in einem Ast', waveLeaves: (n) => `${n} Sprache${n === 1 ? '' : 'n'}`,
-      contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
+      map: 'Karte', mapTitle: 'Zeigt, wo die Sprachen leben: Gelände, Wanderungen aus der Urheimat und Wellengebiete', mapH: 'Karte', mapIntro: 'Jede Aufspaltung ist eine Wanderung: Tochtersprachen siedelten sich abseits ihrer Muttersprache an. Die Pfeile folgen dem Stammbaum ab der Urheimat (★).', mapHidden: 'Urheimat, Vorfahren und Wanderwege werden nach «Prüfen» aufgedeckt.', lgSea: 'Meer', lgPlains: 'Ebene', lgHills: 'Hügel', lgMount: 'Gebirge', lgRiver: 'Fluss', lgLang: 'lebende Sprache', lgAnc: 'Vorfahr (Ursprache)', lgHome: 'Urheimat', lgMove: 'Wanderung', lgWave: 'Wellengebiet', contact: 'Sprachkontakt', contactTitle: 'Ein bis zwei Sprachen übernehmen Alltagswörter aus einem entfernten Zweig (Lehnwörter)', loanFrom: (d) => '⇠ entlehnt aus ' + d, loanTitle: 'Lehnwort: unverändert aus einer anderen Sprache übernommen, deshalb wirken die eigenen Lautgesetze dieser Sprache nicht', loanCell: (d) => 'Lehnwort aus ' + d, contactInfo: 'Sprachkontakt: ', ctTree: (d) => '⇠ Wörter aus ' + d, newWord: (n) => `ersetzt in ${n} (neues Wort)`, fedBy: (r) => `↳ ermöglicht durch: ${r}`, fedTitle: 'Feeding: dieser Wandel konnte nur wirken, weil der vorherige Wandel seine Ausgangsform geschaffen hat', bleeds: (r) => `⊘ verhindert: ${r}`, bleedTitle: 'Bleeding: dieser Wandel hat einem späteren Wandel die Ausgangsform weggenommen, der dann nichts mehr zu tun hatte', shiftFrom: (m) => `Bedeutungswandel aus «${m}»`, newTitle: 'nicht verwandt: ein neues eigenes Wort', explore: 'Erkunden', puzzle: 'Rätsel',
       botTitle: 'Der Linguistik-Bot versucht es auch',
       botIntro: 'Ein Bot mit der Vergleichenden Methode sieht nur die Wortlisten der heutigen Sprachen (keinen Stammbaum, keine Lautwandel, keine Ursprache). Daraus erschliesst er den Stammbaum und rekonstruiert jedes Urwort. Hier wird er mit der versteckten Wahrheit verglichen.',
       botTree: 'Vom Bot erschlossener Stammbaum', trueTree: 'Echter Stammbaum', botWords: 'Rekonstruierte Urwörter',
@@ -2253,6 +2426,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     $('lang-en').classList.toggle('on', lang === 'en'); $('contact').classList.toggle('on', contactOn); $('contact').title = t('contactTitle'); $('contact').setAttribute('aria-pressed', String(contactOn)); $('lang-de').classList.toggle('on', lang === 'de');
     $('writing').classList.toggle('on', writingOn); $('writing').title = t('writingTitle'); $('writing').setAttribute('aria-pressed', String(writingOn));
     $('waves').classList.toggle('on', wavesOn); $('waves').title = t('wavesTitle'); $('waves').setAttribute('aria-pressed', String(wavesOn));
+    $('map').classList.toggle('on', mapOn); $('map').title = t('mapTitle'); $('map').setAttribute('aria-pressed', String(mapOn));
   }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
 
@@ -2261,15 +2435,65 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   let writingOn = false; try { writingOn = localStorage.getItem('sprachbaum-writing') === '1' || /writing=1/.test(location.hash); } catch (e) { /* no storage */ }
   // step 8c: wave toggle (opt-in engine flag; isogloss panel + derivation «≈ wave from X»)
   let wavesOn = false; try { wavesOn = localStorage.getItem('sprachbaum-waves') === '1' || /waves=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 9c: map toggle (opt-in engine flag geo: terrain, homeland, migrations; with waves: geo wave regions)
+  let mapOn = false; try { mapOn = localStorage.getItem('sprachbaum-map') === '1' || /map=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     pz = null; // 8e fix: the old puzzle (maybe with a result) must not be rendered against the new family
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
   function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+
+
+  // ---------- step 9c: map panel (fam.geo); in puzzle mode homeland / ancestors / migrations / waves stay hidden until Check ----------
+  const TER_COL = { '~': '#9cc3da', '.': '#d9e3b0', '=': '#d9e3b0', h: '#c2b27f', '^': '#8f8173' };
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const sv = (tag, at) => { const e = document.createElementNS(SVGNS, tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+  function renderMap() {
+    const sec = $('secMap'); const G = mapOn && fam && fam.geo; sec.hidden = !G; if (!G) return;
+    const C = 10, W = G.w * C, H = G.h * C; const ctr = (p) => [p.x * C + C / 2, p.y * C + C / 2];
+    const hide = mode === 'puzzle' && !(pz && pz.result);
+    $('mapMeta').textContent = hide ? t('mapHidden') : t('mapIntro');
+    const s = $('mapSvg'); s.textContent = ''; s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const defs = sv('defs', {}); const mk = sv('marker', { id: 'mapArr', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '5', markerHeight: '5', orient: 'auto-start-reverse' });
+    mk.append(sv('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#5a3a22' })); defs.append(mk); s.append(defs);
+    G.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) s.append(sv('rect', { x: x * C, y: y * C, width: C + 0.3, height: C + 0.3, fill: TER_COL[row[x]] || '#ddd' })); });
+    for (const r of G.rivers || []) s.append(sv('polyline', { points: r.map(([x, y]) => ctr({ x, y }).join(',')).join(' '), fill: 'none', stroke: '#3f7fb0', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'river' }));
+    const nodes = E.nodesOf(fam.tree); const byId = new Map(nodes.map((n) => [n.id, n])); const leaves = E.leavesOf(fam.tree); const leafIds = new Set(leaves.map((l) => l.id));
+    if (!hide && wavesOn) (fam.waves || []).filter((w) => w.geo).forEach((w, k) => {
+      const col = WAVE_COL[k % WAVE_COL.length]; const org = byId.get(w.origin); if (!org || !org.geo) return;
+      const g = sv('g', { class: 'mwave' }); const t1 = sv('title', {}); t1.textContent = `${rn(w.rule)} — ${t('waveFrom')(w.originName)}`; g.append(t1);
+      const pts = E.leavesOf(org).map((l) => l.geo).concat((w.targets || []).map((x) => (byId.get(x.node) || {}).geo)).filter(Boolean);
+      for (const p of pts) { const [cx, cy] = ctr(p); g.append(sv('circle', { cx, cy, r: 13, fill: col, 'fill-opacity': '0.16', stroke: col, 'stroke-width': '1.2', 'stroke-dasharray': '3 2' })); }
+      const [ox, oy] = ctr(org.geo); for (const x of w.targets || []) { const tg = byId.get(x.node); if (tg && tg.geo) { const [tx, ty] = ctr(tg.geo); g.append(sv('line', { x1: ox, y1: oy, x2: tx, y2: ty, stroke: col, 'stroke-width': '1.4', 'stroke-dasharray': '4 2', opacity: '0.85' })); } }
+      s.append(g);
+    });
+    if (!hide) for (const m of G.moves || []) {
+      const a = byId.get(m.from), b = byId.get(m.to); if (!a || !b || !a.geo || !b.geo) continue;
+      const [x1, y1] = ctr(a.geo), [x2, y2] = ctr(b.geo); const d = Math.hypot(x2 - x1, y2 - y1); if (d < 1) continue;
+      const sh = Math.min(4.5, d / 3); const ln = sv('line', { x1: x1 + (x2 - x1) * sh / d, y1: y1 + (y2 - y1) * sh / d, x2: x2 - (x2 - x1) * sh / d, y2: y2 - (y2 - y1) * sh / d, stroke: '#5a3a22', 'stroke-width': '1.1', opacity: '0.75', 'marker-end': 'url(#mapArr)', class: 'move' });
+      const tt = sv('title', {}); tt.textContent = a.name + ' → ' + b.name; ln.append(tt); s.append(ln);
+    }
+    if (!hide) for (const n of nodes) if (!leafIds.has(n.id) && n.geo) {
+      const [cx, cy] = ctr(n.geo); const c = sv('circle', { cx, cy, r: 2.6, fill: '#fff', stroke: '#5a3a22', 'stroke-width': '1', class: 'anc' }); const tt = sv('title', {}); tt.textContent = n.name; c.append(tt); s.append(c);
+    }
+    if (!hide && G.homeland) { const [hx, hy] = ctr(G.homeland); const st = sv('text', { x: hx, y: hy + 4.5, 'text-anchor': 'middle', 'font-size': '14', fill: '#b5562b', stroke: '#fff', 'stroke-width': '1', 'paint-order': 'stroke', class: 'home' }); st.textContent = '★'; const tt = sv('title', {}); tt.textContent = t('lgHome') + ': ' + fam.tree.name; st.append(tt); s.append(st); }
+    for (const l of leaves) if (l.geo) {
+      const [cx, cy] = ctr(l.geo); const sel = l.id === selId && !hide;
+      const g = sv('g', { class: 'lang', style: 'cursor:pointer' });
+      g.append(sv('circle', { cx, cy, r: sel ? 4.2 : 3.4, fill: sel ? '#b5562b' : '#2f6f5e', stroke: '#fff', 'stroke-width': '1.2' }));
+      const lb = sv('text', { x: cx, y: cy - 5.5, 'text-anchor': 'middle', 'font-size': '7', 'font-weight': '600', fill: '#2b2a26', stroke: '#fffdf7', 'stroke-width': '2.2', 'paint-order': 'stroke' }); lb.textContent = l.name; g.append(lb);
+      if (!hide) g.addEventListener('click', () => { selId = l.id; renderTree(); renderRules(); renderTable(); renderWaves(); });
+      s.append(g);
+    }
+    const lg = $('mapLegend'); lg.textContent = '';
+    const sw = (col, txt, sym) => { const sp = el('span', 'lgi'); const b = el('span', 'sw', sym || ''); if (col) b.style.background = col; sp.append(b, document.createTextNode(txt)); lg.append(sp); };
+    sw(TER_COL['~'], t('lgSea')); sw(TER_COL['.'], t('lgPlains')); sw(TER_COL.h, t('lgHills')); sw(TER_COL['^'], t('lgMount')); sw('#3f7fb0', t('lgRiver')); sw('#2f6f5e', t('lgLang'));
+    if (!hide) { sw(null, t('lgAnc'), '○'); sw(null, t('lgHome'), '★'); sw(null, t('lgMove'), '→'); if (wavesOn && (fam.waves || []).some((w) => w.geo)) sw(null, t('lgWave'), '◌'); }
+  }
 
   // ---------- step 8c: isogloss map (wave model) ----------
   const WAVE_COL = ['#2e7d9a', '#c0632b', '#6a8a2a', '#8a3f9a', '#b8902a', '#3a5fb0'];
@@ -2380,7 +2604,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     tab.append(tb);
   }
 
-  function renderTree() {
+  function renderTree() { renderTree0(); renderMap(); }
+  function renderTree0() {
     const p = fam.proto;
     $('proto').textContent = t('protoInfo')(p.consonants.join(' '), p.vowels.join(' '), p.syllable, t('stress')[p.stress]);
     const ul = $('tree'); ul.textContent = '';
@@ -2764,6 +2989,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   $('rnd').addEventListener('click', () => load(1 + Math.floor(Math.random() * 99999)));
   $('contact').addEventListener('click', () => { contactOn = !contactOn; try { localStorage.setItem('sprachbaum-contact', contactOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('writing').addEventListener('click', () => { writingOn = !writingOn; try { localStorage.setItem('sprachbaum-writing', writingOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
+  $('map').addEventListener('click', () => { mapOn = !mapOn; try { localStorage.setItem('sprachbaum-map', mapOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('waves').addEventListener('click', () => { wavesOn = !wavesOn; try { localStorage.setItem('sprachbaum-waves', wavesOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('lang-en').addEventListener('click', () => setLang('en'));
   $('lang-de').addEventListener('click', () => setLang('de'));
