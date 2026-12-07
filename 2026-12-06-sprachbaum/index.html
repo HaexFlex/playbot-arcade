@@ -98,6 +98,9 @@ body.pz { padding-bottom:2rem; }
 #pzRA .wtab .old { color:var(--mut); } #pzRA .wtab tr.broke td { background:#fbe3d6; } #pzRA .brk { display:block; color:var(--acc2); font-weight:700; font-size:.78rem; }
 #pzRA .wtab tr.ana td { background:#e2f0ea; } #pzRA .anl { color:var(--acc); font-weight:700; } #pzRA .mdl { display:block; font-size:.78rem; color:var(--mut); } #pzRA h3 { font-size:.95rem; margin:.4rem 0; }
 #pzWave .wqFb.right b { color:#8fd18f; } #pzWave .wqFb.wrong b { color:#f08a8a; }
+#pzTime .tqItem { margin:.5rem 0; } #pzTime .tqShare { font-weight:600; margin:.25rem 0; } #pzTime .tqRow { align-items:center; } #pzTime .tqRange { flex:1 1 180px; min-width:140px; } #pzTime .tqNum { width:5.5rem; padding:.25rem; }
+#pzTime button { padding:.3rem .8rem; border-radius:.3rem; cursor:pointer; } #pzTime .wqFb.right b { color:#2f7a3a; } #pzTime .wqFb.wrong b { color:#b5502a; }
+#pzTime { margin:.8rem 0; padding:.6rem .7rem; border:1px solid rgba(255,255,255,.15); border-radius:.4rem; } #pzTime .tqItem + .tqItem { border-top:1px solid rgba(255,255,255,.12); padding-top:.5rem; }
 .dlist { display:flex; flex-wrap:wrap; gap:.4rem; margin:.3rem 0 .7rem; padding:0; list-style:none; }
 .dlist li { background:#f1ead8; border-radius:8px; padding:.3rem .6rem; display:flex; flex-direction:column; }
 .dlist li .ipa { font-size:1.25rem; }
@@ -1826,7 +1829,50 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { cat: 'rule', law: best, why: 'alternation' };
   }
 
-  const API = { RA_CATS, RA_SCORE, RA_HINT, raCandidates, raQuestion, scoreRA, botRA, raLaws, HOMELAND_SCORE, HOMELAND_HINT, scoreHomeland, parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
+
+  // step 11d: «When did they split? / Wann trennten sie sich?» (families built with time on). 1–2 questions, each a pair of
+  // living languages (one non-root split if the tree has one, plus the root split). Observable: each language's date (its
+  // «present»), the share of similar basic words (same measure as the dating bot: single-linkage wordDist ≤ 0.2 per meaning).
+  // Answer = years from the split to the mean of the two dates. Score by log error: 100 exact, 0 at a factor TIME_SCORE.zero off.
+  // botTime = Swadesh's estimate t = ln c / (2 ln 0.86) (dating.js dateSwadesh, thr 0.2, r 0.86), scored the same way.
+  const TIME_SCORE = { zero: 2.5, thr: 0.2, r: 0.86, min: 200, max: 6000, step: 50 };
+  const TIME_HINT = { key: 'tqHint',
+    en: 'Swadesh (1950s): basic words survive about 86 % per 1000 years in each language, so two languages share c ≈ 0.86^(2t). Solve for t: t = ln c / (2 · ln 0.86) × 1000 years ≈ −3316 · ln c. Example: c = 50 % → about 2300 years. But lineages do not all change at the same speed.',
+    de: 'Swadesh (1950er): Grundwörter überleben in jeder Sprache etwa 86 % pro 1000 Jahre, also teilen zwei Sprachen c ≈ 0.86^(2t). Nach t aufgelöst: t = ln c / (2 · ln 0.86) × 1000 Jahre ≈ −3316 · ln c. Beispiel: c = 50 % → etwa 2300 Jahre. Aber nicht alle Linien wandeln sich gleich schnell.' };
+  function scoreTime(guess, truth) {
+    if (!(guess > 0) || !(truth > 0)) return 0;
+    const e = Math.abs(Math.log(guess / truth));
+    return Math.max(0, Math.round(100 * (1 - e / Math.log(TIME_SCORE.zero))));
+  }
+  function timeQuestions(fam, seed) {
+    if (!fam || !fam.time) return [];
+    const D = root.SprachbaumDating || require('./dating'); const S = root.SprachbaumSolver || require('./solver');
+    const L = E.leavesOf(fam.tree); const data = S.observe(fam); const tab = D.cognateTable(data, TIME_SCORE.thr);
+    const rng = E.makeRng(((seed >>> 0) * 2654435761 + 1111) >>> 0);
+    const lineage = (node, leaf) => { // effective rate from the split node down to the leaf (span-weighted, bursts counted)
+      const path = E.pathTo(fam.tree, leaf.id); const k = path.indexOf(node); let w = 0, y = 0, burst = false;
+      for (const n of path.slice(k + 1)) { const sp = n.span || Math.max(1, n.year - path[path.indexOf(n) - 1].year); w += sp * (n.rate || 1) * (n.burst || 1); y += sp; if (n.burst) burst = true; }
+      return { rate: Math.round(w / Math.max(1, y) * 10) / 10, burst };
+    };
+    const mk = (node) => {
+      const kids = node.children; if (kids.length < 2) return null;
+      const a = Math.floor(rng.next() * kids.length); let b = Math.floor(rng.next() * (kids.length - 1)); if (b >= a) b++;
+      const la = E.leavesOf(kids[a]), lb = E.leavesOf(kids[b]);
+      const A = la[Math.floor(rng.next() * la.length)], B = lb[Math.floor(rng.next() * lb.length)];
+      const i = L.indexOf(A), j = L.indexOf(B); const c = D.share(tab, i, j); const present = Math.round((A.year + B.year) / 2);
+      const age = Math.max(1, present - node.year); const bot = Math.max(1, Math.log(Math.max(c, 0.02)) / (2 * Math.log(TIME_SCORE.r)) * 1000);
+      return { a: { id: A.id, name: A.name, year: A.year }, b: { id: B.id, name: B.name, year: B.year }, share: c, present,
+        answer: { age, year: node.year, node: node.name, nodeId: node.id, root: node === fam.tree, rateA: lineage(node, A), rateB: lineage(node, B) }, bot: Math.round(bot) };
+    };
+    const inner = E.nodesOf(fam.tree).filter((n) => n !== fam.tree && n.children.length >= 2);
+    const out = [];
+    if (inner.length) { const q = mk(inner[Math.floor(rng.next() * inner.length)]); if (q) out.push(q); }
+    const r = mk(fam.tree); if (r) out.push(r);
+    return out;
+  }
+  const botTime = (q) => ({ age: q.bot, score: scoreTime(q.bot, q.answer.age) });
+
+  const API = { TIME_SCORE, TIME_HINT, scoreTime, timeQuestions, botTime, RA_CATS, RA_SCORE, RA_HINT, raCandidates, raQuestion, scoreRA, botRA, raLaws, HOMELAND_SCORE, HOMELAND_HINT, scoreHomeland, parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumPuzzle = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -3515,6 +3561,12 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       raExpLevel: (n) => `In ${n} the alternation was ironed out: base + the usual ending again.`,
       raExpExtend: (n, m, mp) => `In ${n} the alternation was copied from «${m}» (${mp}).`,
       raVs: (b, y) => `Bot ${b} % vs you ${y} %`, raBotSaid: (x) => `The bot said: ${x}.`, raBotNote: 'The bot sees only the living languages\' forms and the law list (form = base + the usual ending → levelled; stem kept but another ending → ending class; an alternation shared by other words while the sister is regular → extended; else rule).',
+      tqTitle: 'When did they split?', tqIntro: 'Two living languages, recorded at different dates. How many years before their average date did their common ancestor split? You only see how many basic words they still share; the tree stays hidden.',
+      tqQ: (i, n) => `Question ${i}/${n}`, tqPair: (a, ya, b, yb) => `${a} (${ya}) and ${b} (${yb})`, tqShare: (a, b, p, n) => `${a} and ${b} share ${p} % of their ${n} basic words (similar words for the same meaning).`,
+      tqAgo: 'years before', tqMid: (y) => `their average date ${y}`, tqYear: (y) => `→ split around ${y}`, tqHint: 'Formula', tqTrue: (age, y) => `True: ${age} years (split ${y}).`, tqNode: (n) => ` Ancestor: ${n}.`,
+      tqYou: (s) => `you ${s} %`, tqBot: (a, s) => `Bot (Swadesh): ${a} years → ${s} %`, tqRates: (a, ra, b, rb) => `Word-replacement speed since the split (1 = normal): ${a} ×${ra}, ${b} ×${rb}. `,
+      tqOld: 'Fast lineages (⚡ = burst) replaced many words, so the pair looks older than it is.', tqYoung: 'Slow lineages and very stable words kept many words, so the pair looks younger than it is.', tqOk: 'Here the textbook clock happened to fit.',
+      tqScore: (s, n) => `When did they split: ${s} % (average of ${n})`, tqBotNote: 'The bot uses Swadesh\'s formula with r = 0.86 on the same word share you see.',
       wqTitle: 'Wave or inheritance?', wqIntro: 'Some languages share the same sound change. Did they inherit it from a common ancestor, or did it spread between neighbours on the map?',
       wqQ: (i, n) => `Question ${i}/${n}`, wqShow: (k, n) => `shown by ${k} of ${n} languages:`, wqErbe: 'Inheritance', wqWelle: 'Wave', wqHint: 'Hint', wqScore: (k, n) => `Wave or inheritance: ${k}/${n} correct`,
       wqHintMap: 'Map (left → right), affected languages highlighted:', wqCuts0: 'No other shared change cuts across this group: the languages agree with each other elsewhere too.',
@@ -3549,6 +3601,12 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       raExpLevel: (n) => `Im ${n} wurde der Wechsel ausgeglichen: wieder Grundform + übliche Endung.`,
       raExpExtend: (n, m, mp) => `Im ${n} wurde der Wechsel von «${m}» übernommen (${mp}).`,
       raVs: (b, y) => `Bot ${b} % gegen dich ${y} %`, raBotSaid: (x) => `Der Bot sagte: ${x}.`, raBotNote: 'Der Bot sieht nur die Formen der heutigen Sprachen und die Gesetzesliste (Form = Grundform + übliche Endung → ausgeglichen; Stamm bleibt, aber andere Endung → Endungsklasse; ein Wechsel, den andere Wörter teilen, während die Schwester regelmässig ist → übertragen; sonst Regel).',
+      tqTitle: 'Wann trennten sie sich?', tqIntro: 'Zwei heutige Sprachen, zu verschiedenen Zeiten aufgezeichnet. Wie viele Jahre vor ihrem mittleren Datum trennte sich ihr gemeinsamer Vorfahr? Du siehst nur, wie viele Grundwörter sie noch teilen; der Baum bleibt verborgen.',
+      tqQ: (i, n) => `Frage ${i}/${n}`, tqPair: (a, ya, b, yb) => `${a} (${ya}) und ${b} (${yb})`, tqShare: (a, b, p, n) => `${a} und ${b} teilen ${p} % ihrer ${n} Grundwörter (ähnliche Wörter für dieselbe Bedeutung).`,
+      tqAgo: 'Jahre vor', tqMid: (y) => `ihrem mittleren Datum ${y}`, tqYear: (y) => `→ Trennung um ${y}`, tqHint: 'Formel', tqTrue: (age, y) => `Richtig: ${age} Jahre (Trennung ${y}).`, tqNode: (n) => ` Vorfahr: ${n}.`,
+      tqYou: (s) => `du ${s} %`, tqBot: (a, s) => `Bot (Swadesh): ${a} Jahre → ${s} %`, tqRates: (a, ra, b, rb) => `Tempo des Wortersatzes seit der Trennung (1 = normal): ${a} ×${ra}, ${b} ×${rb}. `,
+      tqOld: 'Schnelle Linien (⚡ = Schub) ersetzten viele Wörter, darum wirkt das Paar älter, als es ist.', tqYoung: 'Langsame Linien und sehr stabile Wörter behielten viele Wörter, darum wirkt das Paar jünger, als es ist.', tqOk: 'Hier passte die Lehrbuch-Uhr zufällig.',
+      tqScore: (s, n) => `Wann trennten sie sich: ${s} % (Schnitt aus ${n})`, tqBotNote: 'Der Bot rechnet mit Swadeshs Formel und r = 0.86 aus demselben Wortanteil, den du siehst.',
       wqTitle: 'Welle oder Erbe?', wqIntro: 'Einige Sprachen teilen denselben Lautwandel. Haben sie ihn von einer gemeinsamen Vorfahrin geerbt, oder hat er sich zwischen Nachbarn auf der Karte ausgebreitet?',
       wqQ: (i, n) => `Frage ${i}/${n}`, wqShow: (k, n) => `zeigt sich in ${k} von ${n} Sprachen:`, wqErbe: 'Erbe', wqWelle: 'Welle', wqHint: 'Tipp', wqScore: (k, n) => `Welle oder Erbe: ${k}/${n} richtig`,
       wqHintMap: 'Karte (links → rechts), betroffene Sprachen hervorgehoben:', wqCuts0: 'Kein anderer gemeinsamer Wandel schneidet quer durch diese Gruppe: Die Sprachen stimmen auch sonst überein.',
@@ -3590,7 +3648,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   }
   function startPuzzle(meaning) {
     if (!meaning || !fam.meanings.includes(meaning)) meaning = P.pickMeaning(fam, fam.seed, 0);
-    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '', wq: wavesOn && P.waveQuestions ? P.waveQuestions(fam, fam.seed) : [], wa: {}, wh: {}, ra: morphOn && P.raQuestion ? P.raQuestion(fam, fam.seed) : null, raSel: null, raLaw: '', raRes: null, raH: false };
+    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '', wq: wavesOn && P.waveQuestions ? P.waveQuestions(fam, fam.seed) : [], wa: {}, wh: {}, ra: morphOn && P.raQuestion ? P.raQuestion(fam, fam.seed) : null, raSel: null, raLaw: '', raRes: null, raH: false, tq: timeOn && fam.time && P.timeQuestions ? P.timeQuestions(fam, fam.seed) : [], tg: {}, tr: {}, tH: {} };
     setHash(); renderPuzzle();
   }
   const pzSpell = (d) => { const l = E.leavesOf(fam.tree).find((x) => x.id === d.id); return (l && l.spelling && l.spelling[pz.puzzle.meaning]) || null; };
@@ -3666,6 +3724,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     sec.append(hb);
     renderWaveQuiz(sec);
     renderRAQuiz(sec);
+    renderTimeQuiz(sec);
     if (pz.result) renderResult(sec);
   }
   // step 8e: «Welle oder Erbe?» — extra questions when waves are on (questions from puzzle.js waveQuestions, answers from the engine)
@@ -3733,6 +3792,42 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     }
     sec.append(box);
   }
+  // step 11d: «When did they split? / Wann trennten sie sich?» — extra questions when Time is on (puzzle.js timeQuestions / botTime)
+  function renderTimeQuiz(sec) {
+    const qs = pz.tq || []; if (!qs.length) return; const TS = P.TIME_SCORE;
+    const box = el('div', 'wq'); box.id = 'pzTime'; box.append(el('h2', null, pt('tqTitle')), el('div', 'meta', pt('tqIntro')));
+    const n = fam.meanings.length;
+    qs.forEach((q, i) => {
+      const it = el('div', 'wqItem tqItem'); it.dataset.q = String(i); const res = pz.tr[i];
+      const hd = el('div'); hd.append(el('b', null, pt('tqQ')(i + 1, qs.length) + ': '), document.createTextNode(pt('tqPair')(q.a.name, fmtY(q.a.year), q.b.name, fmtY(q.b.year)))); it.append(hd);
+      const sh = el('div', 'tqShare'); sh.textContent = pt('tqShare')(q.a.name, q.b.name, Math.round(q.share * 100), n); it.append(sh);
+      if (pz.tg[i] === undefined) pz.tg[i] = 1500; const g = pz.tg[i];
+      const row = el('div', 'wqRow tqRow');
+      const rg = el('input'); rg.type = 'range'; rg.min = TS.min; rg.max = TS.max; rg.step = TS.step; rg.value = g; rg.className = 'tqRange'; rg.disabled = !!res;
+      const nu = el('input'); nu.type = 'number'; nu.min = TS.min; nu.max = TS.max; nu.step = TS.step; nu.value = g; nu.className = 'tqNum'; nu.disabled = !!res;
+      const yr = el('span', 'meta tqYr', pt('tqYear')(fmtY(q.present - g)));
+      const upd = (v) => { v = Math.max(TS.min, Math.min(TS.max, Math.round(Number(v) || 0))); pz.tg[i] = v; rg.value = v; nu.value = v; yr.textContent = pt('tqYear')(fmtY(q.present - v)); };
+      rg.addEventListener('input', () => upd(rg.value)); nu.addEventListener('change', () => upd(nu.value));
+      row.append(rg, nu, el('span', null, pt('tqAgo') + ' ' + pt('tqMid')(fmtY(q.present))));
+      const cb = el('button', 'go', pt('check')); cb.className = 'tqCheck'; cb.disabled = !!res;
+      cb.addEventListener('click', () => { if (pz.tr[i]) return; pz.tr[i] = { guess: pz.tg[i], score: P.scoreTime(pz.tg[i], q.answer.age) }; renderPuzzle(); const x = document.querySelector('#pzTime [data-q="' + i + '"]'); if (x && x.scrollIntoView) x.scrollIntoView({ block: 'nearest' }); });
+      const hb = el('button', 'wqHintBtn', pt('tqHint')); hb.disabled = !!pz.tH[i] || !!res; hb.addEventListener('click', () => { pz.tH[i] = true; renderPuzzle(); });
+      row.append(cb, hb); it.append(row, yr);
+      if (pz.tH[i] || res) it.append(el('div', 'wqHint meta', P.TIME_HINT[lang] || P.TIME_HINT.en));
+      if (res) {
+        const a = q.answer; const bt = P.botTime(q); const fb = el('div', 'wqFb ' + (res.score >= 60 ? 'right' : 'wrong')); fb.className += ' tqFb';
+        fb.append(el('b', null, pt('tqTrue')(a.age, fmtY(a.year))), document.createTextNode(pz.result ? pt('tqNode')(a.node) : ''));
+        const vs = el('div', 'vs'); vs.append(el('span', 'score', pt('tqYou')(res.score)), el('span', null, pt('tqBot')(bt.age, bt.score)));
+        const rs = (r) => r.rate + (r.burst ? ' ⚡' : ''); const ratio = q.bot / a.age;
+        const ex = el('div', 'meta tqWhy', pt('tqRates')(q.a.name, rs(a.rateA), q.b.name, rs(a.rateB)) + (ratio > 1.15 ? pt('tqOld') : ratio < 0.87 ? pt('tqYoung') : pt('tqOk')));
+        it.append(fb, vs, ex);
+      }
+      box.append(it);
+    });
+    const done = Object.keys(pz.tr); if (done.length) { const sc = el('div', 'score'); sc.id = 'pzTimeScore'; sc.textContent = pt('tqScore')(tqAvg(), done.length) + (done.length < qs.length ? ' …' : ''); box.append(sc, el('div', 'meta', pt('tqBotNote'))); }
+    sec.append(box);
+  }
+  const tqAvg = () => { const v = Object.values(pz.tr).map((r) => r.score); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 0; };
   function renderResult(sec) {
     const r = pz.result; const z = pz.puzzle; const box = el('div'); box.id = 'pzResult';
     const head = el('div', 'toprow');
@@ -3740,6 +3835,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
       el('span', 'meta', r.stressOk ? pt('stressOk') : pt('stressNo')));
     box.append(head);
     if (pz.wq && pz.wq.length && Object.keys(pz.wa).length) { const k = pz.wq.filter((q, i) => pz.wa[i] === q.kind).length; const ws = el('div', 'meta'); ws.id = 'pzResWave'; ws.textContent = pt('wqScore')(k, Object.keys(pz.wa).length); box.append(ws); }
+    if (pz.tq && pz.tq.length && Object.keys(pz.tr).length) { const ts = el('div', 'meta'); ts.id = 'pzResTime'; ts.textContent = pt('tqScore')(tqAvg(), Object.keys(pz.tr).length); box.append(ts); }
     const diff = el('div', 'diff');
     for (const o of r.ops) {
       const d = el('span', 'seg ipa ' + o.op);
