@@ -78,7 +78,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
-body.pz #secRules, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
+body.pz #secRules, body.pz #secTime, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secWaves, body.pz #deriv { display:none; }
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
@@ -116,6 +116,9 @@ body.pz { padding-bottom:2rem; }
 #map.on { background:#6b5a2e; color:#fff; }
 #mapSvg { display:block; width:100%; max-width:760px; height:auto; border:1px solid var(--line); border-radius:6px; background:#9cc3da; }
 #mapSvg .lang text { pointer-events:none; }
+#timeSvg { display:block; width:100%; min-width:560px; max-width:900px; height:auto; border:1px solid var(--line); border-radius:6px; background:#fffdf8; }
+#timeSvg .tName, #timeSvg .tRate { paint-order:stroke; stroke:#fffdf8; stroke-width:3px; stroke-linejoin:round; }
+#timeExp { margin-top:.5rem; padding:.5rem .7rem; border-left:3px solid #a23b72; background:#faf5ee; font-size:.9rem; } #timeExp p { margin:.3rem 0; } #timeErr { font-weight:700; }
 #mapLegend { display:flex; flex-wrap:wrap; gap:.2rem .8rem; font-size:.75rem; margin-top:.4rem; }
 #mapLegend .lgi { display:inline-flex; align-items:center; gap:.3rem; }
 #mapHome { margin-top:.5rem; padding:.4rem .6rem; border:1px solid var(--line); border-radius:6px; background:#fffdf3; }
@@ -194,7 +197,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <button id="go" data-t="show"></button>
     <button id="rnd" data-t="newSeed"></button>
     <button id="mode-ex" data-t="explore"></button><button id="mode-pz" data-t="puzzle"></button>
-    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="map" data-t="map"></button><button id="morph" data-t="forms"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
+    <button id="contact" data-t="contact"></button><button id="writing" data-t="writing"></button><button id="waves" data-t="waves"></button><button id="map" data-t="map"></button><button id="morph" data-t="forms"></button><button id="time" data-t="time"></button><button id="lang-en">EN</button><button id="lang-de">DE</button>
   </div>
 </header>
 <main>
@@ -208,6 +211,13 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <h2 id="rulesTitle"></h2>
     <div id="rulesMeta" class="meta"></div>
     <ol id="rules" class="rules"></ol>
+  </section>
+  <section class="wide" id="secTime" hidden>
+    <h2 data-t="timeH"></h2>
+    <div id="timeMeta" class="meta"></div>
+    <div class="scroll"><svg id="timeSvg" xmlns="http://www.w3.org/2000/svg" role="img"></svg></div>
+    <div id="timeLegend" class="meta"></div>
+    <div id="timeExp"><b id="timeExpH"></b><p id="timeExp1"></p><p id="timeExp2"></p><p id="timeErr"></p></div>
   </section>
   <section class="wide" id="secMap" hidden>
     <h2 data-t="mapH"></h2>
@@ -682,10 +692,18 @@ function coinWord(rng, lex, stressKind) {
   } while (taken.has(w.join('')) && tries < 30);
   return withStress(w, computeStress(w, stressKind));
 }
-function replaceWords(rng, node, parentLex, parentCog, stressKind) {
+// step 11a (opt-in {time:true}): replacement chance per meaning becomes time-based, p = 1 - exp(-lambda_m * span * rho)
+// (lambda per year; normal ≈ 86 % retention / 1000 y as in Swadesh, stable ≈ 97 %). rho = lineage rate multiplier.
+const TIME_LAMBDA = { stable: -Math.log(0.97) / 1000, normal: -Math.log(0.86) / 1000 };
+const TIME_PARAMS = { spanSigma: 0.3, rhoSigma0: 0.35, rhoDrift: 0.25, burstP: 0.1, burstLo: 2, burstHi: 3, rhoMin: 0.25, rhoMax: 4 };
+function replaceProb(m, timeArg) {
+  if (!timeArg) return STABLE.has(m) ? REPLACE_RATE.stable : REPLACE_RATE.normal;
+  return 1 - Math.exp(-(STABLE.has(m) ? TIME_LAMBDA.stable : TIME_LAMBDA.normal) * timeArg.span * timeArg.rho);
+}
+function replaceWords(rng, node, parentLex, parentCog, stressKind, timeArg) {
   const lex = Object.assign({}, parentLex); const cog = Object.assign({}, parentCog); const replaced = {};
   for (const m of MEANINGS) {
-    if (!rng.chance(STABLE.has(m) ? REPLACE_RATE.stable : REPLACE_RATE.normal)) continue;
+    if (!rng.chance(replaceProb(m, timeArg))) continue;
     const rel = (RELATED[m] || []).filter((x) => parentCog[x] !== parentCog[m]);
     if (rel.length && rng.chance(0.5)) {
       const from = rng.pick(rel);
@@ -708,6 +726,10 @@ function buildFamily(seed, opts) {
   const root = { id: 'P', name: 'Proto-' + nameWord(proto.lexicon), depth: 0, year: -3000, rules: [], lexicon: proto.lexicon, children: [],
     cog: Object.fromEntries(MEANINGS.map((m) => [m, m])), replaced: {}, _stressKind: proto.stress };
   let nextId = 1;
+  // step 11a: own rng stream for spans/rates, so rule choice and tree shape per seed stay exactly as without {time}
+  const trng = opts.time ? makeRng((seed * 3266489917 + 1409) >>> 0) : null;
+  const gauss = () => { let u = 0; while (u === 0) u = trng.next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * trng.next()); };
+  if (trng) { root.rate = 1; root.span = 0; }
   const usedOnPath = (node) => node._used || new Set();
   const spawn = (parent, depth, nRules, yearsSpan) => {
     const used = new Set(usedOnPath(parent));
@@ -721,9 +743,22 @@ function buildFamily(seed, opts) {
       if (hits >= 3) { rules.push(r); lex = next; }
     }
     rules.forEach((r) => used.add(r.id));
+    let timeArg = null;
+    if (trng) { // step 11a: variable span (log-normal jitter on the default span), lineage rate inherited with drift + rare burst
+      const T = TIME_PARAMS;
+      const span = Math.max(200, Math.round(yearsSpan * Math.exp(T.spanSigma * gauss()) / 10) * 10);
+      let rho = (parent === root ? Math.exp(T.rhoSigma0 * gauss()) : parent.rate * Math.exp(T.rhoDrift * gauss()));
+      const burst = trng.chance(T.burstP) ? T.burstLo + trng.next() * (T.burstHi - T.burstLo) : 0;
+      rho = Math.min(T.rhoMax, Math.max(T.rhoMin, rho));
+      timeArg = { span, rho: Math.round(rho * 1000) / 1000, burst: burst ? Math.round(burst * 100) / 100 : 0 };
+      yearsSpan = span;
+    }
     const node = { id: 'L' + (nextId++), name: null, depth, year: parent.year + yearsSpan, rules, lexicon: null, children: [], _used: used };
+    if (timeArg) { node.rate = timeArg.rho; node.span = timeArg.span; if (timeArg.burst) node.burst = timeArg.burst; }
     // lexical replacement uses its own rng stream per node, so rule choice and tree shape per seed stay as before
-    const rep = replaceWords(makeRng((seed * 2654435761 + nextId * 40503 + 7) >>> 0), node, parent.lexicon, parent.cog, parent._stressKind);
+    // (a burst multiplies this branch's replacement only; daughters inherit the un-burst lineage rate)
+    const rep = replaceWords(makeRng((seed * 2654435761 + nextId * 40503 + 7) >>> 0), node, parent.lexicon, parent.cog, parent._stressKind,
+      timeArg ? { span: timeArg.span, rho: timeArg.rho * (timeArg.burst || 1) } : null);
     node.lexicon = evolve(rep.lex, rules); node.cog = rep.cog; node.replaced = rep.replaced;
     node._stressKind = rules.reduce((k, r) => (r.id === 'stress' ? r.stressRule : k), parent._stressKind);
     parent.children.push(node);
@@ -774,6 +809,7 @@ function buildFamily(seed, opts) {
   const contacts = opts.contact ? addContact(seed, root) : [];
   const fam = { seed, proto: { consonants: proto.consonants, vowels: proto.vowels, syllable: proto.syllable, stress: proto.stress }, tree: root, meanings: MEANINGS, contacts };
   if (waves) fam.waves = waves;
+  if (opts.time) fam.time = timeSummary(root);
   if (opts.writing) fam.scripts = addWriting(seed, root);
   if (opts.writing && opts.borrowScripts) addBorrowedScripts(seed, root, fam.scripts);
   if (opts.writing && opts.reforms) fam.reforms = addReforms(seed, root, fam.scripts);
@@ -1415,6 +1451,15 @@ function findParent(node, target) {
   for (const c of node.children) { if (c === target) return node; const p = findParent(c, target); if (p) return p; }
   return null;
 }
+// step 11a: summary of the clock (true values; for the bot in 11b these are hidden)
+function timeSummary(root) {
+  const ns = nodesOf(root).slice(1); const rates = ns.map((n) => n.rate).sort((a, b) => a - b);
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  return { lambda: { stable: r3(TIME_LAMBDA.stable * 1000), normal: r3(TIME_LAMBDA.normal * 1000), per: 1000 },
+    retention1000: { stable: r3(Math.exp(-TIME_LAMBDA.stable * 1000)), normal: r3(Math.exp(-TIME_LAMBDA.normal * 1000)) },
+    rootYear: root.year, leafYears: leavesOf(root).map((l) => l.year), rate: { min: rates[0], median: rates[rates.length >> 1], max: rates[rates.length - 1] },
+    bursts: ns.filter((n) => n.burst).map((n) => ({ node: n.id, factor: n.burst })) };
+}
 function leavesOf(tree) { const L = []; const walk = (n) => (n.children.length ? n.children.forEach(walk) : L.push(n)); walk(tree); return L; }
 function nodesOf(tree) { const L = []; const walk = (n) => { L.push(n); n.children.forEach(walk); }; walk(tree); return L; }
 
@@ -1432,6 +1477,7 @@ function toJSON(family) {
       n.writing.borrowedFrom ? { borrowedFrom: n.writing.borrowedFrom, borrowedFromName: n.writing.borrowedFromName, nested: n.writing.nested, letters: n.writing.letters, mergers: n.writing.mergers, substitutions: n.writing.substitutions } : {}) } : {}),
     ...(n.reform ? { reform: { step: n.reform.step, map: n.reform.map, partial: n.reform.partial, meanings: n.reform.meanings.slice(), year: n.reform.year } } : {}),
     ...(n.geo ? { geo: { x: n.geo.x, y: n.geo.y } } : {}),
+    ...(n.rate !== undefined ? Object.assign({ rate: n.rate, span: n.span }, n.burst ? { burst: n.burst } : {}) : {}),
     ...(n.paradigm ? { paradigm: Object.fromEntries(Object.entries(n.paradigm).map(([m, p]) => [m, Object.assign({ forms: Object.fromEntries(Object.entries(p.forms).map(([k, w]) => [k, w.join('')])), irr: p.irr }, p.hist.some((h) => h.kind === 'analogy' && h.nodeId === n.id) ? { analogy: p.hist.filter((h) => h.kind === 'analogy' && h.nodeId === n.id).map((h) => Object.assign({ subtype: h.subtype, before: h.before, after: h.forms }, h.model ? { model: h.model, infl: h.infl } : { levelled: h.levelled })) } : {})])), morphEnding: Object.fromEntries(Object.entries(n.morphEnding).map(([k, e]) => [k, e ? e.join('') : null])) } : {}),
     children: n.children.map(conv) });
   const out = { seed: family.seed, proto: family.proto, meanings: family.meanings, tree: conv(family.tree) };
@@ -1439,6 +1485,7 @@ function toJSON(family) {
   if (family.reforms) out.reforms = family.reforms;
   if (family.waves) out.waves = family.waves;
   if (family.geo) out.geo = family.geo;
+  if (family.time) out.time = family.time;
   if (family.morph) out.morph = family.morph;
   return out;
 }
@@ -1496,7 +1543,7 @@ function derivation(tree, nodeId, meaning) {
 }
 
 const API = { RULE_NAME_DE, RULE_DESC_DE, makeRng, SEG, LONG, SHORT, isV, isC, withFeatures, applyRule, STRESS_RULES, computeStress, withStress, fmt, TEMPLATES, TEMPLATE_IDS, makeRule, makeProto, MEANINGS,
-  buildFamily, addContact, LOAN_RATE, STABLE, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
+  buildFamily, addContact, LOAN_RATE, STABLE, TIME_LAMBDA, TIME_PARAMS, SHIFT_PAIRS, REPLACE_RATE, coinWord, leavesOf, nodesOf, toJSON, evolve, pathTo, derivation,
   SCRIPT_MAPS, SCRIPT_NAMES, transcribe, graphemes, fossilMarks, scriptMapOf, scriptLettersOf, scriptEntryOf, preRuleLexicon, addWaves, WAVE_RATE, addWriting, addReforms, addBorrowedScripts, borrowLetters, featDist, BORROW_RATE, REFORM_RATE, fillLoanSpellings,
   addGeo, makeTerrain, geoTravel, geoCostAt, geoHabitable, GEO_SIZE, GEO_RATE, GEO_COST, WAVE_GEO, geoGrid, GEO_STAY,
   addMorph, makeSuffixes, morphEndings, morphIrr, morphStats, MORPH_INFL, MORPH_RATE, analogize, ANALOGY_RATE, FREQUENT };
@@ -2667,6 +2714,112 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 </script>
 <script>
 'use strict';
+// Sprachbaum step 11b: bot dating (opt-in module, nothing in engine/solver changes). Observable data only:
+// leaf words (S.observe), the solver's inferred tree (solve3 clades), each leaf's observation year (its "present"), and for
+// (iii) dated written records: {writing:true} node w with writing.year Y = an attested text of that ancestor (lexically = w's
+// vocabulary) whose descendants are the leaves written in its script.
+// Cognate set ids are NOT observable → cognate classes per meaning = single-linkage clusters of wordDist ≤ thr (tuned).
+//  (i)  dateSwadesh: classic glottochronology t = ln c / (2 ln 0.86) per leaf pair (c = share of meanings in the same class)
+//  (ii) dateTree: inferred tree + Sankoff (unit cost) replacement counts per branch; node depth d = mean changes/meaning to its
+//       leaves; age = −ln(1−d)/K (K = replacements per meaning per 1000 y, tuned on training seeds)
+//  (iii) dateCalibrated: (ii) with a per-family rate from the anchors: changes/meaning between the attested text (year Y) and
+//       each descendant leaf over (leafYear − Y) years, shrunk to K with T0 pseudo-years; leaf anchors (no lexical change after
+//       the branch start in this engine) only give a minimum age for their parent node.
+(function (root) {
+  const S = root.SprachbaumSolver || require('./solver'); const T = root.SprachbaumTree || require('./tree');
+  const DEF = { thr: 0.25, K: 0.1, T0: 1500, r: 0.86, fcap: 2 }; // tuned values are set by dating-report.js (see PLAN 11b)
+
+  // per meaning: class label per form (single linkage under thr); forms = array of segs (null = missing)
+  function classes(forms, thr) {
+    const n = forms.length; const par = forms.map((_, i) => i); const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])));
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (forms[i] && forms[j] && S.wordDist(forms[i], forms[j]) <= thr) par[find(i)] = find(j);
+    return forms.map((f, i) => (f ? find(i) : null));
+  }
+  function cognateTable(data, thr, extra) { // extra: optional array of {words} (anchor texts) appended after the leaves
+    const langs = data.languages.concat(extra || []);
+    return Object.fromEntries(data.meanings.map((m) => [m, classes(langs.map((l) => (l.words[m] ? l.words[m].segs : null)), thr)]));
+  }
+  function share(tab, a, b) { let s = 0, k = 0; for (const m in tab) { const x = tab[m][a], y = tab[m][b]; if (x === null || y === null) continue; k++; if (x === y) s++; } return k ? s / k : 0; }
+
+  // (i) classic: years (time depth of the split, per side) for every leaf pair → { 'i,j': years }
+  function dateSwadesh(data, o) {
+    o = Object.assign({}, DEF, o); const tab = o.tab || cognateTable(data, o.thr); const n = data.languages.length; const out = {};
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const c = Math.max(share(tab, i, j), 0.02); out[i + ',' + j] = Math.max(1, Math.log(c) / (2 * Math.log(o.r)) * 1000); }
+    return out;
+  }
+
+  // Sankoff unit-cost over the clade tree for one meaning; returns per-unit change count on the edge above it
+  function treeDepths(data, clades, tab) {
+    const n = data.languages.length; const nodes = T.childrenOf(clades, n); const M = Object.keys(tab);
+    const unitsOf = (x) => x.kids.map((k) => ({ node: k })).concat(x.leaves.map((v) => ({ leaf: v })));
+    const edge = new Map(); // node or 'L'+v → changes (summed over meanings)
+    const addE = (k, v) => edge.set(k, (edge.get(k) || 0) + v);
+    for (const m of M) {
+      const lab = tab[m].slice(0, n); const states = [...new Set(lab.filter((x) => x !== null))]; if (states.length < 2) continue;
+      const cost = (u) => { if (u.leaf !== undefined) return states.map((s) => (lab[u.leaf] === null || lab[u.leaf] === s ? 0 : Infinity));
+        const c = states.map(() => 0); for (const w of unitsOf(u.node)) { const cw = cost(w); w.c = cw; const mn = Math.min(...cw); states.forEach((_, i) => (c[i] += Math.min(cw[i], mn + 1))); } u.c = c; return c; };
+      const top = { node: nodes[0] }; const c = cost(top); let si = c.indexOf(Math.min(...c));
+      const back = (u, si) => { if (u.leaf !== undefined) return;
+        const ws = u.node.kids.map((k) => ({ node: k })).concat(u.node.leaves.map((v) => ({ leaf: v })));
+        for (const w of ws) { const cw = cost(w); const mn = Math.min(...cw); const wi = cw[si] <= mn + 1 ? si : cw.indexOf(mn); if (wi !== si) addE(w.node || 'L' + w.leaf, 1); back(w, wi); } };
+      back(top, si);
+    }
+    const nm = M.length; const depth = new Map(); // node → mean changes/meaning from node down to its leaves
+    const down = (x) => { const per = []; for (const k of x.kids) { const e = (edge.get(k) || 0) / nm; for (const d of down(k)) per.push(d + e); }
+      for (const v of x.leaves) per.push((edge.get('L' + v) || 0) / nm); x.depth = per.reduce((a, b) => a + b, 0) / per.length; depth.set(x, x.depth); return per; };
+    down(nodes[0]); return { nodes, edge, nm };
+  }
+  const mrca = (nodes, i, j) => { let best = nodes[0]; for (const x of nodes) if (x.set.includes(i) && x.set.includes(j) && x.set.length < best.set.length) best = x; return best; };
+  const toYears = (d, K) => Math.max(1, -Math.log(1 - Math.min(d, 0.95)) / K * 1000);
+
+  // (ii) tree-based; opts.clades = inferred clades (default solve3), opts.rate = replacements/meaning/1000y
+  function dateTree(data, o) {
+    o = Object.assign({}, DEF, o); const clades = o.clades || S.solve3(data).clades; const tab = o.tab || cognateTable(data, o.thr);
+    const tr = treeDepths(data, clades, tab); const K = o.rate || o.K; const n = data.languages.length; const out = {};
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) out[i + ',' + j] = toYears(mrca(tr.nodes, i, j).depth, K);
+    return { pairs: out, nodes: tr.nodes, clades, K, tab };
+  }
+
+  // anchors from a {writing:true} family: [{ words, year, leaves: [leaf indices] }] (attested text of node w, dated writing.year)
+  function anchorsOf(fam, E) {
+    E = E || require('./engine'); const L = E.leavesOf(fam.tree); const out = [];
+    for (const n of E.nodesOf(fam.tree)) if (n.writing) out.push({ id: n.id, year: n.writing.year, inner: n.children.length > 0,
+      words: Object.fromEntries(fam.meanings.map((m) => [m, { segs: n.lexicon[m].slice() }])), leaves: E.leavesOf(n).map((l) => L.indexOf(l)) });
+    return out;
+  }
+  // (iii) calibrated: anchors [{words, year, inner, leaves}], leafYears [year per leaf]
+  function dateCalibrated(data, anchors, leafYears, o) {
+    o = Object.assign({}, DEF, o); const n = data.languages.length; const tab = cognateTable(data, o.thr, anchors);
+    let C = 0, Y = 0; // changes/meaning and years from attested text to descendant leaves (inner anchors only)
+    anchors.forEach((a, ai) => { if (!a.inner) return; for (const v of a.leaves) { const yrs = leafYears[v] - a.year; if (yrs <= 0) continue;
+      const d = 1 - share(tab, n + ai, v); C += -Math.log(1 - Math.min(d, 0.95)); Y += yrs / 1000; } });
+    const K = (C + o.K * o.T0 / 1000) / (Y + o.T0 / 1000);
+    const r = dateTree(data, Object.assign({}, o, { tab, rate: K }));
+    // minimum ages: an attested text at year Y of a leaf (or clade) means its parent split is older than (leafYear − Y)
+    let f = 1; const minAge = [];
+    for (const a of anchors) { const par = r.nodes.filter((x) => a.leaves.every((v) => x.set.includes(v)) && x.set.length > a.leaves.length).sort((p, q) => p.set.length - q.set.length)[0];
+      if (!par) continue; const need = a.leaves.reduce((s, v) => s + leafYears[v] - a.year, 0) / a.leaves.length; const est = toYears(par.depth, K); minAge.push({ need, est }); if (est < need) f = Math.max(f, Math.min(o.fcap, need / est)); }
+    if (f > 1) for (const k in r.pairs) r.pairs[k] *= f;
+    return Object.assign(r, { anchorRate: Y > 0 ? C / Y : null, anchorYears: Y * 1000, minFactor: f });
+  }
+  // 11b+ (report-only helpers): oracle cognate table from the engine's true cognate ids (NOT observable), and Spearman rank corr.
+  function oracleTable(fam, E) {
+    E = E || require('./engine'); const L = E.leavesOf(fam.tree);
+    return Object.fromEntries(fam.meanings.map((m) => [m, L.map((l) => (l.cog && l.cog[m] !== undefined ? String(l.cog[m]) : null))]));
+  }
+  const ranks = (a) => { const ix = a.map((v, i) => i).sort((p, q) => a[p] - a[q]); const r = new Array(a.length);
+    for (let i = 0; i < ix.length;) { let j = i; while (j + 1 < ix.length && a[ix[j + 1]] === a[ix[i]]) j++; for (let k = i; k <= j; k++) r[ix[k]] = (i + j) / 2; i = j + 1; } return r; };
+  function spearman(x, y) { // average ranks for ties; null if either side is constant or n < 3
+    if (x.length < 3) return null; const rx = ranks(x), ry = ranks(y); const n = x.length; const mx = rx.reduce((s, v) => s + v, 0) / n, my = ry.reduce((s, v) => s + v, 0) / n;
+    let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (rx[i] - mx) * (ry[i] - my); sxx += (rx[i] - mx) ** 2; syy += (ry[i] - my) ** 2; }
+    return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null; }
+  const API = { DEF, oracleTable, spearman, classes, cognateTable, share, dateSwadesh, treeDepths, dateTree, anchorsOf, dateCalibrated, mrca };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumDating = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
 // Sprachbaum voice (2026-12-06): a tiny formant synthesizer so proto-words and their descendants can be HEARD.
 // render(segs, stress, opts) → Float32Array mono PCM. No samples, no libraries: a glottal pulse train (pitch contour,
 // higher and longer on the stressed vowel) through three cascaded 2-pole resonators (F1–F3, smoothly interpolated
@@ -2850,6 +3003,22 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     salt: 'Salz', wind: 'Wind', snow: 'Schnee', house: 'Haus', mountain: 'Berg', river: 'Fluss', 'to eat': 'essen', 'to drink': 'trinken',
     'to see': 'sehen', 'to go': 'gehen', new: 'neu', red: 'rot', cold: 'kalt', people: 'Volk', tongue: 'Zunge' };
 
+
+  // step 11c: time axis texts (EN / de-CH)
+  Object.assign(T.en, { time: 'Time', timeTitle: 'Give every branch a real time span and its own speed of change; show true split dates vs the bot\'s Swadesh estimate', timeH: 'Time axis: true splits vs bot dating',
+    timeIntro: 'Filled dots = true split years. ◇ = the bot\'s Swadesh estimate (◻ = calibrated with dated texts), dashed line = its error. Line thickness and ×1.9 = how fast that lineage changes words; ⚡ = a burst.',
+    yBC: (y) => `${y} BC`, yAD: (y) => `AD ${y}`, timeSw: 'Swadesh estimate', timeCal: 'calibrated (dated texts)', timeTrue: 'true split', timeLeaf: 'living language (its present)',
+    timeExpH: 'How the bot dates splits (glottochronology)',
+    timeExp1: 'Morris Swadesh (1950s): in a list of basic meanings, a language keeps about r ≈ 86 % of its words per 1000 years. Two sister languages that still share a fraction c of cognates split about t = ln c / (2 · ln r) thousand years ago (both sides lose words, hence the 2).',
+    timeExp2: 'Why it breaks: lineages change at different speeds (here ×0.4 to ×2 and more, with bursts), loanwords look like cognates or hide them, and stable words (numbers, body parts) are replaced far less often than normal words, so the shared fraction is not a clean clock.',
+    timeErr: (m, c) => `This family: the bot is off by a median of ${m} years per split` + (c != null ? ` (calibrated with dated texts: ${c} years).` : '.'), timeNone: 'No splits to date.' });
+  Object.assign(T.de, { time: 'Zeit', timeTitle: 'Gibt jedem Ast eine echte Zeitspanne und ein eigenes Wandeltempo; zeigt echte Trennungsjahre und die Swadesh-Schätzung des Bots', timeH: 'Zeitachse: echte Trennungen und Datierung des Bots',
+    timeIntro: 'Volle Punkte = echte Trennungsjahre. ◇ = Swadesh-Schätzung des Bots (◻ = mit datierten Texten kalibriert), gestrichelte Linie = sein Fehler. Liniendicke und ×1.9 = wie schnell diese Linie Wörter ersetzt; ⚡ = ein Schub.',
+    yBC: (y) => `${y} v. Chr.`, yAD: (y) => `${y} n. Chr.`, timeSw: 'Swadesh-Schätzung', timeCal: 'kalibriert (datierte Texte)', timeTrue: 'echte Trennung', timeLeaf: 'lebende Sprache (ihre Gegenwart)',
+    timeExpH: 'Wie der Bot Trennungen datiert (Glottochronologie)',
+    timeExp1: 'Morris Swadesh (1950er-Jahre): In einer Liste von Grundbedeutungen behält eine Sprache pro 1000 Jahre etwa r ≈ 86 % ihrer Wörter. Teilen zwei Schwestersprachen noch den Anteil c an verwandten Wörtern, so trennten sie sich vor etwa t = ln c / (2 · ln r) Jahrtausenden (beide Seiten verlieren Wörter, darum die 2).',
+    timeExp2: 'Warum das schiefgeht: Sprachlinien wandeln sich verschieden schnell (hier ×0.4 bis ×2 und mehr, mit Schüben), Lehnwörter sehen verwandt aus oder verdecken Verwandtes, und stabile Wörter (Zahlen, Körperteile) werden viel seltener ersetzt als normale, darum ist der gemeinsame Anteil keine saubere Uhr.',
+    timeErr: (m, c) => `Diese Familie: Der Bot liegt pro Trennung im Median ${m} Jahre daneben` + (c != null ? ` (mit datierten Texten kalibriert: ${c} Jahre).` : '.'), timeNone: 'Keine Trennungen zu datieren.' });
   let lang = 'en';
   try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* storage blocked */ }
   let fam = null, selId = null, pinned = null;
@@ -2870,6 +3039,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     $('waves').classList.toggle('on', wavesOn); $('waves').title = t('wavesTitle'); $('waves').setAttribute('aria-pressed', String(wavesOn));
     $('map').classList.toggle('on', mapOn); $('map').title = t('mapTitle'); $('map').setAttribute('aria-pressed', String(mapOn));
     $('morph').classList.toggle('on', morphOn); $('morph').title = t('formsTitle'); $('morph').setAttribute('aria-pressed', String(morphOn));
+    $('time').classList.toggle('on', timeOn); $('time').title = t('timeTitle'); $('time').setAttribute('aria-pressed', String(timeOn));
   }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) { /* ignore */ } applyLang(); if (fam) renderAll(); }
 
@@ -2882,17 +3052,74 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   let mapOn = false; try { mapOn = localStorage.getItem('sprachbaum-map') === '1' || /map=1/.test(location.hash); } catch (e) { /* no storage */ }
   // step 10d: forms toggle (opt-in engine flag morph: paradigms + analogy; lexicon unchanged, so bot and puzzles are unaffected)
   let morphOn = false; try { morphOn = localStorage.getItem('sprachbaum-morph') === '1' || /morph=1/.test(location.hash); } catch (e) { /* no storage */ }
+  // step 11c: time axis toggle (engine {time:true}: real spans, lineage rates, bursts) + bot dating (dating.js)
+  let timeOn = false; try { timeOn = localStorage.getItem('sprachbaum-time') === '1' || /time=1/.test(location.hash); } catch (e) { /* no storage */ }
   function load(seed, puzzleMeaning) {
     seed = Math.max(1, Math.floor(Number(seed)) || 1);
-    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn, morph: morphOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
+    $('seed').value = seed; fam = E.buildFamily(seed, { contact: contactOn, writing: writingOn, reforms: writingOn, borrowScripts: writingOn, waves: wavesOn, geo: mapOn, morph: morphOn, time: timeOn }); selId = E.leavesOf(fam.tree)[0].id; pinned = null;
     try { history.replaceState(null, '', '#seed=' + seed); } catch (e) { /* file:// may refuse */ }
     pz = null; // 8e fix: the old puzzle (maybe with a result) must not be rendered against the new family
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
-  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); if (mode === 'puzzle') renderPuzzle(); }
+  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); renderTime(); if (mode === 'puzzle') renderPuzzle(); }
 
 
+
+  // ---------- step 11c: time axis panel (fam.time): true split years, the bot's Swadesh (+ calibrated) estimates, lineage rates ----------
+  let timeCache = null;
+  const fmtY = (y) => { y = Math.round(y); return y < 0 ? t('yBC')(-y) : y === 0 ? '0' : t('yAD')(y); };
+  function timeEstimates() {
+    if (timeCache && timeCache.fam === fam && timeCache.writing === writingOn) return timeCache;
+    const Sx = window.SprachbaumSolver, D = window.SprachbaumDating; const L = E.leavesOf(fam.tree); const data = Sx.observe(fam);
+    const mrcaOf = (i, j) => { const pa = E.pathTo(fam.tree, L[i].id), pb = E.pathTo(fam.tree, L[j].id); let k = 0; while (pa[k + 1] && pb[k + 1] && pa[k + 1] === pb[k + 1]) k++; return pa[k]; };
+    const toNodes = (pairs) => { const by = new Map(); for (const k in pairs) { const [i, j] = k.split(',').map(Number); const n = mrcaOf(i, j); const y = (L[i].year + L[j].year) / 2 - pairs[k]; if (!by.has(n.id)) by.set(n.id, []); by.get(n.id).push(y); }
+      const out = {}; for (const [id, ys] of by) { ys.sort((a, b) => a - b); out[id] = ys[ys.length >> 1]; } return out; };
+    const sw = toNodes(D.dateSwadesh(data, { thr: 0.2, r: 0.86 }));
+    let cal = null;
+    if (writingOn) { try { const clades = Sx.solve3(data).clades; cal = toNodes(D.dateCalibrated(data, D.anchorsOf(fam, E), L.map((l) => l.year), { clades, thr: 0.25, K: 0.12, T0: 4000, fcap: 1.5 }).pairs); } catch (e) { cal = null; } }
+    const med = (o) => { const v = E.nodesOf(fam.tree).filter((n) => n.children.length && o[n.id] !== undefined).map((n) => Math.abs(o[n.id] - n.year)).sort((a, b) => a - b); return v.length ? Math.round(v[v.length >> 1] / 10) * 10 : null; };
+    timeCache = { fam, writing: writingOn, sw, cal, errSw: med(sw), errCal: cal ? med(cal) : null }; return timeCache;
+  }
+  function renderTime() {
+    const sec = $('secTime'); const on = timeOn && fam && fam.time; sec.hidden = !on; if (!on) return;
+    const ns = 'http://www.w3.org/2000/svg'; const mk = (tag, at, txt) => { const e = document.createElementNS(ns, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; return e; };
+    const est = timeEstimates(); $('timeMeta').textContent = t('timeIntro');
+    const nodes = E.nodesOf(fam.tree); const leaves = E.leavesOf(fam.tree); const rowH = 26, top = 34, W = 760, padL = 14, padR = 120;
+    const yOf = new Map(); leaves.forEach((l, i) => yOf.set(l.id, top + i * rowH + 10));
+    const place = (n) => { if (!n.children.length) return yOf.get(n.id); const ys = n.children.map(place); const y = (Math.min(...ys) + Math.max(...ys)) / 2; yOf.set(n.id, y); return y; }; place(fam.tree);
+    const all = nodes.map((n) => n.year).concat(Object.values(est.sw), est.cal ? Object.values(est.cal) : []);
+    let y0 = Math.min(...all), y1 = Math.max(...nodes.map((n) => n.year)); const span = Math.max(500, y1 - y0); y0 -= span * 0.04; y1 += span * 0.02;
+    const X = (y) => padL + (y - y0) / (y1 - y0) * (W - padL - padR); const H = top + leaves.length * rowH + 22;
+    const s = $('timeSvg'); s.textContent = ''; s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    // axis
+    const step = [250, 500, 1000, 2000].find((st) => (y1 - y0) / st <= 7) || 2000; const ax = mk('g', { class: 'tAxis' });
+    for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { ax.append(mk('line', { x1: X(y), x2: X(y), y1: 18, y2: H - 4, stroke: '#e3ddd0', 'stroke-width': 1 })); ax.append(mk('text', { x: X(y), y: 12, 'text-anchor': 'middle', 'font-size': 10, fill: '#7a6f5f', class: 'tLab' }, fmtY(y))); }
+    s.append(ax);
+    const g = mk('g', {}); s.append(g);
+    for (const n of nodes) for (const c of n.children) {
+      const x0 = X(n.year), x1 = X(c.year), yy = yOf.get(c.id); const r = c.rate || 1; const col = r >= 1.4 ? '#b5502a' : r <= 0.7 ? '#4a7aa0' : '#6b5a45';
+      g.append(mk('line', { x1: x0, x2: x0, y1: yOf.get(n.id), y2: yy, stroke: '#b9ad98', 'stroke-width': 1 }));
+      g.append(mk('line', { x1: x0, x2: x1, y1: yy, y2: yy, stroke: col, 'stroke-width': (1 + 1.6 * Math.min(r, 2.5)).toFixed(2), class: 'tBranch', 'stroke-linecap': 'round' }));
+      const lab = (c.burst ? '⚡' : '') + (Math.abs(r - 1) >= 0.25 || c.burst ? '×' + (r * (c.burst || 1)).toFixed(1) : '');
+      if (lab && x1 - x0 > 30) g.append(mk('text', { x: (x0 + x1) / 2, y: yy - 4, 'text-anchor': 'middle', 'font-size': 9, fill: col, class: 'tRate' }, lab));
+    }
+    for (const n of nodes) {
+      const x = X(n.year), y = yOf.get(n.id);
+      if (!n.children.length) { g.append(mk('rect', { x: x - 3, y: y - 3, width: 6, height: 6, fill: '#6b5a45', class: 'tLeaf' })); g.append(mk('text', { x: x + 6, y: y + 3.5, 'font-size': 11, fill: '#333', class: 'tName' }, n.name)); continue; }
+      const draw = (val, shape, col, cls) => { if (val === undefined) return; const ex = X(val);
+        g.append(mk('line', { x1: ex, x2: x, y1: y, y2: y, stroke: col, 'stroke-width': 1.2, 'stroke-dasharray': '3 2', class: cls + 'Err' }));
+        g.append(shape === 'd' ? mk('path', { d: `M${ex},${y - 5} L${ex + 5},${y} L${ex},${y + 5} L${ex - 5},${y} z`, fill: '#fff', stroke: col, 'stroke-width': 1.6, class: cls })
+          : mk('rect', { x: ex - 4, y: y - 4, width: 8, height: 8, fill: '#fff', stroke: col, 'stroke-width': 1.6, class: cls }));
+        const tt = mk('title', {}, (shape === 'd' ? t('timeSw') : t('timeCal')) + ': ' + fmtY(val)); g.lastChild.append(tt); };
+      draw(est.sw[n.id], 'd', '#a23b72', 'tSw'); if (est.cal) draw(est.cal[n.id], 's', '#2e7d6b', 'tCal');
+      const dot = mk('circle', { cx: x, cy: y, r: 4.5, fill: '#222', class: 'tTrue' }); dot.append(mk('title', {}, n.name + ' · ' + t('timeTrue') + ': ' + fmtY(n.year))); g.append(dot);
+      g.append(mk('text', { x: x + 6, y: y - 6, 'font-size': 10, fill: '#222', class: 'tName' }, n.name + ' · ' + fmtY(n.year)));
+    }
+    $('timeLegend').textContent = `● ${t('timeTrue')} · ◇ ${t('timeSw')}` + (est.cal ? ` · ◻ ${t('timeCal')}` : '') + ` · ▪ ${t('timeLeaf')}`;
+    $('timeExpH').textContent = t('timeExpH'); $('timeExp1').textContent = t('timeExp1'); $('timeExp2').textContent = t('timeExp2');
+    $('timeErr').textContent = est.errSw == null ? t('timeNone') : t('timeErr')(est.errSw, est.errCal);
+  }
   // ---------- step 9c: map panel (fam.geo); in puzzle mode homeland / ancestors / migrations / waves stay hidden until Check ----------
   const TER_COL = { '~': '#9cc3da', '.': '#d9e3b0', '=': '#d9e3b0', h: '#c2b27f', '^': '#8f8173' };
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -3574,6 +3801,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   $('contact').addEventListener('click', () => { contactOn = !contactOn; try { localStorage.setItem('sprachbaum-contact', contactOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('writing').addEventListener('click', () => { writingOn = !writingOn; try { localStorage.setItem('sprachbaum-writing', writingOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('map').addEventListener('click', () => { mapOn = !mapOn; try { localStorage.setItem('sprachbaum-map', mapOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
+  $('time').addEventListener('click', () => { timeOn = !timeOn; try { localStorage.setItem('sprachbaum-time', timeOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('morph').addEventListener('click', () => { morphOn = !morphOn; try { localStorage.setItem('sprachbaum-morph', morphOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('waves').addEventListener('click', () => { wavesOn = !wavesOn; try { localStorage.setItem('sprachbaum-waves', wavesOn ? '1' : '0'); } catch (e) { /* no storage */ } applyLang(); load($('seed').value); });
   $('lang-en').addEventListener('click', () => setLang('en'));
