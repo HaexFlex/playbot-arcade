@@ -1676,8 +1676,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
   // Score: right category 70 + right law 30 (analogy: the right subtype = 100). botRA = heuristic on observable leaf data only.
   const RA_SCORE = { cat: 70, law: 30 };
   const RA_HINT = { key: 'raHint',
-    en: 'Sound change is regular but makes irregular forms (foot/feet); analogy is irregular but makes regular forms (staff → staffs) or copies an existing pattern (dived → dove). Compare with the sister language.',
-    de: 'Lautwandel ist regelmässig, macht aber unregelmässige Formen (Fuss/Füsse); Analogie ist unregelmässig, macht aber regelmässige Formen (staff → staffs) oder kopiert ein vorhandenes Muster (dived → dove). Vergleiche mit der Schwestersprache.' };
+    en: 'Sound change is regular but makes irregular forms (foot/feet); analogy is irregular but makes regular forms (staff → staffs) or copies an existing pattern (dived → dove). Compare with the sister language. If the stem stays the same and only the ending differs from the usual one, it is an older ending class (e.g. after a final vowel was lost).',
+    de: 'Lautwandel ist regelmässig, macht aber unregelmässige Formen (Fuss/Füsse); Analogie ist unregelmässig, macht aber regelmässige Formen (staff → staffs) oder kopiert ein vorhandenes Muster (dived → dove). Vergleiche mit der Schwestersprache. Bleibt der Stamm gleich und nur die Endung weicht von der üblichen ab, ist es eine ältere Endungsklasse (z. B. nachdem ein Endvokal weggefallen ist).' };
   const sw = (w, b) => w.length >= b.length && b.every((s, i) => w[i] === s);
   const core = (b) => (b.length > 1 && E.isV(b[b.length - 1]) ? b.slice(0, -1) : b);
   const touchesK = (h, k) => h.kind === 'analogy' && ((h.levelled || []).includes(k) || h.infl === k);
@@ -1695,39 +1695,57 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return null;
   }
   function raCandidates(fam) {
-    if (!fam.morph || !fam.tree.paradigm) return { rule: [], level: [], extend: [] };
-    const out = { rule: [], level: [], extend: [] };
+    if (!fam.morph || !fam.tree.paradigm) return { rule: [], level: [], extend: [], ending: [] };
+    const out = { rule: [], level: [], extend: [], ending: [] };
     for (const l of E.leavesOf(fam.tree)) for (const m of fam.meanings) {
       const p = l.paradigm[m]; if (!p || p.hist.some((h) => h.kind === 'loan')) continue;
       const sis = raSister(fam, l, m); if (!sis) continue;
       for (const k of fam.morph.infl) {
         const ir = p.irr[k]; const an = p.hist.filter((h) => touchesK(h, k)); const last = an[an.length - 1];
         const c = { leaf: l, m, k, sis, ir };
-        if (!an.length) { if (ir && ir.type === 'stem' && ir.cause && ir.cause.rule) out.rule.push(Object.assign(c, { law: ir.cause.rule })); }
-        else if (last.subtype === 'level' && !(ir && ir.type === 'stem')) out.level.push(Object.assign(c, { step: last }));
+        if (!an.length) {
+          if (ir && ir.type === 'stem' && ir.cause && ir.cause.rule) out.rule.push(Object.assign(c, { law: ir.cause.rule }));
+          else if (ir && ir.type === 'ending' && ir.ending !== ir.productive) out.ending.push(c); // 10f: stem regular, ending ≠ the productive one, no analogy
+        }
+        else if (last.subtype === 'level' && !ir) out.level.push(Object.assign(c, { step: last })); // 10f: fully regular again
         else if (last.subtype === 'extend' && ir && ir.type === 'stem') out.extend.push(Object.assign(c, { step: last, model: last.model }));
       }
     }
-    // prefer visible contrast: the sister's form differs from the daughter's
+    // prefer visible contrast: the sister's form differs from the daughter's; levelling: the sister still alternates (10f)
     const contrast = (c) => E.fmt(c.sis.paradigm[c.m].forms[c.k]) !== E.fmt(c.leaf.paradigm[c.m].forms[c.k]);
+    const sisAlt = (c) => { const ir = c.sis.paradigm[c.m].irr[c.k]; return !!(ir && ir.type === 'stem'); };
     for (const key of Object.keys(out)) { const pref = out[key].filter(contrast); if (pref.length) out[key] = pref; }
+    { const pref = out.level.filter(sisAlt); if (pref.length) out.level = pref; }
     return out;
   }
+  // 10f: a second word of the same language with the same stem-final sound, and its form in the same slot (alternating ones
+  // first) — observable evidence for every category (shown for all, so its presence gives nothing away).
+  function raCompare(fam, leaf, m, k, rng) {
+    const b = leaf.lexicon[m]; const cb = core(b); const last = cb[cb.length - 1]; const C = [];
+    for (const m2 of fam.meanings) { if (m2 === m || !leaf.paradigm[m2] || !leaf.lexicon[m2]) continue;
+      const w = leaf.lexicon[m2]; const cw = core(w); if (cw[cw.length - 1] !== last) continue;
+      const f = leaf.paradigm[m2].forms[k]; C.push({ m: m2, base: w, form: f, alt: !sw(f, cw) }); }
+    const pool = C.some((x) => x.alt) ? C.filter((x) => x.alt) : C; if (!pool.length) return null;
+    const x = pool[Math.floor(rng.next() * pool.length)]; return { meaning: x.m, base: E.fmt(x.base), form: E.fmt(x.form) };
+  }
+  const RA_CATS = ['rule', 'level', 'extend', 'ending'];
   function raQuestion(fam, seed) {
-    const C = raCandidates(fam); if (!C.rule.length && !C.level.length && !C.extend.length) return null;
+    const C = raCandidates(fam); const avail = RA_CATS.filter((c) => C[c].length); if (!avail.length) return null;
     const rng = E.makeRng(((seed >>> 0) * 2246822519 + 1010) >>> 0);
-    const ana = C.extend.length && (!C.level.length || rng.next() < 0.5) ? C.extend : C.level;
-    const pool = C.rule.length && (!ana.length || rng.next() < 0.5) ? C.rule : ana;
+    // 10f: pick the category first (extend preferred when present, else uniform over the available ones), then a cell
+    const cat = C.extend.length && rng.next() < 0.5 ? 'extend' : avail[Math.floor(rng.next() * avail.length)];
+    const pool = C[cat];
     const c = pool[Math.floor(rng.next() * pool.length)];
     const p = c.leaf.paradigm[c.m]; const sp = c.sis.paradigm[c.m]; const PP = fam.tree.paradigm[c.m];
     const suf = fam.morph.suffixes.find((s) => s.id === c.k) || {};
-    const cat = pool === C.rule ? 'rule' : pool === C.extend ? 'extend' : 'level';
     return { leafId: c.leaf.id, leafName: c.leaf.name, meaning: c.m, k: c.k, slot: { name: suf.name, de: suf.de, suffix: suf.form },
       base: E.fmt(c.leaf.lexicon[c.m]), form: E.fmt(p.forms[c.k]),
       sister: { id: c.sis.id, name: c.sis.name, base: E.fmt(c.sis.lexicon[c.m]), form: E.fmt(sp.forms[c.k]) },
+      compare: raCompare(fam, c.leaf, c.m, c.k, rng),
       proto: { base: E.fmt(fam.tree.lexicon[c.m]), form: E.fmt(PP.forms[c.k]) },
       laws: raLaws(fam, c.leaf.id), ending: E.fmt(c.leaf.morphEnding[c.k] || []),
-      answer: Object.assign({ cat }, cat === 'rule' ? { law: c.law, node: c.ir.cause.node } : cat === 'extend' ? { model: c.model, modelForms: c.step.modelForms, node: c.step.node } : { node: c.step.node }),
+      answer: Object.assign({ cat }, cat === 'rule' ? { law: c.law, node: c.ir.cause.node } : cat === 'extend' ? { model: c.model, modelForms: c.step.modelForms, node: c.step.node }
+        : cat === 'ending' ? { ending: c.ir.ending, productive: c.ir.productive, node: c.ir.cause ? c.ir.cause.node : null, law: c.ir.cause ? c.ir.cause.rule : null } : { node: c.step.node }),
       hint: RA_HINT.key };
   }
   function scoreRA(q, ans) {
@@ -1736,7 +1754,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { score: !catOk ? 0 : q.answer.cat === 'rule' ? RA_SCORE.cat + (lawOk ? RA_SCORE.law : 0) : 100, catOk, lawOk };
   }
   // Bot: sees only the living languages' paradigms + the shown sound-law list (no hist, no irr, no proto).
-  //   form = base + this language's productive ending (regular-looking) while the sister alternates → levelling;
+  //   form = base + this language's productive ending exactly (regular-looking) → levelling;
+  //   stem kept (form starts with the base stem) but another ending → ending class (10f);
   //   stem alternation that ≥ 2 other words of this language share AND the sister's cognate is regular → extension;
   //   otherwise regular sound change; law = the listed law that best explains the alternation (applying it to base+ending
   //   breaks the stem, or its description mentions an alternating sound), latest wins ties.
@@ -1747,7 +1766,8 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const sb = s.lexicon[q.meaning]; const sf = s.paradigm[q.meaning].forms[q.k];
     const end = l.morphEnding[q.k] || [];
     const tails = (a, x) => { let P = 0; while (P < a.length && P < x.length && a[P] === x[P]) P++; return [a.slice(P).join(''), x.slice(P).join('')]; };
-    if (sw(f, core(b))) return { cat: 'level', why: 'regular' + (sw(sf, core(sb)) ? '' : '+sisterAlt') };
+    if (f.join('|') === b.concat(end).join('|')) return { cat: 'level', why: 'regular' + (sw(sf, core(sb)) ? '' : '+sisterAlt') };
+    if (sw(f, core(b))) return { cat: 'ending', why: 'stemOk+oddEnding' }; // 10f: stem kept, ending ≠ productive
     const [aT, bT] = tails(b, f); let shared = 0;
     for (const m of Object.keys(l.lexicon)) { if (m === q.meaning) continue; const x = l.paradigm[m].forms[q.k]; const w = l.lexicon[m]; if (!sw(x, core(w))) { const t2 = tails(w, x); if (t2[0] === aT && t2[1] === bT) shared++; } }
     if (shared >= 2 && sw(sf, core(sb))) return { cat: 'extend', why: 'shared' + shared };
@@ -1759,7 +1779,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     return { cat: 'rule', law: best, why: 'alternation' };
   }
 
-  const API = { RA_SCORE, RA_HINT, raCandidates, raQuestion, scoreRA, botRA, raLaws, HOMELAND_SCORE, HOMELAND_HINT, scoreHomeland, parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
+  const API = { RA_CATS, RA_SCORE, RA_HINT, raCandidates, raQuestion, scoreRA, botRA, raLaws, HOMELAND_SCORE, HOMELAND_HINT, scoreHomeland, parseGuess, align, scoreGuess, candidates, pickMeaning, makePuzzle, palette, featCost, waveQuestions };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SprachbaumPuzzle = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -3261,12 +3281,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     en: {
       raTitle: 'Rule or analogy?', raIntro: 'Sound change is regular, analogy is not. Where does this inflected form come from?',
       raQ: (m, sl, suf, L) => `«${m}», ${sl} (proto suffix *-${suf}) in ${L}:`, raSister: 'sister', raEnding: (L, e) => `Most common ending of this form in ${L}: ${e}`,
-      raLaws: (L, n) => `Sound laws of ${L} (${n}, oldest first)`, raRule: 'regular sound change', raLevel: 'analogy: levelled', raExtend: 'analogy: extended',
+      raLaws: (L, n) => `Sound laws of ${L} (${n}, oldest first)`, raRule: 'regular sound change', raLevel: 'analogy: levelled', raExtend: 'analogy: extended', raEndCls: 'ending class (stem kept, other ending)', raCompare: (m) => `same sound at stem end: «${m}»`,
+      raExpEnding: (n, e, pe, law) => `The stem is regular, but the ending is -${e || '∅'} instead of the usual -${pe || '∅'}: an older ending class` + (law ? ` (made by «${law}»${n ? ' in ' + n : ''})` : '') + '; neither a stem change nor analogy.',
       raWhich: '— which law? (optional, +30) —', raScore: (s) => `Rule or analogy: ${s} %`, raLawOk: 'right law', raLawNo: 'other law',
       raExpRule: (r, n) => `The law «${r}» (in ${n}) broke the link between base and form; no analogy touched it.`,
       raExpLevel: (n) => `In ${n} the alternation was ironed out: base + the usual ending again.`,
       raExpExtend: (n, m, mp) => `In ${n} the alternation was copied from «${m}» (${mp}).`,
-      raVs: (b, y) => `Bot ${b} % vs you ${y} %`, raBotSaid: (x) => `The bot said: ${x}.`, raBotNote: 'The bot sees only the living languages\' forms and the law list (regular-looking form → levelled; an alternation shared by other words while the sister is regular → extended; else rule).',
+      raVs: (b, y) => `Bot ${b} % vs you ${y} %`, raBotSaid: (x) => `The bot said: ${x}.`, raBotNote: 'The bot sees only the living languages\' forms and the law list (form = base + the usual ending → levelled; stem kept but another ending → ending class; an alternation shared by other words while the sister is regular → extended; else rule).',
       wqTitle: 'Wave or inheritance?', wqIntro: 'Some languages share the same sound change. Did they inherit it from a common ancestor, or did it spread between neighbours on the map?',
       wqQ: (i, n) => `Question ${i}/${n}`, wqShow: (k, n) => `shown by ${k} of ${n} languages:`, wqErbe: 'Inheritance', wqWelle: 'Wave', wqHint: 'Hint', wqScore: (k, n) => `Wave or inheritance: ${k}/${n} correct`,
       wqHintMap: 'Map (left → right), affected languages highlighted:', wqCuts0: 'No other shared change cuts across this group: the languages agree with each other elsewhere too.',
@@ -3294,12 +3315,13 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     de: {
       raTitle: 'Regel oder Analogie?', raIntro: 'Lautwandel ist regelmässig, Analogie nicht. Woher kommt diese gebeugte Form?',
       raQ: (m, sl, suf, L) => `«${m}», ${sl} (Ursuffix *-${suf}) im ${L}:`, raSister: 'Schwester', raEnding: (L, e) => `Häufigste Endung dieser Form im ${L}: ${e}`,
-      raLaws: (L, n) => `Lautgesetze von ${L} (${n}, älteste zuerst)`, raRule: 'regelmässiger Lautwandel', raLevel: 'Analogie: ausgeglichen', raExtend: 'Analogie: übertragen',
+      raLaws: (L, n) => `Lautgesetze von ${L} (${n}, älteste zuerst)`, raRule: 'regelmässiger Lautwandel', raLevel: 'Analogie: ausgeglichen', raExtend: 'Analogie: übertragen', raEndCls: 'Endungsklasse (Stamm bleibt, andere Endung)', raCompare: (m) => `gleicher Laut am Stammende: «${m}»`,
+      raExpEnding: (n, e, pe, law) => `Der Stamm ist regelmässig, aber die Endung ist -${e || '∅'} statt der üblichen -${pe || '∅'}: eine ältere Endungsklasse` + (law ? ` (entstanden durch «${law}»${n ? ' im ' + n : ''})` : '') + '; weder Stammwechsel noch Analogie.',
       raWhich: '— welches Gesetz? (freiwillig, +30) —', raScore: (s) => `Regel oder Analogie: ${s} %`, raLawOk: 'richtiges Gesetz', raLawNo: 'anderes Gesetz',
       raExpRule: (r, n) => `Das Gesetz «${r}» (im ${n}) hat Grundform und Form auseinandergerissen; keine Analogie hat eingegriffen.`,
       raExpLevel: (n) => `Im ${n} wurde der Wechsel ausgeglichen: wieder Grundform + übliche Endung.`,
       raExpExtend: (n, m, mp) => `Im ${n} wurde der Wechsel von «${m}» übernommen (${mp}).`,
-      raVs: (b, y) => `Bot ${b} % gegen dich ${y} %`, raBotSaid: (x) => `Der Bot sagte: ${x}.`, raBotNote: 'Der Bot sieht nur die Formen der heutigen Sprachen und die Gesetzesliste (regelmässig aussehende Form → ausgeglichen; ein Wechsel, den andere Wörter teilen, während die Schwester regelmässig ist → übertragen; sonst Regel).',
+      raVs: (b, y) => `Bot ${b} % gegen dich ${y} %`, raBotSaid: (x) => `Der Bot sagte: ${x}.`, raBotNote: 'Der Bot sieht nur die Formen der heutigen Sprachen und die Gesetzesliste (Form = Grundform + übliche Endung → ausgeglichen; Stamm bleibt, aber andere Endung → Endungsklasse; ein Wechsel, den andere Wörter teilen, während die Schwester regelmässig ist → übertragen; sonst Regel).',
       wqTitle: 'Welle oder Erbe?', wqIntro: 'Einige Sprachen teilen denselben Lautwandel. Haben sie ihn von einer gemeinsamen Vorfahrin geerbt, oder hat er sich zwischen Nachbarn auf der Karte ausgebreitet?',
       wqQ: (i, n) => `Frage ${i}/${n}`, wqShow: (k, n) => `zeigt sich in ${k} von ${n} Sprachen:`, wqErbe: 'Erbe', wqWelle: 'Welle', wqHint: 'Tipp', wqScore: (k, n) => `Welle oder Erbe: ${k}/${n} richtig`,
       wqHintMap: 'Karte (links → rechts), betroffene Sprachen hervorgehoben:', wqCuts0: 'Kein anderer gemeinsamer Wandel schneidet quer durch diese Gruppe: Die Sprachen stimmen auch sonst überein.',
@@ -3452,6 +3474,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const tab = el('table', 'ptab'); const tb = el('tbody');
     const row = (who, b, f, cls) => { const tr = el('tr', cls || null); tr.append(el('td', 'm', who), el('td', 'ipa', b), el('td', 'ipa', '→'), el('td', 'ipa pf', f)); tb.append(tr); };
     row(q.leafName, q.base, q.form, 'sel'); row(q.sister.name + ' (' + pt('raSister') + ')', q.sister.base, q.sister.form);
+    if (q.compare) row(q.leafName + ', ' + pt('raCompare')(mean(q.compare.meaning)), q.compare.base, q.compare.form, 'cmp');
     if (done) row('*' + t('proto'), '*' + q.proto.base, '*' + q.proto.form, 'proto');
     tab.append(tb); const sc = el('div', 'scroll'); sc.append(tab);
     box.append(el('div', null, pt('raQ')(mean(q.meaning), slot, q.slot.suffix, q.leafName)), sc);
@@ -3459,7 +3482,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     const lw = el('details', 'raLaws'); lw.open = !done; lw.append(el('summary', null, pt('raLaws')(q.leafName, q.laws.length)));
     const ol = el('ol', 'sm'); for (const r of q.laws) { const li = el('li'); li.append(el('b', null, rn(r.name) + ': '), el('span', 'ipa', rd(r.desc))); ol.append(li); } lw.append(ol); box.append(lw);
     const brow = el('div', 'wqRow');
-    for (const [k, lab] of [['rule', pt('raRule')], ['level', pt('raLevel')], ['extend', pt('raExtend')]]) { const b = el('button', 'raBtn' + (pz.raSel === k ? ' on' : ''), lab); b.dataset.a = k; b.disabled = done;
+    for (const [k, lab] of [['rule', pt('raRule')], ['level', pt('raLevel')], ['extend', pt('raExtend')], ['ending', pt('raEndCls')]]) { const b = el('button', 'raBtn' + (pz.raSel === k ? ' on' : ''), lab); b.dataset.a = k; b.disabled = done;
       b.addEventListener('click', () => { pz.raSel = k; renderPuzzle(); const n = $('pzRA'); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'nearest' }); }); brow.append(b); }
     box.append(brow);
     if (pz.raSel === 'rule') { const se = el('select'); se.id = 'raLaw'; se.disabled = done; const o0 = el('option', null, pt('raWhich')); o0.value = ''; se.append(o0);
@@ -3472,9 +3495,9 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
     if (pz.raH || done) box.append(el('div', 'wqHint meta', P.RA_HINT[lang] || P.RA_HINT.en));
     if (done) {
       const r = pz.raRes; const a = q.answer; const fb = el('div', 'wqFb ' + (r.catOk ? 'right' : 'wrong')); fb.id = 'raFb';
-      const catLab = { rule: pt('raRule'), level: pt('raLevel'), extend: pt('raExtend') };
+      const catLab = { rule: pt('raRule'), level: pt('raLevel'), extend: pt('raExtend'), ending: pt('raEndCls') };
       fb.append(el('b', null, (r.catOk ? pt('wqRight') : pt('wqWrong')) + ' ' + catLab[a.cat] + '. '),
-        document.createTextNode(a.cat === 'rule' ? pt('raExpRule')(rn(a.law), a.node) : a.cat === 'level' ? pt('raExpLevel')(a.node) : pt('raExpExtend')(a.node, mean(a.model), a.modelForms ? a.modelForms.base + ' → ' + a.modelForms.form : '')));
+        document.createTextNode(a.cat === 'rule' ? pt('raExpRule')(rn(a.law), a.node) : a.cat === 'level' ? pt('raExpLevel')(a.node) : a.cat === 'ending' ? pt('raExpEnding')(a.node, a.ending, a.productive, a.law ? rn(a.law) : '') : pt('raExpExtend')(a.node, mean(a.model), a.modelForms ? a.modelForms.base + ' → ' + a.modelForms.form : '')));
       box.append(fb);
       const s2 = el('div', 'score'); s2.id = 'raScore'; s2.textContent = pt('raScore')(r.score) + (a.cat === 'rule' && r.catOk ? ' · ' + (r.lawOk ? pt('raLawOk') : pt('raLawNo')) : ''); box.append(s2);
       const bb = P.botRA(fam, q); if (bb) { const br = P.scoreRA(q, bb); const vs = el('div', 'vs'); vs.id = 'raVs';
