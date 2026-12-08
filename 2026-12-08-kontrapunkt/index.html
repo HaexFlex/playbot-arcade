@@ -21,13 +21,14 @@ input[type=number]{width:70px}button{cursor:pointer}button.main{background:#2f5a
 <header><a href="../" class="back" style="color:#fff;background:#0d1015;text-decoration:none;font-size:13px;padding:3px 9px;border-radius:6px">← Arcade</a><h1>Kontrapunkt <small id="sub"></small></h1>
 <div class="ctl"><button id="langBtn" type="button"></button></div></header>
 <div class="panel ctl">
- <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option></select></label>
+ <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option><option value="5"></option></select></label>
  <label id="restWrap"><input id="restChk" type="checkbox" checked> <span id="lRest"></span></label>
  <label id="penultWrap"><input id="penultChk" type="checkbox"> <span id="lPenult"></span></label>
  <label><span id="lCantus"></span> <select id="cantusSel"></select></label>
  <label id="seedWrap"><span id="lSeed"></span> <input id="seed" type="number" min="1" max="999" value="1"></label>
  <label><span id="lSide"></span> <select id="side"><option value="above"></option><option value="below"></option></select></label>
  <button id="composeBtn" class="main" type="button"></button>
+ <button id="rerollBtn" type="button" style="display:none"></button>
  <button id="clearBtn" type="button"></button>
  <button id="playBtn" type="button"></button>
 </div>
@@ -1501,10 +1502,314 @@ function bruteCount4(cantus, opts = {}) {
 module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compose4, bruteCount4, styleScore4, susKind, isRest };
 
 };
+__F["species5"]=function(module,exports,require){
+'use strict';
+// Kontrapunkt S5: FIFTH SPECIES (florid counterpoint) checker + composer, two voices, engine level.
+// Data shape (decided, differs from S2-S4 because rhythms vary per bar):
+//   cantus = n whole notes (names). counterpoint = array of n BARS; bar i sounds against cantus[i].
+//   Each bar = array of events { name, dur, tie } where
+//     name = note name ('D5', 'C#5') or 'R' (rest; only allowed as the first event of bar 0),
+//     dur  = length in EIGHTHS: 8 whole, 4 half, 2 quarter, 1 eighth (a bar sums to 8),
+//     tie  = true if the note is tied over from the previous note (same pitch, previous note = half on beat 3).
+//   Onset positions (in eighths): 0 downbeat, 4 beat 3 (half), 2/6 weak quarters, odd = off-beat eighths.
+//   Halves start on 0 or 4, quarters on even positions, whole notes only on 0, eighths only as a pair on 2-3 or 6-7.
+//   The last bar is one whole note. Helpers: bars(str) parses 'R4 A4:4 | A4:4t G4:2 F4:2 | ...' (':d' = dur, 't' = tie).
+// Rules combine S2/S3/S4 by note value: downbeat consonant unless a prepared tied suspension (resolves step down,
+// S4 suspension kinds); other notes may be dissonant only as passing tones (halves and quarters), neighbour tones
+// (quarters, warning) or the cambiata (quarter on beat 2); eighths stepwise in pairs. Florid extras: rhythm variety.
+// Parallels: perfect -> same perfect on consecutive note onsets across a barline in similar motion (error) and on
+// consecutive downbeats in similar motion (error). Melody rules on the merged line (ties merged).
+const E = require('./engine');
+const S4 = require('./species4'), S3 = require('./species3');
+
+const RULES5 = {
+  's5.input.shape':     ['error', 'Fifth species needs one bar per cantus note; each bar must add up to a whole note (eighths, quarters, halves, whole), the last bar is a whole note, and only the first event may be a rest.', 'Die fünfte Gattung braucht einen Takt pro Cantus-Note; jeder Takt muss eine ganze Note ergeben (Achtel, Viertel, Halbe, Ganze), der letzte Takt ist eine ganze Note, und nur der erste Eintrag darf eine Pause sein.'],
+  's5.rhythm.align':    ['error', 'Note value on a wrong position: halves start on beat 1 or 3, quarters on a beat, whole notes on the downbeat.', 'Notenwert an falscher Stelle: Halbe beginnen auf Zählzeit 1 oder 3, Viertel auf einer Zählzeit, Ganze auf der betonten Zählzeit.'],
+  's5.eighth.pos':      ['error', 'Eighths only as a pair on the weak part of a beat (second or fourth quarter of the bar).', 'Achtel nur paarweise auf dem unbetonten Teil (zweites oder viertes Viertel des Takts).'],
+  's5.eighth.step':     ['error', 'Eighths must move by step (in, between and out): passing or neighbour figure.', 'Achtel müssen sich schrittweise bewegen (hinein, dazwischen und hinaus): Durchgangs- oder Nebennotenfigur.'],
+  's5.tie.shape':       ['error', 'A tie joins equal pitches; only a half on beat 3 may be tied into the next downbeat.', 'Eine Bindung verbindet gleiche Tonhöhen; nur eine Halbe auf Zählzeit 3 darf in die nächste betonte Zählzeit übergebunden werden.'],
+  's5.down.dissonance': ['error', 'A dissonant downbeat is only allowed as a suspension (tied over from a consonance).', 'Eine dissonante betonte Zählzeit ist nur als Vorhalt erlaubt (von einer Konsonanz übergebunden).'],
+  's5.prep':            ['error', 'The preparation of a suspension (the note before the tie) must be consonant.', 'Die Vorbereitung eines Vorhalts (der Ton vor der Bindung) muss konsonant sein.'],
+  's5.resolution':      ['error', 'A suspension must resolve by step down into a consonance.', 'Ein Vorhalt muss sich schrittweise abwärts in eine Konsonanz auflösen.'],
+  's5.weak.dissonance': ['error', 'A dissonance off the downbeat is only allowed as a passing tone, a neighbour tone (quarters) or in the nota cambiata.', 'Eine Dissonanz ausserhalb der betonten Zählzeit ist nur als Durchgang, als Nebennote (Viertel) oder in der Nota cambiata erlaubt.'],
+  's5.neighbour':       ['warning', 'Dissonant neighbour tone (step and back): use sparingly; a passing tone is preferred.', 'Dissonante Nebennote (Schritt und zurück): sparsam einsetzen; ein Durchgang ist besser.'],
+  's5.sus.98':          ['warning', 'Suspension 9-8 (or 2-1) above the cantus: Fux avoids it; prefer 7-6 or 4-3.', 'Vorhalt 9-8 (bzw. 2-1) über dem Cantus: Fux meidet ihn; besser 7-6 oder 4-3.'],
+  's5.sus.45':          ['warning', 'Suspension 4-5 below the cantus: Fux uses it only reluctantly; prefer 2-3.', 'Vorhalt 4-5 unter dem Cantus: Fux setzt ihn nur ungern ein; besser 2-3.'],
+  's5.sus.78':          ['error', 'Suspension 7-8 below the cantus is not allowed.', 'Der Vorhalt 7-8 unter dem Cantus ist nicht erlaubt.'],
+  's5.par.fifths':      ['error', 'Parallel fifths (across the barline).', 'Quintparallelen (über den Taktstrich).'],
+  's5.par.octaves':     ['error', 'Parallel octaves or unisons (across the barline).', 'Oktav- bzw. Primparallelen (über den Taktstrich).'],
+  's5.par.downbeat':    ['error', 'Fifths or octaves on consecutive downbeats in similar motion.', 'Quinten oder Oktaven auf aufeinanderfolgenden betonten Zählzeiten in gleicher Richtung.'],
+  's5.unison.down':     ['error', 'Unison on a downbeat is only allowed on the first and last note.', 'Die Prim auf der betonten Zählzeit ist nur am Anfang und am Schluss erlaubt.'],
+  's5.mel.repeat':      ['error', 'No repeated note (a repeated pitch is only allowed as a tie).', 'Keine Tonwiederholung (gleiche Tonhöhe nur als Bindung).'],
+  's5.whole':           ['warning', 'Whole note inside the line: florid counterpoint keeps moving (whole notes only at the end).', 'Ganze Note mitten in der Linie: der blühende Kontrapunkt bleibt in Bewegung (ganze Noten nur am Schluss).'],
+  's5.rhythm.same':     ['warning', 'More than two bars in a row with the same rhythm.', 'Mehr als zwei Takte hintereinander mit demselben Rhythmus.'],
+  's5.rhythm.variety':  ['warning', 'Too little rhythmic variety (use at least three different bar rhythms and at least one suspension).', 'Zu wenig rhythmische Abwechslung (mindestens drei verschiedene Taktrhythmen und mindestens ein Vorhalt).'],
+  's5.cadence':         ['warning', 'Fux cadence expected: a tied suspension (7-6 above, 2-3 below) in the penultimate bar, the leading tone last.', 'Erwartet wird die Fux-Kadenz: ein übergebundener Vorhalt (7-6 oben, 2-3 unten) im zweitletzten Takt, zuletzt der Leitton.'],
+};
+const ALL_RULES = Object.assign({}, E.RULES, RULES5);
+function issue(id, index, voice, detail) {
+  const [severity, en, de] = ALL_RULES[id];
+  return { id, severity, index, voice, en: en + (detail ? ' ' + detail.en : ''), de: de + (detail ? ' ' + detail.de : '') };
+}
+const isRest = x => x == null || x === 'R' || x === 'r' || x === '-';
+const pcOf = x => ((x.midi % 12) + 12) % 12;
+const finalPc = (mode, final) => pcOf(E.parse(E.degreeNote(mode, final || E.DEFAULT_FINAL[mode], 0, 4)));
+const isUni = h => h.generic === 0 && h.semis === 0;
+const perfS = (x, s) => E.isPerfect(x) && x.simple === s;
+const same = (a, b) => a.midi === b.midi && a.step === b.step;
+const say = iv => ({ en: `(${E.ivName(iv, 'en')})`, de: `(${E.ivName(iv, 'de')})` });
+const sayN = x => ({ en: `(${x})`, de: `(${x})` });
+
+// 'R4 A4:4 | A4:4t G4:2 F4:2 | D5:8' -> bars. Default dur: 8 if the bar has one token, else 4.
+function bars(str) {
+  return str.trim().split('|').map(b => {
+    const tk = b.trim().split(/\s+/).filter(Boolean);
+    return tk.map(t => {
+      const m = /^([^:]+?)(?::(\d))?(t)?$/.exec(t);
+      let name = m[1], dur = m[2] ? +m[2] : (tk.length === 1 ? 8 : 4);
+      if (/^R\d$/.test(name)) { dur = +name[1]; name = 'R'; }
+      return { name, dur, tie: !!m[3] };
+    });
+  });
+}
+const rhythmKey = bar => bar.map(e => (e.tie ? 't' : isRest(e.name) ? 'r' : '') + e.dur).join('.');
+const toStr = line => line.map(b => b.map(e => (isRest(e.name) ? 'R' + e.dur : e.name + ':' + e.dur + (e.tie ? 't' : ''))).join(' ')).join(' | ');
+
+function finish(out, ev) {
+  for (const x of out) { const e = ev[Math.min(x.index, ev.length - 1)]; x.bar = e ? e.bar : 0; x.pos = e ? e.pos : 0; }
+  out.sort((a, b) => a.index - b.index || (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
+  const errors = out.filter(x => x.severity === 'error'), warnings = out.filter(x => x.severity === 'warning');
+  return { ok: errors.length === 0, clean: out.length === 0, errors, warnings, issues: out };
+}
+
+// checkFifthSpecies(cantus, bars, {mode, final, cpAbove, partial}); issue.index = index into the flat event list
+// (all events of all bars in order); .bar (0-based) and .pos (onset in eighths) are added.
+// partial: the line covers only the first bars (composer); end, cadence and global rules and rules needing the
+// next note are skipped.
+function checkFifthSpecies(cantus, line, opts = {}) {
+  const mode = opts.mode || 'dorian', cpAbove = opts.cpAbove !== false, final = opts.final || E.DEFAULT_FINAL[mode];
+  const partial = !!opts.partial, n = cantus.length, out = [];
+  const ev = [];
+  const bad = () => finish([issue('s5.input.shape', 0, 'both')], ev);
+  if (n < 3 || !Array.isArray(line) || (partial ? line.length > n || line.length < 1 : line.length !== n)) return bad();
+  for (let b = 0; b < line.length; b++) {
+    if (!Array.isArray(line[b]) || !line[b].length) return bad();
+    let pos = 0;
+    for (const e of line[b]) {
+      if (!e || ![1, 2, 4, 8].includes(e.dur)) return bad();
+      if (isRest(e.name) && !(b === 0 && pos === 0)) return bad();
+      ev.push({ name: e.name, dur: e.dur, tie: !!e.tie, bar: b, pos, P: isRest(e.name) ? null : E.parse(e.name) });
+      pos += e.dur;
+    }
+    if (pos !== 8) return bad();
+  }
+  if (!partial && !(line[n - 1].length === 1 && line[n - 1][0].dur === 8)) return bad();
+  const s = ev[0].P ? 0 : 1, last = ev.length - 1;
+  if (s > last) return bad();
+  const CF = cantus.map(E.parse), cfOf = k => CF[ev[k].bar];
+  const U = k => cpAbove ? ev[k].P : cfOf(k), Lo = k => cpAbove ? cfOf(k) : ev[k].P;
+  const H = ev.map((e, k) => e.P ? E.harmonic(Lo(k), U(k)) : null);
+  const mv = (a, b) => (a >= s && b <= last && a >= 0) ? E.interval(ev[a].P, ev[b].P) : null;
+  const fpc = finalPc(mode, final);
+  // shape: alignment, eighths, ties
+  for (let k = s; k <= last; k++) {
+    const e = ev[k];
+    if ((e.dur === 8 && e.pos !== 0) || (e.dur === 4 && e.pos % 4) || (e.dur === 2 && e.pos % 2)) out.push(issue('s5.rhythm.align', k, 'cp'));
+    if (e.dur === 1 && !(e.pos === 2 || e.pos === 6 ? ev[k + 1] && ev[k + 1].dur === 1 && ev[k + 1].bar === e.bar
+      : (e.pos === 3 || e.pos === 7) && ev[k - 1] && ev[k - 1].dur === 1)) out.push(issue('s5.eighth.pos', k, 'cp'));
+    if (e.tie) {
+      const pv = ev[k - 1];
+      if (!pv || !pv.P || !same(pv.P, e.P) || pv.dur !== 4 || pv.pos !== 4 || e.pos !== 0) out.push(issue('s5.tie.shape', k, 'cp', sayN(e.name)));
+    }
+  }
+  // eighth pairs: step in, between, out
+  for (let k = s; k <= last; k++) {
+    const e = ev[k];
+    if (e.dur !== 1 || (e.pos !== 2 && e.pos !== 6) || !ev[k + 1] || ev[k + 1].dur !== 1) continue;
+    const ms = [mv(k - 1, k), mv(k, k + 1), k + 2 <= last ? mv(k + 1, k + 2) : null];
+    if (ms.some(m => m && m.generic !== 1) || (!partial && !ms[2])) out.push(issue('s5.eighth.step', k, 'cp'));
+  }
+  // harmony
+  for (let k = s; k <= last; k++) {
+    const e = ev[k], h = H[k], u = U(k), l = Lo(k), down = e.pos === 0, cons = E.isConsonant(h);
+    const hasNext = k < last;
+    if (u.step < l.step || (u.step === l.step && u.midi < l.midi)) out.push(issue('voice.crossing', k, 'both', { en: `(${u.name} / ${l.name})`, de: `(${u.name} / ${l.name})` }));
+    if (h.generic > 9) out.push(issue('range.spacing', k, 'both', say(h)));
+    if (down && k > s && e.bar < n - 1 && isUni(h) && !e.tie) out.push(issue('s5.unison.down', k, 'both'));
+    if (!cons) {
+      if (down && e.tie) {
+        const pv = ev[k - 1];
+        if (pv && pv.P && !E.isConsonant(H[k - 1])) out.push(issue('s5.prep', k - 1, 'both', say(H[k - 1])));
+        if (hasNext) {
+          const m = mv(k, k + 1);
+          if (!(m.generic === 1 && m.dir === -1 && E.isConsonant(H[k + 1]))) out.push(issue('s5.resolution', k, 'cp', say(h)));
+          else { const kd = S4.susKind(h, cpAbove); if (kd !== 'good') out.push(issue(kd.replace('s4.', 's5.'), k, 'cp', say(h))); }
+        }
+      } else if (down) out.push(issue('s5.down.dissonance', k, 'both', say(h)));
+      else if (e.dur === 1) { /* eighths: stepwise (s5.eighth.step) is enough */ }
+      else if (hasNext || !partial) {
+        const a = mv(k - 1, k), b = mv(k, k + 1), c = k + 2 <= last ? mv(k + 1, k + 2) : null;
+        const camb = e.pos === 2 && a && b && a.generic === 1 && a.dir === -1 && b.generic === 2 && b.dir === -1;
+        const kind = !b ? 'bad'
+          : e.dur === 4 ? (a && a.generic === 1 && b.generic === 1 && a.dir === b.dir ? 'passing' : 'bad')
+          : (camb && !c && partial) ? 'cambiata' : S3.dissKind(e.pos === 2 ? 1 : 2, a, b, c);
+        if (kind === 'bad') out.push(issue('s5.weak.dissonance', k, 'both', say(h)));
+        else if (kind === 'neighbour') out.push(issue('s5.neighbour', k, 'cp', say(h)));
+      }
+    }
+    if (k > s) {
+      const m = mv(k - 1, k);
+      if (!e.tie && m.generic === 0 && m.semis === 0) out.push(issue('s5.mel.repeat', k, 'cp', sayN(e.name)));
+      if (down && !e.tie) { // across the barline: previous onset -> this downbeat
+        const ph = H[k - 1], du = u.midi - U(k - 1).midi, dl = l.midi - Lo(k - 1).midi;
+        const similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
+        if (similar && perfS(ph, 4) && perfS(h, 4)) out.push(issue('s5.par.fifths', k, 'both'));
+        else if (similar && perfS(ph, 0) && perfS(h, 0)) out.push(issue('s5.par.octaves', k, 'both'));
+        else if (similar && E.isPerfect(h) && Math.abs(u.step - U(k - 1).step) >= 2) out.push(issue('direct.perfect', k, 'both', say(h)));
+        if (u.midi < Lo(k - 1).midi || l.midi > U(k - 1).midi) out.push(issue('voice.overlap', k, 'both'));
+      }
+    }
+    if (down && e.bar > 0) { // consecutive downbeats
+      const j = ev.findIndex(x => x.bar === e.bar - 1);
+      if (j >= s && ev[j].pos === 0) {
+        const dh = H[j], a = e.P.midi - ev[j].P.midi, c = cfOf(k).midi - cfOf(j).midi;
+        if (a && c && Math.sign(a) === Math.sign(c) && ((perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0)))) out.push(issue('s5.par.downbeat', k, 'both', say(h)));
+      }
+    }
+    if (e.dur === 8 && e.bar < (partial ? n - 1 : n - 1)) out.push(issue('s5.whole', k, 'cp'));
+  }
+  // start
+  if (!(E.isPerfect(H[s]) && (H[s].simple === 0 || cpAbove))) out.push(issue('start.perfect', s, 'cp', say(H[s])));
+  // rhythm: same rhythm > 2 bars in a row (first bar with rest and last bar excluded)
+  const lastBar = partial ? line.length : n - 1;
+  for (let b = 3; b < lastBar; b++) if (b - 2 >= 1 && [b - 1, b - 2].every(x => rhythmKey(line[x]) === rhythmKey(line[b]))) out.push(issue('s5.rhythm.same', ev.findIndex(x => x.bar === b), 'cp'));
+  if (!partial) {
+    if (!(perfS(H[last], 0) && pcOf(ev[last].P) === fpc)) out.push(issue('end.perfect', last, 'cp', say(H[last])));
+    const mCP = mv(last - 1, last), mCF = E.interval(CF[n - 2], CF[n - 1]);
+    const mU = cpAbove ? mCP : mCF, mL = cpAbove ? mCF : mCP;
+    if (!(mU.generic === 1 && mL.generic === 1 && mU.dir === -mL.dir)) out.push(issue('end.approach', last, 'both'));
+    const into = (m, x) => pcOf(x) === fpc && m.generic === 1 && m.semis === 1, want = mode === 'phrygian' ? -1 : 1;
+    if (![[mU, U(last)], [mL, Lo(last)]].some(([m, x]) => m.dir === want && into(m, x))) out.push(issue('end.leadingtone', last, 'both'));
+    const pb = ev.findIndex(x => x.bar === n - 2);
+    if (!(ev[pb].tie && !E.isConsonant(H[pb]) && last - 1 > pb)) out.push(issue('s5.cadence', pb, 'cp'));
+    const keys = new Set(line.slice(1, n - 1).map(rhythmKey)), sus = ev.filter((x, k) => x.tie && !E.isConsonant(H[k])).length;
+    if (n >= 6 && (keys.size < 3 || sus < 1)) out.push(issue('s5.rhythm.variety', 0, 'cp', sayN(keys.size + ' / ' + sus)));
+  }
+  // melody on the merged line (ties merged)
+  const mi = []; for (let k = s; k <= last; k++) if (!ev[k].tie) mi.push(k);
+  for (const x of E.checkMelody(mi.map(k => ev[k].name), { mode, final, voice: 'cp' })) {
+    if (x.id === 'mel.repeat') continue;
+    if (partial && (x.id === 'mel.climax' || x.id === 'mel.steps')) continue;
+    if (partial && x.id === 'mode.foreign' && x.index === mi.length - 1 && pcOf(ev[mi[x.index]].P) === (fpc + 11) % 12 && mode !== 'phrygian') continue;
+    out.push(Object.assign(x, { index: mi[Math.min(x.index, mi.length - 1)] }));
+  }
+  return finish(out, ev);
+}
+function formatReport5(res, lang = 'en') {
+  const de = lang === 'de';
+  if (res.clean) return de ? 'Keine Fehler, keine Warnungen.' : 'No errors, no warnings.';
+  return res.issues.map(x => `  [${x.severity === 'error' ? (de ? 'Fehler' : 'error') : (de ? 'Warnung' : 'warning')}] ` +
+    `${de ? 'Takt' : 'bar'} ${x.bar + 1}${x.pos ? (de ? `, Achtel ${x.pos + 1}` : `, eighth ${x.pos + 1}`) : ''} · ${x.id}: ${de ? x.de : x.en}`).join('\n');
+}
+
+// ---------------- composer ----------------
+// The rhythm x pitch space is far too large to count exactly (11 bar rhythms x ~12 pitches per note): compose5 does NOT
+// count solutions; it runs a seeded, randomised beam search over bars. Each beam line is extended by every allowed
+// rhythm with M random pitch fillings (steps preferred, eighths stepwise, ties = same pitch); the prefix is kept only
+// if checkFifthSpecies(..., {partial:true}) finds no error; prefixes are ranked by styleScore5 + a little noise.
+// Complete lines are checked with the full checker; the best error-free line by style score is returned.
+const PAT_FIRST = [['R4', 4], ['R4', 2, 2], [4, 4]];
+const PAT_MID = [[4, 4], [2, 2, 2, 2], [4, 2, 2], [2, 2, 4], [4, 2, 1, 1], [2, 1, 1, 2, 2], [2, 2, 2, 1, 1], [2, 1, 1, 4], ['T4', 4], ['T4', 2, 2], ['T4', 2, 1, 1]];
+const PAT_PEN = [['T4', 4], ['T4', 2, 2]];
+function rng(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function scaleOf(cantus, mode, final, cpAbove) {
+  const CF = cantus.map(E.parse), lo = Math.min(...CF.map(x => x.midi)), hi = Math.max(...CF.map(x => x.midi));
+  const [a, b] = cpAbove ? [lo - 2, hi + 12] : [lo - 12, hi + 2];
+  const out = [];
+  for (let o = 1; o <= 7; o++) for (let d = 0; d < 7; d++) { const x = E.parse(E.degreeNote(mode, final, d, o)); if (x.midi >= a && x.midi <= b && !out.some(y => y.midi === x.midi)) out.push(x); }
+  return out.sort((x, y) => x.midi - y.midi).map(x => x.name);
+}
+const sharpen = nm => nm.includes('b') ? nm.replace('b', '') : nm.replace(/^([A-G])/, '$1#');
+function styleScore5(cantus, line, res, cpAbove) {
+  const ev = line.flat().filter(e => !isRest(e.name)), n = cantus.length;
+  const merged = ev.filter(e => !e.tie).map(e => E.parse(e.name));
+  let steps = 0, big = 0; for (let k = 1; k < merged.length; k++) { const m = E.interval(merged[k - 1], merged[k]); if (m.generic === 1) steps++; else if (m.generic >= 3) big++; }
+  const keys = new Set(line.slice(1, n - 1).map(rhythmKey));
+  let sus = 0, susLate = 0, ti = 0;
+  line.forEach((b, bi) => { const e = b[0]; if (!e.tie) return; ti++;
+    const c = E.parse(cantus[bi]), x = E.parse(e.name), h = cpAbove ? E.harmonic(c, x) : E.harmonic(x, c);
+    if (!E.isConsonant(h)) { sus++; if (bi >= n - 4) susLate++; } });
+  let same = 0; for (let b = 2; b < line.length; b++) if (rhythmKey(line[b]) === rhythmKey(line[b - 1])) same++;
+  const eighths = ev.filter(e => e.dur === 1).length / 2;
+  const score = 2 * steps / Math.max(1, merged.length - 1) + 0.5 * keys.size + 0.6 * Math.min(sus, 4) + 0.8 * Math.min(susLate, 2)
+    + 0.3 * Math.min(ti, 5) - 0.4 * big - 0.5 * same + 0.3 * Math.min(eighths, 2) - 0.25 * Math.max(0, eighths - 3) - 1.5 * res.warnings.length;
+  return { score, steps, big, rhythms: keys.size, sus, susLate, ties: ti, eighths, warnings: res.warnings.length };
+}
+function fillBar(pat, prevName, scale, R, isPen, fpc) {
+  const bar = []; let cur = prevName ? scale.indexOf(prevName.replace('#', '')) : -1;
+  for (let i = 0; i < pat.length; i++) {
+    const t = pat[i];
+    if (t === 'R4') { bar.push({ name: 'R', dur: 4, tie: false }); continue; }
+    if (t === 'T4') { if (cur < 0) return null; bar.push({ name: scale[cur], dur: 4, tie: true }); continue; }
+    let j;
+    if (cur < 0) j = Math.floor(R() * scale.length);
+    else if (t === 1 || (i > 0 && pat[i - 1] === 1)) j = cur + (R() < 0.5 ? -1 : 1);
+    else { const r = R(), d = r < 0.62 ? 1 : r < 0.8 ? 2 : r < 0.9 ? 3 : r < 0.96 ? 4 : r < 0.98 ? 5 : 7; j = cur + (d === 5 ? 5 : (R() < 0.5 ? -d : d)); }
+    if (j < 0 || j >= scale.length) return null;
+    bar.push({ name: scale[j], dur: t, tie: false }); cur = j;
+  }
+  if (isPen) { // last note of the penultimate bar = leading tone (raised if the mode needs it)
+    const e = bar[bar.length - 1], x = E.parse(e.name), lt = (fpc + 11) % 12;
+    if (pcOf(x) !== lt && ((pcOf(x) + 1) % 12) === lt) e.name = sharpen(e.name);
+  }
+  return bar;
+}
+function compose5(cantus, opts = {}) {
+  const t0 = Date.now(), mode = opts.mode || 'dorian', final = opts.final || E.DEFAULT_FINAL[mode], cpAbove = opts.cpAbove !== false;
+  const beamWidth = opts.beam || 40, M = opts.samples || 12, k = opts.k || 3, R = rng(opts.seed == null ? 1 : opts.seed);
+  const n = cantus.length, scale = scaleOf(cantus, mode, final, cpAbove), fpc = finalPc(mode, final), o = { mode, final, cpAbove };
+  const endsHalf = b => b[b.length - 1].dur === 4 && !isRest(b[b.length - 1].name);
+  let beam = [{ line: [], sc: 0 }], tried = 0;
+  for (let b = 0; b < n - 1; b++) {
+    const pats = b === 0 ? PAT_FIRST : b === n - 2 ? PAT_PEN : PAT_MID, next = [], seen = new Set();
+    for (const st of beam) {
+      const prevBar = st.line[b - 1], prevName = prevBar ? prevBar[prevBar.length - 1].name : null;
+      for (const pat of pats) {
+        if (pat[0] === 'T4' && !(prevBar && endsHalf(prevBar))) continue;
+        for (let m = 0; m < M; m++) {
+          const bar = fillBar(pat, prevName, scale, R, b === n - 2, fpc); if (!bar) continue;
+          const line = st.line.concat([bar]), key = toStr(line); if (seen.has(key)) continue; seen.add(key); tried++;
+          const res = checkFifthSpecies(cantus, line, Object.assign({ partial: true }, o)); if (!res.ok) continue;
+          next.push({ line, sc: styleScore5(cantus, line, res, cpAbove).score + 0.3 * R() });
+        }
+      }
+    }
+    next.sort((x, y) => y.sc - x.sc); beam = next.slice(0, beamWidth);
+    if (!beam.length) break;
+  }
+  const done = [];
+  for (const st of beam) {
+    const pv = st.line[n - 2]; const pn = E.parse(pv[pv.length - 1].name);
+    for (const nm of scale) { const x = E.parse(nm); if (pcOf(x) !== fpc || Math.abs(x.midi - pn.midi) > 2) continue;
+      const line = st.line.concat([[{ name: nm, dur: 8, tie: false }]]), res = checkFifthSpecies(cantus, line, o); tried++;
+      if (res.ok) { const st5 = styleScore5(cantus, line, res, cpAbove); done.push({ line, score: +st5.score.toFixed(3), style: st5, errors: 0, warnings: res.warnings.length, check: res, str: toStr(line) }); } }
+  }
+  if (!done.length && !opts._retry) { // widen once (bigger beam, more fillings, another seed)
+    const r2 = compose5(cantus, Object.assign({}, opts, { beam: beamWidth * 3, samples: M * 2, seed: (opts.seed || 1) + 1000, _retry: true }));
+    r2.tried += tried; r2.ms = Date.now() - t0; r2.retried = true; return r2;
+  }
+  done.sort((x, y) => y.score - x.score);
+  const out = []; for (const d of done) { if (out.length >= k) break; if (!out.some(x => x.str === d.str)) out.push(d); }
+  return { counted: false, solutions: out, found: done.length, tried, ms: Date.now() - t0, scale, retried: false };
+}
+
+module.exports = { RULES5, checkFifthSpecies, formatReport5, compose5, styleScore5, bars, toStr, rhythmKey, isRest, PAT_MID };
+
+};
 'use strict';
 // Kontrapunkt K5 v1 + K3b (second species) — browser view. Uses engine / cantus / composer / species2 unchanged (inlined by build.js).
 (function () {
-  const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2'), K3 = require('./species3'), K4 = require('./species4');
+  const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2'), K3 = require('./species3'), K4 = require('./species4'), K5 = require('./species5');
   const $ = (id) => document.getElementById(id);
   const T = {
     en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', sp3: '3rd species', sub3: 'third species after Fux', sp4: '4th species', sub4: 'fourth species after Fux (syncopation)',
@@ -1542,6 +1847,19 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
       edited: 'Von dir bearbeitet.', cleared: 'Neu begonnen: eine einfache Grundlinie (Oktaven, in der 2. Gattung mit einer Sexte auf jeder unbetonten Zählzeit) — verbessere sie Note für Note.',
       about: 'Regeln: Lehrbuch-Regelsätze der ersten bis vierten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
   };
+  Object.assign(T.en, { sp5: '5th species', sub5: 'fifth species after Fux (florid)', reroll: 'Reroll', eighth: 'eighth',
+    composed5: (s, f, sc) => 'Composer (seed ' + s + '): fifth species is a search with no exact count — rhythms × pitches are far too many to count, so a randomised beam search builds the line bar by bar. It found ' + f + ' error-free endings; shown is the best by style score (' + sc + '). “Reroll” tries another seed.',
+    none5: (s) => 'Composer (seed ' + s + '): this search found no error-free line — shown is a simple default line. Try “Reroll”.',
+    hint5: 'Tap a note in the counterpoint staff to change its pitch (same note again: ♯, then ♭, then back). Tap ↻ above a bar to cycle its rhythm (pitches are kept where possible). Yellow intervals are allowed dissonances (passing tones, suspensions), red ones are errors. Scroll sideways on small screens.',
+    cleared5: 'Started over: a simple default line in half notes (octave and sixth in each bar) — change rhythms and notes bar by bar.',
+    diss5: (k) => k + (k === 1 ? ' allowed dissonance' : ' allowed dissonances') + ' (yellow): passing or neighbour tones, cambiata or prepared suspensions.' });
+  Object.assign(T.de, { sp5: '5. Gattung', sub5: 'fünfte Gattung nach Fux (blühender Kontrapunkt)', reroll: 'Neu würfeln', eighth: 'Achtel',
+    composed5: (s, f, sc) => 'Komponist (Seed ' + s + '): Die fünfte Gattung ist eine Suche ohne genaue Zählung — Rhythmen × Tonhöhen sind viel zu viele, um sie zu zählen; eine zufällige Beam-Suche baut die Linie Takt für Takt. Sie fand ' + f + ' fehlerfreie Schlüsse; gezeigt wird der beste nach Stil-Punkten (' + sc + '). «Neu würfeln» probiert einen anderen Seed.',
+    none5: (s) => 'Komponist (Seed ' + s + '): Diese Suche fand keine fehlerfreie Linie — gezeigt wird eine einfache Grundlinie. Versuche «Neu würfeln».',
+    hint5: 'Tippe im Kontrapunkt-System auf eine Note, um ihre Tonhöhe zu ändern (nochmals dieselbe Note: ♯, dann ♭, dann zurück). Tippe auf ↻ über einem Takt, um seinen Rhythmus zu wechseln (Tonhöhen bleiben wenn möglich erhalten). Gelbe Intervalle sind erlaubte Dissonanzen (Durchgänge, Vorhalte), rote sind Fehler. Auf kleinen Bildschirmen seitlich scrollen.',
+    cleared5: 'Neu begonnen: eine einfache Grundlinie in Halben (Oktave und Sexte in jedem Takt) — ändere Rhythmen und Noten Takt für Takt.',
+    diss5: (k) => k + (k === 1 ? ' erlaubte Dissonanz' : ' erlaubte Dissonanzen') + ' (gelb): Durchgänge oder Nebennoten, Cambiata oder vorbereitete Vorhalte.' });
+  T.en.about = T.en.about.replace('first- to fourth-species', 'first- to fifth-species'); T.de.about = T.de.about.replace('ersten bis vierten Gattung', 'ersten bis fünften Gattung');
   let lang = 'en';
   try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* ignore */ }
   const t = () => T[lang];
@@ -1555,7 +1873,8 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
 
   const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null, species: 1, rest: true, penult: false };
   let saved = null; try { saved = localStorage.getItem('playbot-kp-species'); } catch (e) { /* */ }
-  if (saved === '2' || saved === '3' || saved === '4') S.species = +saved;
+  if (saved === '2' || saved === '3' || saved === '4' || saved === '5') S.species = +saved;
+  S.seed5 = 1; S.cp5 = null; const sp5 = () => S.species === 5;
   try { S.penult = localStorage.getItem('playbot-kp-penult') === '1'; } catch (e) { /* */ }
   const sp2 = () => S.species === 2 || S.species === 4, sp4 = () => S.species === 4, sp3 = () => S.species === 3, multi = () => S.species > 1;
   const pw = () => S.species === 2 && S.penult; // whole-note penultimate bar (cp length 2n-2)
@@ -1586,6 +1905,7 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
     setTimeout(() => { if (tok === composeTok) composeNow(); }, 30);
   }
   function composeNow() {
+    if (sp5()) return composeNow5();
     const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, k: 1 };
     const run = (whole) => K2.compose2(S.cantus, Object.assign({ rest: S.rest, penultWhole: whole }, o));
     let r = sp4() ? K4.compose4(S.cantus, Object.assign({ rest: S.rest }, o)) : sp3() ? K3.compose3(S.cantus, Object.assign({ rest: S.rest }, o)) : sp2() ? run(S.penult) : K.compose(S.cantus, o), switched = null;
@@ -1632,7 +1952,7 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
     if (S.rest) out[0] = 'R';
     return out;
   }
-  function clearCp() { if (!S.cantus) return; S.cp = defaultCp(); S.infoKey = ['cleared']; render(); }
+  function clearCp() { if (!S.cantus) return; if (sp5()) { if (S.playing != null || timers.length) stop(); S.cp5 = defaultCp5(); S.infoKey = ['cleared5']; render(); return; } S.cp = defaultCp(); S.infoKey = ['cleared']; render(); }
   function toggleRest() {
     S.rest = $('restChk').checked;
     if (multi() && S.cantus && S.cp.length === cpLen()) { S.cp[0] = S.rest ? 'R' : shiftOct(S.cantus[0], S.cpAbove ? 1 : -1); S.infoKey = ['edited']; }
@@ -1678,6 +1998,7 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
     return sp4() ? K4.checkFourthSpecies(S.cantus, S.cp, o) : sp3() ? K3.checkThirdSpecies(S.cantus, S.cp, o) : sp2() ? K2.checkSecondSpecies(S.cantus, S.cp, o) : E.checkFirstSpecies(S.cantus, S.cp, o);
   }
   function render() {
+    if (sp5()) return render5();
     const L = t(), svg = $('staff');
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     const n = S.cantus ? S.cantus.length : 0, two = multi(), three = sp3(), BW = three ? BAR3 : BAR;
@@ -1768,13 +2089,22 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
       S.cp.forEach((c, p) => { if (!P[p] || !(p & 3) || p === S.cp.length - 1) return; const iv = E.harmonic(S.cantus[p >> 2], c);
         if (E.isConsonant(iv)) return; const k = K3.dissKind(p & 3, mv(p - 1, p), mv(p, p + 1), mv(p + 1, p + 2)); if (k !== 'bad') dk[p] = k; });
     }
+    const susOk = {}; // 4th species: prepared (tied) dissonant downbeats that resolve a step down into a consonance
+    if (sp4() && res && S.cp.length === cpLen()) {
+      for (let p = 2; p < S.cp.length - 1; p += 2) {
+        const c = S.cp[p], r = S.cp[p + 1];
+        if (isR(c) || isR(r) || S.cp[p - 1] !== c || E.isConsonant(E.harmonic(S.cantus[cfIdx(p)], c))) continue;
+        const m = E.interval(E.parse(c), E.parse(r));
+        if (m.generic === 1 && m.dir === -1 && E.isConsonant(E.harmonic(S.cantus[cfIdx(p + 1)], r))) susOk[p] = 1;
+      }
+    }
     // interval numbers between the staves, one per counterpoint note
     if (n && S.cp.length === cpLen()) {
       const iy = staves[0].y1 + 16;
       S.cp.forEach((c, p) => {
         if (isR(c)) return;
         const iv = E.harmonic(S.cantus[cfIdx(p)], c);
-        el('text', { x: xCp(p), y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : (dk[p] && dk[p] !== 'neighbour' ? '#f0d37a' : dk[p] === 'neighbour' ? '#f0b35a' : '#ff6b6b'), 'font-size': three ? 10.5 : 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
+        el('text', { x: xCp(p), y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : susOk[p] ? '#f0d37a' : (dk[p] && dk[p] !== 'neighbour' ? '#f0d37a' : dk[p] === 'neighbour' ? '#f0b35a' : '#ff6b6b'), 'font-size': three ? 10.5 : 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
       });
     }
     // texts
@@ -1823,6 +2153,7 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
   function stop() { timers.forEach(clearTimeout); timers = []; nodes.forEach((o) => { try { o.stop(); } catch (e) { /* */ } }); nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }
   function play() {
     if (S.playing != null || timers.length) { stop(); return; }
+    if (sp5()) return play5();
     if (!S.cantus || S.cp.length !== cpLen()) return;
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
@@ -1846,14 +2177,217 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
     $('playBtn').textContent = t().stop;
   }
 
+  // ---- 5th species (florid): S.cp5 = one bar per cantus note, bar = [{ name, dur (eighths 8/4/2/1), tie }] ----
+  const BAR5 = 120, E5 = BAR5 / 8;
+  const CYC_FIRST = [['R4', 4], ['R4', 2, 2], [4, 4], [8]];
+  const CYC_MID = [[4, 4], [2, 2, 2, 2], [4, 2, 2], [2, 2, 4], [4, 2, 1, 1], [2, 1, 1, 2, 2], [2, 2, 2, 1, 1], ['T4', 4], ['T4', 2, 2], [8]];
+  const x5 = (b, pos) => X0 + b * BAR5 + pos * E5;
+  const flat5 = () => { const a = []; (S.cp5 || []).forEach((bar, b) => { let pos = 0; bar.forEach((e, j) => { a.push({ e, b, j, pos }); pos += e.dur; }); }); return a; };
+  const x5f = (i) => { const f = flat5()[i]; return f ? x5(f.b, f.pos) : 0; };
+  const ok5 = () => !!(S.cantus && S.cp5 && S.cp5.length === S.cantus.length);
+  function check5() { return ok5() ? K5.checkFifthSpecies(S.cantus, S.cp5, { mode: S.mode, final: S.final, cpAbove: S.cpAbove }) : null; }
+  function defaultCp5() {
+    const d = S.cpAbove ? 1 : -1, n = S.cantus.length, out = [];
+    for (let i = 0; i < n - 1; i++) {
+      const o = E.parse(shiftOct(S.cantus[i], d)), six = modeNoteAt(o.step + (S.cpAbove ? -2 : 2), 0);
+      out.push(i === 0 ? [{ name: 'R', dur: 4, tie: false }, { name: o.name, dur: 4, tie: false }] : [{ name: o.name, dur: 4, tie: false }, { name: six, dur: 4, tie: false }]);
+    }
+    out.push([{ name: shiftOct(S.cantus[n - 1], d), dur: 8, tie: false }]); return out;
+  }
+  function composeNow5() {
+    const r = K5.compose5(S.cantus, { mode: S.mode, final: S.final, cpAbove: S.cpAbove, seed: S.seed5, k: 1 }), best = r.solutions[0];
+    if (best) { S.cp5 = best.line.map((b) => b.map((e) => Object.assign({}, e))); S.infoKey = ['composed5', S.seed5, r.found, best.score]; }
+    else { S.cp5 = defaultCp5(); S.infoKey = ['none5', S.seed5]; }
+    S.busy = false; $('composeBtn').disabled = false; render();
+  }
+  function reroll5() { if (S.busy) return; if (S.playing != null || timers.length) stop(); S.seed5 = (S.seed5 % 9973) + 1 + Math.floor(Math.random() * 97); compose(); }
+  function setNote5(i, step) {
+    const F = flat5(), f = F[i]; if (!f) return;
+    const cur = !isR(f.e.name) ? E.parse(f.e.name) : null; let acc = 0;
+    if (cur && cur.step === step) { const plain = E.parse(modeNoteAt(step, 0)).midi, d = cur.midi - plain; acc = d === 0 ? 1 : d === 1 ? -1 : 0; }
+    const nm = modeNoteAt(step, acc);
+    f.e.name = nm; f.e.tie = false;
+    const nx = F[i + 1]; if (nx && nx.e.tie) nx.e.name = nm; // a tie into the next bar keeps its pitch
+    S.infoKey = ['edited']; render();
+  }
+  function cycleBar(b) {
+    if (!ok5() || b < 0 || b >= S.cantus.length - 1) return;
+    if (S.playing != null || timers.length) stop();
+    const cyc = b === 0 ? CYC_FIRST : CYC_MID, bar = S.cp5[b], key = K5.rhythmKey(bar);
+    const pkey = (pat) => pat.map((d) => (d === 'R4' ? 'r4' : d === 'T4' ? 't4' : String(d))).join('.');
+    const k = cyc.findIndex((pt) => pkey(pt) === key), prevBar = S.cp5[b - 1], prevLast = prevBar ? prevBar[prevBar.length - 1] : null;
+    let pat = cyc[0];
+    for (let s = 1; s <= cyc.length; s++) { pat = cyc[(k + s + cyc.length) % cyc.length]; if (pat[0] !== 'T4' || (prevLast && prevLast.dur === 4 && !isR(prevLast.name))) break; }
+    const pitches = bar.filter((e, j) => !isR(e.name) && !(j === 0 && e.tie)).map((e) => e.name);
+    const nextBar = S.cp5[b + 1], target = nextBar && !isR(nextBar[0].name) ? E.parse(nextBar[0].name).step : null;
+    let j = 0, last = prevLast && !isR(prevLast.name) ? prevLast.name : shiftOct(S.cantus[b], S.cpAbove ? 1 : -1);
+    const out = pat.map((d) => {
+      if (d === 'R4') return { name: 'R', dur: 4, tie: false };
+      if (d === 'T4') { last = prevLast.name; return { name: prevLast.name, dur: 4, tie: true }; }
+      let nm = pitches[j];
+      if (!nm) { const st = E.parse(last).step, dir = target != null && target < st ? -1 : 1; nm = modeNoteAt(st + dir, 0); } // extra notes: step on
+      j++; last = nm; return { name: nm, dur: d, tie: false };
+    });
+    S.cp5[b] = out;
+    if (nextBar && nextBar[0].tie) nextBar[0].name = out[out.length - 1].name;
+    S.infoKey = ['edited']; render();
+  }
+  function render5() {
+    const L = t(), svg = $('staff');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const n = S.cantus ? S.cantus.length : 0, res = check5(), F = ok5() ? flat5() : [];
+    const mark = { cp: {}, cf: {} };
+    if (res) for (const x of res.issues) {
+      const f = F[Math.min(x.index, F.length - 1)];
+      for (const v of (x.voice === 'both' ? ['cp', 'cf'] : [x.voice === 'cf' ? 'cf' : 'cp'])) { const k = v === 'cf' ? (f ? f.b : 0) : x.index; if (mark[v][k] !== 'error') mark[v][k] = x.severity; }
+    }
+    const cpV = { key: 'cp', names: F.map((f) => f.e.name).filter((x) => !isR(x)) }, cfV = { key: 'cf', names: S.cantus || [] };
+    const W = X0 + Math.max(n - 1, 0) * BAR5 + 56;
+    let y = 8; const staves = [];
+    for (const v of (S.cpAbove ? [cpV, cfV] : [cfV, cpV])) {
+      if (v.key === 'cp') y += 22; // room for the rhythm buttons
+      const steps = v.names.map((x) => E.parse(x).step), mean = steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : 30;
+      const clef = mean >= 27 ? 'treble' : 'bass', b = CLEF[clef].bottom;
+      const hi = Math.max(b + 14, ...steps), lo = Math.min(b - 6, ...steps);
+      const topY = y + (hi - (b + 8)) * LS + 6, bottomY = topY + 8 * LS;
+      staves.push({ v, clef, b, hi, lo, topY, bottomY, yOf: (s) => bottomY - (s - b) * LS, y0: y, y1: bottomY + (b - lo) * LS + 6 });
+      y = bottomY + (b - lo) * LS + 6 + (staves.length === 1 ? 26 : 8);
+    }
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + y); svg.setAttribute('width', W); svg.setAttribute('height', y);
+    el('rect', { x: 0, y: 0, width: W, height: y, fill: '#1b2028', rx: 8 }, svg);
+    if (S.playing != null) el('rect', { x: S.playing.x - S.playing.w / 2, y: 2, width: S.playing.w, height: y - 4, fill: '#2c3a36', rx: 6 }, svg);
+    const ledger = (st, cx, step) => {
+      for (let s = st.b - 2; s >= step; s -= 2) el('line', { x1: cx - 11, x2: cx + 11, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
+      for (let s = st.b + 10; s <= step; s += 2) el('line', { x1: cx - 11, x2: cx + 11, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
+    };
+    for (const st of staves) {
+      const isCp = st.v.key === 'cp';
+      for (let k = 0; k < 5; k++) el('line', { x1: 10, x2: W - 10, y1: st.topY + k * 2 * LS, y2: st.topY + k * 2 * LS, stroke: '#6f7b8a', 'stroke-width': 1 }, svg);
+      for (let i = 1; i <= n; i++) { const bx = i === n ? W - 10 : x5(i, 0) - 13; el('line', { x1: bx, x2: bx, y1: st.topY, y2: st.bottomY, stroke: '#6f7b8a', 'stroke-width': i === n ? 2.5 : 1, class: 'barline' }, svg); }
+      el('text', { x: 14, y: st.clef === 'treble' ? st.bottomY - 4 : st.topY + 27, fill: '#aab4c2', 'font-size': st.clef === 'treble' ? 46 : 33,
+        'font-family': '"Noto Music","Bravura","Segoe UI Symbol","Apple Symbols",serif' }, svg, CLEF[st.clef].glyph);
+      el('text', { x: W - 12, y: st.topY - 6, fill: isCp ? '#7fb8a4' : '#9fb3d1', 'font-size': 11, 'text-anchor': 'end' }, svg, isCp ? L.cp : L.cf);
+      const accOf = (nm, cx, cy, col, dx) => { const p = E.parse(nm), acc = p.midi - E.parse(nm.replace(/[#b]+/, '')).midi; if (acc) el('text', { x: cx - dx, y: cy + 5, fill: col, 'font-size': 15, 'text-anchor': 'middle' }, svg, acc > 0 ? '♯'.repeat(acc) : '♭'.repeat(-acc)); };
+      if (!isCp) {
+        (S.cantus || []).forEach((nm, i) => {
+          const cx = x5(i, 0), p = E.parse(nm), cy = st.yOf(p.step), sev = mark.cf[i], col = sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : '#c9d6ea';
+          ledger(st, cx, p.step);
+          const g = el('g', { class: 'note', 'data-voice': 'cf', 'data-i': i, 'data-sev': sev || '' }, svg);
+          el('ellipse', { cx, cy, rx: 7.6, ry: 5.2, fill: col }, g); el('ellipse', { cx, cy, rx: 3.6, ry: 2.6, fill: '#1b2028', transform: `rotate(-50 ${cx} ${cy})` }, g);
+          accOf(nm, cx, cy, col, 17);
+        });
+        continue;
+      }
+      const stemDown = (step) => step >= st.b + 4;
+      F.forEach((f, i) => {
+        const cx = x5(f.b, f.pos), e = f.e;
+        if (isR(e.name)) {
+          const my = st.yOf(st.b + 4);
+          if (e.dur === 2) el('path', { d: `M${cx - 3} ${my - 15} l6 7 l-5 6 l6 7 c-6 -3 -9 1 -4 7`, fill: 'none', stroke: '#cfe8de', 'stroke-width': 2.2, 'stroke-linejoin': 'round', class: 'rest qrest' }, svg);
+          else { el('rect', { x: cx - 7, y: e.dur === 8 ? my - 2 * LS : my - 5, width: 14, height: 5, fill: '#cfe8de', class: 'rest' }, svg); el('line', { x1: cx - 10, x2: cx + 10, y1: my, y2: my, stroke: '#cfe8de', 'stroke-width': 1.5 }, svg); }
+          return;
+        }
+        const p = E.parse(e.name), cy = st.yOf(p.step), sev = mark.cp[i], col = sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : '#cfe8de';
+        ledger(st, cx, p.step);
+        const g = el('g', { class: 'note n5 d' + e.dur + (e.dur === 4 ? ' half' : e.dur === 2 ? ' quarter' : ''), 'data-voice': 'cp', 'data-i': i, 'data-sev': sev || '' }, svg);
+        if (e.dur === 8) { el('ellipse', { cx, cy, rx: 7.6, ry: 5.2, fill: col }, g); el('ellipse', { cx, cy, rx: 3.6, ry: 2.6, fill: '#1b2028', transform: `rotate(-50 ${cx} ${cy})` }, g); }
+        else if (e.dur === 4) {
+          el('ellipse', { cx, cy, rx: 6.4, ry: 4.7, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
+          el('ellipse', { cx, cy, rx: 4.4, ry: 2.1, fill: '#1b2028', transform: `rotate(-20 ${cx} ${cy})` }, g);
+          const dn = stemDown(p.step), sx = dn ? cx - 5.9 : cx + 5.9; el('line', { x1: sx, x2: sx, y1: cy + (dn ? 1 : -1), y2: cy + (dn ? 32 : -32), stroke: col, 'stroke-width': 1.4 }, g);
+        } else if (e.dur === 2) {
+          el('ellipse', { cx, cy, rx: 5.6, ry: 4.2, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
+          const dn = stemDown(p.step), sx = dn ? cx - 5.1 : cx + 5.1; el('line', { x1: sx, x2: sx, y1: cy + (dn ? 1 : -1), y2: cy + (dn ? 29 : -29), stroke: col, 'stroke-width': 1.3 }, g);
+        } else { // eighth: head now, stem + beam drawn for the pair
+          el('ellipse', { cx, cy, rx: 5, ry: 3.8, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
+          const pr = F[i - 1];
+          if (pr && pr.e.dur === 1 && pr.b === f.b && pr.pos === f.pos - 1 && !isR(pr.e.name)) {
+            const p1 = E.parse(pr.e.name), y1 = st.yOf(p1.step), dn = stemDown((p1.step + p.step) / 2), x1 = x5(pr.b, pr.pos);
+            const by = dn ? Math.max(y1, cy) + 26 : Math.min(y1, cy) - 26, ox = dn ? -4.6 : 4.6, c1 = mark.cp[i - 1] === 'error' || sev === 'error' ? '#ff6b6b' : '#cfe8de';
+            el('line', { x1: x1 + ox, x2: x1 + ox, y1: y1, y2: by, stroke: c1, 'stroke-width': 1.3 }, svg);
+            el('line', { x1: cx + ox, x2: cx + ox, y1: cy, y2: by, stroke: c1, 'stroke-width': 1.3 }, svg);
+            el('line', { x1: x1 + ox - 0.6, x2: cx + ox + 0.6, y1: by, y2: by, stroke: c1, 'stroke-width': 4, class: 'beam' }, svg);
+          }
+        }
+        accOf(e.name, cx, cy, col, e.dur === 8 ? 17 : 11);
+        if (e.tie && i > 0 && !isR(F[i - 1].e.name)) {
+          const x1 = x5(F[i - 1].b, F[i - 1].pos) + 7, x2 = cx - 7, up = stemDown(p.step), dy = up ? -1 : 1, yy = cy + dy * 8;
+          el('path', { d: `M${x1} ${yy} Q${(x1 + x2) / 2} ${yy + dy * 9} ${x2} ${yy}`, fill: 'none', stroke: '#cfe8de', 'stroke-width': 1.6, class: 'tie' }, svg);
+        }
+      });
+      if (n && F.length) {
+        const r = el('rect', { x: X0 - 20, y: st.y0, width: W - X0 + 10, height: st.y1 - st.y0, fill: 'transparent', style: 'cursor:pointer', id: 'cpHit' }, svg);
+        r.addEventListener('click', (ev) => {
+          const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+          const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+          let i = 0; for (let k = 1; k < F.length; k++) if (Math.abs(x5(F[k].b, F[k].pos) - q.x) < Math.abs(x5(F[i].b, F[i].pos) - q.x)) i = k;
+          setNote5(i, Math.max(st.lo, Math.min(st.hi, Math.round(st.b + (st.bottomY - q.y) / LS))));
+        });
+        for (let b = 0; b < n - 1; b++) { // rhythm buttons: tap to cycle the bar's rhythm
+          const cx = x5(b, 0) - 13 + BAR5 / 2, g = el('g', { class: 'rhy', 'data-bar': b, style: 'cursor:pointer' }, svg);
+          el('rect', { x: cx - 13, y: st.y0 - 20, width: 26, height: 17, rx: 5, fill: '#2a323d', stroke: '#3f7a66' }, g);
+          el('text', { x: cx, y: st.y0 - 7, fill: '#7fb8a4', 'font-size': 13, 'text-anchor': 'middle' }, g, '↻');
+          g.addEventListener('click', () => cycleBar(b));
+        }
+      }
+    }
+    let yellow = 0;
+    if (n && F.length) {
+      const iy = staves[0].y1 + 16;
+      F.forEach((f, i) => {
+        if (isR(f.e.name)) return;
+        const iv = E.harmonic(S.cantus[f.b], f.e.name), cons = E.isConsonant(iv), sev = mark.cp[i];
+        const fill = cons ? '#8a96a6' : sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : '#f0d37a';
+        if (fill === '#f0d37a') yellow++;
+        el('text', { x: x5(f.b, f.pos), y: iy, fill, 'font-size': f.e.dur === 1 ? 9.5 : 10.5, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
+      });
+    }
+    const k = S.infoKey;
+    $('info').textContent = S.busy ? L.composing : !k ? '' : k[0] === 'composed5' ? L.composed5(k[1], fmt(k[2]), k[3].toFixed(2)) : k[0] === 'none5' ? L.none5(k[1]) : (L[k[0]] || '');
+    const ul = $('issues'); ul.innerHTML = '';
+    if (!res) { $('verdict').textContent = ''; return; }
+    $('verdict').innerHTML = '';
+    const vd = document.createElement('div');
+    vd.textContent = res.clean ? L.clean : res.ok ? L.okWarn(res.warnings.length) : L.bad(res.errors.length, res.warnings.length);
+    vd.style.color = res.ok ? '#7fb8a4' : '#ff6b6b'; vd.style.fontWeight = 600; $('verdict').appendChild(vd);
+    for (const x of res.issues) {
+      const li = document.createElement('li'); li.className = x.severity === 'error' ? 'e' : 'w'; const b = document.createElement('b');
+      b.textContent = (x.severity === 'error' ? L.err : L.warn) + ' · ' + L.bar + ' ' + (x.bar + 1) + (x.pos ? ', ' + L.eighth + ' ' + (x.pos + 1) : '') + ': ';
+      li.appendChild(b); li.appendChild(document.createTextNode(lang === 'de' ? x.de : x.en)); ul.appendChild(li);
+    }
+    if (yellow) { const li = document.createElement('li'); li.className = 'i'; const b = document.createElement('b'); b.textContent = L.dInfo + ': '; li.appendChild(b); li.appendChild(document.createTextNode(L.diss5(yellow))); ul.appendChild(li); }
+  }
+  function play5() {
+    if (!ok5()) return;
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const d = 0.8, u = d / 8, t0 = actx.currentTime + 0.08; // bar 0.8 s, quarter 0.2 s, eighth 0.1 s (as in the other species)
+    const master = actx.createGain(); master.gain.value = 0.18; master.connect(actx.destination);
+    const tone = (nm, type, s, dur) => {
+      const f = 440 * Math.pow(2, (E.parse(nm).midi - 69) / 12), o = actx.createOscillator(), g = actx.createGain(), a = Math.min(0.03, dur / 4), r = Math.min(0.08, dur / 3);
+      o.type = type; o.frequency.value = f;
+      g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.5, s + a); g.gain.setValueAtTime(0.5, s + dur - r); g.gain.linearRampToValueAtTime(0, s + dur - 0.01);
+      o.connect(g); g.connect(master); o.start(s); o.stop(s + dur); nodes.push(o);
+    };
+    S.cantus.forEach((c, i) => tone(c, 'sine', t0 + i * d, d));
+    const F = flat5();
+    F.forEach((f, i) => {
+      const st = f.b * d + f.pos * u;
+      if (!isR(f.e.name) && !f.e.tie) { let dur = f.e.dur * u; for (let k = i + 1; k < F.length && F[k].e.tie; k++) dur += F[k].e.dur * u; tone(f.e.name, 'triangle', t0 + st, dur); } // ties sound on
+      timers.push(setTimeout(() => { S.playing = { x: x5(f.b, f.pos), w: Math.max(14, Math.min(f.e.dur * E5, 60) - 2) }; render(); }, (0.08 + st) * 1000));
+    });
+    timers.push(setTimeout(() => { timers = []; nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }, (0.1 + S.cantus.length * d) * 1000));
+    $('playBtn').textContent = t().stop;
+  }
+
   // ---- UI text ----
   function applyLang() {
     const L = t(); document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
-    $('sub').textContent = sp4() ? L.sub4 : sp3() ? L.sub3 : sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2; $('species').options[2].textContent = L.sp3; $('species').options[3].textContent = L.sp4;
-    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = multi() ? '' : 'none'; $('restChk').checked = S.rest; $('penultWrap').style.display = S.species === 2 ? '' : 'none'; $('penultChk').checked = S.penult; $('lPenult').textContent = L.penult; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
+    $('sub').textContent = sp5() ? L.sub5 : sp4() ? L.sub4 : sp3() ? L.sub3 : sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2; $('species').options[2].textContent = L.sp3; $('species').options[3].textContent = L.sp4; $('species').options[4].textContent = L.sp5; $('rerollBtn').textContent = L.reroll; $('rerollBtn').style.display = sp5() ? '' : 'none';
+    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = multi() && !sp5() ? '' : 'none'; $('restChk').checked = S.rest; $('penultWrap').style.display = S.species === 2 ? '' : 'none'; $('penultChk').checked = S.penult; $('lPenult').textContent = L.penult; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
     $('side').options[0].textContent = L.above; $('side').options[1].textContent = L.below;
     $('composeBtn').textContent = L.compose; $('clearBtn').textContent = L.clear; $('playBtn').textContent = S.playing != null ? L.stop : L.play;
-    $('langBtn').textContent = L.lang; $('hint').textContent = sp4() ? L.hint4 : sp3() ? L.hint3 : L.hint; $('about').textContent = L.about;
+    $('langBtn').textContent = L.lang; $('hint').textContent = sp5() ? L.hint5 : sp4() ? L.hint4 : sp3() ? L.hint3 : L.hint; $('about').textContent = L.about;
     const sel = $('cantusSel'), cur = sel.value || 'fux'; sel.innerHTML = '';
     const add = (v, txt) => { const o = document.createElement('option'); o.value = v; o.textContent = txt; sel.appendChild(o); };
     add('fux', L.fux);
@@ -1871,7 +2405,8 @@ module.exports = { RULES4, checkFourthSpecies, formatReport4, makeSearch4, compo
   $('composeBtn').addEventListener('click', compose);
   $('clearBtn').addEventListener('click', clearCp);
   $('playBtn').addEventListener('click', play);
-  window.KP = { S, setNote, render, compose, xCp, loadCantus }; // for tests
+  $('rerollBtn').addEventListener('click', reroll5);
+  window.KP = { S, setNote, render, compose, xCp, loadCantus, setNote5, cycleBar, x5f, flat5, toStr5: () => K5.toStr(S.cp5 || []), rhythmKey: K5.rhythmKey }; // for tests
   applyLang(); loadCantus();
 })();
 
