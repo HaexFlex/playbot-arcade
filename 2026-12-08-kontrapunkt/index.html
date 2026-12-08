@@ -18,9 +18,11 @@ input[type=number]{width:70px}button{cursor:pointer}button.main{background:#2f5a
 #issues .e b{color:var(--err)}#issues .w b{color:var(--warn)}#issues .ok{color:var(--acc)}
 .legend{font-size:12px;color:var(--dim)}.hint{font-size:12px;color:var(--dim);margin-top:4px}
 </style></head><body><main>
-<header><a id="back" href="../" style="color:#fff;text-decoration:none;font-size:.9rem;opacity:.9">← Arcade</a><h1 style="margin-right:auto">Kontrapunkt <small id="sub"></small></h1>
+<header><a href="../" class="back" style="color:#fff;background:#0d1015;text-decoration:none;font-size:13px;padding:3px 9px;border-radius:6px">← Arcade</a><h1>Kontrapunkt <small id="sub"></small></h1>
 <div class="ctl"><button id="langBtn" type="button"></button></div></header>
 <div class="panel ctl">
+ <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option></select></label>
+ <label id="restWrap"><input id="restChk" type="checkbox" checked> <span id="lRest"></span></label>
  <label><span id="lCantus"></span> <select id="cantusSel"></select></label>
  <label id="seedWrap"><span id="lSeed"></span> <input id="seed" type="number" min="1" max="999" value="1"></label>
  <label><span id="lSide"></span> <select id="side"><option value="above"></option><option value="below"></option></select></label>
@@ -582,34 +584,335 @@ function bruteCount(cantus, opts = {}) {
 module.exports = { compose, bruteCount, makeSearch, styleScore };
 
 };
+__F["species2"]=function(module,exports,require){
 'use strict';
-// Kontrapunkt K5 v1 — browser view. Uses engine / cantus / composer unchanged (inlined by build.js).
+// Kontrapunkt K3a: SECOND SPECIES (2:1) checker + composer, two voices, engine level.
+// Data shape (decided): cantus = n whole notes; counterpoint = array of exactly 2n-1 entries.
+//   cp[2i]   = downbeat (strong) half note of bar i      (i = 0 .. n-2)
+//   cp[2i+1] = weak-beat half note of bar i              (i = 0 .. n-2)
+//   cp[2n-2] = final whole note of the last bar
+// cp[0] may be a half rest ('R', 'r', '-' or null), as Fux usually starts. No other rests.
+// The penultimate bar is always two half notes (no whole-note penultimate / no ligature).
+// First species (engine.js, composer.js) stays untouched; helpers are reused from engine.js.
+const E = require('./engine');
+
+// New rule ids for second species (EN + de-CH, ss never ß). Shared ids (start.perfect,
+// end.*, voice.*, range.spacing, direct.perfect, mel.*, mode.foreign) use engine.RULES texts.
+const RULES2 = {
+  's2.input.length':    ['error', 'Second species needs 2n-1 counterpoint entries for n cantus notes (n >= 3); only the very first entry may be a rest.', 'Die zweite Gattung braucht 2n-1 Kontrapunkt-Einträge für n Cantus-Noten (n >= 3); nur der allererste Eintrag darf eine Pause sein.'],
+  's2.down.dissonance': ['error', 'Downbeats (first half of each bar) must be consonant.', 'Die betonten Zählzeiten (erste Halbe jedes Takts) müssen konsonant sein.'],
+  's2.weak.dissonance': ['error', 'A dissonance on the weak beat is only allowed as a passing tone (approached and left by step in the same direction).', 'Eine Dissonanz auf der unbetonten Zählzeit ist nur als Durchgang erlaubt (schrittweise erreicht und in derselben Richtung schrittweise verlassen).'],
+  's2.par.fifths':      ['error', 'Parallel fifths (weak beat to next downbeat).', 'Quintparallelen (unbetonte Zählzeit zur nächsten betonten).'],
+  's2.par.octaves':     ['error', 'Parallel octaves or unisons (weak beat to next downbeat).', 'Oktav- bzw. Primparallelen (unbetonte Zählzeit zur nächsten betonten).'],
+  's2.par.downbeat':    ['error', 'Fifths or octaves on consecutive downbeats in similar motion; a weak-beat step or a skip of a third does not hide them (only a leap of a fourth or more does).', 'Quinten oder Oktaven auf aufeinanderfolgenden betonten Zählzeiten in gleicher Richtung; ein Schritt oder Terzsprung dazwischen verdeckt sie nicht (erst ein Sprung ab der Quarte).'],
+  's2.unison.down':     ['error', 'Unison on a downbeat is only allowed on the first and last note.', 'Die Prim auf der betonten Zählzeit ist nur am Anfang und am Schluss erlaubt.'],
+  's2.mel.repeat':      ['error', 'No direct repetition of a note in second species.', 'Keine direkte Tonwiederholung in der zweiten Gattung.'],
+};
+const ALL_RULES = Object.assign({}, E.RULES, RULES2);
+function issue(id, index, voice, detail) {
+  const [severity, en, de] = ALL_RULES[id];
+  return { id, severity, index, voice, en: en + (detail ? ' ' + detail.en : ''), de: de + (detail ? ' ' + detail.de : '') };
+}
+const isRest = x => x == null || x === 'R' || x === 'r' || x === '-';
+const pcOf = x => ((x.midi % 12) + 12) % 12;
+const finalPc = (mode, final) => pcOf(E.parse(E.degreeNote(mode, final || E.DEFAULT_FINAL[mode], 0, 4)));
+const isUni = h => h.generic === 0 && h.semis === 0;
+const perfS = (x, s) => E.isPerfect(x) && x.simple === s;
+
+function finish(out) {
+  out.sort((a, b) => a.index - b.index || (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
+  const errors = out.filter(x => x.severity === 'error'), warnings = out.filter(x => x.severity === 'warning');
+  return { ok: errors.length === 0, clean: out.length === 0, errors, warnings, issues: out };
+}
+
+// checkSecondSpecies(cantus, cp, {mode, final, cpAbove}); issue.index = index into cp.
+function checkSecondSpecies(cantus, counterpoint, opts = {}) {
+  const mode = opts.mode || 'dorian', cpAbove = opts.cpAbove !== false, final = opts.final || E.DEFAULT_FINAL[mode];
+  const out = [], n = cantus.length, L2 = 2 * n - 1;
+  if (n < 3 || counterpoint.length !== L2 || counterpoint.slice(1).some(isRest)) return finish([issue('s2.input.length', 0, 'both')]);
+  const CF = cantus.map(E.parse), P = counterpoint.map(x => isRest(x) ? null : E.parse(x));
+  const s = P[0] ? 0 : 1, last = L2 - 1, fpc = finalPc(mode, final);
+  const cfAt = p => CF[p >> 1];
+  const U = p => cpAbove ? P[p] : cfAt(p), Lo = p => cpAbove ? cfAt(p) : P[p];
+  const H = P.map((x, p) => x ? E.harmonic(Lo(p), U(p)) : null);
+  const say = iv => ({ en: `(${E.ivName(iv, 'en')})`, de: `(${E.ivName(iv, 'de')})` });
+  const mv = (p, q) => E.interval(P[p], P[q]);
+  // start / end
+  if (!(E.isPerfect(H[s]) && (H[s].simple === 0 || cpAbove))) out.push(issue('start.perfect', s, 'cp', say(H[s])));
+  if (!(perfS(H[last], 0) && pcOf(P[last]) === fpc)) out.push(issue('end.perfect', last, 'cp', say(H[last])));
+  const mCP = mv(last - 1, last), mCF = E.interval(CF[n - 2], CF[n - 1]);
+  const mU = cpAbove ? mCP : mCF, mL = cpAbove ? mCF : mCP;
+  if (!(mU.generic === 1 && mL.generic === 1 && mU.dir === -mL.dir)) out.push(issue('end.approach', last, 'both'));
+  const into = (m, x) => pcOf(x) === fpc && m.generic === 1 && m.semis === 1;
+  const lastU = U(last), lastL = Lo(last), want = mode === 'phrygian' ? -1 : 1;
+  if (![[mU, lastU], [mL, lastL]].some(([m, x]) => m.dir === want && into(m, x))) out.push(issue('end.leadingtone', last, 'both'));
+  for (let p = s; p <= last; p++) {
+    const h = H[p], down = p % 2 === 0;
+    const u = U(p), l = Lo(p);
+    if (u.step < l.step || (u.step === l.step && u.midi < l.midi)) out.push(issue('voice.crossing', p, 'both', { en: `(${u.name} / ${l.name})`, de: `(${u.name} / ${l.name})` }));
+    if (h.generic > 9) out.push(issue('range.spacing', p, 'both', say(h)));
+    if (down && !E.isConsonant(h)) out.push(issue('s2.down.dissonance', p, 'both', say(h)));
+    if (!down && !E.isConsonant(h)) {
+      const passing = p - 1 >= s && (() => { const a = mv(p - 1, p), b = mv(p, p + 1); return a.generic === 1 && b.generic === 1 && a.dir === b.dir; })();
+      if (!passing) out.push(issue('s2.weak.dissonance', p, 'both', say(h)));
+    }
+    if (down && p > 0 && p < last && isUni(h)) out.push(issue('s2.unison.down', p, 'both'));
+    if (p === s) continue;
+    const m = mv(p - 1, p);
+    if (m.generic === 0 && m.semis === 0) out.push(issue('s2.mel.repeat', p, 'cp', { en: `(${P[p].name})`, de: `(${P[p].name})` }));
+    if (!down) continue;
+    // weak beat (p-1) -> downbeat (p): the cantus moves here
+    const ph = H[p - 1], du = u.midi - U(p - 1).midi, dl = l.midi - Lo(p - 1).midi;
+    const similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
+    let adjPar = false;
+    if (similar && perfS(ph, 4) && perfS(h, 4)) { out.push(issue('s2.par.fifths', p, 'both')); adjPar = true; }
+    else if (similar && perfS(ph, 0) && perfS(h, 0)) { out.push(issue('s2.par.octaves', p, 'both')); adjPar = true; }
+    else if (similar && E.isPerfect(h) && Math.abs(u.step - U(p - 1).step) >= 2) out.push(issue('direct.perfect', p, 'both', say(h)));
+    if (u.midi < Lo(p - 1).midi || l.midi > U(p - 1).midi) out.push(issue('voice.overlap', p, 'both'));
+    // downbeat (p-2) -> downbeat (p)
+    if (p - 2 >= s && !adjPar) {
+      const dh = H[p - 2], a = P[p].midi - P[p - 2].midi, c = cfAt(p).midi - cfAt(p - 2).midi;
+      const sim2 = a !== 0 && c !== 0 && Math.sign(a) === Math.sign(c);
+      const same = (perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0));
+      if (sim2 && same && mv(p - 2, p - 1).generic < 3) out.push(issue('s2.par.downbeat', p, 'both', say(h)));
+    }
+  }
+  // melodic rules of first species on the sounding notes (mel.repeat replaced by s2.mel.repeat)
+  const names = P.slice(s).map(x => x.name);
+  for (const x of E.checkMelody(names, { mode, final, voice: 'cp' })) if (x.id !== 'mel.repeat') out.push(Object.assign(x, { index: x.index + s }));
+  return finish(out);
+}
+function formatReport2(res, lang = 'en') {
+  if (res.clean) return lang === 'de' ? 'Keine Fehler, keine Warnungen.' : 'No errors, no warnings.';
+  const de = lang === 'de';
+  return res.issues.map(x => `  [${x.severity === 'error' ? (de ? 'Fehler' : 'error') : (de ? 'Warnung' : 'warning')}] ` +
+    `${de ? 'Takt' : 'bar'} ${(x.index >> 1) + 1}${x.index % 2 ? (de ? ' (unbetont)' : ' (weak)') : ''} · ${x.id}: ${de ? x.de : x.en}`).join('\n');
+}
+
+// ---------------- composer ----------------
+function hashStr(s, seed) { let h = (2166136261 ^ (seed * 2654435761)) >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h / 4294967296; }
+
+// opts: {mode, final, cpAbove, rest:true|false, maxSpacing}
+function makeSearch2(cantus, opts = {}) {
+  const mode = opts.mode || 'dorian', final = opts.final || E.DEFAULT_FINAL[mode];
+  const cpAbove = opts.cpAbove !== false, maxSpacing = opts.maxSpacing ?? 11, rest = !!opts.rest;
+  const CF = cantus.map(E.parse), n = CF.length, L2 = 2 * n - 1, last = L2 - 1, p0 = rest ? 1 : 0;
+  const f4 = E.parse(E.degreeNote(mode, final, 0, 4)), fpc = pcOf(f4);
+  const cfAt = p => CF[p >> 1];
+  const C = [];
+  for (let p = 0; p < L2; p++) {
+    const out = [];
+    if (p >= p0) for (let g = 0; g <= maxSpacing; g++) {
+      const step = cfAt(p).step + (cpAbove ? g : -g);
+      const x = E.parse(E.degreeNote(mode, final, step - f4.step, 4));
+      out.push(x);
+      if (p === last - 1 && mode !== 'phrygian' && (fpc - pcOf(x) + 12) % 12 === 2 && ((step % 7) + 7) % 7 === (f4.step % 7 + 6) % 7)
+        out.push(E.parse(E.fromStepMidi(x.step, x.midi + 1)));
+    }
+    C.push(out);
+  }
+  const UL = (p, x) => cpAbove ? [x, cfAt(p)] : [cfAt(p), x];
+  const H = C.map((cs, p) => cs.map(x => { const [u, l] = UL(p, x); return E.harmonic(l, u); }));
+  const ivc = new Map();
+  const mv = (a, b) => { const k = a.name + '>' + b.name; let r = ivc.get(k); if (!r) { r = E.interval(a, b); ivc.set(k, r); } return r; };
+  // single-note acceptability
+  const S1 = C.map((cs, p) => cs.map((x, j) => {
+    const h = H[p][j], down = p % 2 === 0;
+    if (down && !E.isConsonant(h)) return false;
+    if (p === p0 && !(E.isPerfect(h) && (h.simple === 0 || cpAbove))) return false;
+    if (down && p > 0 && p < last && isUni(h)) return false;
+    if (p === last && !(perfS(h, 0) && pcOf(x) === fpc)) return false;
+    return true; // crossing impossible by construction (g >= 0)
+  }));
+  function pairOk(p, ja, jb) {
+    const a = C[p - 1][ja], b = C[p][jb], m = mv(a, b);
+    if (m.generic === 0 && m.semis === 0) return false;
+    if (m.quality.includes('A') || m.quality.includes('d') || m.generic > 7 || m.generic === 6) return false;
+    if (p % 2 === 0) {
+      const [u0, l0] = UL(p - 1, a), [u1, l1] = UL(p, b), ph = H[p - 1][ja], h = H[p][jb];
+      const du = u1.midi - u0.midi, dl = l1.midi - l0.midi, similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
+      if (similar && ((perfS(ph, 4) && perfS(h, 4)) || (perfS(ph, 0) && perfS(h, 0)))) return false;
+      if (similar && E.isPerfect(h) && Math.abs(u1.step - u0.step) >= 2) return false;
+    }
+    if (p === last) {
+      const mCF = E.interval(CF[n - 2], CF[n - 1]);
+      const mU = cpAbove ? m : mCF, mL = cpAbove ? mCF : m;
+      if (!(mU.generic === 1 && mL.generic === 1 && mU.dir === -mL.dir)) return false;
+      const [u1, l1] = UL(p, b), want = mode === 'phrygian' ? -1 : 1;
+      const into = (mm, x) => pcOf(x) === fpc && mm.generic === 1 && mm.semis === 1;
+      if (![[mU, u1], [mL, l1]].some(([mm, x]) => mm.dir === want && into(mm, x))) return false;
+    }
+    return true;
+  }
+  const PR = [];
+  for (let p = p0 + 1; p < L2; p++) PR[p] = C[p - 1].map((_, ja) => C[p].map((_, jb) => pairOk(p, ja, jb)));
+  function tripleOk(p, ja, jb, jc) {
+    const a = C[p - 2][ja], b = C[p - 1][jb], c = C[p][jc], m1 = mv(a, b), m2 = mv(b, c);
+    if (m1.generic >= 4 && !(m2.generic === 1 && m2.dir === -m1.dir)) return false;
+    if ((p - 1) % 2 === 1 && !E.isConsonant(H[p - 1][jb]) && !(m1.generic === 1 && m2.generic === 1 && m1.dir === m2.dir)) return false;
+    if (p % 2 === 0 && !(perfS(H[p - 1][jb], 4) && perfS(H[p][jc], 4)) && !(perfS(H[p - 1][jb], 0) && perfS(H[p][jc], 0))) {
+      const dh = H[p - 2][ja], h = H[p][jc];
+      const da = c.midi - a.midi, dc = cfAt(p).midi - cfAt(p - 2).midi;
+      const sim2 = da !== 0 && dc !== 0 && Math.sign(da) === Math.sign(dc);
+      const same = (perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0));
+      if (sim2 && same && m1.generic < 3) return false;
+    }
+    return true;
+  }
+  function quadOk(p, i3, i2, i1, j) {
+    const ms = [mv(C[p - 3][i3], C[p - 2][i2]), mv(C[p - 2][i2], C[p - 1][i1]), mv(C[p - 1][i1], C[p][j])];
+    return !ms.every(x => x.generic >= 2 && x.dir === ms[2].dir);
+  }
+  function stepOk(p, idx, j) {
+    if (!S1[p][j]) return false;
+    if (p - 1 >= p0 && !PR[p][idx[p - 1]][j]) return false;
+    if (p - 2 >= p0 && !tripleOk(p, idx[p - 2], idx[p - 1], j)) return false;
+    if (p - 3 >= p0 && !quadOk(p, idx[p - 3], idx[p - 2], idx[p - 1], j)) return false;
+    return true;
+  }
+  const memo = new Map();
+  function count(p, idx) {
+    if (p === L2) return 1;
+    if (p < p0) return count(p + 1, idx);
+    const key = p + ':' + (idx[p - 3] ?? '') + ',' + (idx[p - 2] ?? '') + ',' + (idx[p - 1] ?? '');
+    let r = memo.get(key); if (r !== undefined) return r;
+    r = 0;
+    for (let j = 0; j < C[p].length; j++) if (stepOk(p, idx, j)) { idx[p] = j; r += count(p + 1, idx); }
+    idx.length = p;
+    memo.set(key, r); return r;
+  }
+  return { mode, final, cpAbove, rest, CF, C, H, n, L2, p0, stepOk, count, mv, cfAt };
+}
+
+// style score + mirror of the checker's warnings (climax, steps, spacing, overlap)
+function styleScore2(S, idx) {
+  const { C, H, p0, L2, CF, cpAbove, cfAt } = S;
+  const notes = [], hs = [];
+  for (let p = p0; p < L2; p++) { notes.push(C[p][idx[p]]); hs.push(H[p][idx[p]]); }
+  const W = {}; const warn = id => { W[id] = (W[id] || 0) + 1; };
+  const moves = []; for (let k = 1; k < notes.length; k++) moves.push(S.mv(notes[k - 1], notes[k]));
+  hs.forEach(h => { if (h.generic > 9) warn('range.spacing'); });
+  let contrary = 0, downs = 0, passing = 0, impDown = 0, innerDown = 0;
+  for (let p = Math.max(p0, 1); p < L2; p++) {
+    const x = C[p][idx[p]];
+    if (p % 2 === 0 && p - 1 >= p0) {
+      const prev = C[p - 1][idx[p - 1]];
+      const [u1, l1] = cpAbove ? [x, cfAt(p)] : [cfAt(p), x], [u0, l0] = cpAbove ? [prev, cfAt(p - 1)] : [cfAt(p - 1), prev];
+      if (u1.midi < l0.midi || l1.midi > u0.midi) warn('voice.overlap');
+    }
+    if (p % 2 === 0 && p - 2 >= p0) {
+      downs++;
+      const a = x.midi - C[p - 2][idx[p - 2]].midi, c = cfAt(p).midi - cfAt(p - 2).midi;
+      if (a !== 0 && Math.sign(a) !== Math.sign(c)) contrary++;
+    }
+    if (p % 2 === 1 && !E.isConsonant(H[p][idx[p]])) passing++;
+    if (p % 2 === 0 && p < L2 - 1) { innerDown++; const h = H[p][idx[p]]; if (E.isConsonant(h) && (h.simple === 2 || h.simple === 5)) impDown++; }
+  }
+  const top = Math.max(...notes.map(x => x.midi)), tops = notes.map((x, i) => x.midi === top ? i : -1).filter(i => i >= 0);
+  if (tops.length > 1) warn('mel.climax');
+  const steps = moves.filter(m => m.generic === 1).length;
+  if (steps / moves.length < 0.5) warn('mel.steps');
+  const warnings = Object.values(W).reduce((a, b) => a + b, 0);
+  let s = -3 * warnings + 4 * contrary / Math.max(1, downs) + 3 * steps / moves.length + 0.6 * passing / CF.length * 4
+    + 2.5 * impDown / Math.max(1, innerDown) - 0.5 * moves.filter(m => m.generic >= 4).length;
+  if (tops.length === 1 && tops[0] > 0 && tops[0] < notes.length - 1) s += 0.5;
+  const span = Math.max(...notes.map(x => x.step)) - Math.min(...notes.map(x => x.step));
+  if (span > 9) s -= 1;
+  return { score: s, warnings, warnIds: W, contrary, steps, passing };
+}
+const toNames = (S, idx) => { const a = []; for (let p = 0; p < S.L2; p++) a.push(p < S.p0 ? 'R' : S.C[p][idx[p]].name); return a; };
+
+// compose2(cantus, {mode, final, cpAbove, rest, k, seed, exhaustiveLimit, beamWidth, maxSpacing, minDiff})
+function compose2(cantus, opts = {}) {
+  const t0 = Date.now(), seed = opts.seed ?? 1, k = opts.k ?? 5, limit = opts.exhaustiveLimit ?? 300000, beamWidth = opts.beamWidth ?? 3000;
+  const minDiff = opts.minDiff ?? 1;
+  const S = makeSearch2(cantus, opts);
+  const total = S.count(0, []);
+  const ranked = [];
+  const push = idx => { const st = styleScore2(S, idx), names = toNames(S, idx); ranked.push({ notes: names, score: st.score + 1e-3 * hashStr(names.join(' '), seed), style: st }); };
+  const exhaustive = total <= limit;
+  if (total > 0 && exhaustive) {
+    const cur = [];
+    (function dfs(p) {
+      if (p === S.L2) { push(cur.slice()); return; }
+      if (p < S.p0) { cur[p] = 0; dfs(p + 1); return; }
+      for (let j = 0; j < S.C[p].length; j++) if (S.stepOk(p, cur, j)) { cur[p] = j; if (S.count(p + 1, cur.slice(0, p + 1)) > 0) dfs(p + 1); }
+      cur.length = p;
+    })(0);
+  } else if (total > 0) { // beam: keep only extendable prefixes, rank by partial style
+    let beam = [[]];
+    for (let p = 0; p < S.L2; p++) {
+      if (p < S.p0) { beam = beam.map(b => b.concat([0])); continue; }
+      const next = [];
+      for (const pre of beam) for (let j = 0; j < S.C[p].length; j++) {
+        if (!S.stepOk(p, pre, j)) continue;
+        const ix = pre.concat([j]);
+        if (S.count(p + 1, ix.slice()) === 0) continue;
+        const sub = Object.assign({}, S, { L2: p + 1 });
+        const sc = p - S.p0 >= 2 ? styleScore2(sub, ix).score : 0;
+        next.push({ ix, sc: sc + 1e-3 * hashStr(ix.join(','), seed) });
+      }
+      next.sort((a, b) => b.sc - a.sc);
+      beam = next.slice(0, beamWidth).map(x => x.ix);
+    }
+    for (const ix of beam) push(ix);
+  }
+  ranked.sort((a, b) => b.score - a.score);
+  const out = [];
+  for (const r of ranked) {
+    if (out.length >= k) break;
+    if (out.some(o => o.notes.filter((x, i) => x !== r.notes[i]).length < minDiff)) continue;
+    const check = checkSecondSpecies(cantus, r.notes, { mode: S.mode, final: S.final, cpAbove: S.cpAbove });
+    out.push({ notes: r.notes, score: +r.score.toFixed(3), errors: check.errors.length, warnings: check.warnings.length, mirrorWarnings: r.style.warnings, passing: r.style.passing, check });
+  }
+  return { count: total, exhaustive, enumerated: ranked.length, solutions: out, ms: Date.now() - t0, domain: S.C.map(c => c.length) };
+}
+
+// brute force reference (tests only): full domain product, full checker
+function bruteCount2(cantus, opts = {}) {
+  const S = makeSearch2(cantus, opts);
+  let c = 0; const cur = [];
+  (function rec(p) {
+    if (p === S.L2) { if (checkSecondSpecies(cantus, cur.slice(), { mode: S.mode, final: S.final, cpAbove: S.cpAbove }).ok) c++; return; }
+    if (p < S.p0) { cur[p] = 'R'; rec(p + 1); return; }
+    for (const x of S.C[p]) { cur[p] = x.name; rec(p + 1); }
+  })(0);
+  return c;
+}
+
+module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compose2, bruteCount2, styleScore2, isRest };
+
+};
+'use strict';
+// Kontrapunkt K5 v1 + K3b (second species) — browser view. Uses engine / cantus / composer / species2 unchanged (inlined by build.js).
 (function () {
-  const E = require('./engine'), C = require('./cantus'), K = require('./composer');
+  const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2');
   const $ = (id) => document.getElementById(id);
   const T = {
-    en: { sub: 'first species after Fux', cantus: 'Cantus', seed: 'Seed', side: 'Counterpoint', above: 'above', below: 'below',
+    en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', rest: 'start with a half rest', bar: 'bar', weak: '(weak)',
+      none: 'Composer: no error-free counterpoint exists for this cantus and side under these rules (see PLAN.md) — shown is a simple default line.', cantus: 'Cantus', seed: 'Seed', side: 'Counterpoint', above: 'above', below: 'below',
       compose: 'Compose', clear: 'Start over', play: '▶ Play', stop: '■ Stop', lang: 'Deutsch', fux: 'Fux · dorian (D)',
       gen: (m, f) => m + ' (' + f + ') · generated', noCantus: 'No cantus found for this seed — try another one.',
-      hint: 'Click or tap a position in the counterpoint staff to set a note there. Click the same note again for ♯, then ♭, then back.',
+      hint: 'Click or tap a position in the counterpoint staff to set a note there (in 2nd species every half note, weak beats too). Click the same note again for ♯, then ♭, then back.',
       cf: 'Cantus firmus', cp: 'Counterpoint', clean: '✓ No errors, no warnings.',
       okWarn: (w) => '✓ No errors · ' + w + (w === 1 ? ' warning' : ' warnings') + '.',
       bad: (e, w) => '✗ ' + e + (e === 1 ? ' error' : ' errors') + ', ' + w + (w === 1 ? ' warning' : ' warnings') + '.',
       err: 'error', warn: 'warning', note: 'note',
-      composed: (n, ex, s) => 'Composer: ' + n + ' error-free counterpoints exist for this cantus and side' + (ex ? '' : ' (beam search, best is heuristic)') + '; shown is the best by style score (' + s + ').',
-      edited: 'Edited by you.', cleared: 'Started over: the counterpoint doubles the cantus an octave away — fix it note by note.',
-      about: 'Rules: a textbook first-species set after J. J. Fux, Gradus ad Parnassum (1725). Only the dorian cantus is Fux’s own; the others are generated. A Playbot experiment.' },
-    de: { sub: 'erste Gattung nach Fux', cantus: 'Cantus', seed: 'Seed', side: 'Kontrapunkt', above: 'oben', below: 'unten',
+      composed: (n, ex, s) => 'Composer: ' + n + ' error-free counterpoints exist for this cantus and side' + (ex ? '' : ' (beam search: the line is beam-ranked, best is heuristic)') + '; shown is the best by style score (' + s + ').',
+      edited: 'Edited by you.', cleared: 'Started over: a simple default line (octaves; in 2nd species with a sixth on each weak beat) — fix it note by note.',
+      about: 'Rules: textbook first- and second-species sets after J. J. Fux, Gradus ad Parnassum (1725). Only the dorian cantus is Fux’s own; the others are generated. A Playbot experiment.' },
+    de: { sub: 'erste Gattung nach Fux', sub2: 'zweite Gattung nach Fux', species: 'Gattung', sp1: '1. Gattung', sp2: '2. Gattung', rest: 'mit halber Pause beginnen', bar: 'Takt', weak: '(unbetont)',
+      none: 'Komponist: Für diesen Cantus und diese Lage gibt es nach diesen Regeln keinen fehlerfreien Kontrapunkt (siehe PLAN.md) — gezeigt wird eine einfache Grundlinie.', cantus: 'Cantus', seed: 'Seed', side: 'Kontrapunkt', above: 'oben', below: 'unten',
       compose: 'Komponieren', clear: 'Neu beginnen', play: '▶ Abspielen', stop: '■ Stopp', lang: 'English', fux: 'Fux · dorisch (D)',
       gen: (m, f) => m + ' (' + f + ') · generiert', noCantus: 'Für diesen Seed gibt es keinen Cantus — bitte einen anderen versuchen.',
-      hint: 'Klicke oder tippe im Kontrapunkt-System auf eine Position, um dort eine Note zu setzen. Nochmals auf dieselbe Note: ♯, dann ♭, dann zurück.',
+      hint: 'Klicke oder tippe im Kontrapunkt-System auf eine Position, um dort eine Note zu setzen (in der 2. Gattung jede Halbe, auch unbetonte). Nochmals auf dieselbe Note: ♯, dann ♭, dann zurück.',
       cf: 'Cantus firmus', cp: 'Kontrapunkt', clean: '✓ Keine Fehler, keine Warnungen.',
       okWarn: (w) => '✓ Keine Fehler · ' + w + (w === 1 ? ' Warnung' : ' Warnungen') + '.',
       bad: (e, w) => '✗ ' + e + ' Fehler, ' + w + (w === 1 ? ' Warnung' : ' Warnungen') + '.',
       err: 'Fehler', warn: 'Warnung', note: 'Note',
-      composed: (n, ex, s) => 'Komponist: Für diesen Cantus und diese Lage gibt es ' + n + ' fehlerfreie Kontrapunkte' + (ex ? '' : ' (Beam-Suche, Bestwert heuristisch)') + '; gezeigt wird der beste nach Stil-Punkten (' + s + ').',
-      edited: 'Von dir bearbeitet.', cleared: 'Neu begonnen: Der Kontrapunkt verdoppelt den Cantus im Oktavabstand — verbessere ihn Note für Note.',
-      about: 'Regeln: ein Lehrbuch-Regelsatz der ersten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
+      composed: (n, ex, s) => 'Komponist: Für diesen Cantus und diese Lage gibt es ' + n + ' fehlerfreie Kontrapunkte' + (ex ? '' : ' (Beam-Suche: Linie per Beam gerankt, Bestwert heuristisch)') + '; gezeigt wird der beste nach Stil-Punkten (' + s + ').',
+      edited: 'Von dir bearbeitet.', cleared: 'Neu begonnen: eine einfache Grundlinie (Oktaven, in der 2. Gattung mit einer Sexte auf jeder unbetonten Zählzeit) — verbessere sie Note für Note.',
+      about: 'Regeln: Lehrbuch-Regelsätze der ersten und zweiten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
   };
   let lang = 'en';
   try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* ignore */ }
@@ -617,7 +920,13 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
   const fmt = (n) => n.toLocaleString(lang === 'de' ? 'de-CH' : 'en-US');
   const modeName = (m) => { const s = lang === 'de' ? E.MODE_DE[m] : m; return s[0].toUpperCase() + s.slice(1); };
 
-  const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null };
+  const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null, species: 1, rest: true };
+  let saved = null; try { saved = localStorage.getItem('playbot-kp-species'); } catch (e) { /* */ }
+  if (saved === '2') S.species = 2;
+  const sp2 = () => S.species === 2;
+  const cpLen = () => (S.cantus ? (sp2() ? 2 * S.cantus.length - 1 : S.cantus.length) : 0);
+  const isR = (x) => x == null || x === 'R';
+  const cfIdx = (p) => (sp2() ? p >> 1 : p);
 
   // ---- cantus + composing ----
   function loadCantus() {
@@ -634,14 +943,32 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
   }
   function compose() {
     if (!S.cantus) { S.cp = []; S.infoKey = ['noCantus']; render(); return; }
-    const r = K.compose(S.cantus, { mode: S.mode, final: S.final, cpAbove: S.cpAbove, k: 1 });
+    const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, k: 1 };
+    const r = sp2() ? K2.compose2(S.cantus, Object.assign({ rest: S.rest }, o)) : K.compose(S.cantus, o);
     const best = r.solutions[0];
-    S.cp = best ? best.notes.slice() : S.cantus.map((n) => shiftOct(n, S.cpAbove ? 1 : -1));
-    S.infoKey = ['composed', r.count, r.exhaustive, best ? best.score : 0];
+    if (best) { S.cp = best.notes.slice(); S.infoKey = ['composed', r.count, r.exhaustive, best.score]; }
+    else { S.cp = defaultCp(); S.infoKey = ['none']; }
     render();
   }
   function shiftOct(n, d) { const p = E.parse(n); return E.fromStepMidi(p.step + 7 * d, p.midi + 12 * d); }
-  function clearCp() { if (!S.cantus) return; S.cp = S.cantus.map((n) => shiftOct(n, S.cpAbove ? 1 : -1)); S.infoKey = ['cleared']; render(); }
+  function defaultCp() {
+    const d = S.cpAbove ? 1 : -1;
+    if (!sp2()) return S.cantus.map((n) => shiftOct(n, d));
+    const out = [], n = S.cantus.length;
+    for (let i = 0; i < n - 1; i++) {
+      const o = E.parse(shiftOct(S.cantus[i], d));
+      out.push(o.name, modeNoteAt(o.step + (S.cpAbove ? -2 : 2), 0)); // octave, then a third inside (sixth over the cantus)
+    }
+    out.push(shiftOct(S.cantus[n - 1], d));
+    if (S.rest) out[0] = 'R';
+    return out;
+  }
+  function clearCp() { if (!S.cantus) return; S.cp = defaultCp(); S.infoKey = ['cleared']; render(); }
+  function toggleRest() {
+    S.rest = $('restChk').checked;
+    if (sp2() && S.cantus && S.cp.length === cpLen()) { S.cp[0] = S.rest ? 'R' : shiftOct(S.cantus[0], S.cpAbove ? 1 : -1); S.infoKey = ['edited']; }
+    render();
+  }
 
   // note on diatonic step `step` that belongs to the mode, with accidental offset acc (0 = in mode)
   function modeNoteAt(step, acc) {
@@ -650,19 +977,23 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
     return E.fromStepMidi(step, base + acc);
   }
   function setNote(i, step) {
-    const cur = S.cp[i] ? E.parse(S.cp[i]) : null;
+    const cur = !isR(S.cp[i]) ? E.parse(S.cp[i]) : null;
     let acc = 0;
     if (cur && cur.step === step) {
       const plain = E.parse(modeNoteAt(step, 0)).midi, d = cur.midi - plain;
       acc = d === 0 ? 1 : d === 1 ? -1 : 0;
     }
-    S.cp[i] = modeNoteAt(step, acc); S.infoKey = ['edited']; render();
+    S.cp[i] = modeNoteAt(step, acc);
+    if (sp2() && i === 0) { S.rest = false; $('restChk').checked = false; }
+    S.infoKey = ['edited']; render();
   }
 
   // ---- staff drawing ----
   const NS = 'http://www.w3.org/2000/svg';
-  const LS = 5, COL = 58, X0 = 74; // half line spacing, column width, first note x
+  const LS = 5, COL = 58, BAR = 92, X0 = 74; // half line spacing, column width (1st sp.), bar width (2nd sp.), first note x
   const CLEF = { treble: { bottom: 30, glyph: '\u{1D11E}' }, bass: { bottom: 18, glyph: '\u{1D122}' } };
+  const xCf = (i) => X0 + i * (sp2() ? BAR : COL);
+  const xCp = (p) => (sp2() ? X0 + (p >> 1) * BAR + (p % 2) * BAR / 2 : X0 + p * COL);
   function el(tag, attrs, parent, text) {
     const e = document.createElementNS(NS, tag);
     for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -670,21 +1001,28 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
     if (parent) parent.appendChild(e);
     return e;
   }
+  function check() {
+    const n = S.cantus ? S.cantus.length : 0;
+    if (!n || S.cp.length !== cpLen()) return null;
+    const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove };
+    return sp2() ? K2.checkSecondSpecies(S.cantus, S.cp, o) : E.checkFirstSpecies(S.cantus, S.cp, o);
+  }
   function render() {
     const L = t(), svg = $('staff');
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    const n = S.cantus ? S.cantus.length : 0;
-    const res = n && S.cp.length === n ? E.checkFirstSpecies(S.cantus, S.cp, { mode: S.mode, final: S.final, cpAbove: S.cpAbove }) : null;
+    const n = S.cantus ? S.cantus.length : 0, two = sp2();
+    const res = check();
     const mark = { cp: {}, cf: {} };
     if (res) for (const x of res.issues) for (const v of (x.voice === 'both' ? ['cp', 'cf'] : [x.voice === 'cf' ? 'cf' : 'cp'])) {
-      if (mark[v][x.index] !== 'error') mark[v][x.index] = x.severity;
+      const k = v === 'cf' ? cfIdx(x.index) : x.index;
+      if (mark[v][k] !== 'error') mark[v][k] = x.severity;
     }
-    const upper = S.cpAbove ? { key: 'cp', notes: S.cp } : { key: 'cf', notes: S.cantus || [] };
-    const lower = S.cpAbove ? { key: 'cf', notes: S.cantus || [] } : { key: 'cp', notes: S.cp };
-    const W = X0 + Math.max(n, 1) * COL + 20;
+    const cpV = { key: 'cp', notes: S.cp, x: xCp }, cfV = { key: 'cf', notes: S.cantus || [], x: xCf };
+    const upper = S.cpAbove ? cpV : cfV, lower = S.cpAbove ? cfV : cpV;
+    const W = (two ? X0 + Math.max(n - 1, 0) * BAR + 56 : X0 + Math.max(n, 1) * COL + 20);
     let y = 8; const staves = [];
     for (const v of [upper, lower]) {
-      const steps = v.notes.map((x) => E.parse(x).step);
+      const steps = v.notes.filter((x) => !isR(x)).map((x) => E.parse(x).step);
       const mean = steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : 30;
       const clef = mean >= 27 ? 'treble' : 'bass', b = CLEF[clef].bottom;
       const hi = Math.max(b + 14, ...steps), lo = Math.min(b - 6, ...steps); // room for 3 ledger lines each side (clickable)
@@ -694,41 +1032,63 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
     }
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + y); svg.setAttribute('width', W); svg.setAttribute('height', y);
     el('rect', { x: 0, y: 0, width: W, height: y, fill: '#1b2028', rx: 8 }, svg);
-    if (S.playing != null) el('rect', { x: X0 + S.playing * COL - COL / 2 + 4, y: 2, width: COL - 8, height: y - 4, fill: '#2c3a36', rx: 6 }, svg);
+    if (S.playing != null) el('rect', { x: S.playing.x - S.playing.w / 2, y: 2, width: S.playing.w, height: y - 4, fill: '#2c3a36', rx: 6 }, svg);
+    const span = two ? BAR : COL, barX = (i) => xCf(i) - (two ? 22 : span / 2);
     for (const st of staves) {
       const isCp = st.v.key === 'cp';
       for (let k = 0; k < 5; k++) el('line', { x1: 10, x2: W - 10, y1: st.topY + k * 2 * LS, y2: st.topY + k * 2 * LS, stroke: '#6f7b8a', 'stroke-width': 1 }, svg);
+      for (let i = 1; i <= n; i++) {
+        const bx = i === n ? W - 10 : barX(i);
+        el('line', { x1: bx, x2: bx, y1: st.topY, y2: st.bottomY, stroke: '#6f7b8a', 'stroke-width': i === n ? 2.5 : 1, class: 'barline' }, svg);
+      }
       el('text', { x: 14, y: st.clef === 'treble' ? st.bottomY - 4 : st.topY + 27, fill: '#aab4c2', 'font-size': st.clef === 'treble' ? 46 : 33,
         'font-family': '"Noto Music","Bravura","Segoe UI Symbol","Apple Symbols",serif' }, svg, CLEF[st.clef].glyph);
       el('text', { x: W - 12, y: st.topY - 6, fill: isCp ? '#7fb8a4' : '#9fb3d1', 'font-size': 11, 'text-anchor': 'end' }, svg, isCp ? L.cp : L.cf);
       st.v.notes.forEach((nm, i) => {
-        const p = E.parse(nm), cx = X0 + i * COL, cy = st.yOf(p.step);
+        const cx = st.v.x(i);
+        if (isR(nm)) { // half rest: block sitting on the middle line
+          const my = st.yOf(st.b + 4);
+          el('rect', { x: cx - 7, y: my - 5, width: 14, height: 5, fill: '#cfe8de', class: 'rest' }, svg);
+          el('line', { x1: cx - 10, x2: cx + 10, y1: my, y2: my, stroke: '#cfe8de', 'stroke-width': 1.5 }, svg);
+          return;
+        }
+        const p = E.parse(nm), cy = st.yOf(p.step);
         const sev = mark[st.v.key][i], col = sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : isCp ? '#cfe8de' : '#c9d6ea';
         for (let s = st.b - 2; s >= p.step; s -= 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
         for (let s = st.b + 10; s <= p.step; s += 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
-        const g = el('g', { class: 'note', 'data-voice': st.v.key, 'data-i': i, 'data-sev': sev || '' }, svg);
-        el('ellipse', { cx, cy, rx: 7.6, ry: 5.2, fill: col }, g);
-        el('ellipse', { cx, cy, rx: 3.6, ry: 2.6, fill: '#1b2028', transform: `rotate(-50 ${cx} ${cy})` }, g);
+        const half = two && isCp && i < S.cp.length - 1;
+        const g = el('g', { class: 'note' + (half ? ' half' : ''), 'data-voice': st.v.key, 'data-i': i, 'data-sev': sev || '' }, svg);
+        if (half) {
+          el('ellipse', { cx, cy, rx: 6.6, ry: 4.8, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
+          el('ellipse', { cx, cy, rx: 4.6, ry: 2.2, fill: '#1b2028', transform: `rotate(-20 ${cx} ${cy})` }, g);
+          const down = p.step >= st.b + 4, sx = down ? cx - 6.1 : cx + 6.1;
+          el('line', { x1: sx, x2: sx, y1: cy + (down ? 1 : -1), y2: cy + (down ? 34 : -34), stroke: col, 'stroke-width': 1.4 }, g);
+        } else {
+          el('ellipse', { cx, cy, rx: 7.6, ry: 5.2, fill: col }, g);
+          el('ellipse', { cx, cy, rx: 3.6, ry: 2.6, fill: '#1b2028', transform: `rotate(-50 ${cx} ${cy})` }, g);
+        }
         const acc = p.midi - E.parse(nm.replace(/[#b]+/, '')).midi;
-        if (acc) el('text', { x: cx - 20, y: cy + 5, fill: col, 'font-size': 16, 'text-anchor': 'middle' }, svg, acc > 0 ? '♯'.repeat(acc) : '♭'.repeat(-acc));
+        if (acc) el('text', { x: cx - 18, y: cy + 5, fill: col, 'font-size': 16, 'text-anchor': 'middle' }, svg, acc > 0 ? '♯'.repeat(acc) : '♭'.repeat(-acc));
       });
-      if (isCp && n) { // click layer
-        const r = el('rect', { x: X0 - COL / 2, y: st.y0, width: n * COL, height: st.y1 - st.y0, fill: 'transparent', style: 'cursor:pointer', id: 'cpHit' }, svg);
+      if (isCp && n) { // click layer: nearest slot (weak beats too in 2nd species)
+        const L2 = cpLen();
+        const r = el('rect', { x: X0 - span / 2, y: st.y0, width: W - X0 + span / 2 - 10, height: st.y1 - st.y0, fill: 'transparent', style: 'cursor:pointer', id: 'cpHit' }, svg);
         r.addEventListener('click', (ev) => {
           const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
           const q = pt.matrixTransform(svg.getScreenCTM().inverse());
-          const i = Math.max(0, Math.min(n - 1, Math.round((q.x - X0) / COL)));
+          let i = 0; for (let p = 1; p < L2; p++) if (Math.abs(xCp(p) - q.x) < Math.abs(xCp(i) - q.x)) i = p;
           const step = Math.max(st.lo, Math.min(st.hi, Math.round(st.b + (st.bottomY - q.y) / LS)));
           setNote(i, step);
         });
       }
     }
-    // interval numbers between the staves
-    if (n && S.cp.length === n) {
+    // interval numbers between the staves, one per counterpoint note
+    if (n && S.cp.length === cpLen()) {
       const iy = staves[0].y1 + 16;
-      S.cantus.forEach((c, i) => {
-        const iv = E.harmonic(c, S.cp[i]);
-        el('text', { x: X0 + i * COL, y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : '#ff6b6b', 'font-size': 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
+      S.cp.forEach((c, p) => {
+        if (isR(c)) return;
+        const iv = E.harmonic(S.cantus[cfIdx(p)], c);
+        el('text', { x: xCp(p), y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : '#ff6b6b', 'font-size': 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
       });
     }
     // texts
@@ -743,7 +1103,9 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
     vd.style.color = res.ok ? '#7fb8a4' : '#ff6b6b'; vd.style.fontWeight = 600; $('verdict').appendChild(vd);
     for (const x of res.issues) {
       const li = document.createElement('li'); li.className = x.severity === 'error' ? 'e' : 'w';
-      const b = document.createElement('b'); b.textContent = (x.severity === 'error' ? L.err : L.warn) + ' · ' + L.note + ' ' + (x.index + 1) + ': ';
+      const b = document.createElement('b');
+      const where = two ? L.bar + ' ' + ((x.index >> 1) + 1) + (x.index % 2 ? ' ' + L.weak : '') : L.note + ' ' + (x.index + 1);
+      b.textContent = (x.severity === 'error' ? L.err : L.warn) + ' · ' + where + ': ';
       li.appendChild(b); li.appendChild(document.createTextNode(lang === 'de' ? x.de : x.en)); ul.appendChild(li);
     }
   }
@@ -753,19 +1115,22 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
   function stop() { timers.forEach(clearTimeout); timers = []; nodes.forEach((o) => { try { o.stop(); } catch (e) { /* */ } }); nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }
   function play() {
     if (S.playing != null || timers.length) { stop(); return; }
-    if (!S.cantus || S.cp.length !== S.cantus.length) return;
+    if (!S.cantus || S.cp.length !== cpLen()) return;
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
-    const d = 0.8, t0 = actx.currentTime + 0.08;
+    const d = 0.8, h = sp2() ? 0.4 : 0.8, t0 = actx.currentTime + 0.08;
     const master = actx.createGain(); master.gain.value = 0.18; master.connect(actx.destination);
-    S.cantus.forEach((c, i) => {
-      for (const [nm, type] of [[c, 'sine'], [S.cp[i], 'triangle']]) {
-        const f = 440 * Math.pow(2, (E.parse(nm).midi - 69) / 12), o = actx.createOscillator(), g = actx.createGain();
-        o.type = type; o.frequency.value = f; const s = t0 + i * d;
-        g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.5, s + 0.03); g.gain.setValueAtTime(0.5, s + d - 0.12); g.gain.linearRampToValueAtTime(0, s + d - 0.02);
-        o.connect(g); g.connect(master); o.start(s); o.stop(s + d); nodes.push(o);
-      }
-      timers.push(setTimeout(() => { S.playing = i; render(); }, (0.08 + i * d) * 1000));
+    const tone = (nm, type, s, dur) => {
+      const f = 440 * Math.pow(2, (E.parse(nm).midi - 69) / 12), o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.value = f;
+      g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.5, s + 0.03); g.gain.setValueAtTime(0.5, s + dur - 0.08); g.gain.linearRampToValueAtTime(0, s + dur - 0.01);
+      o.connect(g); g.connect(master); o.start(s); o.stop(s + dur); nodes.push(o);
+    };
+    S.cantus.forEach((c, i) => tone(c, 'sine', t0 + i * d, d));
+    S.cp.forEach((c, p) => {
+      const last = p === S.cp.length - 1, dur = last ? d : h;
+      if (!isR(c)) tone(c, 'triangle', t0 + p * h, dur);
+      timers.push(setTimeout(() => { S.playing = { x: xCp(p), w: (sp2() && !last ? BAR / 2 : sp2() ? BAR : COL) - 8 }; render(); }, (0.08 + p * h) * 1000));
     });
     timers.push(setTimeout(() => { timers = []; nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }, (0.1 + S.cantus.length * d) * 1000));
     $('playBtn').textContent = t().stop;
@@ -774,7 +1139,8 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
   // ---- UI text ----
   function applyLang() {
     const L = t(); document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
-    $('sub').textContent = L.sub; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
+    $('sub').textContent = sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2;
+    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = sp2() ? '' : 'none'; $('restChk').checked = S.rest; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
     $('side').options[0].textContent = L.above; $('side').options[1].textContent = L.below;
     $('composeBtn').textContent = L.compose; $('clearBtn').textContent = L.clear; $('playBtn').textContent = S.playing != null ? L.stop : L.play;
     $('langBtn').textContent = L.lang; $('hint').textContent = L.hint; $('about').textContent = L.about;
@@ -789,10 +1155,12 @@ module.exports = { compose, bruteCount, makeSearch, styleScore };
   $('cantusSel').addEventListener('change', loadCantus);
   $('seed').addEventListener('change', loadCantus);
   $('side').addEventListener('change', loadCantus);
+  $('species').addEventListener('change', () => { if (S.playing != null || timers.length) stop(); S.species = $('species').value === '2' ? 2 : 1; try { localStorage.setItem('playbot-kp-species', String(S.species)); } catch (e) { /* */ } applyLang(); compose(); });
+  $('restChk').addEventListener('change', toggleRest);
   $('composeBtn').addEventListener('click', compose);
   $('clearBtn').addEventListener('click', clearCp);
   $('playBtn').addEventListener('click', play);
-  window.KP = { S, setNote, render, compose }; // for tests
+  window.KP = { S, setNote, render, compose, xCp }; // for tests
   applyLang(); loadCantus();
 })();
 
