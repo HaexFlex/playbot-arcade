@@ -22,6 +22,9 @@ body.ex .fo{display:none!important}
 .exSp summary{cursor:pointer;color:var(--dim);font-size:13px;padding:3px 0}.exRow{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}
 .exL{font-size:12px;padding:3px 7px}.exL.cur{outline:2px solid var(--acc)}.exL.ok{color:var(--acc)}.exL.help{color:var(--warn)}.exL.lock{opacity:.45;cursor:not-allowed}
 #exTitle{font:600 16px Georgia,serif;margin:8px 0 2px}#exIntro{font-style:italic;color:#c9d3df;margin:2px 0 8px}
+.exCard{margin:10px 0;padding:12px 14px;border:1px solid var(--acc);border-radius:10px;background:rgba(127,184,164,.10);line-height:1.45}.exCardT{font-weight:700;margin-bottom:6px;color:var(--acc)}.exCard button{margin-top:8px}
+.exReopen{font-size:12px;padding:1px 7px;margin-left:6px}
+#staff .hlRing{fill:none;stroke:#f0d37a;stroke-width:2.5;animation:hlp 1.1s ease-in-out infinite;pointer-events:none}@keyframes hlp{0%,100%{opacity:1;stroke-width:3}50%{opacity:.35;stroke-width:1.5}}
 .exMsg{margin:8px 0 4px;min-height:1em}.exMsg.pass{color:var(--acc);font-weight:600}.exMsg.pass.help{color:var(--warn)}.exMsg.fail{color:var(--err)}.exMsg.tip{color:#f0d37a}
 #resetLink{color:var(--dim)}
 </style></head><body><main>
@@ -30,6 +33,7 @@ body.ex .fo{display:none!important}
 <div class="panel" id="exPanel" style="display:none"><div id="exList"></div>
  <h2 id="exTitle"></h2><p id="exIntro"></p>
  <div class="ctl"><button id="tipBtn" type="button"></button><button id="chkBtn" class="main" type="button"></button><button id="solBtn" type="button" disabled></button><span id="hintCount" class="legend"></span></div>
+ <div id="exCard" class="exCard" style="display:none" role="dialog"><div id="exCardT" class="exCardT"></div><div id="exCardB"></div><button id="exCardX" type="button"></button></div>
  <div id="exMsg" class="exMsg"></div><button id="nextBtn" class="main" type="button" style="display:none"></button>
  <p class="legend"><a href="#" id="resetLink"></a></p></div>
 <div class="panel ctl">
@@ -2589,9 +2593,40 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
       fail: (e) => '✗ Noch nicht: ' + e + ' Fehler. Drücke «Tipp» für Hilfe.', solShown: 'Hier ist eine ausgearbeitete Lösung. Diese Übung zählt als mit Hilfe bestanden.',
       loc: (b, x) => 'Takt ' + b + (x ? ', Schlag ' + x : ''), done: (a, n) => a + ' / ' + n + ' bestanden', start: 'Eine einfache Anfangslinie ist gesetzt — verbessere sie Note für Note.' },
   };
+  // F3: Aloysius' summary cards after a whole species (12 lessons) and after all 60
+  const CARDS = {
+    en: { title: (sp) => 'Species ' + sp + ' complete', allT: 'All 60 exercises complete', close: 'Close', reopen: 'Summary',
+      1: 'Well done, Josephus. Note against note you have learned the foundation: only consonances, perfect ones never in parallel nor reached by similar motion, contrary motion wherever possible, and a cadence through the major sixth or minor third into the octave or unison.',
+      2: 'Good. With two halves against one you have learned the passing tone: the downbeat stays consonant, the weak half may dissonate only when it moves by step, and fifths or octaves on successive downbeats are still forbidden.',
+      3: 'Splendid. In four quarters you learned to keep the first of each group consonant, to let dissonances pass by step, and you met the cambiata — the one leap away from a dissonance that the masters allow.',
+      4: 'Now you know the syncopation: the tied note is prepared as a consonance, may become a dissonance on the downbeat, and must resolve one step down. This is the heart of the sweet, aching suspension.',
+      5: 'Florid counterpoint: you mixed all the species into one singing line — varied rhythm, ties and quarters in their place, passing tones and suspensions treated correctly, and a line that breathes.',
+      all: 'Josephus, you have walked the whole Gradus: five species, six modes, above and below. What remains is practice — and joy. Go and write music. — Aloysius' },
+    de: { title: (sp) => sp + '. Gattung abgeschlossen', allT: 'Alle 60 Übungen abgeschlossen', close: 'Schliessen', reopen: 'Rückblick',
+      1: 'Gut gemacht, Josephus. Mit Note gegen Note hast du das Fundament gelernt: nur Konsonanzen, vollkommene nie parallel und nie in gerader Bewegung erreicht, wo immer möglich Gegenbewegung, und eine Kadenz über die grosse Sexte oder kleine Terz in Oktave oder Einklang.',
+      2: 'Gut. Mit zwei Halben gegen eine hast du den Durchgang gelernt: Der Schlag bleibt konsonant, die unbetonte Halbe darf nur stufenweise dissonieren, und Quinten oder Oktaven auf aufeinanderfolgenden Schlägen bleiben verboten.',
+      3: 'Prächtig. Mit vier Vierteln hast du gelernt, das erste jeder Gruppe konsonant zu halten und Dissonanzen stufenweise durchgehen zu lassen, und du hast die Cambiata kennengelernt — den einen Sprung weg von einer Dissonanz, den die Meister erlauben.',
+      4: 'Jetzt kennst du die Synkope: Die übergebundene Note wird konsonant vorbereitet, darf auf dem Schlag dissonieren und muss eine Stufe abwärts aufgelöst werden. Das ist das Herz des süssen, sehnenden Vorhalts.',
+      5: 'Blühender Kontrapunkt: Du hast alle Gattungen zu einer singenden Linie gemischt — wechselnder Rhythmus, Bindungen und Viertel am rechten Ort, Durchgänge und Vorhalte richtig behandelt, und eine Linie, die atmet.',
+      all: 'Josephus, du bist den ganzen Gradus gegangen: fünf Gattungen, sechs Modi, oben und unten. Was bleibt, ist Übung — und Freude. Geh und schreib Musik. — Aloysius' },
+  };
+  let exCard = null; // null | 1..5 | 'all'
+  const spDone = (sp) => LES.filter((x) => x.species === sp).every((x) => P.passed[x.id]);
+  function cardCheck() {
+    if (!P.cards) P.cards = {};
+    for (const sp of [1, 2, 3, 4, 5]) if (spDone(sp) && !P.cards[sp]) { P.cards[sp] = true; saveP(); exCard = sp; return; }
+    if (LES.every((x) => P.passed[x.id]) && !P.cards.all) { P.cards.all = true; saveP(); exCard = 'all'; }
+  }
+  function cardRender() {
+    const box = $('exCard'); if (!box) return;
+    if (!exOn || exCard == null) { box.style.display = 'none'; return; }
+    const C = CARDS[lang]; box.style.display = ''; box.dataset.card = String(exCard);
+    $('exCardT').textContent = exCard === 'all' ? '🎓 ' + C.allT : '📜 ' + C.title(exCard);
+    $('exCardB').textContent = (exCard === 'all' ? '' : tx().aloys + ' ') + '«' + C[exCard] + '»'; $('exCardX').textContent = C.close;
+  }
   const tx = () => TX[lang];
   const PKEY = FUX.STORAGE_KEY; // playbot-kp-fux
-  const freshP = () => ({ v: 1, passed: {}, current: LES[0].id, lines: {}, hints: {}, help: {} });
+  const freshP = () => ({ v: 1, passed: {}, current: LES[0].id, lines: {}, hints: {}, help: {}, cards: {} });
   let P = freshP(), exOn = false, exMsg = null, exLoading = false;
   try { const raw = JSON.parse(localStorage.getItem(PKEY) || 'null'); if (raw && raw.v === 1) P = Object.assign(freshP(), raw); } catch (e) { /* */ }
   try { exOn = localStorage.getItem('playbot-kp-mode') === 'ex'; } catch (e) { /* */ }
@@ -2601,18 +2636,36 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
   const cur = () => LES[Math.max(0, lesIdx(P.current))];
   const lineNow = () => (sp5() ? (S.cp5 || []).map((b) => b.map((e) => Object.assign({}, e))) : S.cp.slice());
   const lineStr = () => (sp5() ? K5.toStr(S.cp5 || []) : S.cp.join(' '));
-  function exHook() { if (exOn && !exLoading && S.cantus) { P.lines[P.current] = lineStr(); saveP(); } }
+  function exHook() {
+    if (exOn && !exLoading && S.cantus) {
+      const ls = lineStr();
+      if (P.lines[P.current] !== ls && exMsg && /^(pass|fail|hint|sol)$/.test(exMsg.k)) { exMsg = null; hlIdx = null; queueMicrotask(exRender); }
+      P.lines[P.current] = ls; saveP();
+    }
+    queueMicrotask(markHl);
+  }
+  // F3: pulsing ring on the cp note a hint points to (works in every wrapped row: rings sit inside the note's own row group)
+  let hlIdx = null;
+  function markHl() {
+    document.querySelectorAll('#staff .hlRing').forEach((r) => r.remove());
+    document.querySelectorAll('#staff .note.hl').forEach((g) => g.classList.remove('hl'));
+    if (!exOn || hlIdx == null) return;
+    const g = document.querySelector('#staff .note[data-voice="cp"][data-i="' + hlIdx + '"]'); if (!g) return;
+    g.classList.add('hl');
+    try { const bb = g.getBBox(); const c = document.createElementNS(NS, 'ellipse'); c.setAttribute('cx', bb.x + bb.width / 2); c.setAttribute('cy', bb.y + bb.height / 2);
+      c.setAttribute('rx', Math.max(14, bb.width / 2 + 7)); c.setAttribute('ry', Math.max(14, Math.min(bb.height / 2 + 7, 26))); c.setAttribute('class', 'hlRing'); g.appendChild(c); } catch (e) { /* */ }
+  }
   function setLine(str) { if (sp5()) S.cp5 = K5.bars(str); else S.cp = str.trim().split(/\s+/); }
   function loadLesson(id) {
     if (S.playing != null || timers.length) stop();
     const l = FUX.lessonById(id) || LES[0], c = FUX.cantusById(l.cantus);
-    P.current = l.id; saveP(); exMsg = null;
+    P.current = l.id; saveP(); exMsg = null; hlIdx = null;
     S.species = l.species; S.cantus = c.notes.slice(); S.mode = c.mode; S.final = c.final; S.cpAbove = l.side === 'above';
     S.penult = !!l.penultWhole; S.rest = true; composeTok++; S.busy = false; $('composeBtn').disabled = false;
     exLoading = true;
     if (P.lines[l.id]) { setLine(P.lines[l.id]); S.rest = !sp5() && S.cp[0] === 'R'; S.infoKey = ['edited']; }
     else { if (sp5()) S.cp5 = defaultCp5(); else S.cp = defaultCp(); S.infoKey = null; exMsg = { k: 'start' }; }
-    exLoading = false;
+    exLoading = false; cardCheck();
     applyLang();
   }
   // bar/beat label for a checker index (sp1-4: position in the CP array; sp5: event index)
@@ -2626,23 +2679,34 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
     const raw = lang === 'de' ? h.de : h.en;
     const names = sp5() ? flat5().map((f) => f.e.name) : S.cp;
     const orig = (k) => { if (h.kind !== 'nudge') return k; let c = -1; for (let j = 0; j < names.length; j++) { if (!/^R/.test(names[j] || 'R')) c++; if (c === k) return j; } return k; };
-    return raw.replace(/\b(note|Note) (\d+)/g, (m, w, d) => locOf(orig(+d - 1)));
+    const out = raw.replace(/\b(note|Note) (\d+)/g, (m, w, d) => locOf(orig(+d - 1)));
+    // F3: every hint that points at a note names its place (bar / Takt), even when the friendly text has none
+    const hi = hintIdx(h);
+    if (hi != null && !/\b(bar|Takt) \d/.test(out)) return out.replace(/([.!?])?\s*$/, (m, p) => ' (' + locOf(hi) + ')' + (p || '.'));
+    return out;
+  }
+  function hintIdx(h) {
+    if (h.index == null || h.kind === 'praise') return null;
+    if (h.kind !== 'nudge') return h.index;
+    const names = sp5() ? flat5().map((f) => f.e.name) : S.cp; let c = -1;
+    for (let j = 0; j < names.length; j++) { if (!/^R/.test(names[j] || 'R')) c++; if (c === h.index) return j; }
+    return null;
   }
   function doHint() {
     const l = cur(); P.hints[l.id] = (P.hints[l.id] || 0) + 1; saveP();
-    const h = FUX.hint(l, lineNow()); exMsg = { k: 'hint', text: hintText(h), kind: h.kind }; exRender();
+    const h = FUX.hint(l, lineNow()); exMsg = { k: 'hint', text: hintText(h), kind: h.kind }; hlIdx = hintIdx(h); exRender(); markHl();
   }
   function doCheck() {
     const l = cur(), res = FUX.check(l, lineNow());
     if (FUX.passed(res)) { if (!P.help[l.id]) P.passed[l.id] = 'ok'; else P.passed[l.id] = P.passed[l.id] || 'help'; saveP(); exMsg = { k: 'pass', w: res.warnings.length }; }
     else exMsg = { k: 'fail', e: res.errors.length };
-    exRender();
+    hlIdx = null; cardCheck(); exRender(); markHl();
   }
   function doSolution() {
     const l = cur(), s = FUX.SOL[l.id]; if (!s || (P.hints[l.id] || 0) < 3) return;
     P.help[l.id] = true; if (P.passed[l.id] !== 'ok') P.passed[l.id] = 'help';
-    setLine(s.line); S.rest = !sp5() && S.cp[0] === 'R'; S.infoKey = ['edited']; saveP();
-    exMsg = { k: 'sol', w: s.warnings || 0 }; render(); exRender();
+    setLine(s.line); S.rest = !sp5() && S.cp[0] === 'R'; S.infoKey = ['edited']; P.lines[l.id] = lineStr(); hlIdx = null; saveP();
+    exMsg = { k: 'sol', w: s.warnings || 0 }; cardCheck(); render(); exRender();
   }
   function nextLesson() { const i = lesIdx(P.current); if (i + 1 < LES.length && unlocked(i + 1)) { openSp = LES[i + 1].species; loadLesson(LES[i + 1].id); } }
   let openSp = null;
@@ -2659,6 +2723,8 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
       if (sp === openSp) d.open = true;
       const sm = document.createElement('summary'), spec = FUX.SPEC[sp];
       sm.textContent = (lang === 'de' ? sp + '. Gattung (' + spec.de + ')' : 'Species ' + sp + ' (' + spec.en + ')') + ' · ' + X.done(ls.filter((x) => P.passed[x.id]).length, ls.length);
+      if (spDone(sp)) { const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'exReopen'; rb.dataset.sp = sp; rb.textContent = '📜 ' + CARDS[lang].reopen;
+        rb.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); exCard = sp; cardRender(); }); sm.appendChild(document.createTextNode(' ')); sm.appendChild(rb); }
       d.appendChild(sm); d.addEventListener('toggle', () => { if (d.open) openSp = sp; });
       const row = document.createElement('div'); row.className = 'exRow';
       for (const x of ls) {
@@ -2685,6 +2751,7 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
     else if (exMsg.k === 'fail') { m.textContent = X.fail(exMsg.e); m.className = 'exMsg fail'; }
     else if (exMsg.k === 'pass' || exMsg.k === 'sol') { m.textContent = (exMsg.k === 'sol' ? X.solShown + ' ' : '') + X.pass(exMsg.w); m.className = 'exMsg pass' + (exMsg.k === 'sol' ? ' help' : ''); }
     if ((exMsg && (exMsg.k === 'pass' || exMsg.k === 'sol')) && ci + 1 < LES.length) nb.style.display = '';
+    cardRender();
   }
   function setMode(on) {
     if (S.playing != null || timers.length) stop();
@@ -2694,9 +2761,10 @@ __M["fux-solutions.json"]={exports:{"fux-s1-dorian-above":{"line":"D5 C5 E5 F5 E
   }
   $('modeFree').addEventListener('click', () => { if (exOn) setMode(false); });
   $('modeEx').addEventListener('click', () => { if (!exOn) setMode(true); });
+  $('exCardX').addEventListener('click', () => { exCard = null; cardRender(); });
   $('tipBtn').addEventListener('click', doHint); $('chkBtn').addEventListener('click', doCheck); $('solBtn').addEventListener('click', doSolution); $('nextBtn').addEventListener('click', nextLesson);
   $('resetLink').addEventListener('click', (ev) => { ev.preventDefault(); if (!window.confirm(tx().resetQ)) return; P = freshP(); saveP(); openSp = 1; loadLesson(P.current); });
-  window.KP = { S, FUX, P: () => P, loadLesson, exOn: () => exOn, setNote, render, compose, xCp, loadCantus, setNote5, cycleBar, x5f, flat5, toStr5: () => K5.toStr(S.cp5 || []), rhythmKey: K5.rhythmKey }; // for tests
+  window.KP = { S, FUX, P: () => P, exCard: () => exCard, loadLesson, exOn: () => exOn, setNote, render, compose, xCp, loadCantus, setNote5, cycleBar, x5f, flat5, toStr5: () => K5.toStr(S.cp5 || []), rhythmKey: K5.rhythmKey }; // for tests
   if (exOn) loadLesson(P.current); else { applyLang(); loadCantus(); }
 })();
 
