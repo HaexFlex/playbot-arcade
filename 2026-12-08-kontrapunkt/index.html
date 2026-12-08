@@ -23,6 +23,7 @@ input[type=number]{width:70px}button{cursor:pointer}button.main{background:#2f5a
 <div class="panel ctl">
  <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option></select></label>
  <label id="restWrap"><input id="restChk" type="checkbox" checked> <span id="lRest"></span></label>
+ <label id="penultWrap"><input id="penultChk" type="checkbox"> <span id="lPenult"></span></label>
  <label><span id="lCantus"></span> <select id="cantusSel"></select></label>
  <label id="seedWrap"><span id="lSeed"></span> <input id="seed" type="number" min="1" max="999" value="1"></label>
  <label><span id="lSide"></span> <select id="side"><option value="above"></option><option value="below"></option></select></label>
@@ -592,14 +593,17 @@ __F["species2"]=function(module,exports,require){
 //   cp[2i+1] = weak-beat half note of bar i              (i = 0 .. n-2)
 //   cp[2n-2] = final whole note of the last bar
 // cp[0] may be a half rest ('R', 'r', '-' or null), as Fux usually starts. No other rests.
-// The penultimate bar is always two half notes (no whole-note penultimate / no ligature).
+// K3c: the penultimate bar may instead be ONE whole note (Fux allows this, e.g. when the cadence
+// cannot be reached in halves): then cp has 2n-2 entries, cp[2n-4] = penultimate whole note,
+// cp[2n-3] = final. The checker accepts both shapes (2n-1 or 2n-2); the composer takes
+// opts.penultWhole = false (default, old shape only, keeps K3a/K3b counts) | true (whole only) | 'both'.
 // First species (engine.js, composer.js) stays untouched; helpers are reused from engine.js.
 const E = require('./engine');
 
 // New rule ids for second species (EN + de-CH, ss never ß). Shared ids (start.perfect,
 // end.*, voice.*, range.spacing, direct.perfect, mel.*, mode.foreign) use engine.RULES texts.
 const RULES2 = {
-  's2.input.length':    ['error', 'Second species needs 2n-1 counterpoint entries for n cantus notes (n >= 3); only the very first entry may be a rest.', 'Die zweite Gattung braucht 2n-1 Kontrapunkt-Einträge für n Cantus-Noten (n >= 3); nur der allererste Eintrag darf eine Pause sein.'],
+  's2.input.length':    ['error', 'Second species needs 2n-1 counterpoint entries for n cantus notes (n >= 3), or 2n-2 with a whole-note penultimate bar; only the very first entry may be a rest.', 'Die zweite Gattung braucht 2n-1 Kontrapunkt-Einträge für n Cantus-Noten (n >= 3), oder 2n-2 mit einer ganzen Note im vorletzten Takt; nur der allererste Eintrag darf eine Pause sein.'],
   's2.down.dissonance': ['error', 'Downbeats (first half of each bar) must be consonant.', 'Die betonten Zählzeiten (erste Halbe jedes Takts) müssen konsonant sein.'],
   's2.weak.dissonance': ['error', 'A dissonance on the weak beat is only allowed as a passing tone (approached and left by step in the same direction).', 'Eine Dissonanz auf der unbetonten Zählzeit ist nur als Durchgang erlaubt (schrittweise erreicht und in derselben Richtung schrittweise verlassen).'],
   's2.par.fifths':      ['error', 'Parallel fifths (weak beat to next downbeat).', 'Quintparallelen (unbetonte Zählzeit zur nächsten betonten).'],
@@ -613,13 +617,23 @@ function issue(id, index, voice, detail) {
   const [severity, en, de] = ALL_RULES[id];
   return { id, severity, index, voice, en: en + (detail ? ' ' + detail.en : ''), de: de + (detail ? ' ' + detail.de : '') };
 }
+// position layout: bar of each cp index and whether it starts a bar (downbeat / whole note)
+function layout(n, whole) {
+  const L2 = whole ? 2 * n - 2 : 2 * n - 1, bar = [], down = [];
+  for (let p = 0; p < L2; p++) {
+    if (whole && p >= 2 * n - 4) { bar.push(p - (2 * n - 4) + n - 2); down.push(true); }
+    else { bar.push(p >> 1); down.push(p % 2 === 0); }
+  }
+  return { L2, bar, down };
+}
 const isRest = x => x == null || x === 'R' || x === 'r' || x === '-';
 const pcOf = x => ((x.midi % 12) + 12) % 12;
 const finalPc = (mode, final) => pcOf(E.parse(E.degreeNote(mode, final || E.DEFAULT_FINAL[mode], 0, 4)));
 const isUni = h => h.generic === 0 && h.semis === 0;
 const perfS = (x, s) => E.isPerfect(x) && x.simple === s;
 
-function finish(out) {
+function finish(out, lay) {
+  if (lay) for (const x of out) { x.bar = lay.bar[x.index] ?? 0; x.weak = !(lay.down[x.index] ?? true); }
   out.sort((a, b) => a.index - b.index || (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
   const errors = out.filter(x => x.severity === 'error'), warnings = out.filter(x => x.severity === 'warning');
   return { ok: errors.length === 0, clean: out.length === 0, errors, warnings, issues: out };
@@ -628,11 +642,14 @@ function finish(out) {
 // checkSecondSpecies(cantus, cp, {mode, final, cpAbove}); issue.index = index into cp.
 function checkSecondSpecies(cantus, counterpoint, opts = {}) {
   const mode = opts.mode || 'dorian', cpAbove = opts.cpAbove !== false, final = opts.final || E.DEFAULT_FINAL[mode];
-  const out = [], n = cantus.length, L2 = 2 * n - 1;
-  if (n < 3 || counterpoint.length !== L2 || counterpoint.slice(1).some(isRest)) return finish([issue('s2.input.length', 0, 'both')]);
+  const out = [], n = cantus.length, len = counterpoint.length;
+  const allowWhole = opts.penultWhole !== false, allowHalf = opts.penultWhole !== true;
+  const whole = len === 2 * n - 2;
+  if (n < 3 || !((len === 2 * n - 1 && allowHalf) || (whole && allowWhole)) || counterpoint.slice(1).some(isRest)) return finish([issue('s2.input.length', 0, 'both')]);
+  const lay = layout(n, whole), L2 = lay.L2;
   const CF = cantus.map(E.parse), P = counterpoint.map(x => isRest(x) ? null : E.parse(x));
   const s = P[0] ? 0 : 1, last = L2 - 1, fpc = finalPc(mode, final);
-  const cfAt = p => CF[p >> 1];
+  const cfAt = p => CF[lay.bar[p]];
   const U = p => cpAbove ? P[p] : cfAt(p), Lo = p => cpAbove ? cfAt(p) : P[p];
   const H = P.map((x, p) => x ? E.harmonic(Lo(p), U(p)) : null);
   const say = iv => ({ en: `(${E.ivName(iv, 'en')})`, de: `(${E.ivName(iv, 'de')})` });
@@ -647,7 +664,7 @@ function checkSecondSpecies(cantus, counterpoint, opts = {}) {
   const lastU = U(last), lastL = Lo(last), want = mode === 'phrygian' ? -1 : 1;
   if (![[mU, lastU], [mL, lastL]].some(([m, x]) => m.dir === want && into(m, x))) out.push(issue('end.leadingtone', last, 'both'));
   for (let p = s; p <= last; p++) {
-    const h = H[p], down = p % 2 === 0;
+    const h = H[p], down = lay.down[p];
     const u = U(p), l = Lo(p);
     if (u.step < l.step || (u.step === l.step && u.midi < l.midi)) out.push(issue('voice.crossing', p, 'both', { en: `(${u.name} / ${l.name})`, de: `(${u.name} / ${l.name})` }));
     if (h.generic > 9) out.push(issue('range.spacing', p, 'both', say(h)));
@@ -661,7 +678,7 @@ function checkSecondSpecies(cantus, counterpoint, opts = {}) {
     const m = mv(p - 1, p);
     if (m.generic === 0 && m.semis === 0) out.push(issue('s2.mel.repeat', p, 'cp', { en: `(${P[p].name})`, de: `(${P[p].name})` }));
     if (!down) continue;
-    // weak beat (p-1) -> downbeat (p): the cantus moves here
+    // previous note (p-1) -> downbeat (p): the cantus moves here
     const ph = H[p - 1], du = u.midi - U(p - 1).midi, dl = l.midi - Lo(p - 1).midi;
     const similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
     let adjPar = false;
@@ -670,7 +687,7 @@ function checkSecondSpecies(cantus, counterpoint, opts = {}) {
     else if (similar && E.isPerfect(h) && Math.abs(u.step - U(p - 1).step) >= 2) out.push(issue('direct.perfect', p, 'both', say(h)));
     if (u.midi < Lo(p - 1).midi || l.midi > U(p - 1).midi) out.push(issue('voice.overlap', p, 'both'));
     // downbeat (p-2) -> downbeat (p)
-    if (p - 2 >= s && !adjPar) {
+    if (p - 2 >= s && !adjPar && !lay.down[p - 1]) {
       const dh = H[p - 2], a = P[p].midi - P[p - 2].midi, c = cfAt(p).midi - cfAt(p - 2).midi;
       const sim2 = a !== 0 && c !== 0 && Math.sign(a) === Math.sign(c);
       const same = (perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0));
@@ -680,25 +697,26 @@ function checkSecondSpecies(cantus, counterpoint, opts = {}) {
   // melodic rules of first species on the sounding notes (mel.repeat replaced by s2.mel.repeat)
   const names = P.slice(s).map(x => x.name);
   for (const x of E.checkMelody(names, { mode, final, voice: 'cp' })) if (x.id !== 'mel.repeat') out.push(Object.assign(x, { index: x.index + s }));
-  return finish(out);
+  return finish(out, lay);
 }
 function formatReport2(res, lang = 'en') {
   if (res.clean) return lang === 'de' ? 'Keine Fehler, keine Warnungen.' : 'No errors, no warnings.';
   const de = lang === 'de';
   return res.issues.map(x => `  [${x.severity === 'error' ? (de ? 'Fehler' : 'error') : (de ? 'Warnung' : 'warning')}] ` +
-    `${de ? 'Takt' : 'bar'} ${(x.index >> 1) + 1}${x.index % 2 ? (de ? ' (unbetont)' : ' (weak)') : ''} · ${x.id}: ${de ? x.de : x.en}`).join('\n');
+    `${de ? 'Takt' : 'bar'} ${(x.bar ?? (x.index >> 1)) + 1}${(x.weak ?? x.index % 2 === 1) ? (de ? ' (unbetont)' : ' (weak)') : ''} · ${x.id}: ${de ? x.de : x.en}`).join('\n');
 }
 
 // ---------------- composer ----------------
 function hashStr(s, seed) { let h = (2166136261 ^ (seed * 2654435761)) >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h / 4294967296; }
 
-// opts: {mode, final, cpAbove, rest:true|false, maxSpacing}
+// opts: {mode, final, cpAbove, rest:true|false, maxSpacing, penultWhole:true|false} (one shape per search)
 function makeSearch2(cantus, opts = {}) {
   const mode = opts.mode || 'dorian', final = opts.final || E.DEFAULT_FINAL[mode];
   const cpAbove = opts.cpAbove !== false, maxSpacing = opts.maxSpacing ?? 11, rest = !!opts.rest;
-  const CF = cantus.map(E.parse), n = CF.length, L2 = 2 * n - 1, last = L2 - 1, p0 = rest ? 1 : 0;
+  const whole = opts.penultWhole === true;
+  const CF = cantus.map(E.parse), n = CF.length, lay = layout(n, whole), L2 = lay.L2, last = L2 - 1, p0 = rest ? 1 : 0, D = lay.down;
   const f4 = E.parse(E.degreeNote(mode, final, 0, 4)), fpc = pcOf(f4);
-  const cfAt = p => CF[p >> 1];
+  const cfAt = p => CF[lay.bar[p]];
   const C = [];
   for (let p = 0; p < L2; p++) {
     const out = [];
@@ -717,7 +735,7 @@ function makeSearch2(cantus, opts = {}) {
   const mv = (a, b) => { const k = a.name + '>' + b.name; let r = ivc.get(k); if (!r) { r = E.interval(a, b); ivc.set(k, r); } return r; };
   // single-note acceptability
   const S1 = C.map((cs, p) => cs.map((x, j) => {
-    const h = H[p][j], down = p % 2 === 0;
+    const h = H[p][j], down = D[p];
     if (down && !E.isConsonant(h)) return false;
     if (p === p0 && !(E.isPerfect(h) && (h.simple === 0 || cpAbove))) return false;
     if (down && p > 0 && p < last && isUni(h)) return false;
@@ -728,7 +746,7 @@ function makeSearch2(cantus, opts = {}) {
     const a = C[p - 1][ja], b = C[p][jb], m = mv(a, b);
     if (m.generic === 0 && m.semis === 0) return false;
     if (m.quality.includes('A') || m.quality.includes('d') || m.generic > 7 || m.generic === 6) return false;
-    if (p % 2 === 0) {
+    if (D[p]) {
       const [u0, l0] = UL(p - 1, a), [u1, l1] = UL(p, b), ph = H[p - 1][ja], h = H[p][jb];
       const du = u1.midi - u0.midi, dl = l1.midi - l0.midi, similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
       if (similar && ((perfS(ph, 4) && perfS(h, 4)) || (perfS(ph, 0) && perfS(h, 0)))) return false;
@@ -749,8 +767,8 @@ function makeSearch2(cantus, opts = {}) {
   function tripleOk(p, ja, jb, jc) {
     const a = C[p - 2][ja], b = C[p - 1][jb], c = C[p][jc], m1 = mv(a, b), m2 = mv(b, c);
     if (m1.generic >= 4 && !(m2.generic === 1 && m2.dir === -m1.dir)) return false;
-    if ((p - 1) % 2 === 1 && !E.isConsonant(H[p - 1][jb]) && !(m1.generic === 1 && m2.generic === 1 && m1.dir === m2.dir)) return false;
-    if (p % 2 === 0 && !(perfS(H[p - 1][jb], 4) && perfS(H[p][jc], 4)) && !(perfS(H[p - 1][jb], 0) && perfS(H[p][jc], 0))) {
+    if (!D[p - 1] && !E.isConsonant(H[p - 1][jb]) && !(m1.generic === 1 && m2.generic === 1 && m1.dir === m2.dir)) return false;
+    if (D[p] && !D[p - 1] && !(perfS(H[p - 1][jb], 4) && perfS(H[p][jc], 4)) && !(perfS(H[p - 1][jb], 0) && perfS(H[p][jc], 0))) {
       const dh = H[p - 2][ja], h = H[p][jc];
       const da = c.midi - a.midi, dc = cfAt(p).midi - cfAt(p - 2).midi;
       const sim2 = da !== 0 && dc !== 0 && Math.sign(da) === Math.sign(dc);
@@ -781,12 +799,12 @@ function makeSearch2(cantus, opts = {}) {
     idx.length = p;
     memo.set(key, r); return r;
   }
-  return { mode, final, cpAbove, rest, CF, C, H, n, L2, p0, stepOk, count, mv, cfAt };
+  return { mode, final, cpAbove, rest, whole, CF, C, H, n, L2, p0, D, stepOk, count, mv, cfAt };
 }
 
 // style score + mirror of the checker's warnings (climax, steps, spacing, overlap)
 function styleScore2(S, idx) {
-  const { C, H, p0, L2, CF, cpAbove, cfAt } = S;
+  const { C, H, p0, L2, CF, cpAbove, cfAt, D } = S;
   const notes = [], hs = [];
   for (let p = p0; p < L2; p++) { notes.push(C[p][idx[p]]); hs.push(H[p][idx[p]]); }
   const W = {}; const warn = id => { W[id] = (W[id] || 0) + 1; };
@@ -795,18 +813,19 @@ function styleScore2(S, idx) {
   let contrary = 0, downs = 0, passing = 0, impDown = 0, innerDown = 0;
   for (let p = Math.max(p0, 1); p < L2; p++) {
     const x = C[p][idx[p]];
-    if (p % 2 === 0 && p - 1 >= p0) {
+    if (D[p] && p - 1 >= p0) {
       const prev = C[p - 1][idx[p - 1]];
       const [u1, l1] = cpAbove ? [x, cfAt(p)] : [cfAt(p), x], [u0, l0] = cpAbove ? [prev, cfAt(p - 1)] : [cfAt(p - 1), prev];
       if (u1.midi < l0.midi || l1.midi > u0.midi) warn('voice.overlap');
     }
-    if (p % 2 === 0 && p - 2 >= p0) {
+    if (D[p] && p - 2 >= p0) {
       downs++;
-      const a = x.midi - C[p - 2][idx[p - 2]].midi, c = cfAt(p).midi - cfAt(p - 2).midi;
+      const q = D[p - 1] ? p - 1 : p - 2; // previous downbeat
+      const a = x.midi - C[q][idx[q]].midi, c = cfAt(p).midi - cfAt(q).midi;
       if (a !== 0 && Math.sign(a) !== Math.sign(c)) contrary++;
     }
-    if (p % 2 === 1 && !E.isConsonant(H[p][idx[p]])) passing++;
-    if (p % 2 === 0 && p < L2 - 1) { innerDown++; const h = H[p][idx[p]]; if (E.isConsonant(h) && (h.simple === 2 || h.simple === 5)) impDown++; }
+    if (!D[p] && !E.isConsonant(H[p][idx[p]])) passing++;
+    if (D[p] && p < L2 - 1) { innerDown++; const h = H[p][idx[p]]; if (E.isConsonant(h) && (h.simple === 2 || h.simple === 5)) impDown++; }
   }
   const top = Math.max(...notes.map(x => x.midi)), tops = notes.map((x, i) => x.midi === top ? i : -1).filter(i => i >= 0);
   if (tops.length > 1) warn('mel.climax');
@@ -822,54 +841,61 @@ function styleScore2(S, idx) {
 }
 const toNames = (S, idx) => { const a = []; for (let p = 0; p < S.L2; p++) a.push(p < S.p0 ? 'R' : S.C[p][idx[p]].name); return a; };
 
-// compose2(cantus, {mode, final, cpAbove, rest, k, seed, exhaustiveLimit, beamWidth, maxSpacing, minDiff})
+// compose2(cantus, {mode, final, cpAbove, rest, k, seed, exhaustiveLimit, beamWidth, maxSpacing, minDiff, penultWhole})
+// penultWhole: false (default: penultimate bar in two halves, 2n-1 entries; K3a/K3b behaviour) | true (whole-note
+// penultimate only, 2n-2 entries) | 'both' (both shapes counted and ranked together). Each solution has .penultWhole.
 function compose2(cantus, opts = {}) {
   const t0 = Date.now(), seed = opts.seed ?? 1, k = opts.k ?? 5, limit = opts.exhaustiveLimit ?? 300000, beamWidth = opts.beamWidth ?? 3000;
-  const minDiff = opts.minDiff ?? 1;
-  const S = makeSearch2(cantus, opts);
-  const total = S.count(0, []);
-  const ranked = [];
-  const push = idx => { const st = styleScore2(S, idx), names = toNames(S, idx); ranked.push({ notes: names, score: st.score + 1e-3 * hashStr(names.join(' '), seed), style: st }); };
-  const exhaustive = total <= limit;
-  if (total > 0 && exhaustive) {
-    const cur = [];
-    (function dfs(p) {
-      if (p === S.L2) { push(cur.slice()); return; }
-      if (p < S.p0) { cur[p] = 0; dfs(p + 1); return; }
-      for (let j = 0; j < S.C[p].length; j++) if (S.stepOk(p, cur, j)) { cur[p] = j; if (S.count(p + 1, cur.slice(0, p + 1)) > 0) dfs(p + 1); }
-      cur.length = p;
-    })(0);
-  } else if (total > 0) { // beam: keep only extendable prefixes, rank by partial style
-    let beam = [[]];
-    for (let p = 0; p < S.L2; p++) {
-      if (p < S.p0) { beam = beam.map(b => b.concat([0])); continue; }
-      const next = [];
-      for (const pre of beam) for (let j = 0; j < S.C[p].length; j++) {
-        if (!S.stepOk(p, pre, j)) continue;
-        const ix = pre.concat([j]);
-        if (S.count(p + 1, ix.slice()) === 0) continue;
-        const sub = Object.assign({}, S, { L2: p + 1 });
-        const sc = p - S.p0 >= 2 ? styleScore2(sub, ix).score : 0;
-        next.push({ ix, sc: sc + 1e-3 * hashStr(ix.join(','), seed) });
+  const minDiff = opts.minDiff ?? 1, pw = opts.penultWhole ?? false;
+  const shapes = pw === 'both' ? [false, true] : [pw === true];
+  const ranked = [], counts = {};
+  let total = 0, exhaustive = true, S = null;
+  for (const whole of shapes) {
+    S = makeSearch2(cantus, Object.assign({}, opts, { penultWhole: whole }));
+    const cnt = S.count(0, []); counts[whole ? 'whole' : 'halves'] = cnt; total += cnt;
+    const push = idx => { const st = styleScore2(S, idx), names = toNames(S, idx); ranked.push({ notes: names, whole, score: st.score + 1e-3 * hashStr(names.join(' '), seed), style: st }); };
+    const ex = cnt <= limit; if (!ex) exhaustive = false;
+    if (cnt > 0 && ex) {
+      const cur = [];
+      (function dfs(p) {
+        if (p === S.L2) { push(cur.slice()); return; }
+        if (p < S.p0) { cur[p] = 0; dfs(p + 1); return; }
+        for (let j = 0; j < S.C[p].length; j++) if (S.stepOk(p, cur, j)) { cur[p] = j; if (S.count(p + 1, cur.slice(0, p + 1)) > 0) dfs(p + 1); }
+        cur.length = p;
+      })(0);
+    } else if (cnt > 0) { // beam: keep only extendable prefixes, rank by partial style
+      let beam = [[]];
+      for (let p = 0; p < S.L2; p++) {
+        if (p < S.p0) { beam = beam.map(b => b.concat([0])); continue; }
+        const next = [];
+        for (const pre of beam) for (let j = 0; j < S.C[p].length; j++) {
+          if (!S.stepOk(p, pre, j)) continue;
+          const ix = pre.concat([j]);
+          if (S.count(p + 1, ix.slice()) === 0) continue;
+          const sub = Object.assign({}, S, { L2: p + 1 });
+          const sc = p - S.p0 >= 2 ? styleScore2(sub, ix).score : 0;
+          next.push({ ix, sc: sc + 1e-3 * hashStr(ix.join(','), seed) });
+        }
+        next.sort((a, b) => b.sc - a.sc);
+        beam = next.slice(0, beamWidth).map(x => x.ix);
       }
-      next.sort((a, b) => b.sc - a.sc);
-      beam = next.slice(0, beamWidth).map(x => x.ix);
+      for (const ix of beam) push(ix);
     }
-    for (const ix of beam) push(ix);
   }
   ranked.sort((a, b) => b.score - a.score);
   const out = [];
   for (const r of ranked) {
     if (out.length >= k) break;
-    if (out.some(o => o.notes.filter((x, i) => x !== r.notes[i]).length < minDiff)) continue;
+    if (out.some(o => o.notes.length === r.notes.length && o.notes.filter((x, i) => x !== r.notes[i]).length < minDiff)) continue;
     const check = checkSecondSpecies(cantus, r.notes, { mode: S.mode, final: S.final, cpAbove: S.cpAbove });
-    out.push({ notes: r.notes, score: +r.score.toFixed(3), errors: check.errors.length, warnings: check.warnings.length, mirrorWarnings: r.style.warnings, passing: r.style.passing, check });
+    out.push({ notes: r.notes, penultWhole: r.whole, score: +r.score.toFixed(3), errors: check.errors.length, warnings: check.warnings.length, mirrorWarnings: r.style.warnings, passing: r.style.passing, check });
   }
-  return { count: total, exhaustive, enumerated: ranked.length, solutions: out, ms: Date.now() - t0, domain: S.C.map(c => c.length) };
+  return { count: total, counts, exhaustive, enumerated: ranked.length, solutions: out, ms: Date.now() - t0, domain: S.C.map(c => c.length) };
 }
 
 // brute force reference (tests only): full domain product, full checker
 function bruteCount2(cantus, opts = {}) {
+  if (opts.penultWhole === 'both') return bruteCount2(cantus, Object.assign({}, opts, { penultWhole: false })) + bruteCount2(cantus, Object.assign({}, opts, { penultWhole: true }));
   const S = makeSearch2(cantus, opts);
   let c = 0; const cur = [];
   (function rec(p) {
@@ -889,7 +915,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2');
   const $ = (id) => document.getElementById(id);
   const T = {
-    en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', rest: 'start with a half rest', bar: 'bar', weak: '(weak)',
+    en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', rest: 'start with a half rest', penult: 'Whole-note penultimate', composing: 'composing…', bar: 'bar', weak: '(weak)',
       none: 'Composer: no error-free counterpoint exists for this cantus and side under these rules (see PLAN.md) — shown is a simple default line.', cantus: 'Cantus', seed: 'Seed', side: 'Counterpoint', above: 'above', below: 'below',
       compose: 'Compose', clear: 'Start over', play: '▶ Play', stop: '■ Stop', lang: 'Deutsch', fux: 'Fux · dorian (D)',
       gen: (m, f) => m + ' (' + f + ') · generated', noCantus: 'No cantus found for this seed — try another one.',
@@ -899,9 +925,10 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       bad: (e, w) => '✗ ' + e + (e === 1 ? ' error' : ' errors') + ', ' + w + (w === 1 ? ' warning' : ' warnings') + '.',
       err: 'error', warn: 'warning', note: 'note',
       composed: (n, ex, s) => 'Composer: ' + n + ' error-free counterpoints exist for this cantus and side' + (ex ? '' : ' (beam search: the line is beam-ranked, best is heuristic)') + '; shown is the best by style score (' + s + ').',
+      switchedW: 'No line with two half notes in the penultimate bar — Fux’s whole note works.', switchedH: 'No line with a whole note in the penultimate bar — two half notes work.',
       edited: 'Edited by you.', cleared: 'Started over: a simple default line (octaves; in 2nd species with a sixth on each weak beat) — fix it note by note.',
       about: 'Rules: textbook first- and second-species sets after J. J. Fux, Gradus ad Parnassum (1725). Only the dorian cantus is Fux’s own; the others are generated. A Playbot experiment.' },
-    de: { sub: 'erste Gattung nach Fux', sub2: 'zweite Gattung nach Fux', species: 'Gattung', sp1: '1. Gattung', sp2: '2. Gattung', rest: 'mit halber Pause beginnen', bar: 'Takt', weak: '(unbetont)',
+    de: { sub: 'erste Gattung nach Fux', sub2: 'zweite Gattung nach Fux', species: 'Gattung', sp1: '1. Gattung', sp2: '2. Gattung', rest: 'mit halber Pause beginnen', penult: 'Vorletzter Takt als ganze Note', composing: 'komponiere…', bar: 'Takt', weak: '(unbetont)',
       none: 'Komponist: Für diesen Cantus und diese Lage gibt es nach diesen Regeln keinen fehlerfreien Kontrapunkt (siehe PLAN.md) — gezeigt wird eine einfache Grundlinie.', cantus: 'Cantus', seed: 'Seed', side: 'Kontrapunkt', above: 'oben', below: 'unten',
       compose: 'Komponieren', clear: 'Neu beginnen', play: '▶ Abspielen', stop: '■ Stopp', lang: 'English', fux: 'Fux · dorisch (D)',
       gen: (m, f) => m + ' (' + f + ') · generiert', noCantus: 'Für diesen Seed gibt es keinen Cantus — bitte einen anderen versuchen.',
@@ -911,6 +938,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       bad: (e, w) => '✗ ' + e + ' Fehler, ' + w + (w === 1 ? ' Warnung' : ' Warnungen') + '.',
       err: 'Fehler', warn: 'Warnung', note: 'Note',
       composed: (n, ex, s) => 'Komponist: Für diesen Cantus und diese Lage gibt es ' + n + ' fehlerfreie Kontrapunkte' + (ex ? '' : ' (Beam-Suche: Linie per Beam gerankt, Bestwert heuristisch)') + '; gezeigt wird der beste nach Stil-Punkten (' + s + ').',
+      switchedW: 'Keine Linie mit zwei Halben im vorletzten Takt — die ganze Note nach Fux geht.', switchedH: 'Keine Linie mit ganzer Note im vorletzten Takt — zwei Halbe gehen.',
       edited: 'Von dir bearbeitet.', cleared: 'Neu begonnen: eine einfache Grundlinie (Oktaven, in der 2. Gattung mit einer Sexte auf jeder unbetonten Zählzeit) — verbessere sie Note für Note.',
       about: 'Regeln: Lehrbuch-Regelsätze der ersten und zweiten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
   };
@@ -920,13 +948,18 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   const fmt = (n) => n.toLocaleString(lang === 'de' ? 'de-CH' : 'en-US');
   const modeName = (m) => { const s = lang === 'de' ? E.MODE_DE[m] : m; return s[0].toUpperCase() + s.slice(1); };
 
-  const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null, species: 1, rest: true };
+  const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null, species: 1, rest: true, penult: false };
   let saved = null; try { saved = localStorage.getItem('playbot-kp-species'); } catch (e) { /* */ }
   if (saved === '2') S.species = 2;
+  try { S.penult = localStorage.getItem('playbot-kp-penult') === '1'; } catch (e) { /* */ }
   const sp2 = () => S.species === 2;
-  const cpLen = () => (S.cantus ? (sp2() ? 2 * S.cantus.length - 1 : S.cantus.length) : 0);
+  const pw = () => sp2() && S.penult; // whole-note penultimate bar (cp length 2n-2)
+  const cpLen = () => (S.cantus ? (sp2() ? 2 * S.cantus.length - (S.penult ? 2 : 1) : S.cantus.length) : 0);
   const isR = (x) => x == null || x === 'R';
-  const cfIdx = (p) => (sp2() ? p >> 1 : p);
+  const wStart = () => 2 * S.cantus.length - 4; // index of the whole-note penultimate (when pw())
+  const cfIdx = (p) => (!sp2() ? p : pw() && p >= wStart() ? p - wStart() + S.cantus.length - 2 : p >> 1); // bar of cp slot
+  const isDown = (p) => !sp2() || (pw() && p >= wStart()) || p % 2 === 0;
+  const isWholeSlot = (p) => !sp2() || p === S.cp.length - 1 || (pw() && p === wStart());
 
   // ---- cantus + composing ----
   function loadCantus() {
@@ -941,14 +974,36 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     S.cpAbove = $('side').value === 'above';
     compose();
   }
-  function compose() {
+  let composeTok = 0;
+  function compose() { // show «composing…», let the UI paint, then search (compose2 can take a few seconds)
     if (!S.cantus) { S.cp = []; S.infoKey = ['noCantus']; render(); return; }
+    const tok = ++composeTok; S.busy = true; $('composeBtn').disabled = true; $('info').textContent = t().composing;
+    setTimeout(() => { if (tok === composeTok) composeNow(); }, 30);
+  }
+  function composeNow() {
     const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, k: 1 };
-    const r = sp2() ? K2.compose2(S.cantus, Object.assign({ rest: S.rest }, o)) : K.compose(S.cantus, o);
+    const run = (whole) => K2.compose2(S.cantus, Object.assign({ rest: S.rest, penultWhole: whole }, o));
+    let r = sp2() ? run(S.penult) : K.compose(S.cantus, o), switched = null;
+    if (sp2() && !r.solutions.length) { // try the other penultimate shape
+      const r2 = run(!S.penult);
+      if (r2.solutions.length) { r = r2; S.penult = !S.penult; savePenult(); switched = S.penult ? 'switchedW' : 'switchedH'; }
+    }
     const best = r.solutions[0];
-    if (best) { S.cp = best.notes.slice(); S.infoKey = ['composed', r.count, r.exhaustive, best.score]; }
+    if (best) { S.cp = best.notes.slice(); S.infoKey = ['composed', r.count, r.exhaustive, best.score, switched]; }
     else { S.cp = defaultCp(); S.infoKey = ['none']; }
+    S.busy = false; $('composeBtn').disabled = false; $('penultChk').checked = S.penult;
     render();
+  }
+  function savePenult() { try { localStorage.setItem('playbot-kp-penult', S.penult ? '1' : '0'); } catch (e) { /* */ } }
+  function togglePenult() {
+    if (S.playing != null || timers.length) stop();
+    S.penult = $('penultChk').checked; savePenult();
+    if (sp2() && S.cantus) { // reshape at once (keeps the view consistent), then compose in the new shape
+      const ws = 2 * S.cantus.length - 4;
+      if (S.penult && S.cp.length === 2 * S.cantus.length - 1) S.cp.splice(ws + 1, 1);
+      else if (!S.penult && S.cp.length === 2 * S.cantus.length - 2) S.cp.splice(ws + 1, 0, S.cp[ws]);
+    }
+    compose();
   }
   function shiftOct(n, d) { const p = E.parse(n); return E.fromStepMidi(p.step + 7 * d, p.midi + 12 * d); }
   function defaultCp() {
@@ -957,6 +1012,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     const out = [], n = S.cantus.length;
     for (let i = 0; i < n - 1; i++) {
       const o = E.parse(shiftOct(S.cantus[i], d));
+      if (S.penult && i === n - 2) { out.push(o.name); continue; } // whole-note penultimate
       out.push(o.name, modeNoteAt(o.step + (S.cpAbove ? -2 : 2), 0)); // octave, then a third inside (sixth over the cantus)
     }
     out.push(shiftOct(S.cantus[n - 1], d));
@@ -993,7 +1049,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   const LS = 5, COL = 58, BAR = 92, X0 = 74; // half line spacing, column width (1st sp.), bar width (2nd sp.), first note x
   const CLEF = { treble: { bottom: 30, glyph: '\u{1D11E}' }, bass: { bottom: 18, glyph: '\u{1D122}' } };
   const xCf = (i) => X0 + i * (sp2() ? BAR : COL);
-  const xCp = (p) => (sp2() ? X0 + (p >> 1) * BAR + (p % 2) * BAR / 2 : X0 + p * COL);
+  const xCp = (p) => (sp2() ? X0 + cfIdx(p) * BAR + (isDown(p) ? 0 : BAR / 2) : X0 + p * COL);
   function el(tag, attrs, parent, text) {
     const e = document.createElementNS(NS, tag);
     for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -1004,7 +1060,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   function check() {
     const n = S.cantus ? S.cantus.length : 0;
     if (!n || S.cp.length !== cpLen()) return null;
-    const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove };
+    const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, penultWhole: S.penult };
     return sp2() ? K2.checkSecondSpecies(S.cantus, S.cp, o) : E.checkFirstSpecies(S.cantus, S.cp, o);
   }
   function render() {
@@ -1056,7 +1112,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
         const sev = mark[st.v.key][i], col = sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : isCp ? '#cfe8de' : '#c9d6ea';
         for (let s = st.b - 2; s >= p.step; s -= 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
         for (let s = st.b + 10; s <= p.step; s += 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
-        const half = two && isCp && i < S.cp.length - 1;
+        const half = two && isCp && !isWholeSlot(i);
         const g = el('g', { class: 'note' + (half ? ' half' : ''), 'data-voice': st.v.key, 'data-i': i, 'data-sev': sev || '' }, svg);
         if (half) {
           el('ellipse', { cx, cy, rx: 6.6, ry: 4.8, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
@@ -1093,7 +1149,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     }
     // texts
     const k = S.infoKey;
-    $('info').textContent = !k ? '' : k[0] === 'composed' ? L.composed(fmt(k[1]), k[2], k[3].toFixed(2)) : L[k[0]];
+    $('info').textContent = S.busy ? L.composing : !k ? '' : k[0] === 'composed' ? (k[4] ? L[k[4]] + ' ' : '') + L.composed(fmt(k[1]), k[2], k[3].toFixed(2)) : L[k[0]];
     const ul = $('issues'); ul.innerHTML = '';
     if (!res) { $('verdict').textContent = ''; return; }
     $('verdict').innerHTML = '';
@@ -1104,7 +1160,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     for (const x of res.issues) {
       const li = document.createElement('li'); li.className = x.severity === 'error' ? 'e' : 'w';
       const b = document.createElement('b');
-      const where = two ? L.bar + ' ' + ((x.index >> 1) + 1) + (x.index % 2 ? ' ' + L.weak : '') : L.note + ' ' + (x.index + 1);
+      const where = two ? L.bar + ' ' + ((x.bar != null ? x.bar : cfIdx(x.index)) + 1) + ((x.weak != null ? x.weak : !isDown(x.index)) ? ' ' + L.weak : '') : L.note + ' ' + (x.index + 1);
       b.textContent = (x.severity === 'error' ? L.err : L.warn) + ' · ' + where + ': ';
       li.appendChild(b); li.appendChild(document.createTextNode(lang === 'de' ? x.de : x.en)); ul.appendChild(li);
     }
@@ -1128,9 +1184,9 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     };
     S.cantus.forEach((c, i) => tone(c, 'sine', t0 + i * d, d));
     S.cp.forEach((c, p) => {
-      const last = p === S.cp.length - 1, dur = last ? d : h;
-      if (!isR(c)) tone(c, 'triangle', t0 + p * h, dur);
-      timers.push(setTimeout(() => { S.playing = { x: xCp(p), w: (sp2() && !last ? BAR / 2 : sp2() ? BAR : COL) - 8 }; render(); }, (0.08 + p * h) * 1000));
+      const whole = isWholeSlot(p), dur = whole ? d : h, st = cfIdx(p) * d + (isDown(p) ? 0 : h);
+      if (!isR(c)) tone(c, 'triangle', t0 + st, dur);
+      timers.push(setTimeout(() => { S.playing = { x: xCp(p), w: (sp2() && !whole ? BAR / 2 : sp2() ? BAR : COL) - 8 }; render(); }, (0.08 + st) * 1000));
     });
     timers.push(setTimeout(() => { timers = []; nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }, (0.1 + S.cantus.length * d) * 1000));
     $('playBtn').textContent = t().stop;
@@ -1140,7 +1196,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   function applyLang() {
     const L = t(); document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
     $('sub').textContent = sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2;
-    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = sp2() ? '' : 'none'; $('restChk').checked = S.rest; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
+    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = sp2() ? '' : 'none'; $('restChk').checked = S.rest; $('penultWrap').style.display = sp2() ? '' : 'none'; $('penultChk').checked = S.penult; $('lPenult').textContent = L.penult; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
     $('side').options[0].textContent = L.above; $('side').options[1].textContent = L.below;
     $('composeBtn').textContent = L.compose; $('clearBtn').textContent = L.clear; $('playBtn').textContent = S.playing != null ? L.stop : L.play;
     $('langBtn').textContent = L.lang; $('hint').textContent = L.hint; $('about').textContent = L.about;
@@ -1157,10 +1213,11 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   $('side').addEventListener('change', loadCantus);
   $('species').addEventListener('change', () => { if (S.playing != null || timers.length) stop(); S.species = $('species').value === '2' ? 2 : 1; try { localStorage.setItem('playbot-kp-species', String(S.species)); } catch (e) { /* */ } applyLang(); compose(); });
   $('restChk').addEventListener('change', toggleRest);
+  $('penultChk').addEventListener('change', togglePenult);
   $('composeBtn').addEventListener('click', compose);
   $('clearBtn').addEventListener('click', clearCp);
   $('playBtn').addEventListener('click', play);
-  window.KP = { S, setNote, render, compose, xCp }; // for tests
+  window.KP = { S, setNote, render, compose, xCp, loadCantus }; // for tests
   applyLang(); loadCantus();
 })();
 
