@@ -191,6 +191,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
 .vs { display:flex; flex-wrap:wrap; gap:.3rem 1.2rem; align-items:baseline; margin:.6rem 0 .2rem; padding:.5rem .7rem; background:#f1ead8; border-radius:8px; }
 .vs .score { font-size:1.2rem; }
 #lawsOut .hit { color:#1b7a3a; } #lawsOut .miss { color:#b8601a; } #lawsOut li.hit strong { color:#1b7a3a; } #lawsOut li.miss strong { color:#b8601a; }
+.lqOpts { display:flex; flex-direction:column; gap:.3rem; margin:.4rem 0; } .lqBtn { text-align:left; padding:.4rem .6rem; border:1px solid #bbb; border-radius:6px; background:#fff; cursor:pointer; font-size:.95rem; } .lqBtn.on { border-color:#555; } .lqBtn.right { background:#e3f4e1; border-color:#4a9a45; } .lqBtn.wrong { background:#fbe3e1; border-color:#c0504a; } .lqBtn:disabled { cursor:default; color:inherit; } .lqBtn small { color:#666; }
 .lawsGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:.6rem; } .lawsLang { border:1px solid #ddd; border-radius:6px; padding:.4rem .6rem; } .lawsMissed { font-size:.8rem; color:#777; } .lawsSum { font-weight:600; } #lawsRun { font-size:1rem; padding:.4rem .8rem; cursor:pointer; }
 .toprow { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 </style>
@@ -3032,7 +3033,7 @@ else if (typeof globalThis !== 'undefined') globalThis.Sprachbaum = API;
 
 </script>
 <script>
-(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:null;};require.main=null;var process={env:{},argv:[]};
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:n==="proto-loop"?globalThis.SprachbaumLoop:null;};require.main=null;var process={env:{},argv:[]};
 // Step 12a (2026-12-07): sound-law induction. Given an ancestor word list A and descendant list D (same meanings),
 // find an ordered list of template rules that turns A into D. Engine untouched.
 'use strict';
@@ -3139,7 +3140,7 @@ if (require.main === module) {
 }
 
 globalThis.SprachbaumLaws=module.exports;})();
-(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:null;};require.main=null;var process={env:{},argv:[]};
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:n==="proto-loop"?globalThis.SprachbaumLoop:null;};require.main=null;var process={env:{},argv:[]};
 // Step 12b part 2 (2026-12-07): the comparative-method loop. Proto guess (solve3) → induce laws per leaf (proto → leaf) →
 // re-pick each proto word as the candidate whose law outputs best match all leaves → repeat. Measures proto accuracy vs truth.
 'use strict';
@@ -3204,6 +3205,60 @@ if (require.main === module) {
 }
 
 globalThis.SprachbaumLoop=module.exports;})();
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:n==="proto-loop"?globalThis.SprachbaumLoop:null;};require.main=null;var process={env:{},argv:[]};
+// Step 12d (2026-12-07): puzzle «Finde das Lautgesetz» / «Find the sound law». For one daughter language: 4 proto → daughter
+// word pairs (pure inheritance, the chosen law changed each of them on the way), 4 law options: the true one + 3 plausible
+// distractors (change >= 2 of the shown proto words, not on this language's path, other template, and put in the true law's
+// place they get >= 2 of the 4 examples wrong, so the examples decide the question). Bot answers with its own
+// induced laws (proto-loop): the option it found for this language, else the option whose effect best matches.
+'use strict';
+const S = require('./engine.js');
+const rk = (r) => r.id + '|' + r.desc;
+const key = (w) => w.join('.') + '/' + w.stress;
+function lawQuestions(fam, seed, cands, n, opts) {
+  const excl = new Set((opts && opts.exclude) || []); // web: never show the main puzzle's meaning as an example
+  const rng = S.makeRng((seed * 2654435761 + 77) >>> 0); const R = () => rng.next();
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const out = []; const leaves = shuffle(S.leavesOf(fam.tree).slice()); const P = fam.tree.lexicon;
+  for (const lf of leaves) {
+    if (out.length >= (n || 3)) break;
+    const path = [].concat(...S.pathTo(fam.tree, lf.id).slice(1).map((a) => a.rules)); if (!path.length) continue;
+    const ms = fam.meanings.filter((m) => !excl.has(m) && key(S.evolve({ [m]: P[m] }, path)[m]) === key(lf.lexicon[m])); // pure inheritance
+    const opts = [];
+    path.forEach((r, j) => { const hit = ms.filter((m) => { const a = S.evolve({ [m]: P[m] }, path.slice(0, j))[m]; return key(S.evolve({ [m]: a }, [r])[m]) !== key(a); }); if (hit.length >= 3) opts.push({ r, hit }); });
+    if (!opts.length) continue;
+    const { r, hit } = opts[Math.floor(R() * opts.length)]; const ex = shuffle(hit.slice()).slice(0, 4);
+    const onPath = new Set(path.map(rk)), ids = new Set(path.map((x) => x.id));
+    const j0 = path.indexOf(r); const alt = (c) => path.slice(0, j0).concat([c], path.slice(j0 + 1)); // the path with the distractor in the true law's place
+    const contra = (c) => ex.filter((m) => key(S.evolve({ [m]: P[m] }, alt(c))[m]) !== key(lf.lexicon[m])).length; // examples it gets wrong
+    const dis = shuffle(cands.filter((c) => !onPath.has(rk(c)) && !ids.has(c.id) && ex.filter((m) => key(S.evolve({ [m]: P[m] }, [c])[m]) !== key(P[m])).length >= 2 && contra(c) >= 2));
+    const pickD = []; for (const d of dis) { if (pickD.length >= 3) break; if (d.id === 'stress' && R() > 0.25) continue; /* stress shifts are easy to rule out and would dominate (58 %) */ if (!pickD.some((x) => x.id === d.id)) pickD.push(d); }
+    if (pickD.length < 3) continue;
+    const options = shuffle([r].concat(pickD));
+    out.push({ leafId: lf.id, leaf: lf.name, examples: ex.map((m) => ({ m, proto: P[m], daughter: lf.lexicon[m] })), options, answer: options.indexOf(r), breaks: options.map((o) => (o === r ? 0 : contra(o))) });
+  }
+  return out;
+}
+// bot: laws = the bot's induced rules for this leaf (proto → leaf). Exact option found → that one; else the option most similar in id.
+function botLaw(q, laws) {
+  const ks = new Set(laws.map(rk)); let i = q.options.findIndex((o) => ks.has(rk(o)));
+  if (i < 0) { const ids = new Set(laws.map((l) => l.id)); i = q.options.findIndex((o) => ids.has(o.id)); }
+  return i < 0 ? 0 : i;
+}
+module.exports = { lawQuestions, botLaw };
+if (require.main === module) {
+  const L = require('./proto-loop.js'); const RI = require('./rules-induce.js'); const cands = RI.enumerateRules();
+  const a = +(process.argv[2] || 1), b = +(process.argv[3] || 20); let nq = 0, right = 0, found = 0, fams = 0; const t0 = Date.now();
+  for (let seed = a; seed <= b; seed++) {
+    const fam = S.buildFamily(seed); const qs = lawQuestions(fam, seed, cands, 3); if (!qs.length) continue; fams++;
+    const h = L.loop(fam, cands, 2); const laws = h.laws[h.pick]; const leaves = S.leavesOf(fam.tree);
+    for (const q of qs) { const lw = laws[leaves.findIndex((l) => l.id === q.leafId)]; const bi = botLaw(q, lw); nq++; if (bi === q.answer) right++; if (lw.some((x) => rk(x) === rk(q.options[q.answer]))) found++; }
+    if (seed === a) for (const q of qs) console.log(q.leaf, q.examples.map((e) => '*' + S.fmt(e.proto) + '→' + S.fmt(e.daughter)).join(' '), '| options:', q.options.map((o, i) => (i === q.answer ? '[' : '') + o.desc + (i === q.answer ? ']' : '')).join(' / '));
+  }
+  console.log('12d seeds ' + a + '-' + b + ': families with questions ' + fams + ', questions ' + nq + ', bot right ' + right + ' (' + (100 * right / nq).toFixed(1) + ' %, random 25 %), true law in bot laws ' + found + ', time ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
+}
+
+globalThis.SprachbaumLawPuzzle=module.exports;})();
 </script>
 <script>
 'use strict';
@@ -3863,6 +3918,10 @@ globalThis.SprachbaumLoop=module.exports;})();
   const P = window.SprachbaumPuzzle;
   const PT = {
     en: {
+      lqTitle: 'Find the sound law', lqIntro: (L, n) => `How did the proto words become ${L}? ${n} examples, four sound laws. Only one of them really happened on the way, and it changed every example. The others would get at least two examples wrong.`,
+      lqQ: (i, n, L) => `Question ${i}/${n}: ${L}`, lqScore: (k, n) => `Find the sound law: ${k}/${n} correct`, lqBreaks: (k, n) => `would get ${k} of ${n} examples wrong`,
+      lqBot: (o, ok) => `Bot: «${o}» ${ok ? '✓' : '✗'}`, lqBotBusy: 'The bot is working out the sound laws …', lqBotWait: 'The bot answers once you have answered all questions.', lqBotScore: (k, n) => `Bot: ${k}/${n}`,
+      lqNote: 'The bot sees only the living languages\' word lists and works out the laws itself (Lautgesetze panel).',
       raTitle: 'Rule or analogy?', raIntro: 'Sound change is regular, analogy is not. Where does this inflected form come from?',
       raQ: (m, sl, suf, L) => `«${m}», ${sl} (proto suffix *-${suf}) in ${L}:`, raSister: 'sister', raEnding: (L, e) => `Most common ending of this form in ${L}: ${e}`,
       raLaws: (L, n) => `Sound laws of ${L} (${n}, oldest first)`, raRule: 'regular sound change', raLevel: 'analogy: levelled', raExtend: 'analogy: extended', raEndCls: 'ending class (stem kept, other ending)', raCompare: (m) => `same sound at stem end: «${m}»`,
@@ -3903,6 +3962,10 @@ globalThis.SprachbaumLoop=module.exports;})();
       palNote: 'ː after a vowel makes it long (aː, also a: or ā). ai au ei ou are diphthongs: one sound each.',
       fair: (n) => `ⓘ Fair play: the bot rival works like a real linguist with the comparative method. It compares the full word lists (all ${n} meanings) of every living language to find the regular sound laws. You see only this one meaning plus the hints.` },
     de: {
+      lqTitle: 'Finde das Lautgesetz', lqIntro: (L, n) => `Wie wurden die Urwörter zu ${L}? ${n} Beispiele, vier Lautgesetze. Nur eines davon ist auf dem Weg wirklich passiert, und es hat jedes Beispiel verändert. Die anderen würden mindestens zwei Beispiele falsch machen.`,
+      lqQ: (i, n, L) => `Frage ${i}/${n}: ${L}`, lqScore: (k, n) => `Finde das Lautgesetz: ${k}/${n} richtig`, lqBreaks: (k, n) => `würde ${k} von ${n} Beispielen falsch machen`,
+      lqBot: (o, ok) => `Bot: «${o}» ${ok ? '✓' : '✗'}`, lqBotBusy: 'Der Bot sucht die Lautgesetze …', lqBotWait: 'Der Bot antwortet, sobald du alle Fragen beantwortet hast.', lqBotScore: (k, n) => `Bot: ${k}/${n}`,
+      lqNote: 'Der Bot sieht nur die Wortlisten der heutigen Sprachen und findet die Gesetze selbst (Panel «Lautgesetze»).',
       raTitle: 'Regel oder Analogie?', raIntro: 'Lautwandel ist regelmässig, Analogie nicht. Woher kommt diese gebeugte Form?',
       raQ: (m, sl, suf, L) => `«${m}», ${sl} (Ursuffix *-${suf}) im ${L}:`, raSister: 'Schwester', raEnding: (L, e) => `Häufigste Endung dieser Form im ${L}: ${e}`,
       raLaws: (L, n) => `Lautgesetze von ${L} (${n}, älteste zuerst)`, raRule: 'regelmässiger Lautwandel', raLevel: 'Analogie: ausgeglichen', raExtend: 'Analogie: übertragen', raEndCls: 'Endungsklasse (Stamm bleibt, andere Endung)', raCompare: (m) => `gleicher Laut am Stammende: «${m}»`,
@@ -3961,7 +4024,7 @@ globalThis.SprachbaumLoop=module.exports;})();
   }
   function startPuzzle(meaning) {
     if (!meaning || !fam.meanings.includes(meaning)) meaning = P.pickMeaning(fam, fam.seed, 0);
-    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '', wq: wavesOn && P.waveQuestions ? P.waveQuestions(fam, fam.seed) : [], wa: {}, wh: {}, ra: morphOn && P.raQuestion ? P.raQuestion(fam, fam.seed) : null, raSel: null, raLaw: '', raRes: null, raH: false, tq: timeOn && fam.time && P.timeQuestions ? P.timeQuestions(fam, fam.seed) : [], tg: {}, tr: {}, tH: {} };
+    pz = { meaning, puzzle: P.makePuzzle(fam, meaning), hints: 0, result: null, guess: '', wq: wavesOn && P.waveQuestions ? P.waveQuestions(fam, fam.seed) : [], wa: {}, wh: {}, ra: morphOn && P.raQuestion ? P.raQuestion(fam, fam.seed) : null, raSel: null, raLaw: '', raRes: null, raH: false, tq: timeOn && fam.time && P.timeQuestions ? P.timeQuestions(fam, fam.seed) : [], tg: {}, tr: {}, tH: {}, lq: null, la: {}, lqBot: null, lqBusy: false };
     setHash(); renderPuzzle();
   }
   const pzSpell = (d) => { const l = E.leavesOf(fam.tree).find((x) => x.id === d.id); return (l && l.spelling && l.spelling[pz.puzzle.meaning]) || null; };
@@ -4043,6 +4106,7 @@ globalThis.SprachbaumLoop=module.exports;})();
     renderWaveQuiz(sec);
     renderRAQuiz(sec);
     renderTimeQuiz(sec);
+    renderLawQuiz(sec);
     if (pz.result) renderResult(sec);
   }
   // step 8e: «Welle oder Erbe?» — extra questions when waves are on (questions from puzzle.js waveQuestions, answers from the engine)
@@ -4145,6 +4209,49 @@ globalThis.SprachbaumLoop=module.exports;})();
     const done = Object.keys(pz.tr); if (done.length) { const sc = el('div', 'score'); sc.id = 'pzTimeScore'; sc.textContent = pt('tqScore')(tqAvg(), done.length) + (done.length < qs.length ? ' …' : ''); box.append(sc, el('div', 'meta', pt('tqBotNote'))); }
     sec.append(box);
   }
+  // step 12d: «Find the sound law» — questions from laws-puzzle.js (inlined as SprachbaumLawPuzzle), bot = its own induced laws (proto-loop)
+  function renderLawQuiz(sec) {
+    const LP = window.SprachbaumLawPuzzle, L = window.SprachbaumLoop, RI = window.SprachbaumLaws; if (!LP || !L || !RI) return;
+    lawsCands = lawsCands || RI.enumerateRules();
+    if (pz.lq === null) { try { pz.lq = LP.lawQuestions(fam, fam.seed, lawsCands, 3, { exclude: [pz.meaning] }); } catch (e) { pz.lq = []; console.error(e); } }
+    const qs = pz.lq; if (!qs.length) return;
+    const z0 = pz; const leaves = E.leavesOf(fam.tree);
+    const answered = Object.keys(pz.la).length;
+    if (answered === qs.length && !pz.lqBot && !pz.lqBusy) { // run the bot lazily, in small steps (page stays responsive)
+      if (lawsRes && lawsRes.fam === fam) pz.lqBot = lawsRes.hist.laws[lawsRes.hist.pick];
+      else { pz.lqBusy = true; const f = fam; const g = L.loopSteps(f, lawsCands, 2);
+        const tick = () => { if (pz !== z0) return; let x; try { x = g.next(); } catch (e) { pz.lqBusy = false; pz.lqBot = []; console.error(e); return; }
+          if (x.done) { pz.lqBusy = false; lawsRes = { fam: f, hist: x.value }; pz.lqBot = x.value.laws[x.value.pick]; const y = window.scrollY; renderPuzzle(); window.scrollTo(0, y); return; } setTimeout(tick, 0); };
+        setTimeout(tick, 40); } }
+    const box = el('div', 'wq'); box.id = 'pzLaw'; box.append(el('h2', null, pt('lqTitle')));
+    let botK = 0;
+    qs.forEach((q, i) => {
+      const it = el('div', 'wqItem'); it.dataset.q = String(i);
+      const hd = el('div'); hd.append(el('b', null, pt('lqQ')(i + 1, qs.length, q.leaf))); it.append(hd, el('div', 'meta', pt('lqIntro')(q.leaf, q.examples.length)));
+      const tab = el('table', 'ptab'); const tb = el('tbody');
+      for (const e of q.examples) { const tr = el('tr'); tr.append(el('td', 'm', mean(e.m)), el('td', 'ipa', '*' + E.fmt(e.proto)), el('td', 'ipa', '→'), el('td', 'ipa pf', E.fmt(e.daughter))); tb.append(tr); }
+      tab.append(tb); const sc = el('div', 'scroll'); sc.append(tab); it.append(sc);
+      const a = pz.la[i]; const ol = el('div', 'lqOpts');
+      const bi = pz.lqBot ? (pz.lqBot.length ? LP.botLaw(q, pz.lqBot[leaves.findIndex((l) => l.id === q.leafId)] || []) : -1) : null;
+      if (bi === q.answer) botK++;
+      q.options.forEach((o, k) => {
+        const done = a !== undefined; const b = el('button', 'lqBtn' + (a === k ? ' on' : '') + (done && k === q.answer ? ' right' : done && a === k ? ' wrong' : ''));
+        b.dataset.k = String(k); b.disabled = done; b.append(el('b', null, rn(o.name)), el('span', 'ipa rdesc', ' ' + rd(o.desc)));
+        if (done && k !== q.answer) b.append(el('small', null, ' · ' + pt('lqBreaks')(q.breaks[k], q.examples.length)));
+        if (bi === k) b.append(el('small', 'lqBotMark', ' 🤖'));
+        b.addEventListener('click', () => { if (pz.la[i] !== undefined) return; pz.la[i] = k; const y = window.scrollY; renderPuzzle(); window.scrollTo(0, y); });
+        ol.append(b); });
+      it.append(ol);
+      if (a !== undefined) { const ok = a === q.answer; const fb = el('div', 'wqFb ' + (ok ? 'right' : 'wrong')); fb.append(el('b', null, (ok ? pt('wqRight') : pt('wqWrong')) + ' ' + rn(q.options[q.answer].name) + '.'));
+        if (bi !== null && bi >= 0) fb.append(document.createTextNode(' ' + pt('lqBot')(rn(q.options[bi].name), bi === q.answer))); it.append(fb); }
+      box.append(it);
+    });
+    const done = Object.keys(pz.la).length;
+    if (done) { const k = qs.filter((q, i) => pz.la[i] === q.answer).length; const sc = el('div', 'score'); sc.id = 'pzLawScore';
+      sc.textContent = pt('lqScore')(k, done) + (done < qs.length ? ' …' : pz.lqBot && pz.lqBot.length ? ' · ' + pt('lqBotScore')(botK, qs.length) : ''); box.append(sc); }
+    box.append(el('div', 'meta', done < qs.length ? pt('lqBotWait') : pz.lqBusy ? pt('lqBotBusy') : pt('lqNote')));
+    sec.append(box);
+  }
   const tqAvg = () => { const v = Object.values(pz.tr).map((r) => r.score); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 0; };
   function renderResult(sec) {
     const r = pz.result; const z = pz.puzzle; const box = el('div'); box.id = 'pzResult';
@@ -4154,6 +4261,7 @@ globalThis.SprachbaumLoop=module.exports;})();
     box.append(head);
     if (pz.wq && pz.wq.length && Object.keys(pz.wa).length) { const k = pz.wq.filter((q, i) => pz.wa[i] === q.kind).length; const ws = el('div', 'meta'); ws.id = 'pzResWave'; ws.textContent = pt('wqScore')(k, Object.keys(pz.wa).length); box.append(ws); }
     if (pz.tq && pz.tq.length && Object.keys(pz.tr).length) { const ts = el('div', 'meta'); ts.id = 'pzResTime'; ts.textContent = pt('tqScore')(tqAvg(), Object.keys(pz.tr).length); box.append(ts); }
+    if (pz.lq && pz.lq.length && Object.keys(pz.la).length) { const k = pz.lq.filter((q, i) => pz.la[i] === q.answer).length; const ls = el('div', 'meta'); ls.id = 'pzResLaw'; ls.textContent = pt('lqScore')(k, Object.keys(pz.la).length); box.append(ls); }
     const diff = el('div', 'diff');
     for (const o of r.ops) {
       const d = el('span', 'seg ipa ' + o.op);
