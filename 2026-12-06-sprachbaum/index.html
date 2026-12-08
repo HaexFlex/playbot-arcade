@@ -3418,22 +3418,24 @@ function parseRules(text) { const rules = [], errors = []; text.split('\n').forE
 function condSet(cond, inv) { return Object.keys(E.SEG).filter((s) => inv.has(s)).filter((s) => { const f = E.SEG[s]; if (!f) return false;
   if (cond === 'V') return f.type === 'V'; if (cond === 'C') return f.type === 'C'; if (cond.sym) return cond.sym.includes(s);
   for (const k of Object.keys(cond)) { const w = cond[k]; if (w === undefined) continue; if (Array.isArray(w) ? !w.includes(f[k]) : f[k] !== w) return false; } return true; }); }
-function setNote(set, inv) {
+function setNote(set, inv, opts) {
   const all = (p) => [...inv].filter((s) => E.SEG[s] && p(E.SEG[s]));
   const eq = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
   if (eq(set, all((f) => f.type === 'V'))) return 'V'; if (eq(set, all((f) => f.type === 'C'))) return 'C';
+  if (opts && opts.voice && set.length > 1) { // 14e: real mode writes the 14b voice classes when the set is exactly that class
+    if (eq(set, all((f) => f.type === 'V' || f.voice))) return '[+voice]'; if (eq(set, all((f) => f.type === 'C' && !f.voice))) return '[-voice]'; }
   if (set.length === 1) return set[0]; return '{' + set.join(',') + '}';
 }
-function envNote(conds, inv) { return conds.map((c) => (c === '#' || c === 'C*' ? c : c === 'V' || c === 'C' ? c : setNote(condSet(c, inv), inv))).join(''); }
-function toNotation(rule, inv) {
+function envNote(conds, inv, opts) { return conds.map((c) => (c === '#' || c === 'C*' ? c : c === 'V' || c === 'C' ? c : setNote(condSet(c, inv), inv, opts))).join(''); }
+function toNotation(rule, inv, opts) { // opts.voice (14e): use [+voice]/[-voice] in the environment where the set equals that class
   if (rule.change === 'stress') return 'stress → ' + rule.stressRule;
   if (typeof rule.change === 'string' && rule.change !== 'delete') return null; if (rule.exceptLeft && rule.left && rule.left.length) return null;
   const tg = condSet(rule.target, inv); let lhs, rhs;
   if (rule.change === 'delete') { if (!tg.length) return null; const vAll = setNote(tg, inv); lhs = vAll === 'V' || vAll === 'C' ? [vAll] : tg; rhs = ['∅']; }
   else { const pairs = tg.map((s) => [s, rule.change.map ? rule.change.map[s] : E.withFeatures(s, rule.change)]).filter(([s, o]) => o && o !== s);
     if (!pairs.length) return null; lhs = pairs.map((p) => p[0]); const outs = pairs.map((p) => p[1]); rhs = outs.every((o) => o === outs[0]) ? [outs[0]] : outs; }
-  const lft = rule.exceptLeft ? '!' + envNote(rule.exceptLeft.slice().reverse(), inv) : envNote((rule.left || []).slice().reverse(), inv);
-  const rgt = rule.exceptRight ? (rule.right && rule.right.length ? null : '!' + envNote(rule.exceptRight, inv)) : envNote(rule.right || [], inv); if (rgt === null) return null;
+  const lft = rule.exceptLeft ? '!' + envNote(rule.exceptLeft.slice().reverse(), inv, opts) : envNote((rule.left || []).slice().reverse(), inv, opts);
+  const rgt = rule.exceptRight ? (rule.right && rule.right.length ? null : '!' + envNote(rule.exceptRight, inv, opts)) : envNote(rule.right || [], inv, opts); if (rgt === null) return null;
   const env = lft || rgt ? ' / ' + lft + '_' + rgt : '';
   return (rule.afterUnstressed ? 'after unstressed ' : '') + (rule.unstressedOnly ? 'unstressed ' : rule.stressedOnly ? 'stressed ' : '') + lhs.join(' ') + ' → ' + rhs.join(' ') + env;
 }
@@ -3458,40 +3460,40 @@ globalThis.SprachbaumLab=module.exports;})();
   ],
   "entries": [
     {"id":"foot","meaning":"foot","meaning_de":"Fuss","pie":"*pṓds","pgm":"*fōts","latin":"pēs, ped-is","greek":"poús, pod-ós","laws":["grimm-voiceless","grimm-voiced"]},
-    {"id":"father","meaning":"father","meaning_de":"Vater","pie":"*ph₂tḗr","pgm":"*fadēr","latin":"pater","greek":"patḗr","laws":["grimm-voiceless","verner"],"note":"Classic Verner pair with 'brother': accent after the t, so þ → ð (written d)."},
-    {"id":"brother","meaning":"brother","meaning_de":"Bruder","pie":"*bʰréh₂tēr","pgm":"*brōþēr","latin":"frāter","greek":"phrā́tēr","laws":["grimm-aspirate","grimm-voiceless"],"note":"Accent on the root vowel right before the t, so no Verner: þ stays."},
-    {"id":"mother","meaning":"mother","meaning_de":"Mutter","pie":"*méh₂tēr","pgm":"*mōdēr","latin":"māter","greek":"mḗtēr (Doric mā́tēr)","laws":["grimm-voiceless","verner"],"note":"Handbooks write root accent *méh₂tēr, but Germanic d points to accent on the ending (as in 'father'); kept as a known irregularity."},
-    {"id":"three","meaning":"three","meaning_de":"drei","pie":"*tréyes","pgm":"*þrīz","latin":"trēs","greek":"treîs","laws":["grimm-voiceless","verner"],"note":"Verner on the final -s (unaccented syllable before it); ey + e contracted to ī."},
-    {"id":"hundred","meaning":"hundred","meaning_de":"hundert","pie":"*ḱm̥tóm","pgm":"*hundą","latin":"centum","greek":"he-katón","laws":["grimm-voiceless","verner"],"note":"m̥ → um, then m → n before d; accent after the t, so þ → d."},
+    {"id":"father","meaning":"father","meaning_de":"Vater","pie":"*ph₂tḗr","pgm":"*fadēr","latin":"pater","greek":"patḗr","laws":["grimm-voiceless","verner"],"note":"Classic Verner pair with 'brother': accent after the t, so þ → ð (written d).","note_de":"Klassisches Verner-Paar mit «Bruder»: Betonung nach dem t, also þ → ð (geschrieben d)."},
+    {"id":"brother","meaning":"brother","meaning_de":"Bruder","pie":"*bʰréh₂tēr","pgm":"*brōþēr","latin":"frāter","greek":"phrā́tēr","laws":["grimm-aspirate","grimm-voiceless"],"note":"Accent on the root vowel right before the t, so no Verner: þ stays.","note_de":"Betonung auf dem Wurzelvokal direkt vor dem t, also kein Verner: þ bleibt."},
+    {"id":"mother","meaning":"mother","meaning_de":"Mutter","pie":"*méh₂tēr","pgm":"*mōdēr","latin":"māter","greek":"mḗtēr (Doric mā́tēr)","laws":["grimm-voiceless","verner"],"note":"Handbooks write root accent *méh₂tēr, but Germanic d points to accent on the ending (as in 'father'); kept as a known irregularity.","note_de":"Handbücher schreiben Wurzelbetonung *méh₂tēr, aber germanisches d weist auf Betonung der Endung hin (wie bei «Vater»); als bekannte Unregelmässigkeit behalten."},
+    {"id":"three","meaning":"three","meaning_de":"drei","pie":"*tréyes","pgm":"*þrīz","latin":"trēs","greek":"treîs","laws":["grimm-voiceless","verner"],"note":"Verner on the final -s (unaccented syllable before it); ey + e contracted to ī.","note_de":"Verner beim auslautenden -s (unbetonte Silbe davor); ey + e zu ī zusammengezogen."},
+    {"id":"hundred","meaning":"hundred","meaning_de":"hundert","pie":"*ḱm̥tóm","pgm":"*hundą","latin":"centum","greek":"he-katón","laws":["grimm-voiceless","verner"],"note":"m̥ → um, then m → n before d; accent after the t, so þ → d.","note_de":"m̥ → um, dann m → n vor d; Betonung nach dem t, also þ → d."},
     {"id":"ten","meaning":"ten","meaning_de":"zehn","pie":"*déḱm̥","pgm":"*tehun","latin":"decem","greek":"déka","laws":["grimm-voiced","grimm-voiceless"]},
-    {"id":"two","meaning":"two","meaning_de":"zwei","pie":"*dwóh₁","pgm":"*twai","latin":"duo","greek":"dúo","laws":["grimm-voiced"],"note":"PGmc masculine *twai has a different ending; only the d → t matters here."},
+    {"id":"two","meaning":"two","meaning_de":"zwei","pie":"*dwóh₁","pgm":"*twai","latin":"duo","greek":"dúo","laws":["grimm-voiced"],"note":"PGmc masculine *twai has a different ending; only the d → t matters here.","note_de":"Urgermanisch maskulin *twai hat eine andere Endung; hier zählt nur d → t."},
     {"id":"tooth","meaning":"tooth","meaning_de":"Zahn","pie":"*h₁dónts","pgm":"*tanþs","latin":"dēns, dent-is","greek":"odoús, odónt-os","laws":["grimm-voiced","grimm-voiceless"]},
-    {"id":"knee","meaning":"knee","meaning_de":"Knie","pie":"*ǵónu","pgm":"*knewą","latin":"genū","greek":"gónu","laws":["grimm-voiced"],"note":"Germanic has a different ablaut grade and a thematic ending."},
+    {"id":"knee","meaning":"knee","meaning_de":"Knie","pie":"*ǵónu","pgm":"*knewą","latin":"genū","greek":"gónu","laws":["grimm-voiced"],"note":"Germanic has a different ablaut grade and a thematic ending.","note_de":"Das Germanische hat eine andere Ablautstufe und eine thematische Endung."},
     {"id":"yoke","meaning":"yoke","meaning_de":"Joch","pie":"*yugóm","pgm":"*juką","latin":"iugum","greek":"zugón","laws":["grimm-voiced"]},
-    {"id":"know","meaning":"know","meaning_de":"kennen/wissen","pie":"*ǵneh₃-","pgm":"*knē-","latin":"(g)nōscō","greek":"gignṓskō","laws":["grimm-voiced"],"note":"Root only (PGmc *knēaną, English know)."},
-    {"id":"come","meaning":"come","meaning_de":"kommen","pie":"*gʷém-","pgm":"*kweman-","latin":"veniō","greek":"baínō","laws":["grimm-voiced"],"note":"Root vs PGmc stem (*kwemaną); gʷ → kʷ (written kw)."},
-    {"id":"sweet","meaning":"sweet","meaning_de":"süss","pie":"*swéh₂dus","pgm":"*swōtuz","latin":"suāvis","greek":"hēdús","laws":["grimm-voiced"],"note":"Latin suāvis from a derived form *swādwis."},
-    {"id":"water","meaning":"water","meaning_de":"Wasser","pie":"*wódr̥","pgm":"*watōr","latin":null,"greek":"húdōr","laws":["grimm-voiced"],"note":"PGmc ending -ōr from a different stem form."},
-    {"id":"heart","meaning":"heart","meaning_de":"Herz","pie":"*ḱérd","pgm":"*hertô","latin":"cor, cord-is","greek":"kardía","laws":["grimm-voiceless","grimm-voiced"],"note":"PGmc n-stem ending -ô."},
+    {"id":"know","meaning":"know","meaning_de":"kennen/wissen","pie":"*ǵneh₃-","pgm":"*knē-","latin":"(g)nōscō","greek":"gignṓskō","laws":["grimm-voiced"],"note":"Root only (PGmc *knēaną, English know).","note_de":"Nur die Wurzel (urgerm. *knēaną, englisch know)."},
+    {"id":"come","meaning":"come","meaning_de":"kommen","pie":"*gʷém-","pgm":"*kweman-","latin":"veniō","greek":"baínō","laws":["grimm-voiced"],"note":"Root vs PGmc stem (*kwemaną); gʷ → kʷ (written kw).","note_de":"Wurzel gegenüber urgermanischem Stamm (*kwemaną); gʷ → kʷ (geschrieben kw)."},
+    {"id":"sweet","meaning":"sweet","meaning_de":"süss","pie":"*swéh₂dus","pgm":"*swōtuz","latin":"suāvis","greek":"hēdús","laws":["grimm-voiced"],"note":"Latin suāvis from a derived form *swādwis.","note_de":"Latein suāvis aus einer abgeleiteten Form *swādwis."},
+    {"id":"water","meaning":"water","meaning_de":"Wasser","pie":"*wódr̥","pgm":"*watōr","latin":null,"greek":"húdōr","laws":["grimm-voiced"],"note":"PGmc ending -ōr from a different stem form.","note_de":"Urgermanische Endung -ōr aus einer anderen Stammform."},
+    {"id":"heart","meaning":"heart","meaning_de":"Herz","pie":"*ḱérd","pgm":"*hertô","latin":"cor, cord-is","greek":"kardía","laws":["grimm-voiceless","grimm-voiced"],"note":"PGmc n-stem ending -ô.","note_de":"Urgermanische n-Stamm-Endung -ô."},
     {"id":"what","meaning":"what","meaning_de":"was","pie":"*kʷód","pgm":"*hwat","latin":"quod","greek":null,"laws":["grimm-voiceless","grimm-voiced"]},
-    {"id":"night","meaning":"night","meaning_de":"Nacht","pie":"*nókʷts","pgm":"*nahts","latin":"nox, noct-is","greek":"núx, nukt-ós","laws":["grimm-voiceless","cluster-block"],"note":"kʷ loses its rounding before t (separate change); t stays after the new fricative."},
+    {"id":"night","meaning":"night","meaning_de":"Nacht","pie":"*nókʷts","pgm":"*nahts","latin":"nox, noct-is","greek":"núx, nukt-ós","laws":["grimm-voiceless","cluster-block"],"note":"kʷ loses its rounding before t (separate change); t stays after the new fricative.","note_de":"kʷ verliert vor t die Rundung (eigener Wandel); t bleibt nach dem neuen Reibelaut."},
     {"id":"eight","meaning":"eight","meaning_de":"acht","pie":"*oḱtṓw","pgm":"*ahtōu","latin":"octō","greek":"oktṓ","laws":["grimm-voiceless","cluster-block"]},
-    {"id":"fish","meaning":"fish","meaning_de":"Fisch","pie":"*pisk-","pgm":"*fiskaz","latin":"piscis","greek":null,"laws":["grimm-voiceless","s-block"],"note":"Only western IE (Latin, Celtic, Germanic); stem shown without ending; k stays after s."},
+    {"id":"fish","meaning":"fish","meaning_de":"Fisch","pie":"*pisk-","pgm":"*fiskaz","latin":"piscis","greek":null,"laws":["grimm-voiceless","s-block"],"note":"Only western IE (Latin, Celtic, Germanic); stem shown without ending; k stays after s.","note_de":"Nur im westlichen Indogermanischen (Latein, Keltisch, Germanisch); Stamm ohne Endung; k bleibt nach s."},
     {"id":"cattle","meaning":"cattle, wealth","meaning_de":"Vieh","pie":"*péḱu","pgm":"*fehu","latin":"pecu","greek":null,"laws":["grimm-voiceless"]},
-    {"id":"full","meaning":"full","meaning_de":"voll","pie":"*pl̥h₁nós","pgm":"*fullaz","latin":"plēnus","greek":null,"laws":["grimm-voiceless","verner"],"note":"l̥ → ul, ln → ll (separate changes); Verner only on the final -s."},
-    {"id":"father-in-law","meaning":"father-in-law","meaning_de":"Schwiegervater","pie":"*swéḱuros","pgm":"*swehuraz","latin":"socer","greek":"hekurós","laws":["grimm-voiceless","verner"],"note":"Root accent gives h (Gothic swaihra); the Greek accent and OE/OHG forms with g show a variant with later accent. Verner on the final -s."},
-    {"id":"carries","meaning":"(he) carries","meaning_de":"(er) trägt","pie":"*bʰéreti","pgm":"*biridi","latin":"fert","greek":"phérei","laws":["grimm-aspirate","grimm-voiceless","verner"],"note":"3rd singular; -ti after an unaccented syllable → -di; e → i before i (separate change)."},
-    {"id":"put","meaning":"put, do","meaning_de":"tun","pie":"*dʰeh₁-","pgm":"*dō-","latin":"fēc-ī","greek":"tí-thē-mi","laws":["grimm-aspirate"],"note":"Root only; Germanic shows the o-grade (*dʰoh₁-); Latin fēc- has an extra k."},
-    {"id":"guest","meaning":"guest","meaning_de":"Gast","pie":"*gʰóstis","pgm":"*gastiz","latin":"hostis","greek":null,"laws":["grimm-aspirate","s-block","verner"],"note":"Latin hostis means 'stranger, enemy'."},
+    {"id":"full","meaning":"full","meaning_de":"voll","pie":"*pl̥h₁nós","pgm":"*fullaz","latin":"plēnus","greek":null,"laws":["grimm-voiceless","verner"],"note":"l̥ → ul, ln → ll (separate changes); Verner only on the final -s.","note_de":"l̥ → ul, ln → ll (eigene Wandel); Verner nur beim auslautenden -s."},
+    {"id":"father-in-law","meaning":"father-in-law","meaning_de":"Schwiegervater","pie":"*swéḱuros","pgm":"*swehuraz","latin":"socer","greek":"hekurós","laws":["grimm-voiceless","verner"],"note":"Root accent gives h (Gothic swaihra); the Greek accent and OE/OHG forms with g show a variant with later accent. Verner on the final -s.","note_de":"Wurzelbetonung ergibt h (gotisch swaihra); der griechische Akzent und altenglische/althochdeutsche Formen mit g zeigen eine Variante mit späterer Betonung. Verner beim auslautenden -s."},
+    {"id":"carries","meaning":"(he) carries","meaning_de":"(er) trägt","pie":"*bʰéreti","pgm":"*biridi","latin":"fert","greek":"phérei","laws":["grimm-aspirate","grimm-voiceless","verner"],"note":"3rd singular; -ti after an unaccented syllable → -di; e → i before i (separate change).","note_de":"3. Person Singular; -ti nach unbetonter Silbe → -di; e → i vor i (eigener Wandel)."},
+    {"id":"put","meaning":"put, do","meaning_de":"tun","pie":"*dʰeh₁-","pgm":"*dō-","latin":"fēc-ī","greek":"tí-thē-mi","laws":["grimm-aspirate"],"note":"Root only; Germanic shows the o-grade (*dʰoh₁-); Latin fēc- has an extra k.","note_de":"Nur die Wurzel; das Germanische zeigt die o-Stufe (*dʰoh₁-); Latein fēc- hat ein zusätzliches k."},
+    {"id":"guest","meaning":"guest","meaning_de":"Gast","pie":"*gʰóstis","pgm":"*gastiz","latin":"hostis","greek":null,"laws":["grimm-aspirate","s-block","verner"],"note":"Latin hostis means 'stranger, enemy'.","note_de":"Latein hostis bedeutet «Fremder, Feind»."},
     {"id":"goose","meaning":"goose","meaning_de":"Gans","pie":"*ǵʰh₂éns","pgm":"*gans","latin":"ānser","greek":"khḗn","laws":["grimm-aspirate"]},
-    {"id":"bind","meaning":"bind","meaning_de":"binden","pie":"*bʰendʰ-","pgm":"*bindaną","latin":null,"greek":null,"laws":["grimm-aspirate"],"note":"Root vs PGmc infinitive; e → i before nasal + consonant (separate change)."},
+    {"id":"bind","meaning":"bind","meaning_de":"binden","pie":"*bʰendʰ-","pgm":"*bindaną","latin":null,"greek":null,"laws":["grimm-aspirate"],"note":"Root vs PGmc infinitive; e → i before nasal + consonant (separate change).","note_de":"Wurzel gegenüber urgermanischem Infinitiv; e → i vor Nasal + Konsonant (eigener Wandel)."},
     {"id":"mead","meaning":"mead, honey drink","meaning_de":"Met","pie":"*médʰu","pgm":"*medu","latin":null,"greek":"méthu","laws":["grimm-aspirate"]},
-    {"id":"red","meaning":"red","meaning_de":"rot","pie":"*h₁rowdʰós","pgm":"*raudaz","latin":null,"greek":"eruthrós","laws":["grimm-aspirate","verner"],"note":"Greek has another grade and suffix; Verner only on the final -s."},
-    {"id":"door","meaning":"door","meaning_de":"Tür","pie":"*dʰwor-","pgm":"*dur-","latin":"forēs","greek":"thúra","laws":["grimm-aspirate"],"note":"Root/stem only; Germanic zero grade."},
-    {"id":"daughter","meaning":"daughter","meaning_de":"Tochter","pie":"*dʰugh₂tḗr","pgm":"*duhtēr","latin":null,"greek":"thugátēr","laws":["grimm-aspirate","grimm-voiced","cluster-block"],"note":"The laryngeal is lost in Germanic, so g → k → h stands right before t."},
-    {"id":"seven","meaning":"seven","meaning_de":"sieben","pie":"*septḿ̥","pgm":"*sebun","latin":"septem","greek":"heptá","laws":["grimm-voiceless","verner"],"note":"Accent on the last syllable, so f → b; the t is lost (separate change)."},
-    {"id":"timber","meaning":"timber, building","meaning_de":"Bauholz","pie":"*dem-","pgm":"*timrą","latin":"domus","greek":"dómos","laws":["grimm-voiced"],"note":"Root 'build'; Germanic stem with -r-."},
-    {"id":"choose","meaning":"choose","meaning_de":"wählen (kiesen)","pie":"*ǵews-","pgm":"*keusaną","latin":"gus-tus","greek":"geúomai","laws":["grimm-voiced","verner"],"pgm_alt":"*kuzum (past plural)","note":"'Grammatischer Wechsel': present *keusaną keeps s (root accent), past plural *kuzum has z (accent was on the ending). English choose/(for)lorn pattern."}
+    {"id":"red","meaning":"red","meaning_de":"rot","pie":"*h₁rowdʰós","pgm":"*raudaz","latin":null,"greek":"eruthrós","laws":["grimm-aspirate","verner"],"note":"Greek has another grade and suffix; Verner only on the final -s.","note_de":"Das Griechische hat eine andere Stufe und ein anderes Suffix; Verner nur beim auslautenden -s."},
+    {"id":"door","meaning":"door","meaning_de":"Tür","pie":"*dʰwor-","pgm":"*dur-","latin":"forēs","greek":"thúra","laws":["grimm-aspirate"],"note":"Root/stem only; Germanic zero grade.","note_de":"Nur Wurzel/Stamm; im Germanischen Schwundstufe."},
+    {"id":"daughter","meaning":"daughter","meaning_de":"Tochter","pie":"*dʰugh₂tḗr","pgm":"*duhtēr","latin":null,"greek":"thugátēr","laws":["grimm-aspirate","grimm-voiced","cluster-block"],"note":"The laryngeal is lost in Germanic, so g → k → h stands right before t.","note_de":"Der Laryngal geht im Germanischen verloren, also steht g → k → h direkt vor t."},
+    {"id":"seven","meaning":"seven","meaning_de":"sieben","pie":"*septḿ̥","pgm":"*sebun","latin":"septem","greek":"heptá","laws":["grimm-voiceless","verner"],"note":"Accent on the last syllable, so f → b; the t is lost (separate change).","note_de":"Betonung auf der letzten Silbe, also f → b; das t geht verloren (eigener Wandel)."},
+    {"id":"timber","meaning":"timber, building","meaning_de":"Bauholz","pie":"*dem-","pgm":"*timrą","latin":"domus","greek":"dómos","laws":["grimm-voiced"],"note":"Root 'build'; Germanic stem with -r-.","note_de":"Wurzel «bauen»; germanischer Stamm mit -r-."},
+    {"id":"choose","meaning":"choose","meaning_de":"wählen (kiesen)","pie":"*ǵews-","pgm":"*keusaną","latin":"gus-tus","greek":"geúomai","laws":["grimm-voiced","verner"],"pgm_alt":"*kuzum (past plural)","note":"'Grammatischer Wechsel': present *keusaną keeps s (root accent), past plural *kuzum has z (accent was on the ending). English choose/(for)lorn pattern.","note_de":"Grammatischer Wechsel: Präsens *keusaną behält s (Wurzelbetonung), Präteritum Plural *kuzum hat z (Betonung lag auf der Endung). Muster wie englisch choose/(for)lorn."}
   ]
 }
 ;var require=function(n){return /engine/.test(n)?globalThis.Sprachbaum:/grimm[.]json/.test(n)?__RDATA:null;};require.main=null;
@@ -4080,7 +4082,7 @@ globalThis.SprachbaumReal=module.exports;})();
       const scoreE = (Ev, D, mm) => { let n = 0, dd = 0; for (const m of mm) { const a = realSkelS(Ev[m]), b = realSkelS(D[m]); if (a.join() === b.join()) { n++; continue; } const mx = Math.max(a.length, b.length); dd += (mx - realLcs(a, b)) / Math.max(1, mx); } return { n, d: dd, v: n - 0.5 * dd }; };
       const res = RI.induce(A, G, { cands: RI.enumerateRules().concat(RI.extraCandidates()), meanings: ms, scoreE });
       const inv = new Set(); for (const lex of [A, G]) for (const w of Object.values(lex)) w.forEach((x) => inv.add(x)); ['p', 't', 'k', 'b', 'd', 'g', 'f', 'θ', 'x', 's', 'v', 'ð', 'ɣ', 'z'].forEach((x) => inv.add(x));
-      const notes = res.rules.map((r) => window.SprachbaumLab.toNotation(r, inv)).filter(Boolean);
+      const notes = res.rules.map((r) => window.SprachbaumLab.toNotation(r, inv, { voice: true })).filter(Boolean);
       const Ev = E.evolve(A, res.rules); realBotRes = { live: true, laws: notes, k: ms.filter((m) => realSkel(Ev[m]).join() === realSkel(G[m]).join()).length };
     } catch (e) { realBotRes = { live: false, laws: REAL_BOT_PRE.laws, k: REAL_BOT_PRE.k }; }
     realBotBusy = false; renderLab(); }, 30); }
@@ -4113,7 +4115,7 @@ globalThis.SprachbaumReal=module.exports;})();
     let w = pr.pie; const ol = el('ol', 'sm'); let any = false;
     for (const r of rules) { const nw = E.applyRule(r, w); if (nw.join('.') + '/' + nw.stress !== w.join('.') + '/' + w.stress) { any = true; const li = el('li'); li.append(el('span', 'ipa', E.fmt(w) + ' → ' + E.fmt(nw)), el('span', 'meta', '  ' + r.desc)); ol.append(li); w = nw; } }
     dv.append(any ? ol : el('div', 'meta', t('labNoChange')));
-    if (pr.e.note && lang !== 'de') dv.append(el('div', 'meta', pr.e.note));
+    { const nt = lang === 'de' ? pr.e.note_de : pr.e.note; if (nt) { const nd = el('div', 'meta', nt); nd.id = 'realEntryNote'; dv.append(nd); } } // 14e: de-CH notes
   }
 
   let labRevMem = {}; // 13e2: seed+leaf keys whose laws came from «Fill in the solution» / the bot (no golf)
