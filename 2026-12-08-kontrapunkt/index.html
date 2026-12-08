@@ -15,13 +15,13 @@ input[type=number]{width:70px}button{cursor:pointer}button.main{background:#2f5a
 #staffWrap{overflow-x:auto;-webkit-overflow-scrolling:touch}svg{display:block}
 #info{color:var(--dim);font-size:13px;margin:6px 0 0}
 #issues{list-style:none;margin:0;padding:0}#issues li{padding:4px 0;border-bottom:1px solid #2b333e}
-#issues .e b{color:var(--err)}#issues .w b{color:var(--warn)}#issues .ok{color:var(--acc)}
+#issues .e b{color:var(--err)}#issues .w b{color:var(--warn)}#issues .i b{color:#f0d37a}#issues .ok{color:var(--acc)}
 .legend{font-size:12px;color:var(--dim)}.hint{font-size:12px;color:var(--dim);margin-top:4px}
 </style></head><body><main>
 <header><a href="../" class="back" style="color:#fff;background:#0d1015;text-decoration:none;font-size:13px;padding:3px 9px;border-radius:6px">← Arcade</a><h1>Kontrapunkt <small id="sub"></small></h1>
 <div class="ctl"><button id="langBtn" type="button"></button></div></header>
 <div class="panel ctl">
- <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option></select></label>
+ <label><span id="lSpecies"></span> <select id="species"><option value="1"></option><option value="2"></option><option value="3"></option></select></label>
  <label id="restWrap"><input id="restChk" type="checkbox" checked> <span id="lRest"></span></label>
  <label id="penultWrap"><input id="penultChk" type="checkbox"> <span id="lPenult"></span></label>
  <label><span id="lCantus"></span> <select id="cantusSel"></select></label>
@@ -909,17 +909,327 @@ function bruteCount2(cantus, opts = {}) {
 module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compose2, bruteCount2, styleScore2, isRest };
 
 };
+__F["species3"]=function(module,exports,require){
+'use strict';
+// Kontrapunkt S3: THIRD SPECIES (4:1) checker + composer, two voices, engine level.
+// Data shape (decided): cantus = n whole notes; counterpoint = array of exactly 4(n-1)+1 = 4n-3 entries.
+//   cp[4i+k] = quarter k (k = 0 downbeat, 1..3 weak) of bar i   (i = 0 .. n-2)
+//   cp[4n-4] = final whole note of the last bar
+// cp[0] may be a quarter rest ('R', 'r', '-' or null). No other rests.
+// Penultimate bar: ALWAYS four quarters in this version (no whole/half-note penultimate variant;
+// documented simplification). The cadence is reached by the last quarter moving by step into the final
+// (leading tone, e.g. ... B4 C#5 | D5 over E4 D4), as in Fux's typical third-species cadences.
+// Weak-quarter dissonance: passing tone (step in, step out same direction) = fine; neighbour tone
+// (step in, step back) = WARNING s3.neighbour (Fux uses it sparingly); nota cambiata = allowed:
+// dissonance on the 2nd quarter reached by step down, left by a third down, then a step up.
+// First/second species (engine.js, composer.js, species2.js) stay untouched; helpers come from engine.js.
+const E = require('./engine');
+
+const RULES3 = {
+  's3.input.length':    ['error', 'Third species needs 4n-3 counterpoint entries for n cantus notes (n >= 3): four quarters per bar and a final whole note; only the very first entry may be a rest.', 'Die dritte Gattung braucht 4n-3 Kontrapunkt-Einträge für n Cantus-Noten (n >= 3): vier Viertel pro Takt und eine ganze Schlussnote; nur der allererste Eintrag darf eine Pause sein.'],
+  's3.down.dissonance': ['error', 'The first quarter of each bar must be consonant.', 'Das erste Viertel jedes Takts muss konsonant sein.'],
+  's3.weak.dissonance': ['error', 'A dissonant quarter is only allowed as a passing tone, a neighbour tone or in the nota cambiata.', 'Ein dissonantes Viertel ist nur als Durchgang, als Nebennote oder in der Nota cambiata erlaubt.'],
+  's3.neighbour':       ['warning', 'Dissonant neighbour tone (step and back): Fux uses it only sparingly; a passing tone is preferred.', 'Dissonante Nebennote (Schritt und zurück): Fux setzt sie nur sparsam ein; ein Durchgang ist besser.'],
+  's3.par.fifths':      ['error', 'Parallel fifths (last quarter to next downbeat).', 'Quintparallelen (letztes Viertel zur nächsten betonten Zählzeit).'],
+  's3.par.octaves':     ['error', 'Parallel octaves or unisons (last quarter to next downbeat).', 'Oktav- bzw. Primparallelen (letztes Viertel zur nächsten betonten Zählzeit).'],
+  's3.par.downbeat':    ['error', 'Fifths or octaves on consecutive downbeats in similar motion (the three quarters in between do not hide them).', 'Quinten oder Oktaven auf aufeinanderfolgenden betonten Zählzeiten in gleicher Richtung (die drei Viertel dazwischen verdecken sie nicht).'],
+  's3.unison.down':     ['error', 'Unison on a downbeat is only allowed on the first and last note.', 'Die Prim auf der betonten Zählzeit ist nur am Anfang und am Schluss erlaubt.'],
+  's3.mel.repeat':      ['error', 'No direct repetition of a note in third species.', 'Keine direkte Tonwiederholung in der dritten Gattung.'],
+};
+const ALL_RULES = Object.assign({}, E.RULES, RULES3);
+function issue(id, index, voice, detail) {
+  const [severity, en, de] = ALL_RULES[id];
+  return { id, severity, index, voice, en: en + (detail ? ' ' + detail.en : ''), de: de + (detail ? ' ' + detail.de : '') };
+}
+const isRest = x => x == null || x === 'R' || x === 'r' || x === '-';
+const pcOf = x => ((x.midi % 12) + 12) % 12;
+const finalPc = (mode, final) => pcOf(E.parse(E.degreeNote(mode, final || E.DEFAULT_FINAL[mode], 0, 4)));
+const isUni = h => h.generic === 0 && h.semis === 0;
+const perfS = (x, s) => E.isPerfect(x) && x.simple === s;
+const barOf = p => p >> 2, beatOf = p => p & 3;
+// classify a dissonance at q given melodic moves a (q-1 -> q), b (q -> q+1), c (q+1 -> q+2, may be null)
+function dissKind(k, a, b, c) {
+  if (!a || !b) return 'bad';
+  if (a.generic === 1 && b.generic === 1) return a.dir === b.dir ? 'passing' : 'neighbour';
+  if (k === 1 && a.generic === 1 && a.dir === -1 && b.generic === 2 && b.dir === -1 && c && c.generic === 1 && c.dir === 1) return 'cambiata';
+  return 'bad';
+}
+
+function finish(out) {
+  for (const x of out) { x.bar = barOf(x.index); x.beat = beatOf(x.index); }
+  out.sort((a, b) => a.index - b.index || (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
+  const errors = out.filter(x => x.severity === 'error'), warnings = out.filter(x => x.severity === 'warning');
+  return { ok: errors.length === 0, clean: out.length === 0, errors, warnings, issues: out };
+}
+
+// checkThirdSpecies(cantus, cp, {mode, final, cpAbove}); issue.index = index into cp; .bar/.beat (0-based).
+function checkThirdSpecies(cantus, counterpoint, opts = {}) {
+  const mode = opts.mode || 'dorian', cpAbove = opts.cpAbove !== false, final = opts.final || E.DEFAULT_FINAL[mode];
+  const out = [], n = cantus.length, L = counterpoint.length;
+  if (n < 3 || L !== 4 * n - 3 || counterpoint.slice(1).some(isRest)) return finish([issue('s3.input.length', 0, 'both')]);
+  const CF = cantus.map(E.parse), P = counterpoint.map(x => isRest(x) ? null : E.parse(x));
+  const s = P[0] ? 0 : 1, last = L - 1, fpc = finalPc(mode, final);
+  const cfAt = p => CF[barOf(p)];
+  const U = p => cpAbove ? P[p] : cfAt(p), Lo = p => cpAbove ? cfAt(p) : P[p];
+  const H = P.map((x, p) => x ? E.harmonic(Lo(p), U(p)) : null);
+  const say = iv => ({ en: `(${E.ivName(iv, 'en')})`, de: `(${E.ivName(iv, 'de')})` });
+  const mv = (p, q) => (p >= s && q <= last) ? E.interval(P[p], P[q]) : null;
+  if (!(E.isPerfect(H[s]) && (H[s].simple === 0 || cpAbove))) out.push(issue('start.perfect', s, 'cp', say(H[s])));
+  if (!(perfS(H[last], 0) && pcOf(P[last]) === fpc)) out.push(issue('end.perfect', last, 'cp', say(H[last])));
+  const mCP = mv(last - 1, last), mCF = E.interval(CF[n - 2], CF[n - 1]);
+  const mU = cpAbove ? mCP : mCF, mL = cpAbove ? mCF : mCP;
+  if (!(mU.generic === 1 && mL.generic === 1 && mU.dir === -mL.dir)) out.push(issue('end.approach', last, 'both'));
+  const into = (m, x) => pcOf(x) === fpc && m.generic === 1 && m.semis === 1;
+  const want = mode === 'phrygian' ? -1 : 1;
+  if (![[mU, U(last)], [mL, Lo(last)]].some(([m, x]) => m.dir === want && into(m, x))) out.push(issue('end.leadingtone', last, 'both'));
+  for (let p = s; p <= last; p++) {
+    const h = H[p], down = beatOf(p) === 0, u = U(p), l = Lo(p);
+    if (u.step < l.step || (u.step === l.step && u.midi < l.midi)) out.push(issue('voice.crossing', p, 'both', { en: `(${u.name} / ${l.name})`, de: `(${u.name} / ${l.name})` }));
+    if (h.generic > 9) out.push(issue('range.spacing', p, 'both', say(h)));
+    if (down && !E.isConsonant(h)) out.push(issue('s3.down.dissonance', p, 'both', say(h)));
+    if (!down && !E.isConsonant(h)) {
+      const kind = dissKind(beatOf(p), mv(p - 1, p), mv(p, p + 1), mv(p + 1, p + 2));
+      if (kind === 'bad') out.push(issue('s3.weak.dissonance', p, 'both', say(h)));
+      else if (kind === 'neighbour') out.push(issue('s3.neighbour', p, 'cp', say(h)));
+    }
+    if (down && p > 0 && p < last && isUni(h)) out.push(issue('s3.unison.down', p, 'both'));
+    if (p === s) continue;
+    const m = mv(p - 1, p);
+    if (m.generic === 0 && m.semis === 0) out.push(issue('s3.mel.repeat', p, 'cp', { en: `(${P[p].name})`, de: `(${P[p].name})` }));
+    if (!down) continue;
+    const ph = H[p - 1], du = u.midi - U(p - 1).midi, dl = l.midi - Lo(p - 1).midi;
+    const similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
+    let adjPar = false;
+    if (similar && perfS(ph, 4) && perfS(h, 4)) { out.push(issue('s3.par.fifths', p, 'both')); adjPar = true; }
+    else if (similar && perfS(ph, 0) && perfS(h, 0)) { out.push(issue('s3.par.octaves', p, 'both')); adjPar = true; }
+    else if (similar && E.isPerfect(h) && Math.abs(u.step - U(p - 1).step) >= 2) out.push(issue('direct.perfect', p, 'both', say(h)));
+    if (u.midi < Lo(p - 1).midi || l.midi > U(p - 1).midi) out.push(issue('voice.overlap', p, 'both'));
+    if (p - 4 >= s && !adjPar) {
+      const dh = H[p - 4], a = P[p].midi - P[p - 4].midi, c = cfAt(p).midi - cfAt(p - 4).midi;
+      const sim2 = a !== 0 && c !== 0 && Math.sign(a) === Math.sign(c);
+      if (sim2 && ((perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0)))) out.push(issue('s3.par.downbeat', p, 'both', say(h)));
+    }
+  }
+  const names = P.slice(s).map(x => x.name);
+  for (const x of E.checkMelody(names, { mode, final, voice: 'cp' })) if (x.id !== 'mel.repeat') out.push(Object.assign(x, { index: x.index + s }));
+  return finish(out);
+}
+function formatReport3(res, lang = 'en') {
+  const de = lang === 'de';
+  if (res.clean) return de ? 'Keine Fehler, keine Warnungen.' : 'No errors, no warnings.';
+  return res.issues.map(x => `  [${x.severity === 'error' ? (de ? 'Fehler' : 'error') : (de ? 'Warnung' : 'warning')}] ` +
+    `${de ? 'Takt' : 'bar'} ${x.bar + 1}${x.beat ? (de ? `, Viertel ${x.beat + 1}` : `, quarter ${x.beat + 1}`) : ''} · ${x.id}: ${de ? x.de : x.en}`).join('\n');
+}
+
+// ---------------- composer ----------------
+function hashStr(s, seed) { let h = (2166136261 ^ (seed * 2654435761)) >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h / 4294967296; }
+
+// opts: {mode, final, cpAbove, rest, maxSpacing}. Constraints span at most 5 consecutive positions
+// (downbeat p-4 -> downbeat p), so the count is memoised on (p, idx[p-4..p-1]). Counts are BigInt.
+function makeSearch3(cantus, opts = {}) {
+  const mode = opts.mode || 'dorian', final = opts.final || E.DEFAULT_FINAL[mode];
+  const cpAbove = opts.cpAbove !== false, maxSpacing = opts.maxSpacing ?? 11, rest = !!opts.rest;
+  const CF = cantus.map(E.parse), n = CF.length, L = 4 * n - 3, last = L - 1, p0 = rest ? 1 : 0;
+  const D = []; for (let p = 0; p < L; p++) D.push(beatOf(p) === 0);
+  const f4 = E.parse(E.degreeNote(mode, final, 0, 4)), fpc = pcOf(f4);
+  const cfAt = p => CF[barOf(p)];
+  const C = [];
+  for (let p = 0; p < L; p++) {
+    const out = [];
+    if (p >= p0) for (let g = 0; g <= maxSpacing; g++) {
+      const step = cfAt(p).step + (cpAbove ? g : -g);
+      const x = E.parse(E.degreeNote(mode, final, step - f4.step, 4));
+      out.push(x);
+      if (p === last - 1 && mode !== 'phrygian' && (fpc - pcOf(x) + 12) % 12 === 2 && ((step % 7) + 7) % 7 === (f4.step % 7 + 6) % 7)
+        out.push(E.parse(E.fromStepMidi(x.step, x.midi + 1)));
+    }
+    C.push(out);
+  }
+  const K = Math.max(...C.map(c => c.length)) + 1;
+  const UL = (p, x) => cpAbove ? [x, cfAt(p)] : [cfAt(p), x];
+  const H = C.map((cs, p) => cs.map(x => { const [u, l] = UL(p, x); return E.harmonic(l, u); }));
+  const CONS = H.map(hs => hs.map(h => E.isConsonant(h)));
+  const ivc = new Map();
+  const mv = (a, b) => { const k = a.name + '>' + b.name; let r = ivc.get(k); if (!r) { r = E.interval(a, b); ivc.set(k, r); } return r; };
+  const S1 = C.map((cs, p) => cs.map((x, j) => {
+    const h = H[p][j];
+    if (D[p] && !CONS[p][j]) return false;
+    if (p === p0 && !(E.isPerfect(h) && (h.simple === 0 || cpAbove))) return false;
+    if (D[p] && p > 0 && p < last && isUni(h)) return false;
+    if (p === last && !(perfS(h, 0) && pcOf(x) === fpc)) return false;
+    return true;
+  }));
+  function pairOk(p, ja, jb) {
+    const a = C[p - 1][ja], b = C[p][jb], m = mv(a, b);
+    if (m.generic === 0 && m.semis === 0) return false;
+    if (m.quality.includes('A') || m.quality.includes('d') || m.generic > 7 || m.generic === 6) return false;
+    if (D[p]) {
+      const [u0, l0] = UL(p - 1, a), [u1, l1] = UL(p, b), ph = H[p - 1][ja], h = H[p][jb];
+      const du = u1.midi - u0.midi, dl = l1.midi - l0.midi, similar = du !== 0 && dl !== 0 && Math.sign(du) === Math.sign(dl);
+      if (similar && ((perfS(ph, 4) && perfS(h, 4)) || (perfS(ph, 0) && perfS(h, 0)))) return false;
+      if (similar && E.isPerfect(h) && Math.abs(u1.step - u0.step) >= 2) return false;
+    }
+    if (p === last) {
+      const mCF = E.interval(CF[n - 2], CF[n - 1]);
+      const mU = cpAbove ? m : mCF, mL = cpAbove ? mCF : m;
+      if (!(mU.generic === 1 && mL.generic === 1 && mU.dir === -mL.dir)) return false;
+      const [u1, l1] = UL(p, b), want = mode === 'phrygian' ? -1 : 1;
+      const into = (mm, x) => pcOf(x) === fpc && mm.generic === 1 && mm.semis === 1;
+      if (![[mU, u1], [mL, l1]].some(([mm, x]) => mm.dir === want && into(mm, x))) return false;
+    }
+    return true;
+  }
+  const PR = [];
+  for (let p = p0 + 1; p < L; p++) PR[p] = C[p - 1].map((_, ja) => C[p].map((_, jb) => pairOk(p, ja, jb)));
+  // dissonance at q = p-1 is judged when p arrives; a cambiata candidate is completed at p+1 (quadOk)
+  function tripleOk(p, ja, jb, jc) {
+    const m1 = mv(C[p - 2][ja], C[p - 1][jb]), m2 = mv(C[p - 1][jb], C[p][jc]);
+    if (m1.generic >= 4 && !(m2.generic === 1 && m2.dir === -m1.dir)) return false;
+    if (!D[p - 1] && !CONS[p - 1][jb]) {
+      if (m1.generic === 1 && m2.generic === 1) return true;
+      if (beatOf(p - 1) === 1 && m1.generic === 1 && m1.dir === -1 && m2.generic === 2 && m2.dir === -1) return true; // cambiata so far
+      return false;
+    }
+    return true;
+  }
+  function quadOk(p, i3, i2, i1, j) {
+    const ms = [mv(C[p - 3][i3], C[p - 2][i2]), mv(C[p - 2][i2], C[p - 1][i1]), mv(C[p - 1][i1], C[p][j])];
+    if (ms.every(x => x.generic >= 2 && x.dir === ms[2].dir)) return false;
+    if (!D[p - 2] && !CONS[p - 2][i2] && !(ms[0].generic === 1 && ms[1].generic === 1)) { // cambiata: must step up now
+      if (!(ms[2].generic === 1 && ms[2].dir === 1)) return false;
+    }
+    return true;
+  }
+  function quintOk(p, i4, j) {
+    if (!D[p]) return true;
+    const dh = H[p - 4][i4], h = H[p][j];
+    const a = C[p][j].midi - C[p - 4][i4].midi, c = cfAt(p).midi - cfAt(p - 4).midi;
+    const sim2 = a !== 0 && c !== 0 && Math.sign(a) === Math.sign(c);
+    return !(sim2 && ((perfS(dh, 4) && perfS(h, 4)) || (perfS(dh, 0) && perfS(h, 0))));
+  }
+  function stepOk(p, idx, j) {
+    if (!S1[p][j]) return false;
+    if (p - 1 >= p0 && !PR[p][idx[p - 1]][j]) return false;
+    if (p - 2 >= p0 && !tripleOk(p, idx[p - 2], idx[p - 1], j)) return false;
+    if (p - 3 >= p0 && !quadOk(p, idx[p - 3], idx[p - 2], idx[p - 1], j)) return false;
+    if (p - 4 >= p0 && !quintOk(p, idx[p - 4], j)) return false;
+    return true;
+  }
+  const memo = new Map();
+  const g = (idx, q) => (q >= 0 && idx[q] !== undefined) ? idx[q] + 1 : 0;
+  function count(p, idx) {
+    if (p === L) return 1n;
+    if (p < p0) return count(p + 1, idx);
+    const key = (((p * K + g(idx, p - 4)) * K + g(idx, p - 3)) * K + g(idx, p - 2)) * K + g(idx, p - 1);
+    let r = memo.get(key); if (r !== undefined) return r;
+    r = 0n;
+    for (let j = 0; j < C[p].length; j++) if (stepOk(p, idx, j)) { idx[p] = j; r += count(p + 1, idx); }
+    idx.length = p;
+    memo.set(key, r); return r;
+  }
+  return { mode, final, cpAbove, rest, CF, C, H, CONS, n, L, p0, D, stepOk, count, mv, cfAt, memo };
+}
+
+// style score for a (partial) index line up to S.L (or idx.length)
+function styleScore3(S, idx, upto) {
+  const { C, H, CONS, p0, cfAt, D } = S, end = upto ?? S.L;
+  const notes = []; for (let p = p0; p < end; p++) notes.push(C[p][idx[p]]);
+  if (notes.length < 2) return { score: 0 };
+  let steps = 0, leaps = 0, big = 0, nb = 0, camb = 0, contrary = 0, downs = 0, imp = 0, innerDown = 0, spacing = 0, passing = 0;
+  for (let k = 1; k < notes.length; k++) { const m = S.mv(notes[k - 1], notes[k]); if (m.generic === 1) steps++; else if (m.generic >= 3) { leaps++; if (m.generic >= 4) big++; } }
+  for (let p = p0; p < end; p++) {
+    const h = H[p][idx[p]]; if (h.generic > 9) spacing++;
+    if (!D[p] && !CONS[p][idx[p]] && p - 1 >= p0 && p + 1 < end) {
+      const a = S.mv(C[p - 1][idx[p - 1]], C[p][idx[p]]), b = S.mv(C[p][idx[p]], C[p + 1][idx[p + 1]]);
+      if (a.generic === 1 && b.generic === 1) { if (a.dir === b.dir) passing++; else nb++; } else camb++;
+    }
+    if (D[p] && p - 4 >= p0) {
+      downs++; const a = C[p][idx[p]].midi - C[p - 4][idx[p - 4]].midi, c = cfAt(p).midi - cfAt(p - 4).midi;
+      if (a !== 0 && Math.sign(a) !== Math.sign(c)) contrary++;
+    }
+    if (D[p] && p < S.L - 1) { innerDown++; if (CONS[p][idx[p]] && (h.simple === 2 || h.simple === 5)) imp++; }
+  }
+  const top = Math.max(...notes.map(x => x.midi)), tops = notes.filter(x => x.midi === top).length;
+  const span = Math.max(...notes.map(x => x.step)) - Math.min(...notes.map(x => x.step));
+  let s = 4 * steps / (notes.length - 1) - 0.4 * leaps - 0.6 * big - 1.2 * nb + 0.2 * camb + 0.05 * passing
+    + 3 * contrary / Math.max(1, downs) + 2 * imp / Math.max(1, innerDown) - 1 * spacing - 1.5 * (tops - 1) - (span > 9 ? 1.5 * (span - 9) : 0);
+  if (upto === undefined && tops === 1) { const i = notes.findIndex(x => x.midi === top); if (i > 0 && i < notes.length - 1) s += 0.5; }
+  return { score: s, steps, leaps, neighbours: nb, cambiata: camb, passing, contrary, downs };
+}
+const toNames = (S, idx) => { const a = []; for (let p = 0; p < S.L; p++) a.push(p < S.p0 ? 'R' : S.C[p][idx[p]].name); return a; };
+
+// compose3(cantus, {mode, final, cpAbove, rest, k, seed, exhaustiveLimit, beamWidth, maxSpacing, minDiff})
+// count = exact BigInt number of CPs with 0 checker errors; ranking exhaustive if count <= limit, else beam search.
+function compose3(cantus, opts = {}) {
+  const t0 = Date.now(), seed = opts.seed ?? 1, k = opts.k ?? 5, limit = BigInt(opts.exhaustiveLimit ?? 200000), beamWidth = opts.beamWidth ?? 600;
+  const minDiff = opts.minDiff ?? 3;
+  const S = makeSearch3(cantus, opts);
+  const count = S.count(0, []);
+  const ranked = [], exhaustive = count <= limit;
+  const push = idx => { const st = styleScore3(S, idx), names = toNames(S, idx); ranked.push({ notes: names, score: st.score + 1e-3 * hashStr(names.join(' '), seed), style: st }); };
+  if (count > 0n && exhaustive) {
+    const cur = [];
+    (function dfs(p) {
+      if (p === S.L) { push(cur.slice()); return; }
+      if (p < S.p0) { cur[p] = 0; dfs(p + 1); return; }
+      for (let j = 0; j < S.C[p].length; j++) if (S.stepOk(p, cur, j)) { cur[p] = j; if (S.count(p + 1, cur.slice(0, p + 1)) > 0n) dfs(p + 1); }
+      cur.length = p;
+    })(0);
+  } else if (count > 0n) {
+    let beam = [[]];
+    for (let p = 0; p < S.L; p++) {
+      if (p < S.p0) { beam = beam.map(b => b.concat([0])); continue; }
+      const next = [];
+      for (const pre of beam) for (let j = 0; j < S.C[p].length; j++) {
+        if (!S.stepOk(p, pre, j)) continue;
+        const ix = pre.concat([j]);
+        if (S.count(p + 1, ix.slice()) === 0n) continue;
+        next.push({ ix, sc: styleScore3(S, ix, p + 1).score + 1e-3 * hashStr(ix.join(','), seed) });
+      }
+      next.sort((a, b) => b.sc - a.sc);
+      beam = next.slice(0, beamWidth).map(x => x.ix);
+    }
+    for (const ix of beam) push(ix);
+  }
+  ranked.sort((a, b) => b.score - a.score);
+  const out = [];
+  for (const r of ranked) {
+    if (out.length >= k) break;
+    if (out.some(o => o.notes.filter((x, i) => x !== r.notes[i]).length < minDiff)) continue;
+    const check = checkThirdSpecies(cantus, r.notes, { mode: S.mode, final: S.final, cpAbove: S.cpAbove });
+    out.push({ notes: r.notes, score: +r.score.toFixed(3), errors: check.errors.length, warnings: check.warnings.length, style: r.style, check });
+  }
+  return { count, exhaustive, enumerated: ranked.length, solutions: out, ms: Date.now() - t0, domain: S.C.map(c => c.length), memo: S.memo.size };
+}
+
+// brute force reference (tests only): full domain product, full checker
+function bruteCount3(cantus, opts = {}) {
+  const S = makeSearch3(cantus, opts);
+  let c = 0; const cur = [];
+  (function rec(p) {
+    if (p === S.L) { if (checkThirdSpecies(cantus, cur.slice(), { mode: S.mode, final: S.final, cpAbove: S.cpAbove }).ok) c++; return; }
+    if (p < S.p0) { cur[p] = 'R'; rec(p + 1); return; }
+    for (const x of S.C[p]) { cur[p] = x.name; rec(p + 1); }
+  })(0);
+  return c;
+}
+
+module.exports = { RULES3, checkThirdSpecies, formatReport3, makeSearch3, compose3, bruteCount3, styleScore3, isRest, dissKind };
+
+};
 'use strict';
 // Kontrapunkt K5 v1 + K3b (second species) — browser view. Uses engine / cantus / composer / species2 unchanged (inlined by build.js).
 (function () {
-  const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2');
+  const E = require('./engine'), C = require('./cantus'), K = require('./composer'), K2 = require('./species2'), K3 = require('./species3');
   const $ = (id) => document.getElementById(id);
   const T = {
-    en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', rest: 'start with a half rest', penult: 'Whole-note penultimate', composing: 'composing…', bar: 'bar', weak: '(weak)',
+    en: { sub: 'first species after Fux', sub2: 'second species after Fux', species: 'Species', sp1: '1st species', sp2: '2nd species', sp3: '3rd species', sub3: 'third species after Fux', quarter: 'quarter', rest: 'start with a rest', penult: 'Whole-note penultimate', composing: 'composing…', bar: 'bar', weak: '(weak)',
       none: 'Composer: no error-free counterpoint exists for this cantus and side under these rules (see PLAN.md) — shown is a simple default line.', cantus: 'Cantus', seed: 'Seed', side: 'Counterpoint', above: 'above', below: 'below',
       compose: 'Compose', clear: 'Start over', play: '▶ Play', stop: '■ Stop', lang: 'Deutsch', fux: 'Fux · dorian (D)',
       gen: (m, f) => m + ' (' + f + ') · generated', noCantus: 'No cantus found for this seed — try another one.',
       hint: 'Click or tap a position in the counterpoint staff to set a note there (in 2nd species every half note, weak beats too). Click the same note again for ♯, then ♭, then back.',
+      hint3: 'Click or tap a position in the counterpoint staff to set a quarter note there (four per bar). Click the same note again for ♯, then ♭, then back. Scroll sideways on small screens.',
+      dk: { passing: 'passing tone', neighbour: 'neighbour tone', cambiata: 'nota cambiata' }, dInfo: 'info', dOk: 'dissonance allowed',
       cf: 'Cantus firmus', cp: 'Counterpoint', clean: '✓ No errors, no warnings.',
       okWarn: (w) => '✓ No errors · ' + w + (w === 1 ? ' warning' : ' warnings') + '.',
       bad: (e, w) => '✗ ' + e + (e === 1 ? ' error' : ' errors') + ', ' + w + (w === 1 ? ' warning' : ' warnings') + '.',
@@ -927,12 +1237,14 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       composed: (n, ex, s) => 'Composer: ' + n + ' error-free counterpoints exist for this cantus and side' + (ex ? '' : ' (beam search: the line is beam-ranked, best is heuristic)') + '; shown is the best by style score (' + s + ').',
       switchedW: 'No line with two half notes in the penultimate bar — Fux’s whole note works.', switchedH: 'No line with a whole note in the penultimate bar — two half notes work.',
       edited: 'Edited by you.', cleared: 'Started over: a simple default line (octaves; in 2nd species with a sixth on each weak beat) — fix it note by note.',
-      about: 'Rules: textbook first- and second-species sets after J. J. Fux, Gradus ad Parnassum (1725). Only the dorian cantus is Fux’s own; the others are generated. A Playbot experiment.' },
-    de: { sub: 'erste Gattung nach Fux', sub2: 'zweite Gattung nach Fux', species: 'Gattung', sp1: '1. Gattung', sp2: '2. Gattung', rest: 'mit halber Pause beginnen', penult: 'Vorletzter Takt als ganze Note', composing: 'komponiere…', bar: 'Takt', weak: '(unbetont)',
+      about: 'Rules: textbook first-, second- and third-species sets after J. J. Fux, Gradus ad Parnassum (1725). Only the dorian cantus is Fux’s own; the others are generated. A Playbot experiment.' },
+    de: { sub: 'erste Gattung nach Fux', sub2: 'zweite Gattung nach Fux', species: 'Gattung', sp1: '1. Gattung', sp2: '2. Gattung', sp3: '3. Gattung', sub3: 'dritte Gattung nach Fux', quarter: 'Viertel', rest: 'mit Pause beginnen', penult: 'Vorletzter Takt als ganze Note', composing: 'komponiere…', bar: 'Takt', weak: '(unbetont)',
       none: 'Komponist: Für diesen Cantus und diese Lage gibt es nach diesen Regeln keinen fehlerfreien Kontrapunkt (siehe PLAN.md) — gezeigt wird eine einfache Grundlinie.', cantus: 'Cantus', seed: 'Seed', side: 'Kontrapunkt', above: 'oben', below: 'unten',
       compose: 'Komponieren', clear: 'Neu beginnen', play: '▶ Abspielen', stop: '■ Stopp', lang: 'English', fux: 'Fux · dorisch (D)',
       gen: (m, f) => m + ' (' + f + ') · generiert', noCantus: 'Für diesen Seed gibt es keinen Cantus — bitte einen anderen versuchen.',
       hint: 'Klicke oder tippe im Kontrapunkt-System auf eine Position, um dort eine Note zu setzen (in der 2. Gattung jede Halbe, auch unbetonte). Nochmals auf dieselbe Note: ♯, dann ♭, dann zurück.',
+      hint3: 'Klicke oder tippe im Kontrapunkt-System auf eine Position, um dort ein Viertel zu setzen (vier pro Takt). Nochmals auf dieselbe Note: ♯, dann ♭, dann zurück. Auf kleinen Bildschirmen seitlich scrollen.',
+      dk: { passing: 'Durchgang', neighbour: 'Nebennote', cambiata: 'Nota cambiata' }, dInfo: 'Info', dOk: 'Dissonanz erlaubt',
       cf: 'Cantus firmus', cp: 'Kontrapunkt', clean: '✓ Keine Fehler, keine Warnungen.',
       okWarn: (w) => '✓ Keine Fehler · ' + w + (w === 1 ? ' Warnung' : ' Warnungen') + '.',
       bad: (e, w) => '✗ ' + e + ' Fehler, ' + w + (w === 1 ? ' Warnung' : ' Warnungen') + '.',
@@ -940,26 +1252,31 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       composed: (n, ex, s) => 'Komponist: Für diesen Cantus und diese Lage gibt es ' + n + ' fehlerfreie Kontrapunkte' + (ex ? '' : ' (Beam-Suche: Linie per Beam gerankt, Bestwert heuristisch)') + '; gezeigt wird der beste nach Stil-Punkten (' + s + ').',
       switchedW: 'Keine Linie mit zwei Halben im vorletzten Takt — die ganze Note nach Fux geht.', switchedH: 'Keine Linie mit ganzer Note im vorletzten Takt — zwei Halbe gehen.',
       edited: 'Von dir bearbeitet.', cleared: 'Neu begonnen: eine einfache Grundlinie (Oktaven, in der 2. Gattung mit einer Sexte auf jeder unbetonten Zählzeit) — verbessere sie Note für Note.',
-      about: 'Regeln: Lehrbuch-Regelsätze der ersten und zweiten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
+      about: 'Regeln: Lehrbuch-Regelsätze der ersten, zweiten und dritten Gattung nach J. J. Fux, Gradus ad Parnassum (1725). Nur der dorische Cantus stammt von Fux selbst, die anderen sind generiert. Ein Playbot-Experiment.' },
   };
   let lang = 'en';
   try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* ignore */ }
   const t = () => T[lang];
   const fmt = (n) => n.toLocaleString(lang === 'de' ? 'de-CH' : 'en-US');
+  const fmtCount = (c) => { // exact below 10^9, else «≈ 1.5 × 10^19» (de-CH decimal comma)
+    const str = String(c); if (str.length <= 9) return fmt(Number(c));
+    const e = str.length - 1; let m = Math.round(Number(str.slice(0, 3)) / 10) / 10; let ee = e; if (m >= 10) { m /= 10; ee++; }
+    return '≈ ' + m.toFixed(1).replace('.', lang === 'de' ? ',' : '.') + ' × 10^' + ee;
+  };
   const modeName = (m) => { const s = lang === 'de' ? E.MODE_DE[m] : m; return s[0].toUpperCase() + s.slice(1); };
 
   const S = { cantus: null, mode: 'dorian', final: 'D', cpAbove: true, cp: [], info: '', infoKey: null, playing: null, species: 1, rest: true, penult: false };
   let saved = null; try { saved = localStorage.getItem('playbot-kp-species'); } catch (e) { /* */ }
-  if (saved === '2') S.species = 2;
+  if (saved === '2' || saved === '3') S.species = +saved;
   try { S.penult = localStorage.getItem('playbot-kp-penult') === '1'; } catch (e) { /* */ }
-  const sp2 = () => S.species === 2;
+  const sp2 = () => S.species === 2, sp3 = () => S.species === 3, multi = () => S.species > 1;
   const pw = () => sp2() && S.penult; // whole-note penultimate bar (cp length 2n-2)
-  const cpLen = () => (S.cantus ? (sp2() ? 2 * S.cantus.length - (S.penult ? 2 : 1) : S.cantus.length) : 0);
+  const cpLen = () => (S.cantus ? (sp3() ? 4 * S.cantus.length - 3 : sp2() ? 2 * S.cantus.length - (S.penult ? 2 : 1) : S.cantus.length) : 0);
   const isR = (x) => x == null || x === 'R';
   const wStart = () => 2 * S.cantus.length - 4; // index of the whole-note penultimate (when pw())
-  const cfIdx = (p) => (!sp2() ? p : pw() && p >= wStart() ? p - wStart() + S.cantus.length - 2 : p >> 1); // bar of cp slot
-  const isDown = (p) => !sp2() || (pw() && p >= wStart()) || p % 2 === 0;
-  const isWholeSlot = (p) => !sp2() || p === S.cp.length - 1 || (pw() && p === wStart());
+  const cfIdx = (p) => (sp3() ? p >> 2 : !sp2() ? p : pw() && p >= wStart() ? p - wStart() + S.cantus.length - 2 : p >> 1); // bar of cp slot
+  const isDown = (p) => (sp3() ? (p & 3) === 0 : !sp2() || (pw() && p >= wStart()) || p % 2 === 0);
+  const isWholeSlot = (p) => (sp3() ? p === S.cp.length - 1 : !sp2() || p === S.cp.length - 1 || (pw() && p === wStart()));
 
   // ---- cantus + composing ----
   function loadCantus() {
@@ -983,7 +1300,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   function composeNow() {
     const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, k: 1 };
     const run = (whole) => K2.compose2(S.cantus, Object.assign({ rest: S.rest, penultWhole: whole }, o));
-    let r = sp2() ? run(S.penult) : K.compose(S.cantus, o), switched = null;
+    let r = sp3() ? K3.compose3(S.cantus, Object.assign({ rest: S.rest }, o)) : sp2() ? run(S.penult) : K.compose(S.cantus, o), switched = null;
     if (sp2() && !r.solutions.length) { // try the other penultimate shape
       const r2 = run(!S.penult);
       if (r2.solutions.length) { r = r2; S.penult = !S.penult; savePenult(); switched = S.penult ? 'switchedW' : 'switchedH'; }
@@ -1008,8 +1325,12 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   function shiftOct(n, d) { const p = E.parse(n); return E.fromStepMidi(p.step + 7 * d, p.midi + 12 * d); }
   function defaultCp() {
     const d = S.cpAbove ? 1 : -1;
-    if (!sp2()) return S.cantus.map((n) => shiftOct(n, d));
+    if (!multi()) return S.cantus.map((n) => shiftOct(n, d));
     const out = [], n = S.cantus.length;
+    if (sp3()) { // octave, sixth, octave, sixth in each bar
+      for (let i = 0; i < n - 1; i++) { const o = E.parse(shiftOct(S.cantus[i], d)), six = modeNoteAt(o.step + (S.cpAbove ? -2 : 2), 0); out.push(o.name, six, o.name, six); }
+      out.push(shiftOct(S.cantus[n - 1], d)); if (S.rest) out[0] = 'R'; return out;
+    }
     for (let i = 0; i < n - 1; i++) {
       const o = E.parse(shiftOct(S.cantus[i], d));
       if (S.penult && i === n - 2) { out.push(o.name); continue; } // whole-note penultimate
@@ -1022,7 +1343,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   function clearCp() { if (!S.cantus) return; S.cp = defaultCp(); S.infoKey = ['cleared']; render(); }
   function toggleRest() {
     S.rest = $('restChk').checked;
-    if (sp2() && S.cantus && S.cp.length === cpLen()) { S.cp[0] = S.rest ? 'R' : shiftOct(S.cantus[0], S.cpAbove ? 1 : -1); S.infoKey = ['edited']; }
+    if (multi() && S.cantus && S.cp.length === cpLen()) { S.cp[0] = S.rest ? 'R' : shiftOct(S.cantus[0], S.cpAbove ? 1 : -1); S.infoKey = ['edited']; }
     render();
   }
 
@@ -1040,7 +1361,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       acc = d === 0 ? 1 : d === 1 ? -1 : 0;
     }
     S.cp[i] = modeNoteAt(step, acc);
-    if (sp2() && i === 0) { S.rest = false; $('restChk').checked = false; }
+    if (multi() && i === 0) { S.rest = false; $('restChk').checked = false; }
     S.infoKey = ['edited']; render();
   }
 
@@ -1048,8 +1369,9 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   const NS = 'http://www.w3.org/2000/svg';
   const LS = 5, COL = 58, BAR = 92, X0 = 74; // half line spacing, column width (1st sp.), bar width (2nd sp.), first note x
   const CLEF = { treble: { bottom: 30, glyph: '\u{1D11E}' }, bass: { bottom: 18, glyph: '\u{1D122}' } };
-  const xCf = (i) => X0 + i * (sp2() ? BAR : COL);
-  const xCp = (p) => (sp2() ? X0 + cfIdx(p) * BAR + (isDown(p) ? 0 : BAR / 2) : X0 + p * COL);
+  const BAR3 = 104, Q3 = BAR3 / 4; // 3rd species: bar width, quarter spacing (compact for mobile; the staff scrolls)
+  const xCf = (i) => X0 + i * (sp3() ? BAR3 : sp2() ? BAR : COL);
+  const xCp = (p) => (sp3() ? X0 + (p >> 2) * BAR3 + (p & 3) * Q3 : sp2() ? X0 + cfIdx(p) * BAR + (isDown(p) ? 0 : BAR / 2) : X0 + p * COL);
   function el(tag, attrs, parent, text) {
     const e = document.createElementNS(NS, tag);
     for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -1061,12 +1383,12 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     const n = S.cantus ? S.cantus.length : 0;
     if (!n || S.cp.length !== cpLen()) return null;
     const o = { mode: S.mode, final: S.final, cpAbove: S.cpAbove, penultWhole: S.penult };
-    return sp2() ? K2.checkSecondSpecies(S.cantus, S.cp, o) : E.checkFirstSpecies(S.cantus, S.cp, o);
+    return sp3() ? K3.checkThirdSpecies(S.cantus, S.cp, o) : sp2() ? K2.checkSecondSpecies(S.cantus, S.cp, o) : E.checkFirstSpecies(S.cantus, S.cp, o);
   }
   function render() {
     const L = t(), svg = $('staff');
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    const n = S.cantus ? S.cantus.length : 0, two = sp2();
+    const n = S.cantus ? S.cantus.length : 0, two = multi(), three = sp3(), BW = three ? BAR3 : BAR;
     const res = check();
     const mark = { cp: {}, cf: {} };
     if (res) for (const x of res.issues) for (const v of (x.voice === 'both' ? ['cp', 'cf'] : [x.voice === 'cf' ? 'cf' : 'cp'])) {
@@ -1075,7 +1397,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     }
     const cpV = { key: 'cp', notes: S.cp, x: xCp }, cfV = { key: 'cf', notes: S.cantus || [], x: xCf };
     const upper = S.cpAbove ? cpV : cfV, lower = S.cpAbove ? cfV : cpV;
-    const W = (two ? X0 + Math.max(n - 1, 0) * BAR + 56 : X0 + Math.max(n, 1) * COL + 20);
+    const W = (two ? X0 + Math.max(n - 1, 0) * BW + 56 : X0 + Math.max(n, 1) * COL + 20);
     let y = 8; const staves = [];
     for (const v of [upper, lower]) {
       const steps = v.notes.filter((x) => !isR(x)).map((x) => E.parse(x).step);
@@ -1089,7 +1411,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + y); svg.setAttribute('width', W); svg.setAttribute('height', y);
     el('rect', { x: 0, y: 0, width: W, height: y, fill: '#1b2028', rx: 8 }, svg);
     if (S.playing != null) el('rect', { x: S.playing.x - S.playing.w / 2, y: 2, width: S.playing.w, height: y - 4, fill: '#2c3a36', rx: 6 }, svg);
-    const span = two ? BAR : COL, barX = (i) => xCf(i) - (two ? 22 : span / 2);
+    const span = two ? BW : COL, barX = (i) => xCf(i) - (three ? 13 : two ? 22 : span / 2);
     for (const st of staves) {
       const isCp = st.v.key === 'cp';
       for (let k = 0; k < 5; k++) el('line', { x1: 10, x2: W - 10, y1: st.topY + k * 2 * LS, y2: st.topY + k * 2 * LS, stroke: '#6f7b8a', 'stroke-width': 1 }, svg);
@@ -1102,8 +1424,9 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
       el('text', { x: W - 12, y: st.topY - 6, fill: isCp ? '#7fb8a4' : '#9fb3d1', 'font-size': 11, 'text-anchor': 'end' }, svg, isCp ? L.cp : L.cf);
       st.v.notes.forEach((nm, i) => {
         const cx = st.v.x(i);
-        if (isR(nm)) { // half rest: block sitting on the middle line
+        if (isR(nm)) { // half rest: block sitting on the middle line; 3rd species: quarter rest zig-zag
           const my = st.yOf(st.b + 4);
+          if (three) { el('path', { d: `M${cx - 3} ${my - 15} l6 7 l-5 6 l6 7 c-6 -3 -9 1 -4 7`, fill: 'none', stroke: '#cfe8de', 'stroke-width': 2.2, 'stroke-linejoin': 'round', class: 'rest qrest' }, svg); return; }
           el('rect', { x: cx - 7, y: my - 5, width: 14, height: 5, fill: '#cfe8de', class: 'rest' }, svg);
           el('line', { x1: cx - 10, x2: cx + 10, y1: my, y2: my, stroke: '#cfe8de', 'stroke-width': 1.5 }, svg);
           return;
@@ -1112,9 +1435,13 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
         const sev = mark[st.v.key][i], col = sev === 'error' ? '#ff6b6b' : sev === 'warning' ? '#f0b35a' : isCp ? '#cfe8de' : '#c9d6ea';
         for (let s = st.b - 2; s >= p.step; s -= 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
         for (let s = st.b + 10; s <= p.step; s += 2) el('line', { x1: cx - 12, x2: cx + 12, y1: st.yOf(s), y2: st.yOf(s), stroke: '#6f7b8a' }, svg);
-        const half = two && isCp && !isWholeSlot(i);
-        const g = el('g', { class: 'note' + (half ? ' half' : ''), 'data-voice': st.v.key, 'data-i': i, 'data-sev': sev || '' }, svg);
-        if (half) {
+        const quart = three && isCp && !isWholeSlot(i), half = two && !three && isCp && !isWholeSlot(i);
+        const g = el('g', { class: 'note' + (half ? ' half' : '') + (quart ? ' quarter' : ''), 'data-voice': st.v.key, 'data-i': i, 'data-sev': sev || '' }, svg);
+        if (quart) { // filled head + stem
+          el('ellipse', { cx, cy, rx: 5.8, ry: 4.3, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
+          const down = p.step >= st.b + 4, sx = down ? cx - 5.3 : cx + 5.3;
+          el('line', { x1: sx, x2: sx, y1: cy + (down ? 1 : -1), y2: cy + (down ? 30 : -30), stroke: col, 'stroke-width': 1.3 }, g);
+        } else if (half) {
           el('ellipse', { cx, cy, rx: 6.6, ry: 4.8, fill: col, transform: `rotate(-20 ${cx} ${cy})` }, g);
           el('ellipse', { cx, cy, rx: 4.6, ry: 2.2, fill: '#1b2028', transform: `rotate(-20 ${cx} ${cy})` }, g);
           const down = p.step >= st.b + 4, sx = down ? cx - 6.1 : cx + 6.1;
@@ -1124,7 +1451,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
           el('ellipse', { cx, cy, rx: 3.6, ry: 2.6, fill: '#1b2028', transform: `rotate(-50 ${cx} ${cy})` }, g);
         }
         const acc = p.midi - E.parse(nm.replace(/[#b]+/, '')).midi;
-        if (acc) el('text', { x: cx - 18, y: cy + 5, fill: col, 'font-size': 16, 'text-anchor': 'middle' }, svg, acc > 0 ? '♯'.repeat(acc) : '♭'.repeat(-acc));
+        if (acc) el('text', { x: cx - (quart ? 12 : 18), y: cy + 5, fill: col, 'font-size': 16, 'text-anchor': 'middle' }, svg, acc > 0 ? '♯'.repeat(acc) : '♭'.repeat(-acc));
       });
       if (isCp && n) { // click layer: nearest slot (weak beats too in 2nd species)
         const L2 = cpLen();
@@ -1138,18 +1465,24 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
         });
       }
     }
+    const dk = {}; // 3rd species: kind of each weak-beat dissonance (passing / neighbour / cambiata)
+    if (three && res && S.cp.length === cpLen()) {
+      const P = S.cp.map((x) => (isR(x) ? null : E.parse(x))), mv = (a, b) => (P[a] && P[b] ? E.interval(P[a], P[b]) : null);
+      S.cp.forEach((c, p) => { if (!P[p] || !(p & 3) || p === S.cp.length - 1) return; const iv = E.harmonic(S.cantus[p >> 2], c);
+        if (E.isConsonant(iv)) return; const k = K3.dissKind(p & 3, mv(p - 1, p), mv(p, p + 1), mv(p + 1, p + 2)); if (k !== 'bad') dk[p] = k; });
+    }
     // interval numbers between the staves, one per counterpoint note
     if (n && S.cp.length === cpLen()) {
       const iy = staves[0].y1 + 16;
       S.cp.forEach((c, p) => {
         if (isR(c)) return;
         const iv = E.harmonic(S.cantus[cfIdx(p)], c);
-        el('text', { x: xCp(p), y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : '#ff6b6b', 'font-size': 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
+        el('text', { x: xCp(p), y: iy, fill: E.isConsonant(iv) ? '#8a96a6' : (dk[p] && dk[p] !== 'neighbour' ? '#f0d37a' : dk[p] === 'neighbour' ? '#f0b35a' : '#ff6b6b'), 'font-size': three ? 10.5 : 13, 'text-anchor': 'middle', class: 'iv' }, svg, String(iv.number));
       });
     }
     // texts
     const k = S.infoKey;
-    $('info').textContent = S.busy ? L.composing : !k ? '' : k[0] === 'composed' ? (k[4] ? L[k[4]] + ' ' : '') + L.composed(fmt(k[1]), k[2], k[3].toFixed(2)) : L[k[0]];
+    $('info').textContent = S.busy ? L.composing : !k ? '' : k[0] === 'composed' ? (k[4] ? L[k[4]] + ' ' : '') + L.composed(fmtCount(k[1]), k[2], k[3].toFixed(2)) : L[k[0]];
     const ul = $('issues'); ul.innerHTML = '';
     if (!res) { $('verdict').textContent = ''; return; }
     $('verdict').innerHTML = '';
@@ -1160,9 +1493,21 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     for (const x of res.issues) {
       const li = document.createElement('li'); li.className = x.severity === 'error' ? 'e' : 'w';
       const b = document.createElement('b');
-      const where = two ? L.bar + ' ' + ((x.bar != null ? x.bar : cfIdx(x.index)) + 1) + ((x.weak != null ? x.weak : !isDown(x.index)) ? ' ' + L.weak : '') : L.note + ' ' + (x.index + 1);
+      const where = three ? L.bar + ' ' + (x.bar + 1) + (x.beat ? ', ' + L.quarter + ' ' + (x.beat + 1) : '') : two ? L.bar + ' ' + ((x.bar != null ? x.bar : cfIdx(x.index)) + 1) + ((x.weak != null ? x.weak : !isDown(x.index)) ? ' ' + L.weak : '') : L.note + ' ' + (x.index + 1);
       b.textContent = (x.severity === 'error' ? L.err : L.warn) + ' · ' + where + ': ';
       li.appendChild(b); li.appendChild(document.createTextNode(lang === 'de' ? x.de : x.en)); ul.appendChild(li);
+    }
+    for (const p of Object.keys(dk).map(Number)) { // allowed dissonance figures (neighbour also shows as a checker warning)
+      if (dk[p] !== 'cambiata') continue;
+      const li = document.createElement('li'); li.className = 'i'; const b = document.createElement('b');
+      b.textContent = L.dInfo + ' · ' + L.bar + ' ' + ((p >> 2) + 1) + ', ' + L.quarter + ' ' + ((p & 3) + 1) + ': ';
+      li.appendChild(b); li.appendChild(document.createTextNode(L.dk[dk[p]] + ' (' + L.dOk + ')')); ul.appendChild(li);
+    }
+    const pass = Object.keys(dk).map(Number).filter((p) => dk[p] === 'passing'); // passing tones: one summary line
+    if (pass.length) {
+      const li = document.createElement('li'); li.className = 'i'; const b = document.createElement('b');
+      b.textContent = L.dInfo + ' · ' + pass.length + ' × ' + L.dk.passing + ': ';
+      li.appendChild(b); li.appendChild(document.createTextNode(pass.map((p) => ((p >> 2) + 1) + '/' + ((p & 3) + 1)).join(', ') + ' (' + L.bar + '/' + L.quarter + ', ' + L.dOk + ')')); ul.appendChild(li);
     }
   }
 
@@ -1174,7 +1519,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     if (!S.cantus || S.cp.length !== cpLen()) return;
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
-    const d = 0.8, h = sp2() ? 0.4 : 0.8, t0 = actx.currentTime + 0.08;
+    const d = 0.8, h = sp3() ? 0.2 : sp2() ? 0.4 : 0.8, t0 = actx.currentTime + 0.08;
     const master = actx.createGain(); master.gain.value = 0.18; master.connect(actx.destination);
     const tone = (nm, type, s, dur) => {
       const f = 440 * Math.pow(2, (E.parse(nm).midi - 69) / 12), o = actx.createOscillator(), g = actx.createGain();
@@ -1184,9 +1529,9 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
     };
     S.cantus.forEach((c, i) => tone(c, 'sine', t0 + i * d, d));
     S.cp.forEach((c, p) => {
-      const whole = isWholeSlot(p), dur = whole ? d : h, st = cfIdx(p) * d + (isDown(p) ? 0 : h);
+      const whole = isWholeSlot(p), dur = whole ? d : h, st = cfIdx(p) * d + (sp3() ? (p & 3) * h : isDown(p) ? 0 : h);
       if (!isR(c)) tone(c, 'triangle', t0 + st, dur);
-      timers.push(setTimeout(() => { S.playing = { x: xCp(p), w: (sp2() && !whole ? BAR / 2 : sp2() ? BAR : COL) - 8 }; render(); }, (0.08 + st) * 1000));
+      timers.push(setTimeout(() => { S.playing = { x: xCp(p), w: (sp3() ? (whole ? BAR3 : Q3) : sp2() && !whole ? BAR / 2 : sp2() ? BAR : COL) - (sp3() && !whole ? 3 : 8) }; render(); }, (0.08 + st) * 1000));
     });
     timers.push(setTimeout(() => { timers = []; nodes = []; S.playing = null; $('playBtn').textContent = t().play; render(); }, (0.1 + S.cantus.length * d) * 1000));
     $('playBtn').textContent = t().stop;
@@ -1195,11 +1540,11 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   // ---- UI text ----
   function applyLang() {
     const L = t(); document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
-    $('sub').textContent = sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2;
-    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = sp2() ? '' : 'none'; $('restChk').checked = S.rest; $('penultWrap').style.display = sp2() ? '' : 'none'; $('penultChk').checked = S.penult; $('lPenult').textContent = L.penult; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
+    $('sub').textContent = sp3() ? L.sub3 : sp2() ? L.sub2 : L.sub; $('lSpecies').textContent = L.species; $('species').options[0].textContent = L.sp1; $('species').options[1].textContent = L.sp2; $('species').options[2].textContent = L.sp3;
+    $('lRest').textContent = L.rest; $('species').value = String(S.species); $('restWrap').style.display = multi() ? '' : 'none'; $('restChk').checked = S.rest; $('penultWrap').style.display = sp2() ? '' : 'none'; $('penultChk').checked = S.penult; $('lPenult').textContent = L.penult; $('lCantus').textContent = L.cantus; $('lSeed').textContent = L.seed; $('lSide').textContent = L.side;
     $('side').options[0].textContent = L.above; $('side').options[1].textContent = L.below;
     $('composeBtn').textContent = L.compose; $('clearBtn').textContent = L.clear; $('playBtn').textContent = S.playing != null ? L.stop : L.play;
-    $('langBtn').textContent = L.lang; $('hint').textContent = L.hint; $('about').textContent = L.about;
+    $('langBtn').textContent = L.lang; $('hint').textContent = sp3() ? L.hint3 : L.hint; $('about').textContent = L.about;
     const sel = $('cantusSel'), cur = sel.value || 'fux'; sel.innerHTML = '';
     const add = (v, txt) => { const o = document.createElement('option'); o.value = v; o.textContent = txt; sel.appendChild(o); };
     add('fux', L.fux);
@@ -1211,7 +1556,7 @@ module.exports = { RULES2, checkSecondSpecies, formatReport2, makeSearch2, compo
   $('cantusSel').addEventListener('change', loadCantus);
   $('seed').addEventListener('change', loadCantus);
   $('side').addEventListener('change', loadCantus);
-  $('species').addEventListener('change', () => { if (S.playing != null || timers.length) stop(); S.species = $('species').value === '2' ? 2 : 1; try { localStorage.setItem('playbot-kp-species', String(S.species)); } catch (e) { /* */ } applyLang(); compose(); });
+  $('species').addEventListener('change', () => { if (S.playing != null || timers.length) stop(); S.species = +$('species').value || 1; try { localStorage.setItem('playbot-kp-species', String(S.species)); } catch (e) { /* */ } applyLang(); compose(); });
   $('restChk').addEventListener('change', toggleRest);
   $('penultChk').addEventListener('change', togglePenult);
   $('composeBtn').addEventListener('click', compose);
