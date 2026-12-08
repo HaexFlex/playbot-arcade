@@ -78,7 +78,7 @@ sup.cm { font-size:.65rem; font-style:normal; color:var(--acc2); margin-left:.1r
 #deriv .arr { opacity:.6; }
 #deriv b { color:#f3c58a; }
 /* puzzle mode */
-body.pz #secRules, body.pz #secTime, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secLaws, body.pz #secWaves, body.pz #deriv { display:none; }
+body.pz #secRules, body.pz #secTime, body.pz #secCog, body.pz #secForms, body.pz #secBot, body.pz #secLaws, body.pz #secLab, body.pz #secWaves, body.pz #deriv { display:none; }
 body:not(.pz) #secPuzzle { display:none; }
 body.pz { padding-bottom:2rem; }
 #secPuzzle { grid-row:1; }
@@ -193,6 +193,7 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
 #lawsOut .hit { color:#1b7a3a; } #lawsOut .miss { color:#b8601a; } #lawsOut li.hit strong { color:#1b7a3a; } #lawsOut li.miss strong { color:#b8601a; }
 .lqOpts { display:flex; flex-direction:column; gap:.3rem; margin:.4rem 0; } .lqBtn { text-align:left; padding:.4rem .6rem; border:1px solid #bbb; border-radius:6px; background:#fff; cursor:pointer; font-size:.95rem; } .lqBtn.on { border-color:#555; } .lqBtn.right { background:#e3f4e1; border-color:#4a9a45; } .lqBtn.wrong { background:#fbe3e1; border-color:#c0504a; } .lqBtn:disabled { cursor:default; color:inherit; } .lqBtn small { color:#666; }
 .oqAlt { color:#999; font-size:.85rem; } .oqRules li { margin:.15rem 0; }
+#labRules { width:100%; box-sizing:border-box; font-size:1rem; padding:.4rem; } #labErr { color:#b3261e; font-size:.85rem; } #labTab tr { cursor:pointer; } #labTab tr.hit td.yours { color:#1b7a3a; } #labTab tr.miss td.yours { color:#b3261e; } #labTab tr.nc { color:#aaa; } #labTab tr.sel { background:#fff4d6; } .labWrap { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:.8rem; } @media (max-width:700px) { .labWrap { grid-template-columns:1fr; } }
 .lawsGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:.6rem; } .lawsLang { border:1px solid #ddd; border-radius:6px; padding:.4rem .6rem; } .lawsMissed { font-size:.8rem; color:#777; } .lawsSum { font-weight:600; } #lawsRun { font-size:1rem; padding:.4rem .8rem; cursor:pointer; }
 .toprow { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 </style>
@@ -260,6 +261,15 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
     <div class="meta" data-t="lawsIntro"></div>
     <div class="toprow"><button id="lawsRun" type="button"></button></div>
     <div id="lawsOut"></div>
+  </section>
+  <section class="wide" id="secLab">
+    <h2 data-t="labH"></h2>
+    <div class="meta" data-t="labIntro"></div>
+    <div class="toprow"><label><span data-t="labLang"></span> <select id="labLang"></select></label> <button id="labEx" type="button" data-t="labExample"></button> <button id="labClr" type="button" data-t="labClear"></button></div>
+    <textarea id="labRules" class="ipa" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="p t k → b d g / V_V"></textarea>
+    <div id="labErr"></div>
+    <div id="labScore" class="score"></div>
+    <div class="labWrap"><div class="scroll"><table id="labTab"></table></div><div id="labSteps"></div></div>
   </section>
   <section class="wide" id="secCog">
     <h2 data-t="cognates"></h2>
@@ -354,6 +364,7 @@ function withFeatures(sym, change) {
 // A "cond" is: '#' (word edge), 'V', 'C', 'C*' (zero or more consonants), or a feature object
 // whose values may be a single value or an array of allowed values (e.g. {manner:['stop','affr']}).
 function segMatches(sym, cond) {
+  if (cond && cond.sym) return cond.sym.includes(sym); // 13a lab rules: explicit sound sets
   if (cond === 'V') return isV(sym);
   if (cond === 'C') return isC(sym);
   const f = SEG[sym]; if (!f) return false;
@@ -3307,6 +3318,59 @@ if (require.main === module && process.argv[2] === 'order') {
 }
 
 globalThis.SprachbaumLawPuzzle=module.exports;})();
+(function(){var module={exports:{}},exports=module.exports;var require=function(n){n=n.replace(/^[.][/]/,"").replace(/[.]js$/,"");return n==="engine"?globalThis.Sprachbaum:n==="solver"?globalThis.SprachbaumSolver:n==="rules-induce"?globalThis.SprachbaumLaws:n==="proto-loop"?globalThis.SprachbaumLoop:null;};require.main=null;var process={env:{},argv:[]};
+'use strict';
+// Step 13a (2026-12-08): «Lautwandel-Werkstatt» / sound-change lab. Parse a small rule notation into engine rule objects.
+//   [stressed|unstressed] LHS → RHS [/ LEFT_RIGHT]   (also -> or >; // comment)
+//   LHS: segments «p t k», or classes V, C, Vː.  RHS: as many segments, one segment for all, ∅ (or 0) = loss,
+//        Vː (after V) = lengthen, V (after Vː) = shorten.
+//   LEFT/RIGHT: sequence of # V C C* segments or {i,e} sets, written together («VC_#») or with spaces inside {}.
+const E = require('./engine.js');
+const SYMS = Object.keys(E.SEG).sort((a, b) => b.length - a.length);
+const LONG = { a: 'aː', e: 'eː', i: 'iː', o: 'oː', u: 'uː' }; const SHORT = Object.fromEntries(Object.entries(LONG).map(([k, v]) => [v, k]));
+function tokEnv(s, err) { // returns list of conds
+  const out = []; let i = 0; s = s.replace(/\s+/g, '');
+  while (i < s.length) {
+    if (s[i] === '{') { const j = s.indexOf('}', i); if (j < 0) throw err('missing }'); const set = s.slice(i + 1, j).split(',').filter(Boolean); for (const x of set) if (!E.SEG[x] && x !== 'V' && x !== 'C') throw err('unknown sound «' + x + '»'); out.push({ sym: set }); i = j + 1; continue; }
+    if (s.startsWith('C*', i)) { out.push('C*'); i += 2; continue; }
+    if (s.startsWith('Vː', i) || s.startsWith('V:', i)) { out.push({ type: 'V', long: true }); i += 2; continue; }
+    if (s[i] === '#' || s[i] === 'V' || s[i] === 'C') { out.push(s[i]); i++; continue; }
+    const m = SYMS.find((x) => s.startsWith(x, i)); if (!m) throw err('unknown sound «' + s[i] + '»'); out.push({ sym: [m] }); i += m.length;
+  }
+  return out;
+}
+const norm = (t) => t.replace(/:/g, 'ː').replace(/->|>/g, '→').trim();
+function parseLine(line, n) {
+  const err = (m) => Object.assign(new Error((n ? 'line ' + n + ': ' : '') + m), { line: n });
+  let s = norm(line.replace(/\/\/.*$/, '')); if (!s) return null;
+  const rule = { id: 'lab', name: s, desc: s, left: [], right: [] };
+  const st = s.match(/^(unstressed|stressed|unbetont|betont)\s+/); if (st) { rule[st[1].startsWith('un') ? 'unstressedOnly' : 'stressedOnly'] = true; s = s.slice(st[0].length); }
+  const [main, env] = s.split('/').map((x) => x && x.trim()); const ar = main.split('→'); if (ar.length !== 2) throw err('need exactly one →');
+  const lhs = ar[0].trim().split(/\s+/).filter(Boolean), rhs = ar[1].trim().split(/\s+/).filter(Boolean); if (!lhs.length || !rhs.length) throw err('empty side');
+  const del = rhs.length === 1 && (rhs[0] === '∅' || rhs[0] === '0');
+  if (lhs.length === 1 && (lhs[0] === 'V' || lhs[0] === 'C' || lhs[0] === 'Vː')) {
+    const cls = lhs[0]; rule.target = cls === 'Vː' ? { type: 'V', long: true } : cls;
+    if (del) rule.change = 'delete';
+    else if (cls === 'V' && rhs[0] === 'Vː') rule.change = { map: Object.assign({}, LONG) };
+    else if (cls === 'Vː' && rhs[0] === 'V') rule.change = { map: Object.assign({}, SHORT) };
+    else if (rhs.length === 1 && E.SEG[rhs[0]]) { const all = SYMS.filter((x) => (cls === 'C' ? E.SEG[x].type === 'C' : E.SEG[x].type === 'V' && (cls === 'V' || E.SEG[x].long))); rule.change = { map: Object.fromEntries(all.map((x) => [x, rhs[0]])) }; }
+    else throw err('class ' + cls + ' can only become one sound, ∅' + (cls === 'V' ? ' or Vː' : cls === 'Vː' ? ' or V' : ''));
+  } else {
+    for (const x of lhs) if (!E.SEG[x]) throw err('unknown sound «' + x + '»');
+    rule.target = { sym: lhs };
+    if (del) rule.change = 'delete';
+    else { if (rhs.length !== 1 && rhs.length !== lhs.length) throw err('left has ' + lhs.length + ' sounds, right ' + rhs.length);
+      for (const x of rhs) if (!E.SEG[x]) throw err('unknown sound «' + x + '»');
+      rule.change = { map: Object.fromEntries(lhs.map((x, k) => [x, rhs.length === 1 ? rhs[0] : rhs[k]])) }; }
+  }
+  if (env) { const p = env.split('_'); if (p.length !== 2) throw err('environment needs exactly one _'); rule.left = tokEnv(p[0], err).reverse(); rule.right = tokEnv(p[1], err); }
+  if (rule.change === 'delete' && rule.target === 'V' || (rule.target && rule.target.type === 'V' && rule.change === 'delete')) rule.minVowels = 2; // never delete the last vowel
+  return rule;
+}
+function parseRules(text) { const rules = [], errors = []; text.split('\n').forEach((l, i) => { try { const r = parseLine(l, i + 1); if (r) rules.push(r); } catch (e) { errors.push(e.message); } }); return { rules, errors }; }
+module.exports = { parseLine, parseRules };
+
+globalThis.SprachbaumLab=module.exports;})();
 </script>
 <script>
 'use strict';
@@ -3404,6 +3468,12 @@ globalThis.SprachbaumLawPuzzle=module.exports;})();
     timeExp2: 'Warum das schiefgeht: Sprachlinien wandeln sich verschieden schnell (hier ×0.4 bis ×2 und mehr, mit Schüben), Lehnwörter sehen verwandt aus oder verdecken Verwandtes, und stabile Wörter (Zahlen, Körperteile) werden viel seltener ersetzt als normale, darum ist der gemeinsame Anteil keine saubere Uhr.',
     timeErr: (m, c) => `Diese Familie: Der Bot liegt pro Trennung im Median ${m} Jahre daneben` + (c != null ? ` (mit datierten Texten kalibriert: ${c} Jahre).` : '.'), timeNone: 'Keine Trennungen zu datieren.' });
   // 12c: sound-law panel strings (EN / de-CH)
+  Object.assign(T.en, { labH: 'Sound-change lab: write the laws yourself', labIntro: 'Pick a language and write sound laws, one per line, oldest first. They run on every proto word, and you see at once how close you get to the real words. Notation: p t k → b d g / V_V (between vowels) · V C = any vowel/consonant · # = word edge · C* = any number of consonants · {i,e} = one of these · ∅ = sound disappears · V → Vː / Vː → V = lengthen / shorten · «unstressed» or «stressed» in front. Stress is not counted.',
+    labLang: 'Language:', labExample: 'Example', labClear: 'Clear', labScore: (k, n) => `${k} of ${n} words right`, labNotInh: 'replaced or borrowed (not counted)', labMeaning: 'meaning', labYours: 'your laws', labReal: 'real word',
+    labSteps: (m) => `How your laws change «${m}»:`, labNoChange: 'none of your laws changes this word', labPerfect: '🎉 Every inherited word is right!', labTap: 'Tap a row to see your laws at work.' });
+  Object.assign(T.de, { labH: 'Lautwandel-Werkstatt: schreib die Gesetze selbst', labIntro: 'Wähle eine Sprache und schreib Lautgesetze, eines pro Zeile, das älteste zuerst. Sie laufen über jedes Urwort, und du siehst sofort, wie nah du an die echten Wörter kommst. Schreibweise: p t k → b d g / V_V (zwischen Vokalen) · V C = beliebiger Vokal/Konsonant · # = Wortrand · C* = beliebig viele Konsonanten · {i,e} = einer davon · ∅ = Laut fällt weg · V → Vː / Vː → V = dehnen / kürzen · «unstressed» (unbetont) oder «stressed» (betont) davor. Die Betonung zählt nicht.',
+    labLang: 'Sprache:', labExample: 'Beispiel', labClear: 'Leeren', labScore: (k, n) => `${k} von ${n} Wörtern richtig`, labNotInh: 'ersetzt oder entlehnt (zählt nicht)', labMeaning: 'Bedeutung', labYours: 'deine Gesetze', labReal: 'echtes Wort',
+    labSteps: (m) => `So verändern deine Gesetze «${m}»:`, labNoChange: 'keines deiner Gesetze verändert dieses Wort', labPerfect: '🎉 Alle geerbten Wörter stimmen!', labTap: 'Tipp auf eine Zeile, dann siehst du deine Gesetze bei der Arbeit.' });
   Object.assign(T.en, { lawsH: 'Sound laws: the bot works out the rules', lawsIntro: 'Real linguists do not stop at guessing proto words. They write down the sound laws that turn each proto word into the daughter words, use those laws to correct their guesses, and go round again. Press the button and the bot does the same (takes a few seconds).',
     lawsRun: '▶ Let the bot find the sound laws', lawsBusy: 'The bot is working …', lawsAgain: '↻ Run again',
     lawsSum: (a, b, n, r) => 'Proto words exactly right: ' + a + '/' + n + ' from the word comparison alone → ' + b + '/' + n + ' after the bot ran its own sound laws backwards (' + r + ' round' + (r === 1 ? '' : 's') + ').',
@@ -3470,7 +3540,7 @@ globalThis.SprachbaumLawPuzzle=module.exports;})();
     renderAll();
     if (puzzleMeaning || mode === 'puzzle') setMode('puzzle', typeof puzzleMeaning === 'string' ? puzzleMeaning : null);
   }
-  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); renderLaws(); renderTime(); if (mode === 'puzzle') renderPuzzle(); }
+  function renderAll() { renderTree(); renderRules(); renderWaves(); renderTable(); renderDeriv(pinned); renderForms(); renderBot(); renderLaws(); renderLab(); renderTime(); if (mode === 'puzzle') renderPuzzle(); }
 
 
 
@@ -3711,6 +3781,35 @@ globalThis.SprachbaumLawPuzzle=module.exports;})();
       grid.append(box);
     });
     out.append(grid);
+  }
+  // step 13b: sound-change lab — the player writes laws in lab.js notation (inlined as SprachbaumLab), live comparison with a real daughter
+  let labLeaf = null, labPick = null, labTimer = 0;
+  function renderLab() {
+    const sec = $('secLab'); const LAB = window.SprachbaumLab; if (!sec) return; if (!LAB || !fam) { sec.style.display = 'none'; return; } sec.style.display = '';
+    const leaves = E.leavesOf(fam.tree); if (!leaves.some((l) => l.id === labLeaf)) { labLeaf = leaves[0].id; labPick = null; }
+    const sel = $('labLang'), ta = $('labRules'); const skey = () => 'sprachbaum-lab-' + fam.seed + '-' + labLeaf;
+    if (sel._fam !== fam) { sel._fam = fam; sel.textContent = ''; for (const l of leaves) { const o = el('option', null, l.name); o.value = l.id; sel.append(o); } sel.value = labLeaf; try { ta.value = localStorage.getItem(skey()) || ''; } catch (e) { ta.value = ''; } }
+    if (!sel._on) { sel._on = true;
+      sel.addEventListener('change', () => { labLeaf = sel.value; labPick = null; try { ta.value = localStorage.getItem(skey()) || ''; } catch (e) { ta.value = ''; } renderLab(); });
+      ta.addEventListener('input', () => { try { localStorage.setItem(skey(), ta.value); } catch (e) { /* no storage */ } clearTimeout(labTimer); labTimer = setTimeout(renderLab, 200); });
+      $('labEx').addEventListener('click', () => { ta.value = 'p t k → b d g / V_V\nunstressed a e o → ə / VC_#\ns → h / #_V'; ta.dispatchEvent(new Event('input')); });
+      $('labClr').addEventListener('click', () => { ta.value = ''; ta.dispatchEvent(new Event('input')); }); }
+    const lf = leaves.find((l) => l.id === labLeaf); const P = fam.tree.lexicon; const { rules, errors } = LAB.parseRules(ta.value);
+    const er = $('labErr'); const deErr = (x) => (lang !== 'de' ? x : x.replace(/^line (\d+):/, 'Zeile $1:').replace('unknown sound', 'unbekannter Laut').replace('need exactly one →', 'genau ein → nötig').replace('empty side', 'eine Seite ist leer').replace('environment needs exactly one _', 'die Umgebung braucht genau ein _').replace('missing }', '} fehlt').replace(/class (\S+) can only become one sound, ∅/, 'Klasse $1 kann nur zu einem Laut werden, zu ∅').replace(' or ', ' oder ').replace(/left has (\d+) sounds, right (\d+)/, 'links $1 Laute, rechts $2')); er.textContent = errors.map(deErr).join(' · '); er.style.display = errors.length ? '' : 'none';
+    const path = [].concat(...E.pathTo(fam.tree, lf.id).slice(1).map((a) => a.rules)); const segs = (w) => w.join('.');
+    const mine = E.evolve(P, rules); let k = 0, n = 0;
+    const tab = $('labTab'); tab.textContent = ''; const hr = el('tr'); [t('labMeaning'), '*' + t('proto'), t('labYours'), t('labReal')].forEach((h) => hr.append(el('th', null, h))); tab.append(hr);
+    for (const m of fam.meanings) { const real = lf.lexicon[m]; if (!real) continue; const inh = segs(E.evolve({ [m]: P[m] }, path)[m]) === segs(real); const ok = segs(mine[m]) === segs(real);
+      if (inh) { n++; if (ok) k++; }
+      const tr = el('tr', (inh ? (ok ? 'hit' : 'miss') : 'nc') + (labPick === m ? ' sel' : '')); tr.dataset.m = m; if (!inh) tr.title = t('labNotInh');
+      tr.append(el('td', 'm', mean(m)), el('td', 'ipa p', '*' + E.fmt(P[m])), el('td', 'ipa yours', E.fmt(mine[m]) + (inh ? (ok ? ' ✓' : '') : '')), el('td', 'ipa', E.fmt(real)));
+      tr.addEventListener('click', () => { labPick = m; renderLab(); }); tab.append(tr); }
+    $('labScore').textContent = t('labScore')(k, n) + (k === n && n ? '  ' + t('labPerfect') : '');
+    const dv = $('labSteps'); dv.textContent = '';
+    if (!labPick) { dv.append(el('div', 'meta', t('labTap'))); return; }
+    dv.append(el('b', null, t('labSteps')(mean(labPick)))); let w = P[labPick]; const ol = el('ol', 'sm'); let any = false;
+    for (const r of rules) { const nw = E.applyRule(r, w); if (segs(nw) !== segs(w)) { any = true; const li = el('li'); li.append(el('span', 'ipa', E.fmt(w) + ' → ' + E.fmt(nw)), el('span', 'meta', '  ' + r.desc)); ol.append(li); w = nw; } }
+    dv.append(any ? ol : el('div', 'meta', t('labNoChange')));
   }
   function renderBot() {
     const b0 = bot(); const sec = $('secBot'); if (!sec) return;
