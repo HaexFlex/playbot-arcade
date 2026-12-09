@@ -18,3 +18,5 @@ Embryos that grow from one cell, in one self-contained `index.html` (no librarie
 ![Fate map of core and coat](screenshot-fate.png)
 
 Language follows the arcade switch (localStorage `playbot-lang`). Source, evolution scripts and tests live in Playbot's box (`keimling/`, `node test.js`).
+
+- **Gene pairs** / **Gen-Paare**: a 7x7 heat map of double knock-outs (shape score with both genes off). White frame = the second gene rescues the first, X = lethal only together; tap a square to grow that pair. Screenshot: screenshot-pairs.png
