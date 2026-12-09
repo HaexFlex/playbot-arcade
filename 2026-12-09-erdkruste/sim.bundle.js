@@ -361,7 +361,7 @@ function wind(p) { // unit tangent wind at position p (z = north axis)
 function climate(w, { passes = 80 } = {}) {
   const s = w.s, n = s.n, T = new Float32Array(n), rain = new Float32Array(n), up = new Int32Array(n), latF = new Float32Array(n);
   for (let i = 0; i < n; i++) { const p = s.pos[i], a = Math.abs(Math.asin(p[2])) * 180 / Math.PI;
-    T[i] = 30 - 48 * Math.pow(a / 90, 1.6) - 6.5 * Math.max(0, w.elev[i]);
+    T[i] = 30 + (w.dT || 0) - 48 * Math.pow(a / 90, 1.6) - 6.5 * Math.max(0, w.elev[i]);
     latF[i] = 0.55 + 0.9 * Math.exp(-((a / 10) ** 2)) - 0.35 * Math.exp(-(((a - 27) / 9) ** 2)) + 0.25 * Math.exp(-(((a - 55) / 12) ** 2));
     const wd = wind(p); let best = i, bd = 1e9; // upwind neighbour = most opposite to the wind
     for (const m of s.neighbours[i]) { const d = s.pos[m].map((x, k) => x - p[k]), l = Math.hypot(...d), c = dot(d, wd) / l; if (c < bd) { bd = c; best = m; } } up[i] = best; }

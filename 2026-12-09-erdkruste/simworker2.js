@@ -44,9 +44,14 @@ function applyCraters(w) { if (!w.craters) return; const P = w.s.pos;
   for (const k of w.craters) { const f = k.dep * Math.exp(-(w.time - k.t0) / TAU); if (f < 0.05) continue;
     for (let i = 0; i < n; i++) { if (w.plate[i] !== k.plate) continue; const d = angle(k.c, P[i]) / k.rad; if (d >= 2) continue;
       w.elev[i] += f * profile(d); } } }
+// Step 9e: changed sun. w.dT (°C) shifts every temperature in climate.js; ice grows/melts, so sea level moves SEA_C km per °C
+// (exaggerated ~4x vs Earth's ~-120 m for a -6 °C ice age, so shelves and land bridges visibly appear/drown). Applied after
+// relief, so elevation stays relative to the new sea level; rivers, lakes and biomes follow.
+const SEA_C = 0.05;
+function seaShift(w) { if (!w.dT) return; const d = w.dT * SEA_C; for (let i = 0; i < n; i++) w.elev[i] -= d; }
 // = Erdkruste.frame (sim.bundle.js) plus crater motion/scar; identical to it when there are no craters
 function frame2(w, dt, first) { const H = E.require('hotspots'); if (!first) { M.step(w, dt); H.eruptHotspots(w); moveCraters(w, dt); }
-  E.require('relief').relief(w); H.applyHotspots(w); applyCraters(w); E.require('climate').climate(w); return Er.drainage(w); }
+  E.require('relief').relief(w); H.applyHotspots(w); applyCraters(w); seaShift(w); E.require('climate').climate(w); return Er.drainage(w); }
 function run(k0, w, first) { for (let k = k0; k <= frames; k++) { const D = frame2(w, dt, k === k0 ? first : false); cur[k] = snap(w); const { b, r } = encode(w, D);
   postMessage({ type: 'frame', k, b, r }, [b.buffer, r.buffer]); } }
 onmessage = e => { const m = e.data;
@@ -60,5 +65,7 @@ onmessage = e => { const m = e.data;
     const t = performance.now(), w = restore(cur[m.k]), pl = w.plates[m.plate]; pl.pole = m.pole; pl.omega = m.omega;
     w.maxSpeed = Math.max(...w.plates.map(p => Math.abs(p.omega))) * 6371; cur[m.k] = snap(w);
     if (m.k < frames) run(m.k + 1, w, false); postMessage({ type: 'done', mode: 'push', k: m.k, plate: m.plate, ms: performance.now() - t }); }
+  else if (m.type === 'sun') { const t = performance.now(), w = restore(cur[m.k]); w.dT = m.dT; run(m.k, w, true);
+    postMessage({ type: 'done', mode: 'sun', k: m.k, ms: performance.now() - t }); }
   else if (m.type === 'reset') { cur = orig.slice(); postMessage({ type: 'reset' }); }
 };
