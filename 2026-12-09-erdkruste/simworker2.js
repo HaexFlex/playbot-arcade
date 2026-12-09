@@ -67,5 +67,16 @@ onmessage = e => { const m = e.data;
     if (m.k < frames) run(m.k + 1, w, false); postMessage({ type: 'done', mode: 'push', k: m.k, plate: m.plate, ms: performance.now() - t }); }
   else if (m.type === 'sun') { const t = performance.now(), w = restore(cur[m.k]); w.dT = m.dT; run(m.k, w, true);
     postMessage({ type: 'done', mode: 'sun', k: m.k, ms: performance.now() - t }); }
+  else if (m.type === 'rift') { // Step 9f: split plate of cell a along the great circle a-b; the half on the N = a×b side becomes
+    // a new plate whose pole M×N (M = midpoint) moves it away from the line, so a rift valley / new ocean opens there.
+    const t = performance.now(), w = restore(cur[m.k]), P = w.s.pos, A = P[m.a], B = P[m.b], p0 = w.plate[m.a];
+    const nrm = v => { const l = Math.hypot(...v); return v.map(x => x / l); }, cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const N = nrm(cr(A, B)), Mid = nrm([A[0] + B[0], A[1] + B[1], A[2] + B[2]]), id = w.plates.length; let moved = 0;
+    for (let i = 0; i < n; i++) if (w.plate[i] === p0 && P[i][0] * N[0] + P[i][1] * N[1] + P[i][2] * N[2] > 0) { w.plate[i] = id; moved++; }
+    // 9f part 2: symmetric - the remaining half of p0 now drifts the other way (pole -(Mid×N)), so both flanks diverge
+    const pole = nrm(cr(Mid, N)); w.plates = w.plates.slice(); w.plates[p0] = { ...w.plates[p0], pole: pole.map(x => -x), omega: m.omega };
+    w.plates.push({ pole, omega: m.omega, continental: w.plates[p0].continental });
+    w.ref = null; w.maxSpeed = Math.max(...w.plates.map(p => Math.abs(p.omega))) * 6371;
+    run(m.k, w, true); postMessage({ type: 'done', mode: 'rift', k: m.k, moved, plate: id, ms: performance.now() - t }); }
   else if (m.type === 'reset') { cur = orig.slice(); postMessage({ type: 'reset' }); }
 };
