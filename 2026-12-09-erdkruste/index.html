@@ -26,7 +26,7 @@ const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
 let W,F,RV=[],n,frame=0,playing=false,spin=true,yaw=0,pitch=0.35,layer='relief',acc=0;
 function txt(){const L=T[lang];$('sub').textContent=L.sub;$('play').textContent=playing?L.pause:L.play;$('spin').textContent=L.spin;$('lang').textContent=L.lang;
  const sel=$('layer'),v=sel.value||layer;sel.innerHTML='';for(const k in L.layers){const o=document.createElement('option');o.value=k;o.textContent=L.layers[k];sel.appendChild(o);}sel.value=v;
- $('legend').textContent=L.legend[layer];if(W)$('time').textContent=L.time(frame*W.dt);document.documentElement.lang=lang==='de'?'de-CH':'en';}
+ $('legend').textContent=L.legend[layer];if(W)$('time').textContent=L.time(frame*W.dt);document.documentElement.lang=lang==='de'?'de-CH':'en';if(typeof recDraw==='function')recDraw();}
 function ramp(e){if(e<0){const t=Math.max(0,Math.min(1,(e+11)/11));return t<.55?[10+20*t,15+60*t,60+110*t]:[25+90*(t-.55)/.45,50+120*(t-.55)/.45,140+80*(t-.55)/.45];}
  const t=Math.min(1,e/6);if(t<.25)return[70+120*t,140+60*t,70];if(t<.6)return[100+150*(t-.25),155-120*(t-.25),60];return[150+260*(t-.6),115+330*(t-.6),80+400*(t-.6)];}
 function pcol(p){const h=(p*137.5)%360;return hsl(h,.55,.5);}
@@ -76,14 +76,72 @@ function draw(){const t0=performance.now(),S=cv.width,R=S*.47,cx=S/2,cy=S/2;prep
  g.putImageData(IMG,0,0);
  if(layer==='relief'||layer==='biomes'){const r=RV[frame],k=S/560;g.lineCap='round';g.strokeStyle=layer==='relief'?'rgba(55,125,235,.95)':'rgba(30,80,200,.9)';
   for(let j=0;j<r.length;j+=3){const a=r[j],c=r[j+1];if(Z[a]<0.05||Z[c]<0.05)continue;g.lineWidth=(0.6+2.4*r[j+2]/255)*k;g.beginPath();g.moveTo(X[a],Y[a]);g.lineTo(X[c],Y[c]);g.stroke();}}
- g.strokeStyle='rgba(140,170,255,.35)';g.lineWidth=2;g.beginPath();g.arc(cx,cy,R+.5,0,7);g.stroke();g.lineWidth=1;DT.push(performance.now()-t0);if(DT.length>60)DT.shift();}
-function setFrame(f){frame=f;$('t').value=f;$('time').textContent=T[lang].time(f*W.dt);}
+ g.strokeStyle='rgba(140,170,255,.35)';g.lineWidth=2;g.beginPath();g.arc(cx,cy,R+.5,0,7);g.stroke();g.lineWidth=1;recMarker();DT.push(performance.now()-t0);if(DT.length>60)DT.shift();}
+function setFrame(f){frame=f;$('t').value=f;$('time').textContent=T[lang].time(f*W.dt);if(typeof recDraw==='function'&&pick>=0)recDraw();}
 let last=0;function loop(ts){const d=Math.min(100,ts-last);last=ts;if(spin)yaw+=d*0.00025;if(playing){acc+=d;if(acc>350){acc=0;setFrame(frame+1>=W.frames?0:frame+1);}}draw();requestAnimationFrame(loop);}
 let drag=null;cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId);spin=false;});
 cv.addEventListener('pointermove',e=>{if(!drag)return;yaw-=(e.clientX-drag[0])*.008;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];});
 cv.addEventListener('pointerup',()=>drag=null);
 $('play').onclick=()=>{playing=!playing;txt();};$('spin').onclick=()=>spin=!spin;$('t').oninput=e=>setFrame(+e.target.value);
 $('layer').onchange=e=>{layer=e.target.value;txt();};$('lang').onclick=()=>{lang=lang==='de'?'en':'de';localStorage.setItem('playbot-lang',lang);txt();};
+// step 10a: rock record - click/tap a spot (cells are fixed grid points; plates move over them) and show its history over all frames.
+const RT={en:{title:'Rock record of this spot',close:'Close',hint:'Click or tap the globe to read the rock record of one spot.',
+ st:['deep ocean floor','shallow sea','lowland','mountains'],sea:'sea level',plate:'plate change',age:'crust age',
+ cur:(t,e,p,a,b)=>t+' Myr: '+(e>0?e.toFixed(1)+' km above sea':Math.abs(e).toFixed(1)+' km below sea')+' · plate '+p+' · '+(a<0?'continental crust':'sea floor '+a+' Myr old')+(b?' · '+b:''),
+ run:(s,m,last)=>s+(last?' for the last '+m+' Myr':' for '+m+' Myr'),first:'This spot was ',then:', then ',
+ ev:{up:' Pushed up into mountains when crust collided.',worn:' Then rivers and rain wore the mountains down.',drown:' Later it sank below the sea.',rise:' Later it rose above the sea.',ridge:' New sea floor formed here at a ridge.',plates:k=>' '+k+' different plates moved over it.',same:' It stayed '}},
+de:{title:'Gesteinsarchiv dieser Stelle',close:'Schliessen',hint:'Klicke oder tippe auf den Globus, um das Gesteinsarchiv einer Stelle zu lesen.',
+ st:['Tiefseeboden','Flachmeer','Tiefland','Gebirge'],sea:'Meeresspiegel',plate:'Plattenwechsel',age:'Krustenalter',
+ cur:(t,e,p,a,b)=>t+' Mio. J.: '+(e>0?e.toFixed(1)+' km über Meer':Math.abs(e).toFixed(1)+' km unter Meer')+' · Platte '+p+' · '+(a<0?'Kontinentalkruste':'Meeresboden '+a+' Mio. J. alt')+(b?' · '+b:''),
+ run:(s,m,last)=>s+(last?' in den letzten '+m+' Mio. J.':' während '+m+' Mio. J.'),first:'Diese Stelle war ',then:', dann ',
+ ev:{up:' Beim Zusammenstoss von Kruste zu Gebirge aufgefaltet.',worn:' Danach trugen Regen und Flüsse das Gebirge ab.',drown:' Später versank sie im Meer.',rise:' Später tauchte sie aus dem Meer auf.',ridge:' Hier entstand an einem Rücken neuer Meeresboden.',plates:k=>' '+k+' verschiedene Platten zogen darüber.'}}};
+const BDE=['Ozean','Meereis','Eiskappe','Tundra','Nadelwald','Kältesteppe','Laubwald','Grasland','Wüste','Savanne','Regenwald','Kahles Gebirge'];
+let pick=-1,down=null;
+function stOf(e){return e<=-2?0:e<=0?1:e<2?2:3;}
+function series(i){const s=[];for(let f=0;f<W.frames;f++){const o=f*4*n,e=(F[o+i]<<24>>24)/10,a=F[o+3*n+i];s.push({e,p:F[o+n+i],b:F[o+2*n+i]&127,a:a>=250?-1:a*2,s:stOf(e)});}return s;}
+function story(S){const L=RT[lang],runs=[];for(const x of S){const r=runs[runs.length-1];if(r&&r.s===x.s)r.k++;else runs.push({s:x.s,k:1});}
+ // merge 1-frame blips into the previous run
+ for(let j=1;j<runs.length-1;j++)if(runs[j].k===1){runs[j-1].k+=1;runs.splice(j,1);j--;}
+ for(let j=1;j<runs.length;j++)if(runs[j].s===runs[j-1].s){runs[j-1].k+=runs[j].k;runs.splice(j,1);j--;}
+ let mid=1;for(let j=1;j<runs.length-1;j++)if(runs[j].k>runs[mid].k)mid=j;let pick3=runs.length<=3?runs:[runs[0],runs[mid],runs[runs.length-1]];
+ // durations count intervals (frames at 0,dt,..): each frame owns dt, the first and last frame only half, so the runs sum to (N-1)*dt
+ runs.forEach((r,j)=>r.m=(r.k-(j===0?.5:0)-(j===runs.length-1?.5:0))*W.dt);
+ let t=(L.first+pick3.map((r,j)=>L.run(L.st[r.s],r.m,j===pick3.length-1&&j>0)).join(L.then)+(runs.length>3?' …':'')+'.').replace('..','.');
+ const was=runs.map(r=>r.s),up=was.some((v,j)=>j>0&&v===3&&was.slice(0,j).some(u=>u<=1)),lastLand=was[was.length-1]>=2,anyLand=was.some(v=>v>=2),anySea=was.some(v=>v<=1);
+ if(up)t+=L.ev.up;if(was.some((v,j)=>j>0&&v<=2&&was[j-1]===3))t+=L.ev.worn;else if(anyLand&&anySea)t+=lastLand?L.ev.rise:L.ev.drown;
+ if(S.some((x,j)=>j>0&&x.a>=0&&x.a<=6&&(S[j-1].a<0||S[j-1].a>x.a+10)))t+=L.ev.ridge;
+ const pl=new Set(S.map(x=>x.p)).size;if(pl>1)t+=L.ev.plates(pl);return t;}
+const rp=document.createElement('div');rp.id='rec';rp.hidden=true;
+rp.innerHTML='<div id="rech"><b id="rect"></b><button id="recx">✕</button></div><canvas id="recc" height="130"></canvas><div id="recn"></div><div id="recs"></div>';
+$('legend').after(rp);const hint=document.createElement('div');hint.id='rhint';$('legend').after(hint);
+const st=document.createElement('style');st.textContent='#rec{background:#121a2c;border:1px solid #3a4a70;border-radius:8px;margin:6px 8px 16px;padding:8px;width:min(560px,calc(100vw - 34px));box-sizing:content-box}#rech{display:flex;justify-content:space-between;align-items:center;gap:8px}#recx{padding:2px 9px}#recc{display:block;width:100%;height:130px;margin:6px 0;cursor:pointer;touch-action:auto}#recn{font-size:12px;opacity:.85}#recs{font-size:14px;margin-top:4px;line-height:1.35}#rhint{font-size:12px;opacity:.6;padding:2px 10px;text-align:center}';document.head.appendChild(st);
+$('recx').onclick=()=>{pick=-1;rp.hidden=true;};
+const ST_COL=[[25,45,110],[70,140,210],[110,160,80],[150,110,80]];
+function recDraw(){const L=RT[lang];$('rect').textContent=L.title;$('recx').title=L.close;$('recx').setAttribute('aria-label',L.close);hint.textContent=L.hint;if(pick<0||!W)return;
+ const S=series(pick),c=$('recc'),wd=Math.round(c.clientWidth||520);if(c.width!==wd)c.width=wd;const h=c.height,x=c.getContext('2d'),N=S.length,pad=6,cw=(wd-2*pad)/N;
+ x.fillStyle='#0b0f1a';x.fillRect(0,0,wd,h);const bt=16,top=bt+8,bot=h-16,em=Math.max(3,...S.map(s=>Math.abs(s.e))),ey=e=>top+(bot-top)*(em-e)/(2*em);
+ for(let f=0;f<N;f++){const s=S[f];let col=ST_COL[s.s];if(s.s>=2&&s.b>0)col=W.biomeCols[s.b];x.fillStyle='rgb('+col.map(Math.round).join(',')+')';x.fillRect(pad+f*cw,4,cw+.5,bt);}
+ x.fillStyle='rgba(255,255,255,.08)';x.fillRect(pad+frame*cw,0,cw,h);x.strokeStyle='#fff';x.lineWidth=1.5;x.strokeRect(pad+frame*cw+.5,2.5,cw-1,bt+3);
+ // crust age as faint bars (sea floor only), scale 0-200 Myr
+ for(let f=0;f<N;f++){const a=S[f].a;if(a<0)continue;x.fillStyle='rgba(200,190,150,.22)';const hh=(bot-top)*Math.min(1,a/200);x.fillRect(pad+f*cw+cw*.25,bot-hh,cw*.5,hh);}
+ x.strokeStyle='rgba(120,180,255,.7)';x.setLineDash([4,3]);x.beginPath();x.moveTo(pad,ey(0));x.lineTo(wd-pad,ey(0));x.stroke();x.setLineDash([]);
+ x.strokeStyle='#ffd27a';x.lineWidth=2;x.beginPath();S.forEach((s,f)=>{const X=pad+(f+.5)*cw;f?x.lineTo(X,ey(s.e)):x.moveTo(X,ey(s.e));});x.stroke();
+ x.fillStyle='#ffd27a';x.beginPath();x.arc(pad+(frame+.5)*cw,ey(S[frame].e),3.5,0,7);x.fill();
+ x.fillStyle='#fff';for(let f=1;f<N;f++)if(S[f].p!==S[f-1].p){const X=pad+f*cw;x.beginPath();x.moveTo(X-4,bt+14);x.lineTo(X+4,bt+14);x.lineTo(X,bt+7);x.fill();}
+ x.font='10px system-ui,sans-serif';x.fillStyle='rgba(220,225,240,.75)';x.fillText(L.sea,pad+2,ey(0)-3);x.fillText('+'+em.toFixed(0)+' km',pad+2,top+9);x.fillText('−'+em.toFixed(0)+' km',pad+2,bot-2);
+ x.fillText('0',pad,h-3);const tl=(N-1)*W.dt+' '+(lang==='de'?'Mio. J.':'Myr');x.fillText(tl,wd-pad-x.measureText(tl).width,h-3);
+ x.fillStyle='#fff';x.fillText('▲ '+L.plate,wd/2-60,h-3);x.fillStyle='rgba(200,190,150,.8)';x.fillText('▮ '+L.age,wd/2+40,h-3);
+ const s=S[frame],bn=s.e>0&&s.b>0?(lang==='de'?BDE[s.b]:W.biomes[s.b]):'';$('recn').textContent=L.cur(frame*W.dt,s.e,s.p,s.a,bn);$('recs').textContent=story(S);}
+function pickAt(cx0,cy0){const r=cv.getBoundingClientRect(),S=cv.width,k=S/r.width,px=(cx0-r.left)*k,py=(cy0-r.top)*k,R=S*.47;
+ const x1=(px-S/2)/R,yy=(S/2-py)/R,q=x1*x1+yy*yy;if(q>1)return -1;const zz=-Math.sqrt(1-q),cp=Math.cos(pitch),sp=Math.sin(pitch),c=Math.cos(yaw),s=Math.sin(yaw);
+ const z=yy*cp+zz*sp,y1=-yy*sp+zz*cp,x=x1*c+y1*s,y=-x1*s+y1*c,P=W.pos;let best=-1,bd=-2;for(let i=0;i<n;i++){const d=P[3*i]*x+P[3*i+1]*y+P[3*i+2]*z;if(d>bd){bd=d;best=i;}}return best;}
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY,0];});
+cv.addEventListener('pointermove',e=>{if(down)down[2]=Math.max(down[2],Math.hypot(e.clientX-down[0],e.clientY-down[1]));});
+cv.addEventListener('pointerup',e=>{if(down&&down[2]<6&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6&&W){const i=pickAt(e.clientX,e.clientY);if(i>=0){pick=i;rp.hidden=false;recDraw();rp.scrollIntoView({block:'nearest',behavior:'smooth'});}}down=null;});
+$('recc').addEventListener('click',e=>{if(pick<0)return;const r=e.target.getBoundingClientRect(),f=Math.floor((e.clientX-r.left-6*r.width/e.target.width)/((r.width-12*r.width/e.target.width)/W.frames));setFrame(Math.max(0,Math.min(W.frames-1,f)));});
+function recMarker(){if(pick<0)return;const S=cv.width,R=S*.47,P=W.pos,i=pick,cy1=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const x=P[3*i],y=P[3*i+1],z=P[3*i+2],x1=x*cy1-y*sy,y1=x*sy+y*cy1,yy=z*cp-y1*sp,zz=z*sp+y1*cp;if(zz>0.02)return;const X=S/2+x1*R,Y=S/2-yy*R;
+ g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.6)';g.beginPath();g.arc(X,Y,7,0,7);g.stroke();g.lineWidth=2;g.strokeStyle='#ffd27a';g.beginPath();g.arc(X,Y,7,0,7);g.stroke();g.fillStyle='#ffd27a';g.beginPath();g.arc(X,Y,2,0,7);g.fill();g.lineWidth=1;}
 function fit(){const s=Math.min(560,window.innerWidth-16);cv.width=cv.height=Math.max(260,s);}addEventListener('resize',fit);fit();txt();
 Promise.all([fetch('world.json').then(r=>r.json()),fetch('frames.bin').then(r=>r.arrayBuffer()),fetch('rivers.bin').then(r=>r.arrayBuffer())]).then(([w,b,rb])=>{W=w;n=w.n;F=new Uint8Array(b);
  const dv=new DataView(rb);let q=0;for(let f=0;f<w.frames;f++){const m=dv.getUint16(q,true);q+=2;const r=new Uint16Array(3*m);for(let j=0;j<m;j++){r[3*j]=dv.getUint16(q,true);r[3*j+1]=dv.getUint16(q+2,true);r[3*j+2]=dv.getUint8(q+4);q+=5;}RV.push(r);}$('t').max=w.frames-1;setFrame(0);txt();requestAnimationFrame(loop);});
