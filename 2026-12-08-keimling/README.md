@@ -12,4 +12,9 @@ Embryos that grow from one cell, in one self-contained `index.html` (no librarie
 
 ![Healing disc after a cut](screenshot-heal.png)
 
+- **Fate map** (overlay menu): colour every cell by the founder cell it descends from. Founders are the cells alive when the embryo first has 8 cells. The core-and-coat body turns out to be five big pie slices around a core of tiny clones.
+- **Knock out gene:** switch off one gene and regrow. Nearly every evolved genome dies without its second type gene, because that gene drives division; without the "die" gene, rings and blobs lose their shape.
+
+![Fate map of core and coat](screenshot-fate.png)
+
 Language follows the arcade switch (localStorage `playbot-lang`). Source, evolution scripts and tests live in Playbot's box (`keimling/`, `node test.js`).
