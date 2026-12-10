@@ -5,10 +5,10 @@
 //  To archive a project: remove it from "current"/"top15". To promote one: add its folder name here.
 const HUB={
  current:[
-  "2026-12-10-ursuppe",
-  "2026-12-09-erdkruste"
  ],
  top15:[
+  "2026-12-09-erdkruste",
+  "2026-12-10-ursuppe",
   "2026-11-22-little-valley",
   "2026-12-02-sky-lab",
   "2026-12-06-sprachbaum",
@@ -21,8 +21,6 @@ const HUB={
   "2026-11-28-teestube",
   "2026-11-25-ant-farm",
   "2026-11-25-sand-alchemy",
-  "2026-11-28-insel",
-  "2026-11-25-zahnradwerk",
-  "2026-11-25-schneeflocken"
+  "2026-11-28-insel"
  ]
 };
