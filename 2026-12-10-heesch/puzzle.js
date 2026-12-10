@@ -20,6 +20,20 @@
         var m = ((sx % 3) + 3) % 3; return m === 1 ? [(sx - 1) / 3, (sy - 1) / 3, 0] : [(sx - 2) / 3, (sy - 2) / 3, 1]; },
       verts: function (c) { var q = c[0], r = c[1]; return c[2] === 0 ? [[q, r], [q+1, r], [q, r+1]] : [[q+1, r], [q+1, r+1], [q, r+1]]; } }
   };
+  // step 6c: kite lattice (polykites, grid of the 'hat'), mirrors KITE in ../polyforms.js: cell [q,r,o], o = 2*j + t, t = triangle
+  // (q,r,t) of the tri lattice, j = its corner; kite = V_j, mid(V_j,V_j+1), centroid, mid(V_j,V_j-1) (coords x6).
+  function triV(q, r, t) { return LAT.tri.verts([q, r, t]); }
+  LAT.kite = { k: 6, nt: 6, syms: LAT.tri.syms,
+    tf: function (M, c) { var t = LAT.tri.tf(M, [c[0], c[1], c[2] & 1]), v = triV(c[0], c[1], c[2] & 1)[c[2] >> 1], p = ap(M, v[0], v[1]), W = triV(t[0], t[1], t[2]), j = -1;
+      for (var i = 0; i < 3; i++) if (W[i][0] === p[0] && W[i][1] === p[1]) j = i; return [t[0], t[1], 2 * j + t[2]]; },
+    nb: function (c) { var q = c[0], r = c[1], t = c[2] & 1, j = c[2] >> 1, V = triV(q, r, t), out = [[q, r, 2 * ((j + 1) % 3) + t], [q, r, 2 * ((j + 2) % 3) + t]];
+      [V[(j + 1) % 3], V[(j + 2) % 3]].forEach(function (other) { LAT.tri.nb([q, r, t]).forEach(function (T2) { var W = triV(T2[0], T2[1], T2[2]);
+        var idx = function (p) { for (var i = 0; i < 3; i++) if (W[i][0] === p[0] && W[i][1] === p[1]) return i; return -1; };
+        if (idx(V[j]) >= 0 && idx(other) >= 0) out.push([T2[0], T2[1], 2 * idx(V[j]) + T2[2]]); }); });
+      return out; },
+    verts: function (c) { var t = c[2] & 1, j = c[2] >> 1, V = triV(c[0], c[1], t), a = V[j], b = V[(j + 1) % 3], d = V[(j + 2) % 3];
+      return [[6 * a[0], 6 * a[1]], [3 * (a[0] + b[0]), 3 * (a[1] + b[1])], [2 * (a[0] + b[0] + d[0]), 2 * (a[1] + b[1] + d[1])], [3 * (a[0] + d[0]), 3 * (a[1] + d[1])]]; } };
+  LAT.square.nt = 1; LAT.hex.nt = 1; LAT.tri.nt = 2;
   function ck(c) { return c[0] + ',' + c[1] + ',' + (c[2] || 0); }
   function norm(cells) { var ma = Infinity, mb = Infinity; cells.forEach(function (c) { ma = Math.min(ma, c[0]); mb = Math.min(mb, c[1]); });
     return cells.map(function (c) { return [c[0] - ma, c[1] - mb, c[2] || 0]; }); }
@@ -29,7 +43,7 @@
     cells.forEach(function (c) { a0 = Math.min(a0, c[0]); a1 = Math.max(a1, c[0]); b0 = Math.min(b0, c[1]); b1 = Math.max(b1, c[1]); });
     a0 -= 2; a1 += 2; b0 -= 2; b1 += 2;
     var occ = {}; cells.forEach(function (c) { occ[ck(c)] = 1; });
-    var os = L === LAT.tri ? [0, 1] : [0], empty = 0;
+    var os = [], empty = 0; for (var oi = 0; oi < (L.nt || 1); oi++) os.push(oi);
     for (var a = a0; a <= a1; a++) for (var b = b0; b <= b1; b++) os.forEach(function (o) { if (!occ[ck([a, b, o])]) empty++; });
     var start = [a0, b0, 0], seen = {}, n = 1, stack = [start]; seen[ck(start)] = 1;
     while (stack.length) { var c = stack.pop(); L.nb(c).forEach(function (x) {
@@ -47,7 +61,7 @@
     var vset = {}; centre.forEach(function (c) { L.verts(c).forEach(function (v) { vset[v[0] + ',' + v[1]] = 1; }); });
     var halo = [], a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
     centre.forEach(function (c) { a0 = Math.min(a0, c[0]); a1 = Math.max(a1, c[0]); b0 = Math.min(b0, c[1]); b1 = Math.max(b1, c[1]); });
-    for (var a = a0 - 2; a <= a1 + 2; a++) for (var b = b0 - 2; b <= b1 + 2; b++) for (var o = 0; o < (latName === 'tri' ? 2 : 1); o++) {
+    for (var a = a0 - 2; a <= a1 + 2; a++) for (var b = b0 - 2; b <= b1 + 2; b++) for (var o = 0; o < (L.nt || 1); o++) {
       var c = [a, b, o]; if (centreSet[ck(c)]) continue;
       if (L.verts(c).some(function (v) { return vset[v[0] + ',' + v[1]]; })) halo.push(c);
     }
