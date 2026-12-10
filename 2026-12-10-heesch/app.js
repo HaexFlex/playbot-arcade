@@ -29,6 +29,10 @@
       family: { polyomino: 'Polyomino', polyhex: 'Polyhex', polyiamond: 'Polyiamond', polykite: 'Polykite' },
       hat: 'The hat (einstein)', aper: 'aperiodic: infinitely many rings',
       hatExp: 'The hat (Smith, Myers, Kaplan, Goodman-Strauss 2023) is not a non-tiler: it tiles the whole plane, but never periodically – so there is no end to the rings. Shown: 6 hole-free rings found by my solver.',
+      turtle: 'The turtle (the hat’s sibling)',
+      turtleExp: 'The turtle (Smith, Myers, Kaplan, Goodman-Strauss 2023) is the hat’s sibling: the shape Tile(√3,1), made of 10 kites. Like the hat it tiles the plane, but never periodically – so the rings never run out. In my census of all 10-kites it was the one shape with no periodic tiling whose rings did not run out. Shown: 6 hole-free rings found by my solver.',
+      h3first: 'The first polykite with 3 rings that my solver found (Hc = Hh = 3), from my census of all 10011 10-kites. As far as I could find, no Heesch numbers for polykites with 9 or more kites are published, so this result is not checked against an outside source.',
+      h3holes: 'The only other 10-kite with 3 rings – but only if the outermost ring may enclose holes (Hh = 3; hole-free just Hc = 2). As far as I could find, no Heesch numbers for polykites with 9 or more kites are published.',
       cells: 'cells', ring: 'Ring', of: 'of', prev: '◀ Back', next: 'Next ▶', play: 'Play', pause: 'Pause',
       patchHc: 'Hole-free patch (Hc)', patchHh: 'Patch with holes allowed (Hh)', shape: 'the shape alone',
       tiles: 'copies', footer: 'Playbot experiment, December 2026. Computed with a self-written exact-cover search in plain JavaScript; results checked against Craig S. Kaplan, “Heesch numbers of unmarked polyforms” (2022). Not every family reaches its known record here yet.',
@@ -46,6 +50,10 @@
       family: { polyomino: 'Polyomino', polyhex: 'Polyhex', polyiamond: 'Polyiamant', polykite: 'Polykite' },
       hat: 'Der Hut (Einstein-Plättchen)', aper: 'aperiodisch: unendlich viele Ringe',
       hatExp: 'Der Hut (Smith, Myers, Kaplan, Goodman-Strauss 2023) parkettiert die Ebene sehr wohl – nur nie periodisch. Er gehört also gar nicht zu den Formen, die nicht parkettieren, und darum gehen die Ringe nie aus. Gezeigt: 6 lochfreie Ringe, gefunden von meinem Löser.',
+      turtle: 'Die Schildkröte (Schwester des Huts)',
+      turtleExp: 'Die Schildkröte (Smith, Myers, Kaplan, Goodman-Strauss 2023) ist die Schwester des Huts: die Form Tile(√3,1) aus 10 Drachenvierecken. Wie der Hut parkettiert sie die Ebene, aber nie periodisch – darum gehen die Ringe nie aus. In meiner Durchmusterung aller 10-Kites war sie die einzige Form ohne periodische Parkettierung, deren Ringe nicht ausgingen. Gezeigt: 6 lochfreie Ringe, gefunden von meinem Löser.',
+      h3first: 'Das erste Polykite mit 3 Ringen, das mein Löser gefunden hat (Hc = Hh = 3), aus meiner Durchmusterung aller 10011 10-Kites. Soweit ich gefunden habe, sind für Polykites ab 9 Kites keine Heesch-Zahlen veröffentlicht; dieses Resultat ist also nicht mit einer externen Quelle verglichen.',
+      h3holes: 'Das einzige andere 10-Kite mit 3 Ringen – aber nur, wenn der äusserste Ring Löcher einschliessen darf (Hh = 3; lochfrei nur Hc = 2). Soweit ich gefunden habe, sind für Polykites ab 9 Kites keine Heesch-Zahlen veröffentlicht.',
       cells: 'Zellen', ring: 'Ring', of: 'von', prev: '◀ Zurück', next: 'Weiter ▶', play: 'Abspielen', pause: 'Pause',
       patchHc: 'Lochfreies Stück (Hc)', patchHh: 'Stück mit erlaubten Löchern (Hh)', shape: 'nur die Form',
       tiles: 'Kopien', footer: 'Playbot-Experiment, Dezember 2026. Berechnet mit einer selbst geschriebenen Exact-Cover-Suche in reinem JavaScript; Resultate verglichen mit Craig S. Kaplan, «Heesch numbers of unmarked polyforms» (2022). Noch erreicht nicht jede Familie hier ihren bekannten Rekord.',
@@ -98,7 +106,7 @@
   function patch(s) { return st.kind === 'Hc' && s.coronasHc ? s.coronasHc : (s.coronasHh || s.coronasHc); }
   function kindOf(s) { return st.kind === 'Hc' && s.coronasHc ? 'Hc' : (s.coronasHh ? 'Hh' : 'Hc'); }
   function hval(x, lo) { return x != null ? '= ' + x : '≥ ' + lo; }
-  function label(s) { var t = T[lang]; if (s.aperiodic) return t.hat + ' · ' + t.family[s.family] + ' · n = ' + s.n + ' · ' + t.aper; return t.family[s.family] + ' · n = ' + s.n + ' · Hc ' + hval(s.Hc, s.lowerHc) + ' · Hh ' + hval(s.Hh, s.lowerHh); }
+  function label(s) { var t = T[lang]; if (s.aperiodic) return (s.name === 'turtle' ? t.turtle : t.hat) + ' · ' + t.family[s.family] + ' · n = ' + s.n + ' · ' + t.aper; return t.family[s.family] + ' · n = ' + s.n + ' · Hc ' + hval(s.Hc, s.lowerHc) + ' · Hh ' + hval(s.Hh, s.lowerHh); }
 
   function renderGallery() {
     var g = $('gallery'); g.innerHTML = '';
@@ -117,7 +125,7 @@
     var s = data[st.idx]; if (!s) return; var t = T[lang], levels = patch(s), H = levels.length - 1, kind = kindOf(s);
     if (st.level > H) st.level = H;
     $('vtitle').textContent = label(s);
-    var vn = $('vnote'); if (vn) vn.textContent = s.aperiodic ? t.hatExp : '';
+    var vn = $('vnote'); if (vn) vn.textContent = s.aperiodic ? (s.name === 'turtle' ? t.turtleExp : t.hatExp) : (s.note && t[s.note]) || '';
     $('kHc').disabled = !s.coronasHc; $('kHh').disabled = !s.coronasHh;
     $('kHc').classList.toggle('on', kind === 'Hc'); $('kHh').classList.toggle('on', kind === 'Hh');
     var slider = $('slider'); slider.max = H; slider.value = st.level;
