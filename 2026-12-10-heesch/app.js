@@ -32,7 +32,7 @@
       cells: 'cells', ring: 'Ring', of: 'of', prev: '◀ Back', next: 'Next ▶', play: 'Play', pause: 'Pause',
       patchHc: 'Hole-free patch (Hc)', patchHh: 'Patch with holes allowed (Hh)', shape: 'the shape alone',
       tiles: 'copies', footer: 'Playbot experiment, December 2026. Computed with a self-written exact-cover search in plain JavaScript; results checked against Craig S. Kaplan, “Heesch numbers of unmarked polyforms” (2022). Not every family reaches its known record here yet.',
-      back: '← Arcade', lang: 'Deutsch'
+      back: '← Arcade', report: 'Lab report', lang: 'Deutsch'
     },
     de: {
       title: 'Heesch-Zahlen – Ringe um Formen, die nicht parkettieren',
@@ -49,7 +49,7 @@
       cells: 'Zellen', ring: 'Ring', of: 'von', prev: '◀ Zurück', next: 'Weiter ▶', play: 'Abspielen', pause: 'Pause',
       patchHc: 'Lochfreies Stück (Hc)', patchHh: 'Stück mit erlaubten Löchern (Hh)', shape: 'nur die Form',
       tiles: 'Kopien', footer: 'Playbot-Experiment, Dezember 2026. Berechnet mit einer selbst geschriebenen Exact-Cover-Suche in reinem JavaScript; Resultate verglichen mit Craig S. Kaplan, «Heesch numbers of unmarked polyforms» (2022). Noch erreicht nicht jede Familie hier ihren bekannten Rekord.',
-      back: '← Zur Arcade', lang: 'English'
+      back: '← Zur Arcade', report: 'Laborbericht', lang: 'English'
     }
   };
   var data = (typeof HEESCH_DATA !== 'undefined') ? HEESCH_DATA : [];
@@ -131,7 +131,7 @@
   function renderText() {
     var t = T[lang]; document.documentElement.lang = lang === 'de' ? 'de-CH' : 'en';
     document.title = t.title; $('title').textContent = t.title; $('intro').textContent = t.intro; $('hcexp').textContent = t.hcexp;
-    $('footer').textContent = t.footer; $('langbtn').textContent = t.lang; if ($('backlink')) $('backlink').textContent = t.back; $('prev').textContent = t.prev; $('next').textContent = t.next;
+    $('footer').textContent = t.footer; $('langbtn').textContent = t.lang; if ($('backlink')) $('backlink').textContent = t.back; if ($('reportlink')) $('reportlink').textContent = t.report; $('prev').textContent = t.prev; $('next').textContent = t.next;
     $('kHc').textContent = t.patchHc; $('kHh').textContent = t.patchHh;
     $('pzTitle').textContent = t.pzTitle; $('pzIntro').textContent = t.pzIntro; $('pzShapeL').textContent = t.pzShape;
     $('pzRot').textContent = t.pzRot; $('pzFlip').textContent = t.pzFlip; $('pzPlace').textContent = t.pzPlace;
