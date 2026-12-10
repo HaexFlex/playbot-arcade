@@ -23,6 +23,13 @@
   #stats { color: #aaa; font-variant-numeric: tabular-nums; font-size: 12px; }
   .info { color: #fc8; font-size: 13px; min-height: 2.6em; }
   .hint { color: #888; font-size: 12px; }
+  #breedBtn:disabled { opacity: .45; }
+  #bGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .bkid { padding: 3px; min-height: 0; display: flex; flex-direction: column; gap: 3px; text-align: left; cursor: pointer; }
+  .bkid canvas { width: 100%; height: auto; aspect-ratio: 1; cursor: pointer; touch-action: manipulation; }
+  .blbl { font-size: 11px; color: #ccc; line-height: 1.25; min-height: 2.5em; word-break: break-word; }
+  .bkid[data-cls=moving] { border-color: #6f6; } .bkid[data-cls=static] { border-color: #fc8; } .bkid[data-cls=died] { border-color: #555; opacity: .7; } .bkid[data-cls=exploded] { border-color: #f44; }
+  #bGen { color: #fc8; font-size: 13px; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -46,6 +53,14 @@
     </div>
     <div class="row" id="koRow" style="display:none">
       <button id="ko0" data-i18n="ko0"></button><button id="ko1" data-i18n="ko1"></button>
+    </div>
+    <div class="row"><button id="breedBtn" data-i18n="breed"></button></div>
+    <div class="hint" id="breedNote" data-i18n="breedNo2ch" style="display:none"></div>
+    <div id="breedBox" style="display:none">
+      <div id="bGen"></div>
+      <div class="hint" data-i18n="bTap" style="margin:3px 0 6px"></div>
+      <div id="bGrid"></div>
+      <div class="row" style="margin-top:6px"><button id="bAgain" data-i18n="breedAgain"></button><button id="bBack" data-i18n="breedBack"></button><button id="bClose" data-i18n="breedClose"></button></div>
     </div>
     <label><span data-i18n="speed"></span> <span class="v" id="speedV"></span><input id="speed" type="range" min="1" max="10" value="2"></label>
     <label>μ (mu) <span class="v" id="muV"></span><input id="mu" type="range" min="0.05" max="0.5" step="0.0005"></label>
@@ -281,6 +296,142 @@ function loop(now) {
   if (++frames % 15 === 0) { sps = Math.round(stepsSince * 1000 / (now - lastT)); lastT = now; stepsSince = 0; updateStats(sps); }
   requestAnimationFrame(loop);
 }
+// ---- Breed mode (2026-12-10 ~05:29): 4 mutated children of the shown creature (mutations ported from evolve.js), live previews, tap = new parent
+Object.assign(I18N.en, { breed: '🧬 Breed', breedAgain: '🧬 Breed again', breedBack: '↺ back to original', breedClose: '✕ close',
+  breedNo2ch: 'Breed works for 1-channel creatures only: in 2-channel rules the kernels feed each other, so blind mutations almost always kill the pair.',
+  bGen: (g, c) => `Generation ${g} · ${c}`, bTap: 'Tap a child to make it the new parent (main canvas). Same parent + same generation = same children.',
+  bRun: t => `running… t=${t}`, moving: 'alive & moving', static: 'static', died: 'died', exploded: 'exploded',
+  bChild: g => `Bred child (generation ${g})`, bDesc: c => `Bred in the viewer: ${c}` });
+Object.assign(I18N.de, { breed: '🧬 Züchten', breedAgain: '🧬 Nochmals züchten', breedBack: '↺ zurück zum Original', breedClose: '✕ schliessen',
+  breedNo2ch: 'Züchten geht nur mit Wesen mit einem Kanal: bei zwei Kanälen füttern sich die Kernel gegenseitig, blinde Mutationen töten das Paar fast immer.',
+  bGen: (g, c) => `Generation ${g} · ${c}`, bTap: 'Tippe auf ein Kind, um es zum neuen Elternteil zu machen (grosses Bild). Gleicher Elternteil + gleiche Generation = gleiche Kinder.',
+  bRun: t => `läuft… t=${t}`, moving: 'lebt & bewegt sich', static: 'steht still', died: 'gestorben', exploded: 'explodiert',
+  bChild: g => `Gezüchtetes Kind (Generation ${g})`, bDesc: c => `Im Betrachter gezüchtet: ${c}` });
+const breed = { origin: null, parent: null, gen: 0, chain: [], path: '', kids: [], running: false, done: false, steps: 250, n: 128, wasPlaying: true };
+const bMulberry = s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const bHash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h | 0; };
+const bGauss = rng => Math.sqrt(-2 * Math.log(rng() + 1e-12)) * Math.cos(2 * Math.PI * rng());
+const b4 = v => +v.toFixed(4), bClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function bResample(cells, f) { // bilinear rescale by factor f (same as evolve.js)
+  const h = cells.length, w = cells[0].length, H = Math.max(3, Math.min(121, Math.round(h * f))), W = Math.max(3, Math.min(121, Math.round(w * f))), out = [];
+  for (let y = 0; y < H; y++) { const row = []; const sy = Math.min(h - 1, (y + .5) / H * h - .5), y0 = Math.max(0, Math.floor(sy)), y1 = Math.min(h - 1, y0 + 1), fy = Math.max(0, sy - y0);
+    for (let x = 0; x < W; x++) { const sx = Math.min(w - 1, (x + .5) / W * w - .5), x0 = Math.max(0, Math.floor(sx)), x1 = Math.min(w - 1, x0 + 1), fx = Math.max(0, sx - x0);
+      row.push(+((cells[y0][x0] * (1 - fx) + cells[y0][x1] * fx) * (1 - fy) + (cells[y1][x0] * (1 - fx) + cells[y1][x1] * fx) * fy).toFixed(3)); } out.push(row); }
+  return out;
+}
+function bGenome(c) { // plain parameters of a 1-channel creature (single or multi-kernel)
+  const g = { T: c.T, cells: c.cells.map(r => r.slice()) };
+  if (c.rule === 'multi-kernel') { g.rule = 'multi-kernel'; g.kernels = c.kernels.map(k => ({ R: k.R, b: (k.b || [1]).slice(), mu: k.mu, sigma: k.sigma, h: k.h == null ? 1 : k.h, src: 0, dst: 0 })); }
+  else Object.assign(g, { R: c.R, mu: c.mu, sigma: c.sigma, b: (c.b || [1]).slice() });
+  return g;
+}
+function bMutate(p, rng) { // evolve.js mutate(): mu, sigma, b, +/-shell, R, T, noise, scale, crop; labels signed; multi-kernel: one random kernel gets mu/sigma/b/shell
+  const g = JSON.parse(JSON.stringify(p)), ops = [], mk = g.rule === 'multi-kernel';
+  const j = mk ? (rng() * g.kernels.length | 0) : 0, K = mk ? g.kernels[j] : g, pre = mk && g.kernels.length > 1 ? 'k' + (j + 1) + ' ' : '';
+  const sgn = (a, b) => (b >= a ? '+' : '-');
+  if (rng() < .7) { const o = K.mu; K.mu = b4(bClamp(K.mu * (1 + .04 * bGauss(rng)), .05, .5)); ops.push(pre + 'mu' + sgn(o, K.mu)); }
+  if (rng() < .7) { const o = K.sigma; K.sigma = b4(bClamp(K.sigma * (1 + .07 * bGauss(rng)), .003, .1)); ops.push(pre + 'sigma' + sgn(o, K.sigma)); }
+  if (rng() < .4) { K.b = K.b.map(v => bClamp(v + .1 * bGauss(rng), .05, 1)); const m = Math.max(...K.b); K.b = K.b.map(v => b4(v / m)); ops.push(pre + 'b'); }
+  if (rng() < .08 && K.b.length < 3) { K.b.push(b4(.2 + .8 * rng())); ops.push(pre + '+shell'); }
+  else if (rng() < .05 && K.b.length > 1) { K.b.splice(rng() * K.b.length | 0, 1); const m = Math.max(...K.b); K.b = K.b.map(v => b4(v / m)); ops.push(pre + '-shell'); }
+  const R0 = mk ? g.kernels[0].R : g.R;
+  if (rng() < .15) { const R2 = bClamp(R0 + (rng() < .5 ? -1 : 1) * (1 + (rng() * 3 | 0)), 8, 22), f = R2 / R0; g.cells = bResample(g.cells, f);
+    if (mk) g.kernels.forEach(k => { k.R = bClamp(Math.round(k.R * f), 3, 30); }); else g.R = R2; ops.push('R' + R2); }
+  if (rng() < .12) { g.T = [5, 8, 10, 10, 12, 15, 20][rng() * 7 | 0]; ops.push('T' + g.T); }
+  if (rng() < .45) { const a = .03 + .08 * rng(); g.cells = g.cells.map(r => r.map(v => +bClamp(v + a * bGauss(rng) * (v > 0.01 ? 1 : .3), 0, 1).toFixed(3))); ops.push('noise'); }
+  if (rng() < .25) { g.cells = bResample(g.cells, .85 + .3 * rng()); ops.push('scale'); }
+  if (rng() < .15) { const h = g.cells.length, w = g.cells[0].length, ang = rng() * 2 * Math.PI, off = (rng() - .2) * .35 * h;
+    g.cells = g.cells.map((r, y) => r.map((v, x) => ((x - w / 2) * Math.cos(ang) + (y - h / 2) * Math.sin(ang) > off ? 0 : v))); ops.push('crop'); }
+  if (!ops.length) { const o = K.mu; K.mu = b4(K.mu * (1 + .03 * bGauss(rng))); ops.push(pre + 'mu' + sgn(o, K.mu)); }
+  return { g, ops };
+}
+function bEngine(n, g) { // small independent torus sim, same math as step()/stepMK()
+  const ks = g.rule === 'multi-kernel' ? g.kernels : [{ R: g.R, b: g.b, mu: g.mu, sigma: g.sigma, h: 1 }];
+  const e = { n, A: new Float32Array(n * n), B: new Float32Array(n * n), U: new Float32Array(n * n), S: new Float64Array(n * n), t: 0, dt: 1 / g.T,
+    ks: ks.map(k => ({ k, conv: new FFTConv(n, buildKernel(k.R, k.b || [1])) })) };
+  const c = g.cells, h = c.length, w = c[0].length;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) e.A[((n / 2 - (h >> 1) + y + n) % n) * n + (n / 2 - (w >> 1) + x + n) % n] = c[y][x];
+  e.step = () => { const { A, B, U, S, dt } = e; S.fill(0);
+    for (const { k, conv } of e.ks) { conv.convolve(A, U); const hh = k.h == null ? 1 : k.h; for (let i = 0; i < A.length; i++) S[i] += hh * growth(U[i], k.mu, k.sigma); }
+    for (let i = 0; i < A.length; i++) { const v = A[i] + dt * S[i]; B[i] = v < 0 ? 0 : v > 1 ? 1 : v; } e.A = B; e.B = A; e.t++; };
+  return e;
+}
+function bMeasure(e) { // mass + torus centroid (circular mean)
+  const n = e.n, A = e.A; let m = 0, cx = 0, sx = 0, cy = 0, sy = 0, cells = 0;
+  for (let y = 0; y < n; y++) { const ay = 2 * Math.PI * y / n, ca = Math.cos(ay), sa = Math.sin(ay);
+    for (let x = 0; x < n; x++) { const v = A[y * n + x]; if (!v) continue; m += v; if (v > .1) cells++; const ax = 2 * Math.PI * x / n; cx += v * Math.cos(ax); sx += v * Math.sin(ax); cy += v * ca; sy += v * sa; } }
+  const ang = (s, c) => ((Math.atan2(s, c) / (2 * Math.PI) * n) + n) % n;
+  return { m, cells, x: ang(sx, cx), y: ang(sy, cy) };
+}
+const bTd = (a, b, n) => { let d = b - a; if (d > n / 2) d -= n; if (d < -n / 2) d += n; return d; };
+function bClassify(k) { // simple heuristics: died / exploded / static / alive & moving
+  const n = breed.n, m = k.meas[k.meas.length - 1];
+  if (m.m < Math.max(1, .03 * k.m0)) return 'died';
+  if (m.m > 4 * k.m0 || m.cells > .35 * n * n) return 'exploded';
+  if (k.e.t < breed.steps) return null;
+  const a = k.meas[Math.max(0, k.meas.length - 11)]; // 100 steps earlier (sample every 10)
+  return Math.hypot(bTd(a.x, m.x, n), bTd(a.y, m.y, n)) > 2 ? 'moving' : 'static';
+}
+function bRender(k) {
+  const A = k.e.A, d = k.img.data; for (let i = 0, j = 0; i < A.length; i++, j += 4) { const q = (A[i] * 255 + 0.5 | 0) * 3; d[j] = LUT[q]; d[j + 1] = LUT[q + 1]; d[j + 2] = LUT[q + 2]; d[j + 3] = 255; }
+  k.ctx.putImageData(k.img, 0, 0);
+}
+function bLabel(k) { const t = k.cls ? tr(k.cls) : tr('bRun')(k.e.t); k.lbl.textContent = (k.ops.join(' ') || '–') + ' · ' + t; k.box.dataset.cls = k.cls || 'running'; }
+function bChainText(extra) { return [breed.origin.sp === 'ref' ? 'Orbium' : breed.origin.sp, ...breed.chain.map(o => o.join(' '))].concat(extra ? [extra] : []).join(' → '); }
+function bHeader() { $('bGen').textContent = tr('bGen')(breed.gen, bChainText()); }
+function breedNow() {
+  const par = breed.parent; if (!par || (par.channels || 1) > 1) return;
+  if (!breed.running && playing) breed.wasPlaying = true;
+  playing = false; $('play').textContent = tr('play');
+  $('breedBox').style.display = ''; const grid = $('bGrid'); grid.innerHTML = ''; breed.kids = []; breed.done = false; breed.running = true;
+  const base = bGenome(par), seed0 = bHash((breed.origin.id || 'x') + '/' + breed.path);
+  for (let i = 0; i < 4; i++) {
+    const { g, ops } = bMutate(base, bMulberry(seed0 + 7919 * (breed.gen + 1) + i));
+    const box = document.createElement('button'); box.className = 'bkid'; box.type = 'button';
+    const cv2 = document.createElement('canvas'); cv2.width = cv2.height = breed.n; const lbl = document.createElement('div'); lbl.className = 'blbl';
+    box.append(cv2, lbl); grid.appendChild(box);
+    const ctx2 = cv2.getContext('2d'), k = { i, g, ops, box, lbl, ctx: ctx2, img: ctx2.createImageData(breed.n, breed.n), e: bEngine(breed.n, g), cls: null, meas: [] };
+    k.meas.push(bMeasure(k.e)); k.m0 = k.meas[0].m; bRender(k); bLabel(k); box.onclick = () => bPick(i); breed.kids.push(k);
+  }
+  bHeader();
+}
+function breedTick() { // a few steps per frame, round robin, ~12 ms budget
+  if (!breed.running) return; const t0 = performance.now(); let any = true;
+  while (any && performance.now() - t0 < 12) { any = false;
+    for (const k of breed.kids) { if (k.cls) continue; any = true; k.e.step(); if (k.e.t % 10 === 0) { k.meas.push(bMeasure(k.e)); k.cls = bClassify(k); } } }
+  for (const k of breed.kids) { bRender(k); bLabel(k); }
+  if (breed.kids.every(k => k.cls)) { breed.running = false; breed.done = true; }
+}
+function bCrop(k) { // settled shape around the centroid as the new parent's cells (fallback: genome cells)
+  if (k.cls === 'died' || k.cls === 'exploded' || !k.meas.length) return k.g.cells;
+  const n = breed.n, m = bMeasure(k.e), Rm = k.g.rule === 'multi-kernel' ? Math.max(...k.g.kernels.map(q => q.R)) : k.g.R, h = Math.min(n / 2 - 1, Math.ceil(1.4 * Rm) + 2), out = [];
+  for (let y = -h; y <= h; y++) { const row = []; for (let x = -h; x <= h; x++) { const v = k.e.A[(((Math.round(m.y) + y) % n + n) % n) * n + ((Math.round(m.x) + x) % n + n) % n]; row.push(v < .005 ? 0 : +v.toFixed(3)); } out.push(row); }
+  return out;
+}
+function bPick(i) {
+  const k = breed.kids[i]; if (!k) return;
+  breed.gen++; breed.chain.push(k.ops); breed.path += i; breed.running = false;
+  const g = k.g, chain = bChainText();
+  const c = Object.assign({ id: 'breed-' + breed.path, sp: 'B', breed: true, name: [I18N.en.bChild(breed.gen), I18N.de.bChild(breed.gen)], desc: [I18N.en.bDesc(chain), I18N.de.bDesc(chain)],
+    cls: k.cls || '?', speed: null, count: null }, g, { cells: bCrop(k) });
+  if (g.rule === 'multi-kernel') Object.assign(c, { R: g.kernels[0].R, mu: g.kernels[0].mu, sigma: g.kernels[0].sigma, b: g.kernels[0].b });
+  breed.parent = c; setupBase(sim.n, c); playing = true; $('play').textContent = tr('pause');
+  breedNow(); // next generation right away
+}
+function breedBack() { const o = breed.origin; breedReset(o); setupBase(sim.n, o); playing = true; $('play').textContent = tr('pause'); }
+function breedReset(c) { breed.origin = c; breed.parent = c; breed.gen = 0; breed.chain = []; breed.path = ''; breed.kids = []; breed.running = false; breed.done = false;
+  if ($('bGrid')) $('bGrid').innerHTML = ''; if ($('breedBox')) $('breedBox').style.display = 'none'; }
+function breedSync() { const c = sim.cur; if (!c.breed) breedReset(c); const two = (c.channels || 1) > 1;
+  $('breedBtn').disabled = two; $('breedNote').style.display = two ? '' : 'none'; }
+const setupBase = setup;
+setup = function (n, c) { setupBase(n, c); breedSync(); };
+$('breedBtn').onclick = () => { breed.parent = sim.cur; breedNow(); };
+$('bAgain').onclick = breedNow;
+$('bBack').onclick = breedBack;
+$('bClose').onclick = () => { breed.running = false; $('breedBox').style.display = 'none'; };
+const applyLangBase = applyLang;
+applyLang = function () { applyLangBase(); if (breed.origin && $('breedBox').style.display !== 'none') { bHeader(); breed.kids.forEach(bLabel); } };
+(function wrapLoop() { requestAnimationFrame(function bl() { breedTick(); requestAnimationFrame(bl); }); })();
 setup(128, CREATURES[0]); applyLang(); requestAnimationFrame(loop);
 
 </script>
