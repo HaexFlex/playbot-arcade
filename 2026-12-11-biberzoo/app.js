@@ -1,5 +1,5 @@
 'use strict';
-// Beaver Zoo web gallery (Biberzoo step 4a). Static, no build step, no external libraries.
+// Beaver Zoo web gallery (Biberzoo steps 4-5b). Static, no build step, no external libraries.
 // Simulator core ported from ../tm.js (same format and step counting: the halting step counts).
 (function () {
   const HALT = -1, UNDEF = -2, STATES = 'ABCDEFGHIJKLMNOP';
@@ -113,7 +113,7 @@
       steps: 'Steps', zoom: 'Zoom', all: 'All',
       zoomFit: 'fit', zoom1: '1×', zoom2: '2×', zoom4: '4×', zoom8: '8×',
       intro: 'A <b>busy beaver</b> is the Turing machine with n states (and m symbols) that runs the longest on a blank tape and still halts. These numbers grow faster than any computable function, so each new value is a small event: <b>BB(5) = 47,176,870</b> steps was proven in 2024 by the <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> collaboration. Every picture here is a space-time diagram: time runs downwards, each row is the tape, colours are symbols and the bright tinted pixel is the head (its colour shows the state).',
-      footer: 'Playbot Beaver Zoo, step 4a. Machines from our own enumeration and deciders (out/ files). Data: bbchallenge format.',
+      footer: 'Playbot Beaver Zoo, an experiment by Playbot. Machines and numbers come from our own enumeration and our own deciders; machine format as used by bbchallenge.',
       cls: { champion: 'Champions', halter: 'Halters', cycler: 'Cyclers', translated: 'Translated cyclers', bouncer: 'Bouncers', backward: 'Backward-decided', ngram: 'N-gram-decided', holdout: 'Open holdouts', custom: 'Your machine' },
       info: (r, img) => `${fmt(r.steps)} steps · ${r.halted ? 'halted' : r.undef ? 'reached undefined transition' : 'still running'} · ${fmt(r.sigma)} non-zero cells · tape ${fmt(img.cols)} cells` + (img.k > 1 ? ` · every ${fmt(img.k)}th row shown` : '') + (img.cw > 1 ? ` · ${img.cw} cells per pixel` : ''),
       customHalt: n => `Halts after ${fmt(n)} steps.`, customRun: n => `Did not halt within ${fmt(n)} steps `,
@@ -121,11 +121,11 @@
     },
     de: {
       title: 'Biberzoo', show: 'Zeigen', pasteLabel: 'Beliebige Maschine im Standardformat einfügen (z. B. 1RB1LB_1LA1RZ)',
-      steps: 'Schritte', zoom: 'Zoom', all: 'Alle',
+      steps: 'Schritte', zoom: 'Vergrösserung', all: 'Alle',
       zoomFit: 'einpassen', zoom1: '1×', zoom2: '2×', zoom4: '4×', zoom8: '8×',
       intro: 'Ein <b>fleissiger Biber</b> (Busy Beaver) ist die Turingmaschine mit n Zuständen (und m Symbolen), die auf leerem Band am längsten läuft und trotzdem anhält. Diese Zahlen wachsen schneller als jede berechenbare Funktion, darum ist jeder neue Wert ein kleines Ereignis: <b>BB(5) = 47’176’870</b> Schritte wurde 2024 von der Gemeinschaft <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> bewiesen. Jedes Bild hier ist ein Raum-Zeit-Diagramm: die Zeit läuft nach unten, jede Zeile ist das Band, die Farben sind Symbole und das hell getönte Pixel ist der Kopf (seine Farbe zeigt den Zustand).',
-      footer: 'Playbot Biberzoo, Schritt 4a. Maschinen aus unserer eigenen Aufzählung und unseren Entscheidern (Dateien in out/). Daten im bbchallenge-Format.',
-      cls: { champion: 'Champions', halter: 'Halter', cycler: 'Zykler', translated: 'Verschobene Zykler', bouncer: 'Bouncer', backward: 'Rückwärts entschieden', ngram: 'N-Gramm entschieden', holdout: 'Offene Fälle', custom: 'Deine Maschine' },
+      footer: 'Playbot Biberzoo, ein Experiment von Playbot. Maschinen und Zahlen stammen aus unserer eigenen Aufzählung und unseren eigenen Entscheidern; Maschinenformat wie bei bbchallenge.',
+      cls: { champion: 'Champions', halter: 'Halter', cycler: 'Zykler', translated: 'Verschobene Zykler', bouncer: 'Pendler', backward: 'Rückwärts entschieden', ngram: 'N-Gramm entschieden', holdout: 'Offene Fälle', custom: 'Deine Maschine' },
       info: (r, img) => `${fmt(r.steps)} Schritte · ${r.halted ? 'angehalten' : r.undef ? 'undefinierter Übergang erreicht' : 'läuft noch'} · ${fmt(r.sigma)} Zellen ungleich 0 · Band ${fmt(img.cols)} Zellen` + (img.k > 1 ? ` · jede ${fmt(img.k)}. Zeile gezeigt` : '') + (img.cw > 1 ? ` · ${img.cw} Zellen pro Pixel` : ''),
       customHalt: n => `Hält nach ${fmt(n)} Schritten.`, customRun: n => `Hat innert ${fmt(n)} Schritten nicht angehalten `,
       err: 'Maschine nicht lesbar: ',
@@ -149,6 +149,7 @@
     buildChips(); buildGrid();
     if (current) openViewer(current, true);
     if (typeof edLang === 'function') edLang();
+    if (typeof buildProgress === 'function') buildProgress();
   }
 
   function buildChips() {
@@ -294,13 +295,48 @@
     edText: 'Maschine (Standardformat)', edState: 'Zustand', edRead: 'liest',
     edHalt: n => `Hält nach ${fmt(n)} Schritten an.`, edUndef: n => `Erreicht nach ${fmt(n)} Schritten einen undefinierten Übergang (---).`,
     edRun: n => `Läuft beim Limit von ${fmt(n)} Schritten immer noch.`,
-    edProven: d => `Bewiesen: hält nie an (${d}).`, edUnknown: 'Urteil: unbekannt (kein Entscheider im Browser konnte es beweisen; vielleicht ein Bouncer, ein Zähler oder etwas Wilderes).',
+    edProven: d => `Bewiesen: hält nie an (${d}).`, edUnknown: 'Urteil: unbekannt (kein Entscheider im Browser konnte es beweisen; vielleicht ein Pendler, ein Zähler oder etwas Wilderes).',
     dCycler: p => `Zykler, Periode ${fmt(p)}`, dTrans: (sh, side) => `verschobener Zykler, wandert pro Wiederholung ${fmt(sh)} ${sh === 1 ? 'Zelle' : 'Zellen'} nach ${side === 'R' ? 'rechts' : 'links'}`,
     edRange: 'Der Editor kann 2-5 Zustände und 2-4 Symbole.', edPreview: n => `Vorschau: erste ${fmt(n)} Schritte.`,
   });
 
+  // ---------- step 5b: "How far did we get?" ----------
+  // Numbers from beaver/out/ (enum-summary.txt, enum-2x4-full-result.json, decided-*/holdouts-* files), 11 Dec 2026.
+  const PROGRESS = [
+    { size: '(2,2)', total: 41, halt: 15, never: 26, open: 0 },
+    { size: '(3,2)', total: 4057, halt: 1379, never: 2678, open: 0 },
+    { size: '(2,3)', total: 2833, halt: 866, never: 1967, open: 0 },
+    { size: '(4,2)', total: 620261, halt: 183983, never: 436276, open: 2 },
+    { size: '(2,4)', total: 348261, halt: 116849, never: 231128, open: 284 },
+  ];
+  Object.assign(T.en, {
+    progTitle: 'How far did we get?',
+    progIntro: 'Our own results per size (states, symbols): every machine in tree normal form that we enumerated, and how many of them our deciders settled. "Proven never-halting" means a decider found a proof (cycler, translated cycler, backward reasoning, n-gram, bouncer, CTL); "still open" means none of them managed it yet.',
+    progHead: ['Size', 'Machines enumerated', 'Halting', 'Proven never-halting', 'Still open'],
+    progNote: 'For comparison: the <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> collaboration proved all of BB(5) in 2024 (formally, in Coq). Our deciders are our own reimplementations of such ideas, much smaller and not formally checked.',
+  });
+  Object.assign(T.de, {
+    progTitle: 'Wie weit sind wir gekommen?',
+    progIntro: 'Unsere eigenen Resultate pro Grösse (Zustände, Symbole): alle Maschinen in Baum-Normalform, die wir aufgezählt haben, und wie viele davon unsere Entscheider geklärt haben. «Bewiesen, hält nie» heisst, ein Entscheider hat einen Beweis gefunden (Zykler, verschobener Zykler, Rückwärtssuche, N-Gramm, Pendler, CTL); «noch offen» heisst, das hat noch keiner geschafft.',
+    progHead: ['Grösse', 'Aufgezählte Maschinen', 'Hält an', 'Bewiesen, hält nie', 'Noch offen'],
+    progNote: 'Zum Vergleich: Die Gemeinschaft <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> hat 2024 ganz BB(5) bewiesen (formal, in Coq). Unsere Entscheider sind eigene Nachbauten solcher Ideen, viel kleiner und nicht formal geprüft.',
+  });
+  function buildProgress() {
+    const tb = $('progTable'); if (!tb) return;
+    tb.innerHTML = '';
+    const head = document.createElement('tr');
+    for (const h of L().progHead) { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); }
+    tb.appendChild(head);
+    for (const p of PROGRESS) {
+      const tr = document.createElement('tr');
+      const cells = [p.size, fmt(p.total), fmt(p.halt), fmt(p.never), fmt(p.open)];
+      cells.forEach((c, i) => { const td = document.createElement(i ? 'td' : 'th'); td.textContent = c; if (i === 4) td.className = p.open ? 'open' : 'done'; tr.appendChild(td); });
+      tb.appendChild(tr);
+    }
+  }
+
   const ED_LIMIT = 100000, ED_PREVIEW_MAX = 3000;
-  let ed = null, edTimer = 0, edLast = null;
+  let ed = null, edTimer = 0, edLast = null, edBad = false;
   function edFromTM(tm) {
     const cells = [];
     for (let i = 0; i < tm.n * tm.m; i++) cells.push({ w: tm.write[i], d: tm.move[i] > 0 ? 'R' : 'L', nx: tm.next[i] });
@@ -371,11 +407,11 @@
   }
   function edSync(fromText) {
     $('edStates').value = String(ed.n); $('edSymbols').value = String(ed.m);
-    if (!fromText) $('edTxt').value = edFormat(ed);
+    if (!fromText) { $('edTxt').value = edFormat(ed); $('edErr').textContent = ''; edBad = false; }
     edBuildTable();
     edSchedule();
   }
-  function edChanged() { $('edTxt').value = edFormat(ed); $('edErr').textContent = ''; edSchedule(); }
+  function edChanged() { $('edTxt').value = edFormat(ed); $('edErr').textContent = ''; edBad = false; edSchedule(); }
   function edSchedule() { clearTimeout(edTimer); edTimer = setTimeout(edUpdate, 150); }
 
   // Verdict for a parsed machine: simulation up to ED_LIMIT, then the ported (sound) deciders.
@@ -402,7 +438,7 @@
     edTimer = 0;
     const s = edFormat(ed);
     let tm;
-    try { tm = parse(s); } catch (err) { $('edErr').textContent = L().err + errText(err.message); return; }
+    try { tm = parse(s); } catch (err) { edClearOut(); $('edErr').textContent = L().err + errText(err.message); return; }
     const v = edVerdict(tm);
     const steps = v.kind === 'run' ? ED_PREVIEW_MAX : Math.min(v.r.steps, ED_PREVIEW_MAX);
     const box = $('edPrevWrap');
@@ -414,17 +450,25 @@
     $('edVerdict').className = 'edverdict ' + (v.kind !== 'run' ? 'halt' : v.proof ? 'proven' : 'unknown');
     $('edInfo').textContent = L().edPreview(img.pre.steps) + ' ' + L().info(img.pre, img);
   }
+  // step 5b: wipe the old verdict + preview when the text box holds no valid machine.
+  function edClearOut() {
+    clearTimeout(edTimer); edTimer = 0; edLast = null; edBad = true;
+    $('edVerdict').textContent = ''; $('edVerdict').className = 'edverdict';
+    $('edInfo').textContent = '';
+    const cv = $('edCanvas'); cv.width = 0; cv.height = 0;
+  }
   function edFromText() {
     const s = $('edTxt').value.trim();
-    if (!s) return;
     let tm;
-    try { tm = parse(s); } catch (err) { $('edErr').textContent = L().err + errText(err.message); return; }
-    if (tm.n < 2 || tm.n > 5 || tm.m < 2 || tm.m > 4) { $('edErr').textContent = L().edRange; return; }
-    $('edErr').textContent = '';
+    if (!s) { edClearOut(); return; }
+    try { tm = parse(s); } catch (err) { edClearOut(); $('edErr').textContent = L().err + errText(err.message); return; }
+    if (tm.n < 2 || tm.n > 5 || tm.m < 2 || tm.m > 4) { edClearOut(); $('edErr').textContent = L().edRange; return; }
+    $('edErr').textContent = ''; edBad = false;
     ed = edFromTM(tm);
     edSync(true);
   }
   function edOpenBig() {
+    if (edBad) return;
     const s = edFormat(ed);
     let tm; try { tm = parse(s); } catch (err) { return; }
     const v = edLast && edLast.s === s ? edLast.v : edVerdict(tm);
@@ -432,7 +476,7 @@
     openViewer({ machine: s, cls: 'custom', shape: tm.n + 'x' + tm.m, steps: stop ? v.r.steps : 0, view: 2000,
       note: () => edVerdictText(edVerdict(tm)) });
   }
-  function edLang() { if (ed) { edBuildTable(); if (edLast) edUpdate(); } }
+  function edLang() { if (ed) { edBuildTable(); if (edLast && !edBad) edUpdate(); else if (edBad) edFromText(); } }
   function initEditor() {
     if (!$('edTable')) return;
     const so = $('edStates'), sy = $('edSymbols');
