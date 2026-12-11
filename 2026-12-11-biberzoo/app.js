@@ -214,6 +214,8 @@
     $('vNote').textContent = e.cls === 'custom' ? e.note() : (lang === 'de' ? e.note_de : e.note_en) || '';
     $('viewer').hidden = false;
     document.body.style.overflow = 'hidden';
+    if (tourIdx >= 0 && (!TOUR[tourIdx] || TOUR[tourIdx].machine !== e.machine)) tourIdx = -1; // opened something else: tour ends
+    if (typeof tourPaint === 'function') tourPaint();
     renderBig(tm);
   }
   function renderBig(tm) {
@@ -244,7 +246,7 @@
     }
     else { cv.style.width = cv.width * +z + 'px'; cv.style.height = cv.height * +z + 'px'; }
   }
-  function closeViewer() { $('viewer').hidden = true; current = null; document.body.style.overflow = ''; }
+  function closeViewer() { $('viewer').hidden = true; current = null; tourIdx = -1; document.body.style.overflow = ''; }
 
   // parse() throws English messages; translate them for de-CH (no sharp s, always 'ss').
   const ERR_DE = [
@@ -307,18 +309,20 @@
     { size: '(3,2)', total: 4057, halt: 1379, never: 2678, open: 0 },
     { size: '(2,3)', total: 2833, halt: 866, never: 1967, open: 0 },
     { size: '(4,2)', total: 620261, halt: 183983, never: 436276, open: 2 },
-    { size: '(2,4)', total: 348261, halt: 116849, never: 231128, open: 284 },
+    { size: '(2,4)', total: 348261, halt: 116849, never: 231271, open: 141 },
   ];
   Object.assign(T.en, {
     progTitle: 'How far did we get?',
     progIntro: 'Our own results per size (states, symbols): every machine in tree normal form that we enumerated, and how many of them our deciders settled. "Proven never-halting" means a decider found a proof (cycler, translated cycler, backward reasoning, n-gram, bouncer, CTL); "still open" means none of them managed it yet.',
     progHead: ['Size', 'Machines enumerated', 'Halting', 'Proven never-halting', 'Still open'],
+    progShort: ['Size', 'Enumerated', 'Halting', 'Never halts', 'Open'],
     progNote: 'For comparison: the <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> collaboration proved all of BB(5) in 2024 (formally, in Coq). Our deciders are our own reimplementations of such ideas, much smaller and not formally checked.',
   });
   Object.assign(T.de, {
     progTitle: 'Wie weit sind wir gekommen?',
     progIntro: 'Unsere eigenen Resultate pro Grösse (Zustände, Symbole): alle Maschinen in Baum-Normalform, die wir aufgezählt haben, und wie viele davon unsere Entscheider geklärt haben. «Bewiesen, hält nie» heisst, ein Entscheider hat einen Beweis gefunden (Zykler, verschobener Zykler, Rückwärtssuche, N-Gramm, Pendler, CTL); «noch offen» heisst, das hat noch keiner geschafft.',
     progHead: ['Grösse', 'Aufgezählte Maschinen', 'Hält an', 'Bewiesen, hält nie', 'Noch offen'],
+    progShort: ['Grösse', 'Aufgezählt', 'Hält an', 'Hält nie', 'Offen'],
     progNote: 'Zum Vergleich: Die Gemeinschaft <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> hat 2024 ganz BB(5) bewiesen (formal, in Coq). Unsere Entscheider sind eigene Nachbauten solcher Ideen, viel kleiner und nicht formal geprüft.',
   });
   function buildProgress() {
@@ -330,9 +334,63 @@
     for (const p of PROGRESS) {
       const tr = document.createElement('tr');
       const cells = [p.size, fmt(p.total), fmt(p.halt), fmt(p.never), fmt(p.open)];
-      cells.forEach((c, i) => { const td = document.createElement(i ? 'td' : 'th'); td.textContent = c; if (i === 4) td.className = p.open ? 'open' : 'done'; tr.appendChild(td); });
+      cells.forEach((c, i) => { const td = document.createElement(i ? 'td' : 'th'); td.textContent = c; td.dataset.label = L().progShort[i]; if (i === 4) td.className = p.open ? 'open' : 'done'; tr.appendChild(td); });
       tb.appendChild(tr);
     }
+  }
+
+
+  // ---------- step 5c: guided tour (5 hand-picked machines) ----------
+  const TOUR = [
+    { machine: '1RB1LB_1LA1RZ',
+      en: 'Start small: the 2-state champion. It writes four 1s and stops after just 6 steps; no 2-state machine runs longer and still halts.',
+      de: 'Klein anfangen: der Champion mit 2 Zuständen. Er schreibt vier Einsen und hält nach nur 6 Schritten an; keine Maschine mit 2 Zuständen läuft länger und hält trotzdem.' },
+    { machine: '1RB0RA1LB---_2LA2RB0LA---',
+      en: 'A cycler never halts in the most boring way: after step 112 it repeats the exact same tape every 48 steps. Spotting the repeat is a proof.',
+      de: 'Ein Zykler hält auf die langweiligste Art nie an: ab Schritt 112 wiederholt er alle 48 Schritte genau dasselbe Band. Die Wiederholung zu finden ist schon ein Beweis.' },
+    { machine: '1RB2RB0RB---_2LB3LA1LB2RA',
+      en: 'A translated cycler repeats too, but each round shifts 24 cells, so it crawls forever into blank tape. Look for the diagonal stripe.',
+      de: 'Ein verschobener Zykler wiederholt sich auch, aber jede Runde um 24 Zellen verschoben, so kriecht er für immer ins leere Band. Achte auf den schrägen Streifen.' },
+    { machine: '1RB0RB_1LC0RA_1RA0LD_1LB---',
+      en: 'A bouncer («Pendler») sweeps back and forth over a tape that keeps growing. The zigzag never ends, and our decider proves it by finding the pattern in each sweep.',
+      de: 'Ein Pendler fährt hin und her über ein Band, das immer weiter wächst. Das Zickzack endet nie, und unser Entscheider beweist das, indem er das Muster in jedem Durchgang findet.' },
+    { machine: '1RB1LC_1RC1RB_1RD0LE_1LA1LD_1RZ0LA',
+      en: 'The big one: the BB(5) champion runs 47,176,870 steps before it halts. Proving that no 5-state machine beats it took the bbchallenge community until 2024.',
+      de: 'Der Grosse: Der BB(5)-Champion läuft 47’176’870 Schritte, bevor er anhält. Zu beweisen, dass ihn keine Maschine mit 5 Zuständen schlägt, hat die Gemeinschaft bbchallenge bis 2024 gedauert.' },
+  ];
+  Object.assign(T.en, { tourBtn: 'Guided tour', tourHint: '5 machines, from tiny to huge', tourBack: '← Back', tourNext: 'Next →', tourEnd: 'Finish' });
+  Object.assign(T.de, { tourBtn: 'Rundgang', tourHint: '5 Maschinen, von winzig bis riesig', tourBack: '← Zurück', tourNext: 'Weiter →', tourEnd: 'Fertig' });
+  let tourIdx = -1;
+  function tourGo(i) {
+    if (i < 0) return;
+    if (i >= TOUR.length) { closeViewer(); return; }
+    const st = TOUR[i];
+    const e = zoo.find(z => z.machine === st.machine);
+    if (!e) return;
+    tourIdx = i;
+    openViewer(e);
+  }
+  function tourPaint() {
+    const box = $('vTour'); if (!box) return;
+    if (tourIdx < 0 || !current || current.machine !== TOUR[tourIdx].machine) { box.hidden = true; return; }
+    box.hidden = false;
+    $('vTourCap').textContent = TOUR[tourIdx][lang === 'de' ? 'de' : 'en'];
+    $('tourPos').textContent = (tourIdx + 1) + ' / ' + TOUR.length;
+    $('tourBack').disabled = tourIdx === 0;
+    $('tourBack').textContent = L().tourBack;
+    $('tourNext').textContent = tourIdx === TOUR.length - 1 ? L().tourEnd : L().tourNext;
+  }
+  function initTour() {
+    $('tourBtn').onclick = () => tourGo(0);
+    $('tourBack').onclick = () => tourGo(tourIdx - 1);
+    $('tourNext').onclick = () => tourGo(tourIdx + 1);
+    document.addEventListener('keydown', ev => {
+      if (tourIdx < 0 || !current) return;
+      const tg = ev.target && ev.target.tagName;
+      if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA') return; // slider/zoom keep their own arrow keys
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); tourGo(tourIdx + 1); }
+      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); tourGo(tourIdx - 1); }
+    });
   }
 
   const ED_LIMIT = 100000, ED_PREVIEW_MAX = 3000;
@@ -504,6 +562,7 @@
     $('showBtn').onclick = showCustom;
     $('machineIn').onkeydown = ev => { if (ev.key === 'Enter') showCustom(); };
     initEditor();
+    initTour();
     applyLang();
     fetch('data/zoo.json').then(r => r.json()).then(d => { zoo = d.machines || []; buildChips(); buildGrid(); })
       .catch(err => { $('grid').textContent = 'zoo.json: ' + err.message; });
