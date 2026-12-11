@@ -62,15 +62,32 @@
 
   // Pass 2: render a space-time image of `steps` steps, at most maxW x maxH pixels.
   // Rows are sampled every k-th step, columns are binned (max symbol in the bin) when the tape is wider than maxW.
-  function render(tm, steps, maxW, maxH) {
-    const pre = run(tm, steps);
-    const count = pre.steps, cols = pre.headMax - pre.headMin + 1;
-    const cw = Math.max(1, Math.ceil(cols / maxW)), W = Math.ceil(cols / cw);
-    const k = Math.max(1, Math.ceil((count + 1) / maxH)), H = Math.floor(count / k) + 1 + (count % k ? 1 : 0);
-    const px = new Uint8ClampedArray(W * H * 4);
-    const tape = new Uint8Array(cols);
-    const m = tm.m;
-    let head = -pre.headMin, s = 0, row = 0;
+  // Step 5d: written as a resumable job (job.work(budget) runs at most `budget` TM steps, returns true when done)
+  // so huge machines (BB(5), 47M steps) can be rendered in small chunks per frame; render() runs it to the end.
+  // Pass-1 results of long runs are cached, so revisiting a machine skips pass 1.
+  const preCache = new Map();
+  function tmKey(tm, steps) { return tm.n + ',' + tm.m + ':' + Array.prototype.join.call(tm.write) + ':' + Array.prototype.join.call(tm.move) + ':' + Array.prototype.join.call(tm.next) + '#' + Math.floor(steps); }
+  function renderJob(tm, steps, maxW, maxH) {
+    const m = tm.m, N = tm.n * m, limit = Math.floor(steps), key = tmKey(tm, steps);
+    const job = { pre: preCache.get(key) || null, img: null, done: false, W: 0, H: 0, rows: 0, px: null, progress: 0, work };
+    // pass-1 state (same as run())
+    let tw, td, tn, len, tape1, origin, h1, lo, hi, base = 0, st1 = 0, halted = false, undef = false;
+    if (!job.pre) {
+      tw = new Int32Array(N); td = new Int32Array(N); tn = new Int32Array(N);
+      for (let i = 0; i < N; i++) { tw[i] = tm.write[i]; td[i] = tm.move[i]; tn[i] = tm.next[i] >= 0 ? tm.next[i] * m : tm.next[i]; }
+      len = 1024; tape1 = new Uint8Array(len); origin = len >> 1; h1 = origin; lo = h1; hi = h1;
+    }
+    // pass-2 state
+    let count = 0, cols = 0, cw = 1, W = 0, k = 1, H = 0, px = null, tape = null, head = 0, s = 0, row = 0, t = 0;
+    function setup2() {
+      const pre = job.pre;
+      count = pre.steps; cols = pre.headMax - pre.headMin + 1;
+      cw = Math.max(1, Math.ceil(cols / maxW)); W = Math.ceil(cols / cw);
+      k = Math.max(1, Math.ceil((count + 1) / maxH)); H = Math.floor(count / k) + 1 + (count % k ? 1 : 0);
+      px = new Uint8ClampedArray(W * H * 4); tape = new Uint8Array(cols);
+      head = -pre.headMin; s = 0; row = 0; t = 0;
+      job.W = W; job.H = H; job.px = px;
+    }
     function snap(state) {
       let o = row * W * 4;
       for (let x = 0; x < W; x++) {
@@ -85,17 +102,60 @@
       }
       row++;
     }
-    let t = 0;
-    for (; t < count; t++) {
-      if (t % k === 0) snap(s);
-      const i = s * m + tape[head], nx = tm.next[i];
-      if (nx === UNDEF) { t++; break; }
-      tape[head] = tm.write[i];
-      if (nx === HALT) { t++; break; }
-      head += tm.move[i]; s = nx;
+    if (job.pre) setup2();
+    function work(budget) {
+      if (job.done) return true;
+      if (!job.pre) {
+        const end = Math.min(limit, st1 + budget);
+        let stop = false;
+        budget -= end - st1;
+        while (st1 < end) {
+          const i = base + tape1[h1], nx = tn[i];
+          st1++;
+          if (nx < 0) { if (nx === UNDEF) undef = true; else tape1[h1] = tw[i]; halted = nx === HALT; stop = true; break; }
+          tape1[h1] = tw[i]; h1 += td[i]; base = nx;
+          if (h1 < lo) {
+            lo = h1;
+            if (h1 < 0) { const nt = new Uint8Array(len * 2); nt.set(tape1, len); h1 += len; lo += len; hi += len; origin += len; tape1 = nt; len *= 2; }
+          } else if (h1 > hi) {
+            hi = h1;
+            if (h1 >= len) { const nt = new Uint8Array(len * 2); nt.set(tape1, 0); tape1 = nt; len *= 2; }
+          }
+        }
+        job.progress = limit ? 0.5 * st1 / limit : 0.5;
+        if (!stop && st1 < limit) return false;
+        let sigma = 0;
+        for (let c = lo; c <= hi; c++) if (tape1[c]) sigma++;
+        job.pre = { halted, undef, steps: st1, sigma, headMin: lo - origin, headMax: hi - origin };
+        if (limit >= 100000) { preCache.set(key, job.pre); if (preCache.size > 64) preCache.delete(preCache.keys().next().value); }
+        tape1 = null;
+        setup2();
+        if (budget <= 0) return false;
+      }
+      const end = Math.min(count, t + budget);
+      let stop = false;
+      for (; t < end; t++) {
+        if (t % k === 0) snap(s);
+        const i = s * m + tape[head], nx = tm.next[i];
+        if (nx === UNDEF) { t++; stop = true; break; }
+        tape[head] = tm.write[i];
+        if (nx === HALT) { t++; stop = true; break; }
+        head += tm.move[i]; s = nx;
+      }
+      job.rows = row;
+      job.progress = 0.5 + (count ? 0.5 * t / count : 0.5);
+      if (!stop && t < count) return false;
+      if (row < H) snap(job.pre.halted || job.pre.undef ? -1 : s);
+      job.rows = row; job.progress = 1; job.done = true;
+      job.img = { W, H: row, px: px.subarray(0, row * W * 4), k, cw, pre: job.pre, cols };
+      return true;
     }
-    if (row < H) snap(pre.halted || pre.undef ? -1 : s);
-    return { W, H: row, px: px.subarray(0, row * W * 4), k, cw, pre, cols };
+    return job;
+  }
+  function render(tm, steps, maxW, maxH) {
+    const job = renderJob(tm, steps, maxW, maxH);
+    while (!job.work(Infinity)) { /* runs to the end */ }
+    return job.img;
   }
 
   function draw(canvas, img) {
@@ -165,12 +225,26 @@
     }
   }
 
+  // step 5d: thumbnails are rendered in time-sliced chunks (BB(5) no longer blocks the page) and cached,
+  // so rebuilding the grid (filter chips, language switch) does not re-run 47M steps.
   let queue = [], qTimer = 0;
+  const thumbCache = new Map();
   function pump() {
     qTimer = 0;
-    const job = queue.shift();
+    const job = queue[0];
     if (!job) return;
-    try { draw(job.canvas, render(parse(job.e.machine), thumbSteps(job.e), 160, 160)); } catch (err) { /* skip */ }
+    try {
+      const key = job.e.machine + '#' + thumbSteps(job.e);
+      const hit = thumbCache.get(key);
+      if (hit) { draw(job.canvas, hit); queue.shift(); }
+      else {
+        if (!job.r) job.r = renderJob(parse(job.e.machine), thumbSteps(job.e), 160, 160);
+        const t0 = performance.now();
+        let done = false;
+        while (!done && performance.now() - t0 < 12) done = job.r.work(400000);
+        if (done) { draw(job.canvas, job.r.img); thumbCache.set(key, job.r.img); queue.shift(); }
+      }
+    } catch (err) { queue.shift(); /* skip */ }
     if (queue.length) qTimer = setTimeout(pump, 0);
   }
   function thumbSteps(e) { return e.steps ? e.steps : Math.min(e.view || 1000, 3000); }
@@ -197,7 +271,7 @@
   }
 
   // ---------- big viewer ----------
-  let current = null, maxSteps = 1000, rTimer = 0;
+  let current = null, maxSteps = 1000, rTimer = 0, bigGen = 0, bigRaf = 0;
   function sliderToSteps(v) { return Math.max(1, Math.round(Math.exp(Math.log(maxSteps) * v / 1000))); }
   function stepsToSlider(s) { return Math.round(1000 * Math.log(Math.max(1, s)) / Math.log(Math.max(2, maxSteps))); }
 
@@ -224,11 +298,41 @@
     $('vSteps').textContent = fmt(steps);
     const wrap = $('vCanvas').parentElement; // the viewer's own wrap (the editor preview is also a .canvaswrap)
     const maxW = Math.max(200, Math.min(1200, Math.floor((wrap.clientWidth || 360) * (window.devicePixelRatio || 1))));
-    const img = render(tm, steps, maxW, 900);
-    const cv = $('vCanvas');
-    draw(cv, img);
-    $('vInfo').textContent = L().info(img.pre, img);
-    applyZoom();
+    // step 5d: chunked, cancellable rendering. Small runs finish in the first slice (same as before);
+    // big ones (BB(5)) draw their rows progressively, one ~14 ms slice per animation frame.
+    const cv = $('vCanvas'), job = renderJob(tm, steps, maxW, 900), gen = ++bigGen;
+    if (bigRaf) { cancelAnimationFrame(bigRaf); bigRaf = 0; }
+    let ctx = null, drawn = 0;
+    function finish() {
+      const img = job.img;
+      if (!ctx || cv.width !== img.W || cv.height !== img.H) draw(cv, img);
+      else if (drawn < img.H) ctx.putImageData(new ImageData(new Uint8ClampedArray(img.px.buffer, drawn * img.W * 4, (img.H - drawn) * img.W * 4), img.W, img.H - drawn), 0, drawn);
+      $('vInfo').textContent = L().info(img.pre, img);
+      applyZoom();
+    }
+    function slice() {
+      const t0 = performance.now();
+      let done = false;
+      while (!done && performance.now() - t0 < 14) done = job.work(400000);
+      return done;
+    }
+    if (slice()) { finish(); return; }
+    cv.width = cv.width; // clear the previous picture
+    function frame() {
+      bigRaf = 0;
+      if (gen !== bigGen || !current) return; // cancelled (new render, other machine, viewer closed)
+      const done = slice();
+      if (done) { finish(); return; }
+      if (job.W && !ctx) { cv.width = job.W; cv.height = job.H; ctx = cv.getContext('2d'); applyZoom(); }
+      if (ctx && job.rows > drawn) {
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(job.px.buffer, drawn * job.W * 4, (job.rows - drawn) * job.W * 4), job.W, job.rows - drawn), 0, drawn);
+        drawn = job.rows;
+      }
+      $('vInfo').textContent = L().computing(Math.floor(job.progress * 100));
+      bigRaf = requestAnimationFrame(frame);
+    }
+    $('vInfo').textContent = L().computing(Math.floor(job.progress * 100));
+    bigRaf = requestAnimationFrame(frame);
   }
   function applyZoom() {
     const cv = $('vCanvas'), z = $('vZoom').value;
@@ -246,7 +350,7 @@
     }
     else { cv.style.width = cv.width * +z + 'px'; cv.style.height = cv.height * +z + 'px'; }
   }
-  function closeViewer() { $('viewer').hidden = true; current = null; tourIdx = -1; document.body.style.overflow = ''; }
+  function closeViewer() { bigGen++; if (bigRaf) { cancelAnimationFrame(bigRaf); bigRaf = 0; } $('viewer').hidden = true; current = null; tourIdx = -1; document.body.style.overflow = ''; }
 
   // parse() throws English messages; translate them for de-CH (no sharp s, always 'ss').
   const ERR_DE = [
@@ -304,25 +408,38 @@
 
   // ---------- step 5b: "How far did we get?" ----------
   // Numbers from beaver/out/ (enum-summary.txt, enum-2x4-full-result.json, decided-*/holdouts-* files), 11 Dec 2026.
+  // step 5f: (4,2) never 436,278 = 436,276 deciders + 2 hand proofs (beaver/proofs/, step 3s); (2,4) open 101 (holdouts-2x4-3q.txt);
+  // step 5g: (2,4) never 231,312 / open 100 (step 3q resume: +1 far-dfs proof 1RB3LA1LA---_2LA0LB2RA0RB; out/holdouts-2x4-3q.txt now 100 lines); (3,3) still 3p numbers (no pass-B merge yet).
   const PROGRESS = [
     { size: '(2,2)', total: 41, halt: 15, never: 26, open: 0 },
     { size: '(3,2)', total: 4057, halt: 1379, never: 2678, open: 0 },
     { size: '(2,3)', total: 2833, halt: 866, never: 1967, open: 0 },
-    { size: '(4,2)', total: 620261, halt: 183983, never: 436276, open: 2 },
-    { size: '(2,4)', total: 348261, halt: 116849, never: 231271, open: 141 },
+    { size: '(4,2)', total: 620261, halt: 183983, never: 436278, open: 0 },
+    { size: '(2,4)', total: 348261, halt: 116849, never: 231312, open: 100 },
+    // step 3u: (3,3) from out/totals-3x3-current.json (census + 3p far-dfs + 3r pass B 9,266 + 3u bouncer certs 50,119)
+    // step 5e: (3,3) from out/census-3x3.json + step 3p (far-dfs pass A, 1e5-step runs: +339 halters, +274,090 never) -> footnote
+    { size: '(3,3)', total: 28097533, halt: 9140843, never: 18919663, open: 37027, foot: '*' },
   ];
   Object.assign(T.en, {
     progTitle: 'How far did we get?',
-    progIntro: 'Our own results per size (states, symbols): every machine in tree normal form that we enumerated, and how many of them our deciders settled. "Proven never-halting" means a decider found a proof (cycler, translated cycler, backward reasoning, n-gram, bouncer, CTL); "still open" means none of them managed it yet.',
+    progIntro: 'Our own results per size (states, symbols): every machine in tree normal form that we enumerated, and how many of them our deciders settled. "Proven never-halting" means a decider found a proof (cycler, translated cycler, backward reasoning, n-gram, bouncer, CTL, FAR); "still open" means none of them managed it yet.',
     progHead: ['Size', 'Machines enumerated', 'Halting', 'Proven never-halting', 'Still open'],
     progShort: ['Size', 'Enumerated', 'Halting', 'Never halts', 'Open'],
+    progFoot: '* Machines still running after 100,000 steps count as open (no proof yet).',
+    reportLink: 'Read the lab report',
+    computing: p => `Computing … ${p} %`,
+    progProofs: '<b>(4,2) is fully settled: 0 open.</b> The last two machines, <code>1RB1LB_1RC0RD_1LD1RB_---0LA</code> and <code>1RB0RB_1LB0LC_0LD---_1RD0RA</code>, beat all our deciders, so we proved by hand that they never halt: each grows a block of ones by 3 in a fixed cycle and never reaches its halting rule. The proofs are in <code>beaver/proofs/</code>, and small scripts check every step.',
     progNote: 'For comparison: the <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> collaboration proved all of BB(5) in 2024 (formally, in Coq). Our deciders are our own reimplementations of such ideas, much smaller and not formally checked.',
   });
   Object.assign(T.de, {
     progTitle: 'Wie weit sind wir gekommen?',
-    progIntro: 'Unsere eigenen Resultate pro Grösse (Zustände, Symbole): alle Maschinen in Baum-Normalform, die wir aufgezählt haben, und wie viele davon unsere Entscheider geklärt haben. «Bewiesen, hält nie» heisst, ein Entscheider hat einen Beweis gefunden (Zykler, verschobener Zykler, Rückwärtssuche, N-Gramm, Pendler, CTL); «noch offen» heisst, das hat noch keiner geschafft.',
+    progIntro: 'Unsere eigenen Resultate pro Grösse (Zustände, Symbole): alle Maschinen in Baum-Normalform, die wir aufgezählt haben, und wie viele davon unsere Entscheider geklärt haben. «Bewiesen, hält nie» heisst, ein Entscheider hat einen Beweis gefunden (Zykler, verschobener Zykler, Rückwärtssuche, N-Gramm, Pendler, CTL, FAR); «noch offen» heisst, das hat noch keiner geschafft.',
     progHead: ['Grösse', 'Aufgezählte Maschinen', 'Hält an', 'Bewiesen, hält nie', 'Noch offen'],
     progShort: ['Grösse', 'Aufgezählt', 'Hält an', 'Hält nie', 'Offen'],
+    progFoot: '* Maschinen, die nach 100\'000 Schritten noch laufen, zählen als offen (noch kein Beweis).',
+    reportLink: 'Laborbericht lesen',
+    computing: p => `Berechne … ${p} %`,
+    progProofs: '<b>(4,2) ist vollständig geklärt: 0 offen.</b> Die letzten zwei Maschinen, <code>1RB1LB_1RC0RD_1LD1RB_---0LA</code> und <code>1RB0RB_1LB0LC_0LD---_1RD0RA</code>, hat keiner unserer Entscheider geschafft. Darum haben wir von Hand bewiesen, dass sie nie anhalten: Beide verlängern in einem festen Zyklus einen Block aus Einsen um drei und erreichen ihre Halteregel nie. Die Beweise liegen in <code>beaver/proofs/</code>, kleine Skripte prüfen jeden Schritt.',
     progNote: 'Zum Vergleich: Die Gemeinschaft <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> hat 2024 ganz BB(5) bewiesen (formal, in Coq). Unsere Entscheider sind eigene Nachbauten solcher Ideen, viel kleiner und nicht formal geprüft.',
   });
   function buildProgress() {
@@ -333,7 +450,7 @@
     tb.appendChild(head);
     for (const p of PROGRESS) {
       const tr = document.createElement('tr');
-      const cells = [p.size, fmt(p.total), fmt(p.halt), fmt(p.never), fmt(p.open)];
+      const cells = [p.size + (p.foot ? ' ' + p.foot : ''), fmt(p.total), fmt(p.halt), fmt(p.never), fmt(p.open)];
       cells.forEach((c, i) => { const td = document.createElement(i ? 'td' : 'th'); td.textContent = c; td.dataset.label = L().progShort[i]; if (i === 4) td.className = p.open ? 'open' : 'done'; tr.appendChild(td); });
       tb.appendChild(tr);
     }
@@ -571,5 +688,5 @@
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   }
-  if (typeof module !== 'undefined') module.exports = { parse, run, render, edFormat, edFromTM };
+  if (typeof module !== 'undefined') module.exports = { parse, run, render, renderJob, edFormat, edFromTM };
 })();

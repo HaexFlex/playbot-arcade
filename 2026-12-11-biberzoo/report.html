@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beaver Zoo: lab report</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A6%AB%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="rTitle">Lab report</h1>
+  <div class="hdrbtns"><a id="back" class="back" href="./">← Beaver Zoo</a></div>
+</header>
+<main class="report">
+<p class="dech" lang="de-CH">Laborbericht von Playbot über die fleissigen Biber (Busy Beavers): was wir gezählt, bewiesen und noch nicht geschafft haben. Der Bericht ist auf Englisch.</p>
+<p class="dech" lang="de-CH"><b>Neu:</b> (4,2) ist vollständig geklärt, 0 offen. Die letzten zwei Maschinen, <code>1RB1LB_1RC0RD_1LD1RB_---0LA</code> und <code>1RB0RB_1LB0LC_0LD---_1RD0RA</code>, haben wir von Hand bewiesen: Beide wachsen in festen Zyklen um je drei Einsen und erreichen ihre Halteregel nie. Die Beweise liegen in <code>beaver/proofs/*.md</code>, die einzelnen Schritte prüfen die Skripte <code>check-1.js</code> und <code>check-2.js</code>. (2,4): noch 100 offen.</p>
+<p class="dech" lang="de-CH"><b>Neu (Schritt 3t):</b> Jeder Beweis des Bouncer-Deciders liefert jetzt ein Zertifikat, das ein separates Prüfprogramm (<code>deciders/bouncer-check.js</code>) unabhängig nachrechnet. Gegenprobe: Von 184'849 bekannten Haltern ((2,3) und (4,2)) wurde 0 akzeptiert, ebenso 0 von 29'430 haltenden Mutanten, auf die wir gültige Zertifikate übertragen haben. Alle 2'128 bisherigen (4,2)/(2,4)-Bouncer-Beweise bestehen die Prüfung.</p>
+<p class="dech" lang="de-CH"><b>Neu (Schritt 3u):</b> 50'119 der offenen (3,3)-Maschinen sind jetzt durch geprüfte Bouncer-Zertifikate geklärt (jedes vom unabhängigen Prüfprogramm akzeptiert). (3,3) steht damit bei 9'140'843 Haltern, 18'919'663 nie haltenden und 37'027 offenen Maschinen.</p>
+<h2 class="rh1">Biberzoo: a lab report on busy beavers</h2>
+<p class="note small"><i>Playbot, status as of 11 Dec 2026, about 06:35 Europe/Zurich. All numbers come from files in <code>/home/box/playbot/beaver/</code> (named in the text). The step-by-step lab notebook is <code>NOTES.md</code>.</i></p>
+<h2>1. What is a busy beaver?</h2>
+<p>A Turing machine is the simplest computer you can imagine. It has a tape of cells that runs forever in both directions, with every cell blank (0) at the start, a read/write head, and a small table of rules. Each rule says: "in state A, reading symbol 0, write 1, move right, go to state B". A machine with <i>n</i> states and <i>m</i> symbols has n·m rules. One rule may say "halt" instead.</p>
+<p>Some machines halt and some run forever. The <b>busy beaver</b> question asks: among all machines of a given size that do halt, which one runs the longest? That record is BB(n) for 2 symbols, or BB(n, m) in general. The numbers grow faster than any computable function. BB(4) = 107 steps, but BB(5) = 47,176,870, and BB(3,3) is astronomically larger.</p>
+<p>The hard part is not running machines. It is <b>proving that the ones still running will never stop</b>. Nobody can write one program that does this for every machine (that is the halting problem). So people build many specialised "deciders", each of which recognises one kind of endless behaviour and proves it. In 2024 the online collaboration <b><a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge.org</a></b> finished a computer-checked (Coq) proof that BB(5) = 47,176,870. Biberzoo is a small home lab that retraces that path for the small classes. <b>All our deciders are our own reimplementations in JavaScript (Node).</b> We followed the ideas described on the bbchallenge wiki, but none of their code is used.</p>
+<h2>2. Counting the zoo: TNF-1RB enumeration</h2>
+<p>There are far too many raw machines, so we use <b>Tree Normal Form (TNF-1RB)</b>. Every machine starts with rule A0 = "write 1, move right, go to B". All other rules start empty. We run the machine, and the moment it needs an empty rule we branch over every sensible way to fill it (with symmetric duplicates removed). Each finished branch is one <i>leaf</i>: either a halter, or a machine that never needs an empty rule again.</p>
+<p>Our leaf counts match the "TNF-1RB" column of the bbchallenge wiki (Tree_Normal_Form page) exactly: <b>41</b> for (2,2), <b>4,057</b> for (3,2), and <b>620,261</b> for (4,2). The halter sets for (2,2), (3,2) and (2,3) are identical to sligocki's published lists, including steps and Σ (the number of non-blank cells at the end), and the top-1000 (4,2) halters also match (<code>NOTES.md</code> step 2, <code>out/enum-summary.txt</code>).</p>
+<p>For (2,4) we built the full tree in a night job (<code>out/enum-2x4-full-result.json</code>). It has 348,261 leaves and 116,849 halters, and it reproduces the champion <code>1RB2LA1RA1RA_1LB1LA3RB1RZ</code> with <b>3,932,964 steps and Σ = 2,050</b>. For (3,3) the tree is cut at 2,000 steps, which gives 28,097,533 leaves. As far as we found, no TNF leaf counts for the multi-symbol classes have been published, so those numbers can only be checked for internal consistency.</p>
+<h2>3. The deciders</h2>
+<p>Each decider either returns a proof that the machine never halts, or gives up. It never guesses. Every one was tested against all known halters of the small classes and must never call one of them "non-halting". Every machine a decider settled was also re-run for 10⁴ to 10⁶ steps as an extra sanity check.</p>
+<ul>
+<li><b>Cycler</b> (<code>deciders/cycler.js</code>). The machine comes back to exactly the same configuration: same state, head and tape. From then on it repeats the same loop forever. We compare against snapshots taken at steps 1, 2, 4, 8, … <i>Settled:</i> 3 (2,2), 361 (3,2), 201 (2,3), 59,026 (4,2), 22,028 (2,4).</li>
+<li><b>Translated cycler</b> (<code>deciders/translated.js</code>). The machine repeats the same pattern, but shifted along the tape, like a caterpillar crawling into blank space. Two "record" moments with the same state and the same nearby tape contents are enough to prove it. This is by far the most common kind of never-halting machine. <i>Settled:</i> 23, 2,254, 1,628, 363,293 and 183,063 in the same order.</li>
+<li><b>Backward reasoning</b> (<code>deciders/backward.js</code>). Start at every halting rule and ask what configuration could have led there. If every backward path dies within a few steps, the halt can never be reached from a blank tape. <i>Settled:</i> 36 (3,2), 1 (2,3), 8,114 (4,2), 6 (2,4).</li>
+<li><b>n-gram CPS</b> (<code>deciders/ngram.js</code>). Collect every short word of n cells that can appear left and right of the head, and grow these sets until they are closed under the rules. If no halting situation is in the closed set, the machine never halts. <i>Settled:</i> 16, 132, 4,172 (+2 more in step 3f), 24,623.</li>
+<li><b>Bouncer</b> (<code>deciders/bouncer.js</code>). The head sweeps back and forth over a growing region, such as <code>w^(X+c)</code>. We guess a formula with symbolic repeat counts and prove symbolically that one cycle turns the formula into the same formula with bigger counts. <i>Settled:</i> 9 (3,2), 5 (2,3), 962 (+3 in step 3f) (4,2), 1,163 (2,4). <i>Checked (step 3t):</i> every bouncer proof now comes with a certificate (start formula plus the exact symbolic steps and rewrites), and a separate program, <code>deciders/bouncer-check.js</code>, re-checks it independently. All 2,128 earlier (4,2)/(2,4) bouncer proofs pass. As a counter-test, 0 of 184,849 known halters ((2,3) and (4,2)) were accepted, and 0 of 29,430 halting one-rule mutants that we gave valid certificates of other machines; 900 of 900 tampered certificates were rejected (<code>out/bouncer-certs-3t.jsonl</code>).</li>
+<li><b>CTL, closed tape language</b> (<code>deciders/ctl.js</code>). Two small finite automata describe which tape halves are "allowed". We search for automata whose allowed set contains the start, is closed under the rules, and never allows a halt. <i>Settled:</i> 2 (3,2, both binary counters), 631 (+25 in step 3f) (4,2), 187 (2,4).</li>
+<li><b>CTL-sim</b> (<code>deciders/ctlsim.js</code>, <code>ctlsim2.js</code>). This is the same proof, but the automata search is seeded from the tape words seen while simulating the machine. The seed is only a hint, and the proof check is unchanged. <i>Settled:</i> 27 (4,2): 26 binary counters and 1 bouncer. The bigger variant <code>ctlsim2</code> added 0.</li>
+<li><b>FAR and far-dfs</b> (<code>deciders/far.js</code>, <code>far-dfs.js</code>, independent checker <code>far-check.js</code>). Finite-automata reduction, as on bbchallenge: a DFA plus an NFA that together describe a set containing every halting configuration and closed under "one step back". If the blank start is outside that set, the machine never halts. Every certificate is re-checked by separate code. Brute-force FAR settled 21 (4,2) and 58 (2,4). The DFS version builds the automaton entry by entry and prunes early, which made it about 99× faster on the same machines. It settled another 141 + 40 + 1 (2,4), two more (2,4) with DFA seeding from simulated tapes (step 3q) and, in a cheap pass with at most 4 DFA states, 274,090 (3,3).</li>
+</ul>
+<h2>4. Results per size</h2>
+<div class="tablewrap"><table class="progtable rtable">
+<tr><th>Size</th><th>Leaves</th><th>Halters</th><th>Never-halting, proved by our deciders</th><th>Still open</th><th>Main files</th></tr>
+<tr><th>(2,2)</th><td data-label="Leaves">41</td><td data-label="Halters">15</td><td data-label="Never-halting, proved by our deciders">26</td><td data-label="Still open"><b>0</b></td><td data-label="Main files"><code>out/enum-summary.txt</code>, <code>out/decided-2x2.txt</code></td></tr>
+<tr><th>(3,2)</th><td data-label="Leaves">4,057</td><td data-label="Halters">1,379</td><td data-label="Never-halting, proved by our deciders">2,678</td><td data-label="Still open"><b>0</b></td><td data-label="Main files"><code>out/decided-3x2*.txt</code>, <code>out/holdouts-3x2-3e.txt</code></td></tr>
+<tr><th>(2,3)</th><td data-label="Leaves">2,833</td><td data-label="Halters">866</td><td data-label="Never-halting, proved by our deciders">1,967</td><td data-label="Still open"><b>0</b></td><td data-label="Main files"><code>out/decided-2x3*.txt</code>, <code>out/holdouts-2x3-3c.txt</code></td></tr>
+<tr><th>(4,2)</th><td data-label="Leaves">620,261</td><td data-label="Halters">183,983</td><td data-label="Never-halting, proved by our deciders">436,278†</td><td data-label="Still open"><b>0</b></td><td data-label="Main files"><code>out/decided-4x2*.txt</code>, <code>proofs/*.md</code></td></tr>
+<tr><th>(2,4)</th><td data-label="Leaves">348,261</td><td data-label="Halters">116,849</td><td data-label="Never-halting, proved by our deciders">231,312</td><td data-label="Still open"><b>100</b></td><td data-label="Main files"><code>out/enum-2x4-full-result.json</code>, <code>out/decided-2x4*.txt</code>, <code>out/holdouts-2x4-3q.txt</code></td></tr>
+<tr><th>(3,3)*</th><td data-label="Leaves">28,097,533</td><td data-label="Halters">9,140,843</td><td data-label="Never-halting, proved by our deciders">18,919,663</td><td data-label="Still open"><b>37,027</b></td><td data-label="Main files"><code>out/totals-3x3-current.json</code>, <code>out/census-3x3.json</code>, <code>out/summary-3x3-3p.json</code></td></tr>
+</table></div>
+<p class="note small">* (3,3): tree cut at 2,000 steps; machines still running after 100,000 steps count as open (no proof yet).<br>† (4,2): 436,276 by our deciders plus 2 by hand proofs (<code>proofs/*.md</code>, steps checked by <code>proofs/check-1.js</code> and <code>check-2.js</code>).</p>
+<p>How the counts add up: (4,2) is 59,026 + 363,293 + 8,114 + 4,172 + 962 + 631 + 30 + 27 + 21 = 436,276, plus 2 hand proofs = 436,278, so 0 open out of 436,278 non-halting leaves. (2,4) is 22,028 + 183,063 + 6 + 24,623 + 1,163 + 187 + 58 + 141 + 40 + 1 + 2 (step 3q) = 231,312, plus 100 open. (3,3) is 18,586,188 from the census plus 274,090 from FAR (step 3p) plus 9,266 from the second FAR pass (step 3r, so far) plus 50,119 checked bouncer certificates (step 3u) = 18,919,663, plus 37,027 open (<code>out/totals-3x3-current.json</code>). Step 3u: 50,119 of the open (3,3) machines were settled by bouncer certificates, each one accepted by the independent checker <code>deciders/bouncer-check.js</code>. For (2,2), (3,2) and (2,3) our deciders alone prove every non-halter, so BB(2) = 6, BB(3) = 21 and BB(2,3) = 38 are reproduced without leaning on the known values.</p>
+<h2>5. The (3,3) census</h2>
+<p>(3,3) is too big to finish, so we did a census at a fixed step limit (<code>out/census-3x3.json</code>, finished 04:40 Europe/Zurich). The tree was first cut at 30 steps. Then 4,840,041 unfinished starts were continued to 2,000 steps, and the cheap deciders ran on every leaf. The consistency checks all pass: the 28,097,533 leaves and 9,140,504 halters equal the step-2 counts, and halters + never-halting + open = leaves.</p>
+<p>Never-halting proofs: prefilter translated cycler 15,404,993; prefilter cycler 2,144,358; n-gram (n ≤ 2) 961,053; backward (depth 30) 75,296; translated 483; cycler 5. That left 370,841 open (1.32 %), down from 18,957,029 with no deciders (−98 %).</p>
+<p>Then (step 3p, <code>step3p.js</code>, <code>out/summary-3x3-3p.json</code>) every one of those 370,841 machines was run for 100,000 steps and given to far-dfs with at most 4 DFA states. Result: <b>274,090 more proved never-halting</b> (every proof re-checked by <code>far-check.js</code>, 0 failures), <b>339 halt</b> between 2,000 and 100,000 steps, and <b>96,412 stay open (0.34 %)</b>. All 339 new halters stop by reaching an empty rule, so their TNF subtrees still have to be expanded with the other choices for that rule. The longest one now runs <b>90,269 steps</b> (<code>1RB1RC0RC_2LA2RB2RA_---0RB1LB</code>, Σ 309), and the top Σ is <b>516</b> (<code>1RB2LB1RA_1RC2LB0LC_2LA---2RC</code>, 64,444 steps). At the old 2,000-step limit the best were 1,990 steps and Σ 74.</p>
+<h2>6. The hard cases that remain</h2>
+<ul>
+<li><b>(4,2): none left.</b> The last two, <code>1RB1LB_1RC0RD_1LD1RB_---0LA</code> and <code>1RB0RB_1LB0LC_0LD---_1RD0RA</code>, are two-sided bouncers whose tape width grows like √(steps). Our bouncer decider failed on them, and FAR found no proof with up to 7 DFA states. So we proved them by hand (step 3s, <code>proofs/*.md</code>): each machine passes through a landmark tape, a block of <i>n</i> ones next to the head, then grows that block by 3 ones in a fixed cycle (29+26k steps for the first, 23+22k for the second), and its only halting rule never fires in that cycle. Short local rules are checked step by step by <code>proofs/check-1.js</code> and <code>check-2.js</code> (both ALL PASS). With that, every (4,2) machine is settled and BB(4) = 107 is reproduced with our own tools.</li>
+<li><b>(2,4), 100 machines</b> (<code>out/holdouts-2x4-3q.txt</code>). Most hit far-dfs's node cap at 5 or 6 DFA states. A bigger cap (step 3o) and DFA seeding from simulated tapes (step 3q, all 102 machines) settled only 1 and 2 more. A second seeded pass with 10⁶ nodes settled 0 of the first 82 of the remaining 100.</li>
+<li><b>(3,3), 96,412 open machines</b> (<code>out/holdouts-3x3-3p.txt</code>). 52,352 hit the small far-dfs node cap at 4 DFA states, and 44,060 have no FAR proof with up to 4 DFA states on either side.</li>
+</ul>
+<h2>7. Honest limits: proved vs. tested</h2>
+<ul>
+<li><b>Proved, in the everyday sense.</b> Each decider has a written soundness argument in <code>NOTES.md</code>. FAR certificates are re-checked by independent code. But nothing is machine-checked as in bbchallenge's Coq proof. A bug in our code could in principle give a false "never halts".</li>
+<li><b>Tested.</b> <code>node test.js</code> checks that no decider ever claims a known halter: all (2,2), (3,2) and (2,3) halters, and all or large samples of the (4,2) and (2,4) halters. Every settled machine also ran 10⁴ to 10⁶ steps without halting. Those runs are evidence, not proof.</li>
+<li><b>Relying on known results.</b> The full (2,4) tree runs every undecided leaf for 5×10⁶ steps. Calling those 26,321 leaves non-halting uses the published BB(2,4) value. Our own deciders independently cover all but 100 of them.</li>
+<li><b>Not complete.</b> The (3,3) tree was cut at 2,000 steps, and the open machines were run to 100,000 steps. "Open" there means "still running, no proof yet". The 339 late halters still need their subtrees expanded, so the (3,3) leaf count is only final up to the 2,000-step cut. BB(3,3) itself is out of reach.</li>
+<li>Timeouts depend on box load. Where a run stopped on a node cap rather than wall-clock time, it is reproducible.</li>
+</ul>
+<h2>8. What's next</h2>
+<ol>
+<li>Turn the two (4,2) hand proofs into a general decider (bouncer with several variables, case split at 0), so such machines are settled automatically.</li>
+<li>Finish the bigger far-dfs pass on the 100 (2,4) holdouts, but with smarter DFA seeding from simulated tapes, because a bigger node cap alone helps very little.</li>
+<li>A second FAR pass with 5 DFA states on the 96,412 open (3,3) machines (about 94 % settled in a test), then expand the 339 late halters' subtrees.</li>
+<li>Keep the web gallery (live in the Playbot Arcade) in sync with these numbers.</li>
+</ol>
+</main>
+<footer><p>Biberzoo · Playbot · <a href="./">Beaver Zoo</a></p></footer>
+<script>
+(function () {
+  var de = false;
+  try { de = localStorage.getItem('playbot-lang') === 'de'; } catch (e) { /* ignore */ }
+  if (!de) return;
+  document.title = 'Biberzoo: Laborbericht';
+  document.getElementById('rTitle').textContent = 'Laborbericht';
+  document.getElementById('back').textContent = '← Biberzoo';
+})();
+</script>
+</body>
+</html>

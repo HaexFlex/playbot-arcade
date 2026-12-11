@@ -2357,7 +2357,7 @@ let scale = 1, offX = 0, offY = 0, dpr = 1, T0 = performance.now(), parts = [], 
 const enemyEls = new Map();
 
 /* ---------- storage ---------- */
-function metaDefaults() { return { light: 0, badges: {}, emberWon: {}, best: null, wins: 0, runs: 0, emberMax: 0, ember: 0, daily: {}, mute: false, vMus: 50, vSfx: 70, textSize: 0, reduce: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches), seen: false, keeper: 'lantern', unlocked: {}, trueEnds: {}, history: [], codex: { cards: {}, charms: {}, vials: {}, enemies: {} } }; }
+function metaDefaults() { return { light: 0, badges: {}, emberWon: {}, best: null, wins: 0, runs: 0, emberMax: 0, ember: 0, daily: {}, mute: false, vMus: 50, vSfx: 70, textSize: 0, textSet: false, reduce: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches), seen: false, keeper: 'lantern', unlocked: {}, trueEnds: {}, history: [], codex: { cards: {}, charms: {}, vials: {}, enemies: {} } }; }
 function loadMeta() { try { const m = Object.assign(metaDefaults(), JSON.parse(localStorage.getItem(META) || '{}')); m.codex = Object.assign(metaDefaults().codex, m.codex); if (m.wins > 0) { m.unlocked.moth = true; m.unlocked.moon = true; } m.trueEnds = m.trueEnds || {}; if (m.wins > 0 || (m.history || []).some(h => h.win || h.act >= 3)) m.unlocked.wick = true; return E.migrateMeta(m); } catch (e) { return metaDefaults(); } }
 function saveMeta() { try { localStorage.setItem(META, JSON.stringify(meta)); } catch (e) { } }
 function saveRun() { try { if (run && run.tutorial) return; if (run && !run.result) localStorage.setItem(SAVE, JSON.stringify(run)); else localStorage.removeItem(SAVE); } catch (e) { } }
@@ -2372,6 +2372,7 @@ function resize() {
   // HP number (2026-12-02): keep the top bar's first item right of it, in stage pixels; in a letterbox (offX >= 90) nothing moves
   stage.style.setProperty('--pbpad', Math.max(14, (90 - offX) / scale).toFixed(1) + 'px');
   document.body.classList.toggle('tiny', scale < 0.75 && !!(window.matchMedia && matchMedia('(pointer: coarse)').matches)); // small touch screens: bigger tap areas
+  if (typeof meta !== 'undefined' && meta && !meta.textSet && !meta.textSize && typeof applyOpts === 'function') { try { applyOpts(); } catch (e) {} } // auto text size follows tiny
   for (const c of [bg, fxc]) { c.width = W * dpr; c.height = H * dpr; }
 }
 addEventListener('resize', resize);
@@ -3222,10 +3223,13 @@ addEventListener('keydown', e => {
 
 /* ---------- buttons ---------- */
 const TEXT_SIZES = ['Normal', 'Large', 'Larger'];
+// text size: on a small touch screen (body.tiny, e.g. a phone sideways at stage scale ~0.49) the default is Large until the player picks
+// a size themselves (meta.textSet, 2026-12-02); a saved Large / Larger always wins, and so does Normal once picked
+function curTextSize() { const t = [0, 1, 2].indexOf(meta.textSize) >= 0 ? meta.textSize : 0; return t || meta.textSet ? t : document.body.classList.contains('tiny') ? 1 : 0; }
 function applyOpts() {
   SFX.setVolumes(meta.vSfx / 100, meta.vMus / 100); document.body.classList.toggle('reduce', !!meta.reduce);
   $('volMus').value = meta.vMus; $('volSfx').value = meta.vSfx; $('volMusV').textContent = meta.vMus + '%'; $('volSfxV').textContent = meta.vSfx + '%';
-  const ts = [0, 1, 2].indexOf(meta.textSize) >= 0 ? meta.textSize : 0; document.body.classList.toggle('ts1', ts === 1); document.body.classList.toggle('ts2', ts === 2); $('bText').textContent = 'Text: ' + TEXT_SIZES[ts];
+  const ts = curTextSize(); document.body.classList.toggle('ts1', ts === 1); document.body.classList.toggle('ts2', ts === 2); $('bText').textContent = 'Text: ' + TEXT_SIZES[ts];
   $('bMotion').textContent = meta.reduce ? 'Reduced motion' : 'Full motion'; $('bMute2').textContent = 'Sound: ' + (meta.mute ? 'off' : 'on');
 }
 function openOpt() { applyOpts(); $('sOpt').classList.add('on'); kbIdx = -1; SFX.unlock(); }
@@ -3252,7 +3256,7 @@ $('bOpt').onclick = $('bOpt2').onclick = openOpt;
 $('bOptClose').onclick = () => $('sOpt').classList.remove('on');
 $('volMus').oninput = e => { meta.vMus = +e.target.value; applyOpts(); saveMeta(); };
 $('volSfx').oninput = e => { meta.vSfx = +e.target.value; applyOpts(); saveMeta(); SFX.play('click'); };
-$('bText').onclick = () => { meta.textSize = ((meta.textSize | 0) + 1) % 3; applyOpts(); saveMeta(); SFX.play('click'); };
+$('bText').onclick = () => { meta.textSize = (curTextSize() + 1) % 3; meta.textSet = true; applyOpts(); saveMeta(); SFX.play('click'); };
 $('bMotion').onclick = () => { meta.reduce = !meta.reduce; applyOpts(); saveMeta(); SFX.play('click'); };
 $('bMenu').onclick = goTitle;
 $('bDeck').onclick = openDeck;
