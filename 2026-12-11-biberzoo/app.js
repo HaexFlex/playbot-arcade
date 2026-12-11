@@ -420,7 +420,8 @@
     { size: '(2,4)', total: 348261, halt: 116849, never: 231369, open: 43 },
     // step 3u: (3,3) from out/totals-3x3-current.json (census + 3p far-dfs + 3r pass B 9,266 + 3u bouncer certs 50,119)
     // step 5e: (3,3) from out/census-3x3.json + step 3p (far-dfs pass A, 1e5-step runs: +339 halters, +274,090 never) -> footnote
-    { size: '(3,3)', total: 28097533, halt: 9140843, never: 18935312, open: 21378, foot: '*' },
+    // step 5j: (3,3) never 18,936,068 / open 20,622 (step 3aj: bigger-tape bouncer pass 3aa finished, 1,066 checked certs, 0 rejected; out/totals-3x3-current.json)
+    { size: '(3,3)', total: 28097533, halt: 9140843, never: 18936068, open: 20622, foot: '*' },
   ];
   Object.assign(T.en, {
     progTitle: 'How far did we get?',
