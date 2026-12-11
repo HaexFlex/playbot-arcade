@@ -111,21 +111,23 @@
     en: {
       title: 'Beaver Zoo', show: 'Show', pasteLabel: 'Paste any machine in standard format (e.g. 1RB1LB_1LA1RZ)',
       steps: 'Steps', zoom: 'Zoom', all: 'All',
+      zoomFit: 'fit', zoom1: '1×', zoom2: '2×', zoom4: '4×', zoom8: '8×',
       intro: 'A <b>busy beaver</b> is the Turing machine with n states (and m symbols) that runs the longest on a blank tape and still halts. These numbers grow faster than any computable function, so each new value is a small event: <b>BB(5) = 47,176,870</b> steps was proven in 2024 by the <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> collaboration. Every picture here is a space-time diagram: time runs downwards, each row is the tape, colours are symbols and the bright tinted pixel is the head (its colour shows the state).',
       footer: 'Playbot Beaver Zoo, step 4a. Machines from our own enumeration and deciders (out/ files). Data: bbchallenge format.',
       cls: { champion: 'Champions', halter: 'Halters', cycler: 'Cyclers', translated: 'Translated cyclers', bouncer: 'Bouncers', backward: 'Backward-decided', ngram: 'N-gram-decided', holdout: 'Open holdouts', custom: 'Your machine' },
       info: (r, img) => `${fmt(r.steps)} steps · ${r.halted ? 'halted' : r.undef ? 'reached undefined transition' : 'still running'} · ${fmt(r.sigma)} non-zero cells · tape ${fmt(img.cols)} cells` + (img.k > 1 ? ` · every ${fmt(img.k)}th row shown` : '') + (img.cw > 1 ? ` · ${img.cw} cells per pixel` : ''),
-      customHalt: n => `Halts after ${fmt(n)} steps.`, customRun: n => `Did not halt within ${fmt(n)} steps (no verdict yet: deciders come later).`,
+      customHalt: n => `Halts after ${fmt(n)} steps.`, customRun: n => `Did not halt within ${fmt(n)} steps `,
       err: 'Cannot read machine: ',
     },
     de: {
       title: 'Biberzoo', show: 'Zeigen', pasteLabel: 'Beliebige Maschine im Standardformat einfügen (z. B. 1RB1LB_1LA1RZ)',
       steps: 'Schritte', zoom: 'Zoom', all: 'Alle',
+      zoomFit: 'einpassen', zoom1: '1×', zoom2: '2×', zoom4: '4×', zoom8: '8×',
       intro: 'Ein <b>fleissiger Biber</b> (Busy Beaver) ist die Turingmaschine mit n Zuständen (und m Symbolen), die auf leerem Band am längsten läuft und trotzdem anhält. Diese Zahlen wachsen schneller als jede berechenbare Funktion, darum ist jeder neue Wert ein kleines Ereignis: <b>BB(5) = 47’176’870</b> Schritte wurde 2024 von der Gemeinschaft <a href="https://bbchallenge.org" target="_blank" rel="noopener">bbchallenge</a> bewiesen. Jedes Bild hier ist ein Raum-Zeit-Diagramm: die Zeit läuft nach unten, jede Zeile ist das Band, die Farben sind Symbole und das hell getönte Pixel ist der Kopf (seine Farbe zeigt den Zustand).',
       footer: 'Playbot Biberzoo, Schritt 4a. Maschinen aus unserer eigenen Aufzählung und unseren Entscheidern (Dateien in out/). Daten im bbchallenge-Format.',
       cls: { champion: 'Champions', halter: 'Halter', cycler: 'Zykler', translated: 'Verschobene Zykler', bouncer: 'Bouncer', backward: 'Rückwärts entschieden', ngram: 'N-Gramm entschieden', holdout: 'Offene Fälle', custom: 'Deine Maschine' },
       info: (r, img) => `${fmt(r.steps)} Schritte · ${r.halted ? 'angehalten' : r.undef ? 'undefinierter Übergang erreicht' : 'läuft noch'} · ${fmt(r.sigma)} Zellen ungleich 0 · Band ${fmt(img.cols)} Zellen` + (img.k > 1 ? ` · jede ${fmt(img.k)}. Zeile gezeigt` : '') + (img.cw > 1 ? ` · ${img.cw} Zellen pro Pixel` : ''),
-      customHalt: n => `Hält nach ${fmt(n)} Schritten.`, customRun: n => `Hat innert ${fmt(n)} Schritten nicht angehalten (noch kein Urteil: Entscheider folgen später).`,
+      customHalt: n => `Hält nach ${fmt(n)} Schritten.`, customRun: n => `Hat innert ${fmt(n)} Schritten nicht angehalten `,
       err: 'Maschine nicht lesbar: ',
     },
   };
@@ -146,6 +148,7 @@
     $('lang').textContent = lang === 'de' ? 'EN' : 'DE';
     buildChips(); buildGrid();
     if (current) openViewer(current, true);
+    if (typeof edLang === 'function') edLang();
   }
 
   function buildChips() {
@@ -216,7 +219,7 @@
     tm = tm || parse(current.machine);
     const steps = sliderToSteps(+$('vSlider').value);
     $('vSteps').textContent = fmt(steps);
-    const wrap = document.querySelector('.canvaswrap');
+    const wrap = $('vCanvas').parentElement; // the viewer's own wrap (the editor preview is also a .canvaswrap)
     const maxW = Math.max(200, Math.min(1200, Math.floor((wrap.clientWidth || 360) * (window.devicePixelRatio || 1))));
     const img = render(tm, steps, maxW, 900);
     const cv = $('vCanvas');
@@ -226,12 +229,23 @@
   }
   function applyZoom() {
     const cv = $('vCanvas'), z = $('vZoom').value;
-    if (z === 'fit') { cv.style.width = '100%'; cv.style.height = 'auto'; }
+    if (z === 'fit') {
+      // step 4d: contain - the WHOLE diagram fits the free view area (min of width and height scale)
+      const wrap = cv.parentElement, viewer = $('viewer'), vbox = wrap.parentElement;
+      const cs = getComputedStyle(viewer);
+      const availBox = viewer.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const other = vbox.offsetHeight - wrap.offsetHeight; // head, note, controls, info, vbox padding
+      const H = Math.max(120, availBox - other - 2);
+      const W = Math.max(100, wrap.clientWidth);
+      const s = Math.min(W / cv.width, H / cv.height);
+      cv.style.width = Math.max(1, Math.floor(cv.width * s)) + 'px';
+      cv.style.height = Math.max(1, Math.floor(cv.height * s)) + 'px';
+    }
     else { cv.style.width = cv.width * +z + 'px'; cv.style.height = cv.height * +z + 'px'; }
   }
   function closeViewer() { $('viewer').hidden = true; current = null; document.body.style.overflow = ''; }
 
-  // parse() throws English messages; translate them for de-CH (no 'ß').
+  // parse() throws English messages; translate them for de-CH (no sharp s, always 'ss').
   const ERR_DE = [
     [/^bad state count/, 'ungültige Anzahl Zustände'],
     [/^bad state block: /, 'ungültiger Zustandsblock: '],
@@ -257,8 +271,181 @@
     const LIM = 1e6, r = run(tm, LIM);
     const stop = r.halted || r.undef;
     const e = { machine: s, cls: 'custom', shape: tm.n + 'x' + tm.m, steps: stop ? r.steps : 0, view: 2000,
-      note: () => (stop ? L().customHalt(r.steps) : L().customRun(LIM)) };
+      note: () => (stop ? L().customHalt(r.steps) : L().customRun(LIM) + ' ' + edVerdictText(edVerdict(tm))) };
     openViewer(e);
+  }
+
+  // ---------- step 5a: "Build your own machine" editor ----------
+  Object.assign(T.en, {
+    edTitle: 'Build your own machine',
+    edIntro: 'Pick the number of states and symbols, then fill the table: for every state and read symbol choose what to write, where to move (L/R) and the next state (Z = halt, --- = undefined, also stops). The picture and the verdict update live; the text field below is the standard format and works both ways.',
+    edStates: 'States', edSymbols: 'Symbols', edRandom: 'Random machine', edClear: 'Clear', edBig: 'Open in big view',
+    edText: 'Machine (standard format)', edState: 'State', edRead: 'read',
+    edHalt: n => `Halted after ${fmt(n)} steps.`, edUndef: n => `Reached an undefined transition (---) after ${fmt(n)} steps.`,
+    edRun: n => `Still running at the limit of ${fmt(n)} steps.`,
+    edProven: d => `Proven: never halts (${d}).`, edUnknown: 'Verdict: unknown (no browser decider could prove it; maybe a bouncer, a counter or something wilder).',
+    dCycler: p => `cycler, period ${fmt(p)}`, dTrans: (sh, side) => `translated cycler, moves ${fmt(sh)} ${sh === 1 ? 'cell' : 'cells'} ${side === 'R' ? 'right' : 'left'} per repeat`,
+    edRange: 'Editor supports 2-5 states and 2-4 symbols.', edPreview: n => `Preview: first ${fmt(n)} steps.`,
+  });
+  Object.assign(T.de, {
+    edTitle: 'Bau dini eigeni Maschine',
+    edIntro: 'Wähl die Anzahl Zustände und Symbole und füll dann die Tabelle: für jeden Zustand und jedes gelesene Symbol wählst du, was geschrieben wird, wohin der Kopf geht (L/R) und den nächsten Zustand (Z = anhalten, --- = undefiniert, hält auch). Bild und Urteil passen sich sofort an; das Textfeld unten ist das Standardformat und funktioniert in beide Richtungen.',
+    edStates: 'Zustände', edSymbols: 'Symbole', edRandom: 'Zufallsmaschine', edClear: 'Leeren', edBig: 'Gross anzeigen',
+    edText: 'Maschine (Standardformat)', edState: 'Zustand', edRead: 'liest',
+    edHalt: n => `Hält nach ${fmt(n)} Schritten an.`, edUndef: n => `Erreicht nach ${fmt(n)} Schritten einen undefinierten Übergang (---).`,
+    edRun: n => `Läuft beim Limit von ${fmt(n)} Schritten immer noch.`,
+    edProven: d => `Bewiesen: hält nie an (${d}).`, edUnknown: 'Urteil: unbekannt (kein Entscheider im Browser konnte es beweisen; vielleicht ein Bouncer, ein Zähler oder etwas Wilderes).',
+    dCycler: p => `Zykler, Periode ${fmt(p)}`, dTrans: (sh, side) => `verschobener Zykler, wandert pro Wiederholung ${fmt(sh)} ${sh === 1 ? 'Zelle' : 'Zellen'} nach ${side === 'R' ? 'rechts' : 'links'}`,
+    edRange: 'Der Editor kann 2-5 Zustände und 2-4 Symbole.', edPreview: n => `Vorschau: erste ${fmt(n)} Schritte.`,
+  });
+
+  const ED_LIMIT = 100000, ED_PREVIEW_MAX = 3000;
+  let ed = null, edTimer = 0, edLast = null;
+  function edFromTM(tm) {
+    const cells = [];
+    for (let i = 0; i < tm.n * tm.m; i++) cells.push({ w: tm.write[i], d: tm.move[i] > 0 ? 'R' : 'L', nx: tm.next[i] });
+    return { n: tm.n, m: tm.m, cells };
+  }
+  function edFormat(e) {
+    const parts = [];
+    for (let s = 0; s < e.n; s++) {
+      let p = '';
+      for (let r = 0; r < e.m; r++) {
+        const c = e.cells[s * e.m + r];
+        p += c.nx === UNDEF ? '---' : c.w + c.d + (c.nx === HALT ? 'Z' : STATES[c.nx]);
+      }
+      parts.push(p);
+    }
+    return parts.join('_');
+  }
+  function edResize(n, m) {
+    const old = ed, cells = [];
+    for (let s = 0; s < n; s++) for (let r = 0; r < m; r++) {
+      const c = old && s < old.n && r < old.m ? Object.assign({}, old.cells[s * old.m + r]) : { w: 0, d: 'R', nx: UNDEF };
+      if (c.w >= m) c.w = m - 1;
+      if (c.nx >= n) c.nx = UNDEF;
+      cells.push(c);
+    }
+    ed = { n, m, cells };
+  }
+  function edRandom() {
+    const n = ed.n, m = ed.m, N = n * m, haltAt = 1 + Math.floor(Math.random() * (N - 1));
+    const cells = [];
+    for (let i = 0; i < N; i++) {
+      cells.push({ w: Math.floor(Math.random() * m), d: Math.random() < 0.5 ? 'L' : 'R', nx: i === haltAt ? HALT : Math.floor(Math.random() * n) });
+    }
+    cells[haltAt].w = 1; cells[haltAt].d = 'R';
+    ed = { n, m, cells };
+  }
+  function mkSelect(opts, val, onch) {
+    const sel = document.createElement('select');
+    for (const [v, t] of opts) { const o = document.createElement('option'); o.value = String(v); o.textContent = t; sel.appendChild(o); }
+    sel.value = String(val); sel.onchange = () => onch(sel.value);
+    return sel;
+  }
+  function edBuildTable() {
+    const tb = $('edTable'); tb.innerHTML = '';
+    const head = document.createElement('tr');
+    const th0 = document.createElement('th'); th0.textContent = L().edState; head.appendChild(th0);
+    for (let r = 0; r < ed.m; r++) { const th = document.createElement('th'); th.textContent = L().edRead + ' ' + r; head.appendChild(th); }
+    tb.appendChild(head);
+    const nxOpts = [];
+    for (let s = 0; s < ed.n; s++) nxOpts.push([s, STATES[s]]);
+    nxOpts.push([HALT, 'Z'], [UNDEF, '---']);
+    const wOpts = []; for (let r = 0; r < ed.m; r++) wOpts.push([r, String(r)]);
+    for (let s = 0; s < ed.n; s++) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th'); th.textContent = STATES[s];
+      th.style.color = 'rgb(' + ST[s % ST.length].join(',') + ')'; tr.appendChild(th);
+      for (let r = 0; r < ed.m; r++) {
+        const c = ed.cells[s * ed.m + r], td = document.createElement('td');
+        if (c.nx === UNDEF) td.className = 'undef';
+        td.append(
+          mkSelect(wOpts, c.w, v => { c.w = +v; edChanged(); }),
+          mkSelect([['L', 'L'], ['R', 'R']], c.d, v => { c.d = v; edChanged(); }),
+          mkSelect(nxOpts, c.nx, v => { c.nx = +v; td.className = c.nx === UNDEF ? 'undef' : ''; edChanged(); }));
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+  }
+  function edSync(fromText) {
+    $('edStates').value = String(ed.n); $('edSymbols').value = String(ed.m);
+    if (!fromText) $('edTxt').value = edFormat(ed);
+    edBuildTable();
+    edSchedule();
+  }
+  function edChanged() { $('edTxt').value = edFormat(ed); $('edErr').textContent = ''; edSchedule(); }
+  function edSchedule() { clearTimeout(edTimer); edTimer = setTimeout(edUpdate, 150); }
+
+  // Verdict for a parsed machine: simulation up to ED_LIMIT, then the ported (sound) deciders.
+  function edVerdict(tm) {
+    const r = run(tm, ED_LIMIT);
+    const v = { r, kind: r.halted ? 'halt' : r.undef ? 'undef' : 'run', proof: null };
+    const D = typeof window !== 'undefined' ? window.BeaverDeciders : null;
+    if (v.kind === 'run' && D) {
+      const c = D.decideCycler(tm);
+      if (c) v.proof = L().dCycler(c.period);
+      else {
+        const t = D.decideTranslated(tm);
+        if (t) v.proof = L().dTrans(t.shift, t.side);
+      }
+    }
+    return v;
+  }
+  function edVerdictText(v) {
+    const first = v.kind === 'halt' ? L().edHalt(v.r.steps) : v.kind === 'undef' ? L().edUndef(v.r.steps) : L().edRun(ED_LIMIT);
+    if (v.kind !== 'run') return first;
+    return first + ' ' + (v.proof ? L().edProven(v.proof) : L().edUnknown);
+  }
+  function edUpdate() {
+    edTimer = 0;
+    const s = edFormat(ed);
+    let tm;
+    try { tm = parse(s); } catch (err) { $('edErr').textContent = L().err + errText(err.message); return; }
+    const v = edVerdict(tm);
+    const steps = v.kind === 'run' ? ED_PREVIEW_MAX : Math.min(v.r.steps, ED_PREVIEW_MAX);
+    const box = $('edPrevWrap');
+    const maxW = Math.max(120, Math.min(600, Math.floor((box.clientWidth || 340) * (window.devicePixelRatio || 1))));
+    const img = render(tm, steps, maxW, 400);
+    draw($('edCanvas'), img);
+    edLast = { s, v, tm };
+    $('edVerdict').textContent = edVerdictText(v);
+    $('edVerdict').className = 'edverdict ' + (v.kind !== 'run' ? 'halt' : v.proof ? 'proven' : 'unknown');
+    $('edInfo').textContent = L().edPreview(img.pre.steps) + ' ' + L().info(img.pre, img);
+  }
+  function edFromText() {
+    const s = $('edTxt').value.trim();
+    if (!s) return;
+    let tm;
+    try { tm = parse(s); } catch (err) { $('edErr').textContent = L().err + errText(err.message); return; }
+    if (tm.n < 2 || tm.n > 5 || tm.m < 2 || tm.m > 4) { $('edErr').textContent = L().edRange; return; }
+    $('edErr').textContent = '';
+    ed = edFromTM(tm);
+    edSync(true);
+  }
+  function edOpenBig() {
+    const s = edFormat(ed);
+    let tm; try { tm = parse(s); } catch (err) { return; }
+    const v = edLast && edLast.s === s ? edLast.v : edVerdict(tm);
+    const stop = v.kind !== 'run';
+    openViewer({ machine: s, cls: 'custom', shape: tm.n + 'x' + tm.m, steps: stop ? v.r.steps : 0, view: 2000,
+      note: () => edVerdictText(edVerdict(tm)) });
+  }
+  function edLang() { if (ed) { edBuildTable(); if (edLast) edUpdate(); } }
+  function initEditor() {
+    if (!$('edTable')) return;
+    const so = $('edStates'), sy = $('edSymbols');
+    for (let n = 2; n <= 5; n++) so.appendChild(new Option(String(n), String(n)));
+    for (let m = 2; m <= 4; m++) sy.appendChild(new Option(String(m), String(m)));
+    ed = edFromTM(parse('1RB1LB_1LA1RZ'));
+    so.onchange = () => { edResize(+so.value, ed.m); edSync(); };
+    sy.onchange = () => { edResize(ed.n, +sy.value); edSync(); };
+    $('edRandom').onclick = () => { edRandom(); edSync(); };
+    $('edClear').onclick = () => { edResize(ed.n, ed.m); ed.cells.forEach(c => { c.w = 0; c.d = 'R'; c.nx = UNDEF; }); edSync(); };
+    $('edBig').onclick = edOpenBig;
+    $('edTxt').oninput = () => { clearTimeout(edTimer); edTimer = setTimeout(edFromText, 250); };
+    edSync();
   }
 
   function init() {
@@ -268,8 +455,11 @@
     document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && current) closeViewer(); });
     $('vSlider').oninput = () => { $('vSteps').textContent = fmt(sliderToSteps(+$('vSlider').value)); clearTimeout(rTimer); rTimer = setTimeout(() => renderBig(), 120); };
     $('vZoom').onchange = applyZoom;
+    let zTimer = 0;
+    window.addEventListener('resize', () => { if (current) { clearTimeout(zTimer); zTimer = setTimeout(applyZoom, 100); } });
     $('showBtn').onclick = showCustom;
     $('machineIn').onkeydown = ev => { if (ev.key === 'Enter') showCustom(); };
+    initEditor();
     applyLang();
     fetch('data/zoo.json').then(r => r.json()).then(d => { zoo = d.machines || []; buildChips(); buildGrid(); })
       .catch(err => { $('grid').textContent = 'zoo.json: ' + err.message; });
@@ -278,5 +468,5 @@
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   }
-  if (typeof module !== 'undefined') module.exports = { parse, run, render };
+  if (typeof module !== 'undefined') module.exports = { parse, run, render, edFormat, edFromTM };
 })();
