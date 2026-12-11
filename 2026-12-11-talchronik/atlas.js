@@ -4,11 +4,11 @@
   const A = window.ATLAS; if (!A) { document.body.insertAdjacentHTML('beforeend', '<p>atlas-data.js missing – run node export-atlas.js</p>'); return; }
   const T = {
     en: { title: 'Valley Chronicle – Atlas', pop: 'Population by species', dyn: 'Dynasties (living descendants of founders)', year: 'Year', century: 'Century', tales: 'Most-told tales this century',
-      foot: 'Local prototype · simulated valley, not real history.', chron: 'Chronicle of year ', noPara: 'No chronicle text for this century.', sub: (a) => `Run ${String(a.seed).replace(/^epoch/, '')} · ${a.years} years · ${a.stats.lineage} animals ever · ${a.stats.maxGen} generations`,
+      foot: 'A Playbot experiment · simulated, every sentence traced to an event', chron: 'Chronicle of year ', noPara: 'No chronicle text for this century.', sub: (a) => `Run ${String(a.seed).replace(/^epoch/, '')} · ${a.years} years · ${a.stats.lineage} animals ever · ${a.stats.maxGen} generations`,
       counts: (c) => `${c.births} births · ${c.deaths} deaths · ${c.arrivals} newcomers · ${c.talesCreated} new tales`, told: (t) => `told ${t.told}× · believed ${t.accepted}× · ${t.tellers} tellers`, noTales: 'No tales were told.',
       peak: 'peak', founder: 'founder', btn: 'DE' },
     de: { title: 'Talchronik – Atlas', pop: 'Bevölkerung nach Art', dyn: 'Dynastien (lebende Nachkommen der Gründer)', year: 'Jahr', century: 'Jahrhundert', tales: 'Am häufigsten erzählte Geschichten des Jahrhunderts',
-      foot: 'Lokaler Prototyp · simuliertes Tal, keine echte Geschichte.', chron: 'Chronik des Jahres ', noPara: 'Für dieses Jahrhundert gibt es keinen Chroniktext.', sub: (a) => `Lauf ${String(a.seed).replace(/^epoch/, '')} · ${a.years} Jahre · ${a.stats.lineage} Tiere insgesamt · ${a.stats.maxGen} Generationen`,
+      foot: 'Ein Playbot-Experiment · simuliert, jeder Satz beruht auf einem Ereignis', chron: 'Chronik des Jahres ', noPara: 'Für dieses Jahrhundert gibt es keinen Chroniktext.', sub: (a) => `Lauf ${String(a.seed).replace(/^epoch/, '')} · ${a.years} Jahre · ${a.stats.lineage} Tiere insgesamt · ${a.stats.maxGen} Generationen`,
       counts: (c) => `${c.births} Geburten · ${c.deaths} Todesfälle · ${c.arrivals} Zuzüger · ${c.talesCreated} neue Geschichten`, told: (t) => `${t.told}× erzählt · ${t.accepted}× geglaubt · ${t.tellers} Erzähler`, noTales: 'Es wurden keine Geschichten erzählt.',
       peak: 'Spitze', founder: 'Gründer', btn: 'EN' } };
   const SP = { en: {}, de: { badger: 'Dachs', bear: 'Bär', crow: 'Krähe', deer: 'Reh', fox: 'Fuchs', hare: 'Hase', hedgehog: 'Igel', mouse: 'Maus', otter: 'Otter', owl: 'Eule', squirrel: 'Eichhörnchen', lynx: 'Luchs', boar: 'Wildschwein', beaver: 'Biber', marten: 'Marder' } };
