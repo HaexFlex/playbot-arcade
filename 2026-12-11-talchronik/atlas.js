@@ -6,18 +6,22 @@
     en: { title: 'Valley Chronicle – Atlas', pop: 'Population by species', dyn: 'Dynasties (living descendants of founders)', year: 'Year', century: 'Century', tales: 'Most-told tales this century',
       foot: 'A Playbot experiment · simulated, every sentence traced to an event', chron: 'Chronicle of year ', noPara: 'No chronicle text for this century.', sub: (a) => `Run ${String(a.seed).replace(/^epoch/, '')} · ${a.years} years · ${a.stats.lineage} animals ever · ${a.stats.maxGen} generations`,
       counts: (c) => `${c.births} births · ${c.deaths} deaths · ${c.arrivals} newcomers · ${c.talesCreated} new tales`, told: (t) => `told ${t.told}× · believed ${t.accepted}× · ${t.tellers} tellers`, noTales: 'No tales were told.',
-      peak: 'peak', founder: 'founder', btn: 'DE' },
+      peak: 'peak', founder: 'founder', btn: 'DE',
+      seats: 'Seats / offices (holder by species)', vacant: 'vacant', forgotten: 'title forgotten', seatsHead: 'In the seats: ', tapSeat: 'Tap or hover a span to see its holder.', noSeat: 'No seat data (atlas-seats-web.js missing).',
+      holder: (n, s, a, b) => `${n} (${s}) held the title from year ${a} to ${b}.`, vac: (a, b, f) => `${f ? 'Title forgotten' : 'Vacant'} from year ${a} to ${b}.`, now: (y) => `In year ${y}:`, noData: 'no data yet' },
     de: { title: 'Talchronik – Atlas', pop: 'Bevölkerung nach Art', dyn: 'Dynastien (lebende Nachkommen der Gründer)', year: 'Jahr', century: 'Jahrhundert', tales: 'Am häufigsten erzählte Geschichten des Jahrhunderts',
       foot: 'Ein Playbot-Experiment · simuliert, jeder Satz beruht auf einem Ereignis', chron: 'Chronik des Jahres ', noPara: 'Für dieses Jahrhundert gibt es keinen Chroniktext.', sub: (a) => `Lauf ${String(a.seed).replace(/^epoch/, '')} · ${a.years} Jahre · ${a.stats.lineage} Tiere insgesamt · ${a.stats.maxGen} Generationen`,
       counts: (c) => `${c.births} Geburten · ${c.deaths} Todesfälle · ${c.arrivals} Zuzüger · ${c.talesCreated} neue Geschichten`, told: (t) => `${t.told}× erzählt · ${t.accepted}× geglaubt · ${t.tellers} Erzähler`, noTales: 'Es wurden keine Geschichten erzählt.',
-      peak: 'Spitze', founder: 'Gründer', btn: 'EN' } };
+      peak: 'Spitze', founder: 'Gründer', btn: 'EN',
+      seats: 'Ämter (Inhaber nach Art)', vacant: 'unbesetzt', forgotten: 'Titel vergessen', seatsHead: 'Bei den Ämtern: ', tapSeat: 'Tippe oder zeige auf einen Abschnitt, um den Inhaber zu sehen.', noSeat: 'Keine Ämterdaten (atlas-seats-web.js fehlt).',
+      holder: (n, s, a, b) => `${n} (${s}) trug den Titel vom Jahr ${a} bis ${b}.`, vac: (a, b, f) => `${f ? 'Titel vergessen' : 'Unbesetzt'} vom Jahr ${a} bis ${b}.`, now: (y) => `Im Jahr ${y}:`, noData: 'noch keine Daten' } };
   const SP = { en: {}, de: { badger: 'Dachs', bear: 'Bär', crow: 'Krähe', deer: 'Reh', fox: 'Fuchs', hare: 'Hase', hedgehog: 'Igel', mouse: 'Maus', otter: 'Otter', owl: 'Eule', squirrel: 'Eichhörnchen', lynx: 'Luchs', boar: 'Wildschwein', beaver: 'Biber', marten: 'Marder' } };
   let lang = 'en'; try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) {}
   const COL = ['#8d6e63', '#5d4037', '#37474f', '#a1887f', '#e65100', '#bcaaa4', '#6d4c41', '#9e9e9e', '#00838f', '#7e57c2', '#d84315', '#558b2f', '#c0ca33', '#ad1457', '#1565c0'];
   const DCOL = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#9a6324', '#469990', '#808000'];
   const $ = (id) => document.getElementById(id), sl = $('slider'); sl.max = A.years - 1;
   const spn = (s) => SP[lang][s] || s;
-  function fit(cv) { const r = window.devicePixelRatio || 1, w = cv.clientWidth, h = w < 500 ? 160 : 220; cv.width = w * r; cv.height = h * r; cv.style.height = h + 'px'; const g = cv.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return { g, w, h }; }
+  function fit(cv, hh) { const r = window.devicePixelRatio || 1, w = cv.clientWidth, h = hh || (w < 500 ? 160 : 220); cv.width = w * r; cv.height = h * r; cv.style.height = h + 'px'; const g = cv.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return { g, w, h }; }
   function marker(g, w, h, y) { const x = (y / (A.years - 1)) * w; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
   function axis(g, w, h, clear) { if (clear) g.clearRect(0, h - 12, w, 12); g.fillStyle = '#666'; g.font = '10px system-ui'; g.textBaseline = 'alphabetic'; // M5b: clear label strip, align ends inside canvas
     for (let y = 0; y <= A.years; y += 500) { const x = (Math.min(y, A.years - 1) / (A.years - 1)) * w; g.textAlign = y === 0 ? 'left' : y >= A.years - 1 ? 'right' : 'center'; g.fillText(String(y), y === 0 ? x + 2 : y >= A.years - 1 ? x - 2 : x, h - 2); } g.textAlign = 'left'; }
@@ -39,16 +43,46 @@
       for (let i = 0; i < n; i++) { const v = d.series[i]; if (!v) continue; const x0 = (A.decades[i] / (A.years - 1)) * w, x1 = ((A.decades[i] + 10) / (A.years - 1)) * w, hh = Math.max(1.5, (v / max) * band * 0.9); g.fillRect(x0, cy - hh / 2, x1 - x0 + 0.5, hh); } });
     axis(g, w, h, true); marker(g, w, h, y); const di = Math.min(n - 1, Math.floor(y / 10));
     $('dleg').innerHTML = D.map((d, k) => `<span title="${T[lang].founder} ${d.born ?? ''}"><i style="background:${DCOL[k % DCOL.length]}"></i>${esc(d.name || d.id)} (${spn(d.species)}) ${d.series[di] || 0}</span>`).join(''); }
+
+  // M6b: seats band – one row per seat, spans coloured by holder species (population palette), vacancies hatched, tap/hover → holder
+  const SE = window.SEATS || null; let sel = null, hatch = null;
+  const spCol = (i) => { const k = SE ? A.species.indexOf(SE.species[i]) : -1; return COL[(k < 0 ? i : k) % COL.length]; };
+  const shortT = (s) => { const t = s.title[lang] || s.place, p = t.split(' '); return p[p.length - 1]; };
+  function seatAt(y, row) { const s = SE.seats[row]; if (!s) return null; for (let i = 0; i < s.spans.length; i++) { const x = s.spans[i]; if (y >= x[0] && (y < x[1] || (y === x[1] && !(s.spans[i + 1] && s.spans[i + 1][0] === y)))) return { row, k: 's', i }; }
+    for (let i = 0; i < s.vac.length; i++) { const x = s.vac[i]; if (y >= x[0] && y <= x[1]) return { row, k: 'v', i }; } return null; }
+  function tipText(h) { const t = T[lang], s = SE.seats[h.row]; if (h.k === 's') { const x = s.spans[h.i]; return s.title[lang] + ' – ' + t.holder(SE.names[x[3]], spn(SE.species[x[2]]), x[0], x[1]); }
+    const v = s.vac[h.i]; return s.title[lang] + ' – ' + t.vac(v[0], v[1], v[2]); }
+  function drawSeats(y) { const cv = $('seatc'), t = T[lang]; if (!SE) { cv.style.display = 'none'; $('stip').textContent = t.noSeat; $('sleg').innerHTML = ''; return; }
+    const n = SE.seats.length, rowH = cv.clientWidth < 500 ? 17 : 20, { g, w, h } = fit(cv, n * rowH + 14), X = (yy) => (yy / (A.years - 1)) * w;
+    if (!hatch) { const pc = document.createElement('canvas'); pc.width = pc.height = 6; const q = pc.getContext('2d'); q.fillStyle = '#ddd'; q.fillRect(0, 0, 6, 6); q.strokeStyle = '#999'; q.lineWidth = 1; q.beginPath(); q.moveTo(0, 6); q.lineTo(6, 0); q.stroke(); hatch = g.createPattern(pc, 'repeat'); }
+    SE.seats.forEach((s, r) => { const y0 = r * rowH + 1, hh = rowH - 3;
+      for (const v of s.vac) { g.fillStyle = v[2] ? '#eee' : hatch; g.fillRect(X(v[0]), y0, Math.max(1, X(v[1]) - X(v[0])), hh); }
+      for (const x of s.spans) { g.fillStyle = spCol(x[2]); g.fillRect(X(x[0]), y0, Math.max(1, X(x[1]) - X(x[0])), hh); }
+      if (sel && sel.row === r) { const x = sel.k === 's' ? s.spans[sel.i] : s.vac[sel.i]; g.strokeStyle = '#000'; g.lineWidth = 2; g.strokeRect(X(x[0]) - 1, y0 - 1, Math.max(2, X(x[1]) - X(x[0])) + 2, hh + 2); }
+      const lb = w < 500 ? shortT(s) : s.title[lang]; g.font = '10px system-ui'; g.textBaseline = 'middle'; const tw = g.measureText(lb).width; g.fillStyle = '#fffd'; g.fillRect(2, y0 + hh / 2 - 6, tw + 4, 12); g.fillStyle = '#222'; g.fillText(lb, 4, y0 + hh / 2); });
+    const ye = SE.years[1]; if (ye < A.years - 1) { g.fillStyle = '#0000000d'; g.fillRect(X(ye), 0, w - X(ye), n * rowH); }
+    g.textBaseline = 'alphabetic'; axis(g, w, h, true); marker(g, w, h, y);
+    $('stip').textContent = sel ? tipText(sel) : t.tapSeat;
+    $('sleg').innerHTML = `<span>${t.now(y)}</span>` + SE.seats.map((s, r) => { const hh = seatAt(y, r); let v;
+      if (y > ye || y < SE.years[0]) v = t.noData; else if (!hh) v = t.vacant; else if (hh.k === 's') { const x = s.spans[hh.i]; v = `<b>${esc(SE.names[x[3]])}</b> (${spn(SE.species[x[2]])})`; } else v = s.vac[hh.i][2] ? t.forgotten : t.vacant;
+      return `<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${hh && hh.k === 's' ? spCol(s.spans[hh.i][2]) : '#ccc'}"></i>${esc(s.title[lang])}: ${v}</span>`; }).join(''); }
+  function seatHit(e) { const cv = $('seatc'), r = cv.getBoundingClientRect(), rowH = r.width < 500 ? 17 : 20, row = Math.floor((e.clientY - r.top) / rowH), yy = Math.round(((e.clientX - r.left) / r.width) * (A.years - 1));
+    return row >= 0 && row < SE.seats.length ? seatAt(Math.max(0, yy), row) : null; }
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
   function taleLine(t) { const parts = (t.title && t.title[lang]) || (window.TaleTitle ? window.TaleTitle.taleTitle(t, lang) : t.type); // M5b: shared realiser (../tale-title.js)
     return `<li><b>${esc(parts || t.root)}</b> <small>(${t.born != null ? (lang === 'de' ? 'seit Jahr ' : 'since year ') + t.born : t.root})</small><br><small>${T[lang].told(t)}</small></li>`; }
   function render() { const y = +sl.value, c = A.centuries.find((x) => x.c === Math.floor(y / 100) * 100) || A.centuries[A.centuries.length - 1], t = T[lang];
     $('yv').textContent = y; $('cv').textContent = c.c + '–' + (c.c + 99); $('ch').textContent = t.chron + c.year;
     const p = c.para[lang]; $('para').textContent = p || t.noPara; $('counts').textContent = t.counts(c.counts);
-    $('tales').innerHTML = c.tales.length ? c.tales.map(taleLine).join('') : `<li>${t.noTales}</li>`; drawPop(y); drawDyn(y); }
+    $('tales').innerHTML = c.tales.length ? c.tales.map(taleLine).join('') : `<li>${t.noTales}</li>`;
+    const cs = SE && SE.cent[c.c]; $('seatp').textContent = cs && cs[lang] && cs[lang].length ? t.seatsHead + cs[lang].join(' ') : ''; drawPop(y); drawDyn(y); drawSeats(y); }
   function setLang(l) { lang = l; try { localStorage.setItem('playbot-lang', l); } catch (e) {} document.documentElement.lang = l === 'de' ? 'de-CH' : 'en';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = T[l][el.dataset.i18n]; }); document.title = T[l].title; $('lang').textContent = T[l].btn; $('lang').setAttribute('aria-label', l === 'de' ? 'Sprache' : 'Language'); $('sub').textContent = T[l].sub(A); render(); }
   $('lang').onclick = () => setLang(lang === 'en' ? 'de' : 'en'); sl.oninput = render; let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 100); });
   const tap = (cv) => cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(); sl.value = Math.round(((e.clientX - r.left) / r.width) * (A.years - 1)); render(); });
-  tap($('popc')); tap($('dync')); setLang(lang);
+  tap($('popc')); tap($('dync'));
+  if (SE) { const sc = $('seatc'); sc.addEventListener('click', (e) => { sel = seatHit(e); const r = sc.getBoundingClientRect(); sl.value = Math.round(((e.clientX - r.left) / r.width) * (A.years - 1)); render(); });
+    sc.addEventListener('mousemove', (e) => { const hh = seatHit(e); $('stip').textContent = hh ? tipText(hh) : sel ? tipText(sel) : T[lang].tapSeat; });
+    sc.addEventListener('mouseleave', () => { $('stip').textContent = sel ? tipText(sel) : T[lang].tapSeat; }); }
+  setLang(lang);
 })();
