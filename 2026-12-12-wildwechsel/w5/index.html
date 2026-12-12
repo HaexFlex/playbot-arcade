@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wildwechsel W5 recording</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%2340e63c%27/%3E%3C/svg%3E">
+<style>
+body{margin:0;background:#14181c;color:#dde;font:15px/1.4 system-ui,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:10px}
+h1{font-size:1.2em;margin:.2em 0}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:#2a3340;color:#dde;border:1px solid #456;border-radius:6px;padding:6px 12px;font:inherit;min-height:36px}
+input[type=range]{flex:1;min-width:160px}
+canvas{width:100%;height:auto;image-rendering:pixelated;border-radius:6px;background:#000;display:block}
+label{white-space:nowrap}
+.bar>*{min-width:0;max-width:100%}
+#t{min-width:0;overflow-wrap:anywhere}
+@media (max-width:520px){input[type=range]{flex:1 1 100%;min-width:0;order:3}label{white-space:normal}.wrap{padding:8px}}
+html,body{overflow-x:hidden}
+#info{font-variant-numeric:tabular-nums}
+.k{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 3px 0 8px}
+small{color:#9aa}
+</style></head><body><div class="wrap">
+<div class="bar"><h1 id="t"></h1><span style="flex:1"></span><button id="lang">DE</button></div>
+<p id="sub"></p>
+<div class="bar"><button id="play"></button><input id="sl" type="range" min="0" max="0" value="0">
+<label><input id="cp" type="checkbox" checked> <span id="lp"></span></label>
+<label><input id="cd" type="checkbox" checked> <span id="ld"></span></label></div>
+<canvas id="cv" width="768" height="512"></canvas>
+<p id="info"></p><p id="pops"></p><p><small id="note"></small></p>
+</div>
+<script src="ww5r.js"></script>
+<script>
+var L={en:{t:'Wildwechsel W5: whole-world recording',sub:'Three regions, terrain base map, daily plant biomass and creature dots. The dots are random walkers (placeholder until the real W5 simulation).',
+ play:'Play',pause:'Pause',plants:'Plants',dots:'Dots',day:'Day',days:'{n} days',prey:'prey',pred:'predators',reg:'Region',size:'File',lang:'DE',rn:['Barrier','Mountain','Steppe','Floodplain','Corridor'],subSim:'Real W5 simulation (Sim v1, seed 42, default parameters): terrain base map, daily plant biomass, up to 256 tracked prey (no predators yet). Barrier/corridor = creatures standing on the seams between regions.',
+ note:'Format WW5R v1 (docs/W5-recording.md): biome map 384×256, plant field {p} (u8, keyframes + lossy deltas, zero-run RLE), positions u16 + kind byte for at most {m} creatures, {f} frames per day.',none:'Recording missing (demo.js).'},
+ 'de-CH':{t:'Wildwechsel W5: Aufzeichnung der ganzen Welt',sub:'Drei Regionen, Gelände-Grundkarte, tägliche Pflanzenbiomasse und Tierpunkte. Die Punkte laufen zufällig herum (Platzhalter bis zur echten W5-Simulation).',
+ play:'Abspielen',pause:'Pause',plants:'Pflanzen',dots:'Punkte',day:'Tag',days:'{n} Tage',prey:'Beute',pred:'Räuber',reg:'Region',size:'Datei',lang:'EN',rn:['Barriere','Gebirge','Steppe','Auen','Korridor'],subSim:'Echte W5-Simulation (Sim v1, Seed 42, Standardparameter): Gelände-Grundkarte, tägliche Pflanzenbiomasse, bis zu 256 verfolgte Beutetiere (noch keine Räuber). Barriere/Korridor = Tiere auf den Nähten zwischen den Regionen.',
+ note:'Format WW5R v1 (docs/W5-recording.md): Biomkarte 384×256, Pflanzenfeld {p} (u8, Schlüsselbilder + verlustbehaftete Deltas, Null-Lauflängen-RLE), Positionen u16 + Art-Byte für höchstens {m} Tiere, {f} Bilder pro Tag.',none:'Aufzeichnung fehlt (demo.js).'}};
+var stored=null;try{stored=localStorage.getItem('playbot-lang');}catch(e){}
+var lang=stored==='de-CH'||stored==='en'?stored:((navigator.language||'en').toLowerCase().indexOf('de')===0?'de-CH':'en');
+function $(i){return document.getElementById(i);}
+function fmt(n){return lang==='de-CH'?String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'’'):n.toLocaleString('en');}
+var R=null,bin=null,fi=0,playing=false,baseImg=null,cv=$('cv'),cx=cv.getContext('2d');
+var qf=(location.search.match(/[?&]f=([\w.\-]+)/)||[])[1]||'sim90.ww5r';
+function loadB64(){try{if(window.W5REC_B64){bin=WW5R.b64ToU8(window.W5REC_B64);R=WW5R.decode(bin);}}catch(e){console.error(e);}}
+if(!qf)loadB64();
+function applyLang(){var T=L[lang];document.documentElement.lang=lang;$('t').textContent=T.t;$('sub').textContent=qf?T.subSim:T.sub;$('lang').textContent=T.lang;
+ $('lp').textContent=T.plants;$('ld').textContent=T.dots;$('play').textContent=playing?T.pause:T.play;
+ $('note').textContent=R?T.note.replace('{m}',R.maxDots).replace('{f}',R.fpd).replace('{p}',R.pw+'×'+R.ph):T.none;draw();}
+function buildBase(){var c=document.createElement('canvas');c.width=R.bw;c.height=R.bh;var g=c.getContext('2d'),im=g.createImageData(R.bw,R.bh);
+ for(var i=0;i<R.biome.length;i++){var p=R.palette[R.biome[i]];im.data[4*i]=p[0]*.75;im.data[4*i+1]=p[1]*.75;im.data[4*i+2]=p[2]*.75;im.data[4*i+3]=255;}
+ g.putImageData(im,0,0);baseImg=c;}
+var plantC=document.createElement('canvas');
+function plantImg(f){plantC.width=R.pw;plantC.height=R.ph;var g=plantC.getContext('2d'),im=g.createImageData(R.pw,R.ph),mx=1;
+ for(var i=0;i<f.length;i++)if(f[i]>mx)mx=f[i];
+ for(var i=0;i<f.length;i++){var v=f[i]/mx;im.data[4*i]=40;im.data[4*i+1]=230;im.data[4*i+2]=60;im.data[4*i+3]=Math.round(220*Math.sqrt(v));}
+ g.putImageData(im,0,0);return plantC;}
+function draw(){if(!R)return;var f=R.frames[fi],T=L[lang],W=cv.width,H=cv.height;cx.imageSmoothingEnabled=false;cx.drawImage(baseImg,0,0,W,H);
+ var pd=R.plants[Math.min(f.day,R.plants.length)-1];
+ if($('cp').checked&&pd){cx.imageSmoothingEnabled=true;cx.drawImage(plantImg(pd.f),0,0,W,H);}
+ if($('cd').checked){for(var i=0;i<f.x.length;i++){cx.fillStyle=f.k[i]?'#ff4a3a':'#ffe14a';var x=f.x[i]/65536*W,y=f.y[i]/65536*H;cx.fillRect(x-1.5,y-1.5,f.k[i]?4:3,f.k[i]?4:3);}}
+ $('info').innerHTML=T.day+' '+fmt(f.day)+' '+(f.sub*24/R.fpd)+':00 · '+T.days.replace('{n}',fmt(R.plants.length))+' · '+T.size+' '+fmt(Math.round(bin.length/1024))+' KB';
+ var pp=R.pops[Math.min(f.day,R.pops.length)-1],s='';
+ if(pp)for(var r=0;r<R.nreg;r++){var a=pp.c[r*R.nkinds],b=pp.c[r*R.nkinds+1];if(a+b===0)continue;
+  s+=(T.rn[r]||T.reg+' '+r)+': <span class="k" style="background:#ffe14a"></span>'+fmt(a)+' '+T.prey+' <span class="k" style="background:#ff4a3a"></span>'+fmt(b)+' '+T.pred+'<br>';}
+ $('pops').innerHTML=s;$('sl').value=fi;}
+var timer=null;
+$('play').onclick=function(){playing=!playing;if(playing){timer=setInterval(function(){fi=(fi+1)%R.frames.length;draw();},150);}else clearInterval(timer);applyLang();};
+$('sl').oninput=function(){fi=+this.value;draw();};$('cp').onchange=draw;$('cd').onchange=draw;
+$('lang').onclick=function(){lang=lang==='en'?'de-CH':'en';try{localStorage.setItem('playbot-lang',lang);}catch(e){}applyLang();};
+function start(){if(R){cv.width=R.bw*2;cv.height=R.bh*2;buildBase();$('sl').max=R.frames.length-1;$('play').disabled=false;}else{$('play').disabled=true;}applyLang();}
+/* ?f=sim90.ww5r : fetch the binary (http); from file:// fall back to the sibling sim90.js (window.W5REC_B64) */
+function viaScript(){var sc=document.createElement('script');sc.src=qf.replace(/\.ww5r$/,'')+'.js';sc.onload=function(){loadB64();start();};sc.onerror=function(){start();};document.head.appendChild(sc);}
+if(qf){$('play').disabled=true;applyLang();
+ if(/\.ww5r$/.test(qf)&&window.fetch&&location.protocol!=='file:')fetch(qf).then(function(r){if(!r.ok)throw new Error(r.status);return r.arrayBuffer();}).then(function(b){bin=new Uint8Array(b);R=WW5R.decode(bin);start();}).catch(function(e){console.error(e);viaScript();});
+ else viaScript();}
+else start();
+</script></body></html>
