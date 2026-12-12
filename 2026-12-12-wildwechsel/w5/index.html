@@ -26,15 +26,17 @@ small{color:#9aa}
 <label><input id="cp" type="checkbox" checked> <span id="lp"></span></label>
 <label><input id="cd" type="checkbox" checked> <span id="ld"></span></label></div>
 <canvas id="cv" width="768" height="512"></canvas>
-<p id="info"></p><p id="pops"></p><p><small id="note"></small></p>
+<p id="info"></p><p id="legend"></p><p id="pops"></p><p><small id="note"></small></p>
 </div>
 <script src="ww5r.js"></script>
 <script>
 var L={en:{t:'Wildwechsel W5: whole-world recording',sub:'Three regions, terrain base map, daily plant biomass and creature dots. The dots are random walkers (placeholder until the real W5 simulation).',
  play:'Play',pause:'Pause',plants:'Plants',dots:'Dots',day:'Day',days:'{n} days',prey:'prey',pred:'predators',reg:'Region',size:'File',lang:'DE',rn:['Barrier','Mountain','Steppe','Floodplain','Corridor'],subSim:'Real W5 simulation (Sim v1, seed 42, default parameters): terrain base map, daily plant biomass, up to 256 tracked prey (no predators yet). Barrier/corridor = creatures standing on the seams between regions.',
+ subPred:'Real W5 predator-prey simulation. Red = predators, yellow = a stable sample of the prey.',legend:'Legend',shown:'shown in this frame',total:'total',
  note:'Format WW5R v1 (docs/W5-recording.md): biome map 384×256, plant field {p} (u8, keyframes + lossy deltas, zero-run RLE), positions u16 + kind byte for at most {m} creatures, {f} frames per day.',none:'Recording missing (demo.js).'},
  'de-CH':{t:'Wildwechsel W5: Aufzeichnung der ganzen Welt',sub:'Drei Regionen, Gelände-Grundkarte, tägliche Pflanzenbiomasse und Tierpunkte. Die Punkte laufen zufällig herum (Platzhalter bis zur echten W5-Simulation).',
  play:'Abspielen',pause:'Pause',plants:'Pflanzen',dots:'Punkte',day:'Tag',days:'{n} Tage',prey:'Beute',pred:'Räuber',reg:'Region',size:'Datei',lang:'EN',rn:['Barriere','Gebirge','Steppe','Auen','Korridor'],subSim:'Echte W5-Simulation (Sim v1, Seed 42, Standardparameter): Gelände-Grundkarte, tägliche Pflanzenbiomasse, bis zu 256 verfolgte Beutetiere (noch keine Räuber). Barriere/Korridor = Tiere auf den Nähten zwischen den Regionen.',
+ subPred:'Echte W5-Räuber-Beute-Simulation. Rot = Räuber, gelb = eine feste Stichprobe der Beute.',legend:'Legende',shown:'in diesem Bild gezeigt',total:'gesamt',
  note:'Format WW5R v1 (docs/W5-recording.md): Biomkarte 384×256, Pflanzenfeld {p} (u8, Schlüsselbilder + verlustbehaftete Deltas, Null-Lauflängen-RLE), Positionen u16 + Art-Byte für höchstens {m} Tiere, {f} Bilder pro Tag.',none:'Aufzeichnung fehlt (demo.js).'}};
 var stored=null;try{stored=localStorage.getItem('playbot-lang');}catch(e){}
 var lang=stored==='de-CH'||stored==='en'?stored:((navigator.language||'en').toLowerCase().indexOf('de')===0?'de-CH':'en');
@@ -44,7 +46,16 @@ var R=null,bin=null,fi=0,playing=false,baseImg=null,cv=$('cv'),cx=cv.getContext(
 var qf=(location.search.match(/[?&]f=([\w.\-]+)/)||[])[1]||'sim90.ww5r';
 function loadB64(){try{if(window.W5REC_B64){bin=WW5R.b64ToU8(window.W5REC_B64);R=WW5R.decode(bin);}}catch(e){console.error(e);}}
 if(!qf)loadB64();
-function applyLang(){var T=L[lang];document.documentElement.lang=lang;$('t').textContent=T.t;$('sub').textContent=qf?T.subSim:T.sub;$('lang').textContent=T.lang;
+function hasPred(){if(!R)return /^pred/.test(qf||'');if(R._hp===undefined){R._hp=false;for(var j=0;j<R.frames.length&&!R._hp;j++){var k=R.frames[j].k;for(var i=0;i<k.length;i++)if(k[i]===1){R._hp=true;break;}}}return R._hp;}
+/* per-file subtitles, keyed by ?f= filename (fallback: subPred/subSim) */
+var FD={en:{'sim90.ww5r':'Real W5 simulation, prey only (Sim v1, default parameters, seed 42, 90 days): terrain base map, daily plant biomass, up to 256 tracked prey, no predators. Barrier/corridor = creatures standing on the seams between regions.',
+ 'pred180.ww5r':'Real W5 predator-prey simulation (prey preset v3e, seed 42, 180 days; from day 60, 20 seek-brain predators per region, prey see predators). Red = predators (all of them are shown), yellow = a stable sample of the prey.',
+ 'pred360_v3f_s42.ww5r':'Real W5 predator-prey simulation (prey preset v3f, seed 42, 360 days; from day 60, 20 seek-brain predators per region, prey see predators). Watch the floodplain: predator-prey cycles of about 60-80 days. Red = predators (at most half of the dots), yellow = a stable sample of the prey.'},
+ 'de-CH':{'sim90.ww5r':'Echte W5-Simulation, nur Beute (Sim v1, Standardparameter, Seed 42, 90 Tage): Gelände-Grundkarte, tägliche Pflanzenbiomasse, bis zu 256 verfolgte Beutetiere, keine Räuber. Barriere/Korridor = Tiere auf den Nähten zwischen den Regionen.',
+ 'pred180.ww5r':'Echte W5-Räuber-Beute-Simulation (Beute-Voreinstellung v3e, Seed 42, 180 Tage; ab Tag 60 je 20 Räuber mit Such-Gehirn pro Region, Beute sieht die Räuber). Rot = Räuber (alle werden gezeigt), gelb = eine feste Stichprobe der Beute.',
+ 'pred360_v3f_s42.ww5r':'Echte W5-Räuber-Beute-Simulation (Beute-Voreinstellung v3f, Seed 42, 360 Tage; ab Tag 60 je 20 Räuber mit Such-Gehirn pro Region, Beute sieht die Räuber). Achte auf die Auen: Räuber-Beute-Zyklen von etwa 60–80 Tagen. Rot = Räuber (höchstens die Hälfte der Punkte), gelb = eine feste Stichprobe der Beute.'}};
+function subFor(T){var m=FD[lang]||FD.en;return m[qf]||(hasPred()?T.subPred:T.subSim);}
+function applyLang(){var T=L[lang];document.documentElement.lang=lang;$('t').textContent=T.t;$('sub').textContent=qf?subFor(T):T.sub;$('lang').textContent=T.lang;
  $('lp').textContent=T.plants;$('ld').textContent=T.dots;$('play').textContent=playing?T.pause:T.play;
  $('note').textContent=R?T.note.replace('{m}',R.maxDots).replace('{f}',R.fpd).replace('{p}',R.pw+'×'+R.ph):T.none;draw();}
 function buildBase(){var c=document.createElement('canvas');c.width=R.bw;c.height=R.bh;var g=c.getContext('2d'),im=g.createImageData(R.bw,R.bh);
@@ -63,6 +74,8 @@ function draw(){if(!R)return;var f=R.frames[fi],T=L[lang],W=cv.width,H=cv.height
  var pp=R.pops[Math.min(f.day,R.pops.length)-1],s='';
  if(pp)for(var r=0;r<R.nreg;r++){var a=pp.c[r*R.nkinds],b=pp.c[r*R.nkinds+1];if(a+b===0)continue;
   s+=(T.rn[r]||T.reg+' '+r)+': <span class="k" style="background:#ffe14a"></span>'+fmt(a)+' '+T.prey+' <span class="k" style="background:#ff4a3a"></span>'+fmt(b)+' '+T.pred+'<br>';}
+ var n0=0,n1=0;for(var i=0;i<f.k.length;i++){if(f.k[i]===1)n1++;else n0++;}var t0=0,t1=0;if(pp)for(var r=0;r<R.nreg;r++){t0+=pp.c[r*R.nkinds]||0;t1+=R.nkinds>1?(pp.c[r*R.nkinds+1]||0):0;}
+ $('legend').innerHTML=hasPred()?T.legend+': <span class="k" style="background:#ffe14a"></span>'+T.prey+' '+fmt(n0)+' / '+fmt(t0)+' · <span class="k" style="background:#ff4a3a"></span>'+T.pred+' '+fmt(n1)+' / '+fmt(t1)+' <small>('+T.shown+' / '+T.total+')</small>':'';
  $('pops').innerHTML=s;$('sl').value=fi;}
 var timer=null;
 $('play').onclick=function(){playing=!playing;if(playing){timer=setInterval(function(){fi=(fi+1)%R.frames.length;draw();},150);}else clearInterval(timer);applyLang();};
