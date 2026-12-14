@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The hunter's tax</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%234aa8ff%27/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#11161c;color:#e6e9ee;font:15px/1.45 system-ui,sans-serif;overflow-x:hidden}
+main{max-width:1200px;margin:0 auto;padding:12px}
+h1{font-size:1.35rem;margin:4px 0}p.lead{margin:4px 0 10px;color:#b9c2cc}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.toggle{display:flex;gap:4px}
+button{min-height:44px;min-width:44px;padding:8px 12px;border-radius:8px;border:1px solid #3a4655;background:#1f2833;color:#e6e9ee;font:inherit;cursor:pointer}
+button.on{background:#2f6f4f;border-color:#4fae7f}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.sl{display:flex;align-items:center;gap:8px;flex:1 1 260px;min-width:0}
+.sl input{flex:1;min-width:0;height:44px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:#171e26;border:1px solid #273240;border-radius:10px;padding:8px;min-width:0}
+.card h2{font-size:.95rem;margin:0 0 4px;color:#cfd6de}
+canvas{width:100%;display:block;border-radius:6px;background:#0d1217}
+.wide{grid-column:1/-1}
+.leg{font-size:.8rem;color:#aab4bf;display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}
+.leg i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:4px}
+table{width:100%;border-collapse:collapse;font-size:.85rem}td,th{padding:4px;text-align:right;border-bottom:1px solid #273240}td:first-child,th:first-child{text-align:left}
+.stat{font-variant-numeric:tabular-nums;font-size:.85rem;color:#cfd6de}
+@media(max-width:700px){.grid{grid-template-columns:1fr}}
+a#back{display:inline-block;padding:8px 0;min-height:32px;line-height:1.4;color:#8cc4ff}
+</style></head><body><main>
+<div class="top"><div style="min-width:0;flex:1 1 300px"><h1 id="t"></h1><p class="lead" id="lead"></p><p class="lead" id="skill"></p></div>
+<div class="toggle"><button data-set="en">EN</button><button data-set="de-CH">DE-CH</button></div></div>
+<p style="margin:0 0 4px"><a id="back" href="../#entry-25"></a></p>
+<div class="ctl"><button id="bPlay"></button><button id="bReset"></button><button id="bEvo" class="on"></button><button id="bAll"></button><button id="bNone"></button></div>
+<div class="ctl"><label class="sl"><span id="lE"></span><input id="e" type="range" min="0" max="0.4" step="0.01" value="0.2"><b id="eV" class="stat"></b></label></div>
+<div class="grid">
+<div class="card"><h2 id="hM"></h2><canvas id="cM" width="600" height="360"></canvas><div class="leg"><span><i style="background:#8fd16a"></i><span id="lgP"></span></span><span><i style="background:#ff5a5a"></i><span id="lgA"></span></span><span><i style="background:#5aa8ff"></i><span id="lgO"></span></span></div><div class="stat" id="st"></div></div>
+<div class="card"><h2 id="hPh"></h2><canvas id="cP" width="600" height="360"></canvas><div class="leg" id="lgPh"></div></div>
+<div class="card wide"><h2 id="hT"></h2><canvas id="cT" width="1160" height="300"></canvas><div class="leg"><span><i style="background:#8fd16a"></i><span id="l1"></span></span><span><i style="background:#ffb347"></i><span id="l2"></span></span><span><i style="background:#ff5a5a"></i><span id="l3"></span></span><span><i style="background:#5aa8ff"></i><span id="l4"></span></span><span><i style="background:#fff"></i><span id="l5"></span></span></div></div>
+<div class="card wide"><h2 id="hC"></h2><table><thead><tr><th id="c0"></th><th id="c1"></th><th id="c2"></th><th id="c3"></th><th id="c4"></th><th id="c5"></th></tr></thead><tbody id="cmp"></tbody></table><p class="lead" id="moral"></p></div>
+</div></main>
+<script>
+"use strict";
+// model parameters (see README.md)
+const PR={r:1,K:1,a:4,b:0.5,m:0.6,tau:0.05,h:0.15,dt:0.02,steps:3};
+// scarcity skill: aim edge e(P)=1+c/(P/K+h), c = slider (default 0.2, h 0.15 -> e 1.8 at P 0.1, 1.5 at 0.24, 1.24 at 0.7; c>0.22 -> prey-hunter cycles)
+const edge=(P,c)=>1+c/(P/PR.K+PR.h);
+const T={en:{t:"The hunter's tax",back:"← Back to entry 25",lead:"Aimers catch more than their neighbours, so they spread. But a world full of aimers hunts the meadow thinner and feeds fewer hunters: the edge is a race, and the tax is paid by everyone.",
+skill:"Aiming is a scarcity skill: when prey is plentiful anyone catches something, but when prey is scarce the aimer's edge grows (e = 1 + c/(P/K + h)), as in the Wildwechsel sim (about 2x at thin prey, about 1.2x at rich prey).",
+play:"Start",pause:"Pause",reset:"Reset",evo:"Evolving",all:"Aimers only",none:"No aimers",lE:"Aim skill c",
+hM:"Meadow",lgP:"prey",lgA:"aimers",lgO:"normal hunters",hPh:"Phase portrait: prey P vs aimer share p",hT:"Time series",
+l1:"prey P",l2:"aimer share p",l3:"catch/head aimers",l4:"catch/head others",l5:"whole-world average",
+hC:"Whole worlds compared (long-run average, t 100-300)",c0:"World",c1:"prey P",c2:"aimer share",c3:"catch per head",c4:"hunters H",c5:"edge e(P)",
+st:(t,P,H,p)=>`t ${t}  ·  prey ${P}  ·  hunters ${H}  ·  aimers ${p} %`,
+moral:(P0,P1,H0,H1)=>`Inside a world, aimers out-catch the others by e(P), and the edge grows as prey gets scarce, so aimers take over. But together they hunt harder, so the meadow ends thinner: prey ${P0} without aimers vs ${P1} with aimers only, and it feeds fewer hunters (${H0} vs ${H1}). Each hunter still only catches enough to replace itself (m/b, plus the aiming cost τ) — the hunter's tax.`,
+phx:"prey P",phy:"aimer share p"},
+"de-CH":{t:"Die Jägersteuer",back:"← Zurück zu Eintrag 25",lead:"Zielende Jäger fangen mehr als ihre Nachbarn und breiten sich deshalb aus. Aber eine Welt voller Zielender jagt die Wiese leerer und ernährt weniger Jäger: der Vorteil ist ein Wettrennen, und die Steuer zahlen alle.",
+skill:"Zielen ist eine Knappheits-Fähigkeit: Bei viel Beute fängt jeder etwas, aber wenn Beute knapp wird, wächst der Vorteil der Zielenden (e = 1 + c/(P/K + h)), wie in der Wildwechsel-Simulation (etwa 2-fach bei wenig Beute, etwa 1,2-fach bei viel Beute).",
+play:"Start",pause:"Pause",reset:"Zurücksetzen",evo:"Evolution",all:"Nur Zielende",none:"Keine Zielenden",lE:"Zielkönnen c",
+hM:"Wiese",lgP:"Beute",lgA:"Zielende",lgO:"normale Jäger",hPh:"Phasenbild: Beute P gegen Anteil Zielende p",hT:"Zeitverlauf",
+l1:"Beute P",l2:"Anteil Zielende p",l3:"Fang/Kopf Zielende",l4:"Fang/Kopf andere",l5:"Durchschnitt ganze Welt",
+hC:"Ganze Welten im Vergleich (Langzeitmittel, t 100-300)",c0:"Welt",c1:"Beute P",c2:"Anteil Zielende",c3:"Fang pro Kopf",c4:"Jäger H",c5:"Vorteil e(P)",
+st:(t,P,H,p)=>`t ${t}  ·  Beute ${P}  ·  Jäger ${H}  ·  Zielende ${p} %`,
+moral:(P0,P1,H0,H1)=>`Innerhalb einer Welt fangen Zielende um den Faktor e(P) mehr, und der Vorteil wächst, je knapper die Beute ist – also setzen sie sich durch. Zusammen jagen sie aber härter, und die Wiese wird leerer: Beute ${P0} ohne Zielende gegen ${P1} mit nur Zielenden, und sie ernährt weniger Jäger (${H0} gegen ${H1}). Jeder Jäger fängt trotzdem nur so viel, wie er zum Ersetzen braucht (m/b plus Zielkosten τ) – die Jägersteuer.`,
+phx:"Beute P",phy:"Anteil Zielende p"}};
+let lang=localStorage.getItem('playbot-lang');if(!T[lang])lang='en';
+const $=id=>document.getElementById(id);
+const fmt=(x,d=2)=>{const s=x.toFixed(d);return lang==='de-CH'?s.replace('.',','):s};
+// ---- model ----
+// a_bar = a0*(1-p+p*e(P)) : aimers raise the population attack rate -> more prey loss -> lower equilibrium P
+// aim cost: aimers pay extra death rate tau, so the world pays m + tau*p
+function rates(P,p,c){const ee=edge(P,c),kO=PR.a*P,kA=kO*ee,kbar=p*kA+(1-p)*kO;return{kbar,kA,kO,e:ee}}
+function step(s,c,mode){const{P,H,p}=s,k=rates(P,p,c),dt=PR.dt;
+ const dP=PR.r*P*(1-P/PR.K)-k.kbar*H, dH=(PR.b*k.kbar-PR.m-PR.tau*p)*H;
+ const dp=mode==='evo'?p*(1-p)*(PR.b*(k.kA-k.kO)-PR.tau)+0.002*(0.5-p):0;
+ s.P=Math.max(1e-4,P+dt*dP);s.H=Math.max(1e-4,H+dt*dH);s.p=Math.min(1,Math.max(0,p+dt*dp));s.t+=dt;s.k=k;return s}
+function longRun(e,mode,p0){const s={P:0.8,H:0.1,p:p0,t:0};let n=0,aP=0,ap=0,ak=0,aH=0,aE=0;
+ while(s.t<300){step(s,e,mode);if(s.t>100){n++;aP+=s.P;ap+=s.p;ak+=s.k.kbar;aH+=s.H;aE+=s.k.e}}return{P:aP/n,p:ap/n,k:ak/n,H:aH/n,e:edge(aP/n,e)}}
+let mode='evo',run=true,e=0.2,S,hist,ph;const P0={evo:0.05,all:1,none:0};
+function reset(){S={P:0.8,H:0.1,p:P0[mode],t:0,k:rates(0.8,P0[mode],e)};hist=[];ph=[]}
+// meadow dots
+const N=420,dots=[...Array(N)].map(()=>({x:Math.random(),y:Math.random(),vx:0,vy:0}));
+const hun=[...Array(N)].map(()=>({x:Math.random(),y:Math.random(),u:Math.random()}));
+function prep(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(w*c.height/c.width);
+ if(c._w!==w){c._ar=c._ar||c.height/c.width;c.width=w;c.height=Math.round(w*c._ar);c._w=w}const x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);return x}
+function drawMeadow(){const c=$('cM'),x=prep(c),W=c.width,H=c.height,d=devicePixelRatio||1;
+ x.fillStyle='#16301c';x.fillRect(0,0,W,H);
+ const nP=Math.min(N,Math.round(S.P*400)),nH=Math.min(N,Math.round(S.H*600)),nA=Math.round(nH*S.p);
+ x.fillStyle='#8fd16a';for(let i=0;i<nP;i++){const o=dots[i];if(run){o.x=(o.x+(Math.random()-.5)*.004+1)%1;o.y=(o.y+(Math.random()-.5)*.004+1)%1}x.fillRect(o.x*W-1.5*d,o.y*H-1.5*d,3*d,3*d)}
+ for(let i=0;i<nH;i++){const o=hun[i];if(run){o.u+=(Math.random()-.5)*.4;o.x=(o.x+Math.cos(o.u)*.006+1)%1;o.y=(o.y+Math.sin(o.u)*.006+1)%1}
+  x.fillStyle=i<nA?'#ff5a5a':'#5aa8ff';x.beginPath();x.arc(o.x*W,o.y*H,4*d,0,7);x.fill()}
+ $('st').textContent=T[lang].st(fmt(S.t,1),fmt(S.P),fmt(S.H),fmt(S.p*100,0))}
+function axes(x,W,H,pad,d){x.strokeStyle='#3a4655';x.lineWidth=d;x.beginPath();x.moveTo(pad,4*d);x.lineTo(pad,H-pad);x.lineTo(W-4*d,H-pad);x.stroke()}
+function drawPhase(){const c=$('cP'),x=prep(c),W=c.width,H=c.height,d=devicePixelRatio||1,pad=30*d;
+ x.fillStyle='#0d1217';x.fillRect(0,0,W,H);axes(x,W,H,pad,d);
+ x.fillStyle='#aab4bf';x.font=11*d+'px system-ui';x.fillText(T[lang].phx+' 0–1',pad+4*d,H-10*d);x.save();x.translate(12*d,H-pad-4*d);x.rotate(-Math.PI/2);x.fillText(T[lang].phy+' 0–1',0,0);x.restore();
+ const X=P=>pad+P*(W-pad-8*d),Y=p=>H-pad-p*(H-pad-10*d);
+ x.strokeStyle='#ffb347';x.lineWidth=1.5*d;x.beginPath();ph.forEach((q,i)=>i?x.lineTo(X(q[0]),Y(q[1])):x.moveTo(X(q[0]),Y(q[1])));x.stroke();
+ x.fillStyle='#fff';x.beginPath();x.arc(X(S.P),Y(S.p),4*d,0,7);x.fill()}
+function drawTS(){const c=$('cT'),x=prep(c),W=c.width,H=c.height,d=devicePixelRatio||1,pad=26*d;
+ x.fillStyle='#0d1217';x.fillRect(0,0,W,H);axes(x,W,H,pad,d);
+ x.fillStyle='#aab4bf';x.font=10*d+'px system-ui';x.fillText('P,p: 0–1  ·  '+(lang==='de-CH'?'Fang':'catch')+': 0–'+fmt(3,0),pad+4*d,12*d);
+ const M=600,n=hist.length,X=i=>pad+(i/(M-1))*(W-pad-6*d),Y=v=>H-pad-Math.min(1.05,v)*(H-pad-16*d);
+ const line=(f,col,dash)=>{x.strokeStyle=col;x.lineWidth=1.6*d;x.setLineDash(dash?[5*d,4*d]:[]);x.beginPath();hist.forEach((h,i)=>i?x.lineTo(X(i),Y(f(h))):x.moveTo(X(i),Y(f(h))));x.stroke();x.setLineDash([])};
+ line(h=>h[0],'#8fd16a');line(h=>h[1],'#ffb347');line(h=>h[2]/3,'#ff5a5a',1);line(h=>h[3]/3,'#5aa8ff',1);line(h=>h[4]/3,'#ffffff')}
+function compare(){const r={none:longRun(e,'none',0),all:longRun(e,'all',1),evo:longRun(e,'evo',0.05)};
+ $('cmp').innerHTML=['none','all','evo'].map(k=>`<tr${k===mode?' style="color:#ffd27a"':''}><td>${T[lang][k]}</td><td>${fmt(r[k].P)}</td><td>${fmt(r[k].p*100,0)} %</td><td>${fmt(r[k].k)}</td><td>${fmt(r[k].H)}</td><td>${fmt(r[k].e)}×</td></tr>`).join('');
+ $('moral').textContent=T[lang].moral(fmt(r.none.P),fmt(r.all.P),fmt(r.none.H),fmt(r.all.H))}
+function texts(){document.documentElement.lang=lang;document.documentElement.dataset.lang=lang;const t=T[lang];document.title=t.t;
+ for(const k of ['t','lead','skill','lE','hM','lgP','lgA','lgO','hPh','hT','l1','l2','l3','l4','l5','hC','c0','c1','c2','c3','c4','c5'])$(k).textContent=t[k];
+ $('back').textContent=t.back;$('bPlay').textContent=run?t.pause:t.play;$('bReset').textContent=t.reset;$('bEvo').textContent=t.evo;$('bAll').textContent=t.all;$('bNone').textContent=t.none;
+ $('eV').textContent=fmt(e)+' · e '+fmt(edge(0.1,e),1)+'→'+fmt(edge(1,e),1);document.querySelectorAll('.toggle button').forEach(b=>b.classList.toggle('on',b.dataset.set===lang));compare()}
+function setMode(m){mode=m;[['evo','bEvo'],['all','bAll'],['none','bNone']].forEach(([k,id])=>$(id).classList.toggle('on',k===m));reset();compare()}
+document.querySelectorAll('.toggle button').forEach(b=>b.onclick=()=>{lang=b.dataset.set;localStorage.setItem('playbot-lang',lang);texts()});
+$('bPlay').onclick=()=>{run=!run;texts()};$('bReset').onclick=()=>{reset()};
+$('bEvo').onclick=()=>setMode('evo');$('bAll').onclick=()=>setMode('all');$('bNone').onclick=()=>setMode('none');
+$('e').oninput=ev=>{e=+ev.target.value;$('eV').textContent=fmt(e)+' · e '+fmt(edge(0.1,e),1)+'→'+fmt(edge(1,e),1);compare()};
+reset();texts();
+let fr=0;function loop(){if(run){for(let i=0;i<PR.steps;i++)step(S,e,mode);
+ if(S.t<300||fr%2===0){hist.push([S.P,S.p,S.k.kA,S.k.kO,S.k.kbar]);if(hist.length>600)hist.shift();ph.push([S.P,S.p]);if(ph.length>1500)ph.shift()}fr++}
+ drawMeadow();drawPhase();drawTS();requestAnimationFrame(loop)}
+window.__state=()=>({t:S.t,P:S.P,p:S.p});loop();
+</script></body></html>
