@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evolving grass</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2712%27 fill=%27%232f6b3a%27/%3E%3Cpath d=%27M10 46 Q22 18 32 34 T54 18%27 stroke=%27%23f7f5ef%27 stroke-width=%276%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3Ccircle cx=%2746%27 cy=%2746%27 r=%276%27 fill=%27%23e08a60%27/%3E%3C/svg%3E">
+<!-- v0.2b (2026-12-16 ~01:10 CET): de-CH Raubtiere->Räuber (as entry 36), seed-21 confound note (G16.3), c20 colour violet #c99bf0 (was orange, too close to the gate line). v0.2 (2026-12-16 ~00:29 CET, Playbot night helper): adds G16.3 (FINAL PASS, 13 runs: c0/c30 x s21-25, c20 x s21-23), gap view (c0 - arm, days 0-1000) with gate lines, predator extinction markers, back link, model-only footer. v0.1 kept as plants.html.bak-v01. Data: plants-data.js from runs/w16/build_plants_viewer.py. Canvas, no libraries. -->
+<style>
+:root{--bg:#10140f;--fg:#e8eadf;--mut:#8f9787}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{max-width:820px;margin:0 auto;padding:0 12px 20px}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0}
+h1{font-size:18px;margin:0;flex:1 1 200px}
+a{color:#9fd3a8}#back{display:inline-block;font-size:13px;margin-top:10px}
+button{background:#232a20;color:var(--fg);border:1px solid #3a4436;border-radius:8px;padding:6px 12px;font:inherit;min-height:40px;cursor:pointer}
+button[aria-pressed=true]{background:#2f6b3a;border-color:#6c8}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.row span{color:var(--mut);font-size:13px;min-width:5.5em}
+#ex p{margin:6px 0}#status{background:#1a2018;border-left:4px solid #7fd38a;border-radius:6px;padding:8px 12px;margin:10px 0}
+#cv{display:block;width:100%;aspect-ratio:16/10;background:#0b0e0a;border-radius:8px;margin-top:6px}
+#legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut);margin:6px 0}#legend i{display:inline-block;width:14px;height:3px;margin-right:5px;vertical-align:3px}
+#note,#foot,#model{font-size:12px;color:var(--mut)}#model{border-top:1px solid #2a3127;padding-top:8px}#read{font-size:13px;margin:6px 0;font-variant-numeric:tabular-nums}
+</style></head><body><main>
+<a id="back" href="../#entry-36"></a>
+<header><h1 id="ttl"></h1><button id="lang" type="button"></button></header>
+<div id="ex"><p id="e1"></p><p id="e2"></p><p id="e3"></p></div>
+<div id="status"></div>
+<div class="row" id="exrow"><span id="lex"></span></div>
+<div class="row" id="seedrow"><span id="lseed"></span></div>
+<div class="row" id="viewrow"><span id="lview"></span><button type="button" id="vD"></button><button type="button" id="vG"></button></div>
+<canvas id="cv"></canvas>
+<div id="legend"></div>
+<div id="read"></div>
+<p id="note"></p>
+<p id="foot"></p>
+<p id="model"></p>
+</main>
+<script src="plants-data.js"></script>
+<script>
+var $=function(i){return document.getElementById(i)};
+var lang='en';try{var s=localStorage.getItem('playbot-lang');if(s&&/^de/i.test(s))lang='de'}catch(e){}
+var COL={c0:'#9fb3c8',c20:'#c99bf0',c30:'#7fd38a'};
+var T={en:{ttl:'Evolving grass',lang:'Deutsch',back:'\u2190 back to entry 36',
+ e1:'Every patch of grass carries a heritable number D (start 0.5) that is passed on, with small mutations, when grass spreads.',
+ e2:'In the c30 arm D costs growth (growth \u00d7 (1 \u2212 0.3\u00b7D)) and brings nothing back (c20: 0.2\u00b7D); in the c0 arm D is free, so it should only drift around 0.5.',
+ e3:'The question: does selection push D down in c30 compared with c0 in the same world (same seed)? The green line falling below the grey one is the signal; the gap view plots c0 minus c30 directly.',
+ st:'Status: G16.3 finished and passed its preregistered gates (5/5 seeds): with the cost switched on at day 130, c30 grass ends 0.0043 to 0.0056 lower in D than c0 at day 1000, and the gap was still growing. Real but small; G16.1/G16.2 (600 days) showed the same direction.',
+ lex:'Experiment',lseed:'Seed',lview:'View',vD:'D over time',vG:'gap (c0 \u2212 arm)',
+ arm:{c0:'c0 (D free)',c20:'c20 (D costs a little)',c30:'c30 (D costs growth)'},prey:'prey count (faint, right axis)',ext:'\u2715 predators died out',
+ thr:'gate lines: 0.0025 and 4\u00d7 noise (0.00308)',onset:'cost on',d:'day',
+ read:function(d,parts,pp){return 'Day '+d+': '+parts.join(', ')+(pp?' \u00b7 predators '+pp:'')},drop:'drop',
+ dead:'c30 run ended early: prey died out (food crash before predators) at day ',
+ extn:function(l){return 'Predators died out (prey survived) in: '+l+'.'},
+ conf:'Caveat: seed 21 is not a clean comparison, because predators died out in c0 at day 339 (in c30 only at day 796), so from then on the two worlds differ in more than the cost.',
+ foot:'Wildwechsel W16 plants side track \u00b7 data: finished runs only (G16.1, G16.2, G16.3 smoke, G16.3) \u00b7 grass mean D is biomass-weighted, logged every 10 days.',
+ model:'Model only, one batch of 13 runs. A simulation, not a field study; the effect is small and comes from one preregistered batch (G16.3).'},
+ de:{ttl:'Gras, das sich anpasst',lang:'English',back:'\u2190 zur\u00fcck zu Eintrag 36',
+ e1:'Jedes Grasfeld tr\u00e4gt eine vererbbare Zahl D (Start 0,5), die beim Ausbreiten mit kleinen Mutationen weitergegeben wird.',
+ e2:'Im Arm c30 kostet D Wachstum (Wachstum \u00d7 (1 \u2212 0,3\u00b7D)) und bringt nichts zur\u00fcck (c20: 0,2\u00b7D); im Arm c0 ist D gratis und sollte nur um 0,5 herum driften.',
+ e3:'Die Frage: dr\u00fcckt die Selektion D in c30 tiefer als in c0, in derselben Welt (gleicher Seed)? Wenn die gr\u00fcne Linie unter die graue f\u00e4llt, ist das das Signal; die Abstand-Ansicht zeigt c0 minus c30 direkt.',
+ st:'Stand: G16.3 ist fertig und hat die vorregistrierten Kriterien bestanden (5/5 Seeds): mit Kosten ab Tag 130 liegt D beim c30-Gras an Tag 1000 um 0,0043 bis 0,0056 tiefer als bei c0, und der Abstand wuchs noch. Echt, aber klein; G16.1/G16.2 (600 Tage) zeigten dieselbe Richtung.',
+ lex:'Experiment',lseed:'Seed',lview:'Ansicht',vD:'D \u00fcber die Zeit',vG:'Abstand (c0 \u2212 Arm)',
+ arm:{c0:'c0 (D gratis)',c20:'c20 (D kostet wenig)',c30:'c30 (D kostet Wachstum)'},prey:'Anzahl Beutetiere (blass, rechte Achse)',ext:'\u2715 R\u00e4uber ausgestorben',
+ thr:'Kriteriumslinien: 0,0025 und 4\u00d7 Rauschen (0,00308)',onset:'Kosten an',d:'Tag',
+ read:function(d,parts,pp){return 'Tag '+d+': '+parts.join(', ')+(pp?' \u00b7 R\u00e4uber '+pp:'')},drop:'Abstand',
+ dead:'c30-Lauf endete fr\u00fch: Beutetiere ausgestorben (Futterkrise vor den R\u00e4ubern) an Tag ',
+ extn:function(l){return 'R\u00e4uber ausgestorben (Beutetiere \u00fcberlebten) in: '+l+'.'},
+ conf:'Vorbehalt: Seed 21 ist kein sauberer Vergleich, weil in c0 die R\u00e4uber schon an Tag 339 ausstarben (in c30 erst an Tag 796); ab dann unterscheiden sich die beiden Welten nicht nur durch die Kosten.',
+ foot:'Wildwechsel W16 Pflanzen-Nebenstrang \u00b7 Daten: nur abgeschlossene L\u00e4ufe (G16.1, G16.2, G16.3-Vortest, G16.3) \u00b7 Gras-Mittelwert D biomassegewichtet, alle 10 Tage geloggt.',
+ model:'Nur ein Modell, eine Serie mit 13 L\u00e4ufen. Eine Simulation, keine Feldstudie; der Effekt ist klein und stammt aus einer einzigen vorregistrierten Serie (G16.3).'}};
+function f(x,n,sg){var s=(sg&&x>=0?'+':'')+x.toFixed(n);return lang==='de'?s.replace('.',','):s}
+var ei=PLANTS.exp.length-1,seed=null,hover=null,view='D';
+function E(){return PLANTS.exp[ei]}
+function S(){return E().seeds[seed]}
+function arms(){return Object.keys(S())}
+function others(){return arms().filter(function(a){return a!=='c0'})}
+function last(r){return r.day[r.day.length-1]}
+function at(r,k,d){var j=r.day.indexOf(d);return j<0?null:r[k][j]}
+function gap(a){var r0=S().c0,r=S()[a],o={day:[],d:[]};r.day.forEach(function(d,j){var v=at(r0,'d',d);if(v!=null){o.day.push(d);o.d.push(+(v-r.d[j]).toFixed(5))}});o.day.unshift(0);o.d.unshift(0);return o}
+function buttons(){
+ var r=$('exrow');[].slice.call(r.querySelectorAll('button')).forEach(function(b){b.remove()});
+ PLANTS.exp.forEach(function(e,i){var b=document.createElement('button');b.type='button';b.textContent=e.name;b.setAttribute('aria-pressed',i===ei);b.onclick=function(){ei=i;if(!E().seeds[seed])seed=null;hover=null;render()};r.appendChild(b)});
+ var q=$('seedrow');[].slice.call(q.querySelectorAll('button')).forEach(function(b){b.remove()});
+ var ks=Object.keys(E().seeds);if(seed===null||!E().seeds[seed])seed=ks[0];
+ ks.forEach(function(k){var b=document.createElement('button');b.type='button';b.className='sd';b.textContent=k;b.setAttribute('aria-pressed',k===seed);b.onclick=function(){seed=k;hover=null;render()};q.appendChild(b)});
+ $('vD').setAttribute('aria-pressed',view==='D');$('vG').setAttribute('aria-pressed',view==='G');
+}
+function draw(){
+ var c=$('cv'),dpr=window.devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);
+ var g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+ var s=S(),A=arms(),narrow=W<500,G=view==='G',fin=!!E().final;
+ var L=narrow?50:60,R=narrow?40:52,Tp=12,Bt=28,pw=W-L-R,ph=H-Tp-Bt;
+ var xmax=Math.max.apply(0,A.map(function(a){return last(s[a])}));
+ var series=G?others().map(function(a){return {a:a,r:gap(a)}}):A.map(function(a){return {a:a,r:s[a]}});
+ var all=[];series.forEach(function(o){all=all.concat(o.r.d)});if(G){all.push(0);if(fin)all.push(0.00308)}
+ var lo=Math.min.apply(0,all),hi=Math.max.apply(0,all);var pad=Math.max((hi-lo)*0.1,0.0005);lo-=pad;hi+=pad;
+ var pm=1;A.forEach(function(a){s[a].prey.forEach(function(v){if(v>pm)pm=v})});
+ var X=function(d){return L+d/xmax*pw},Y=function(v){return Tp+(hi-v)/(hi-lo)*ph},YP=function(v){return Tp+(1-v/pm)*ph};
+ g.font='11px system-ui,sans-serif';g.strokeStyle='#2a3127';g.fillStyle='#8f9787';g.lineWidth=1;
+ for(var i=0;i<=4;i++){var v=lo+(hi-lo)*i/4,y=Y(v);g.beginPath();g.moveTo(L,y);g.lineTo(L+pw,y);g.stroke();g.textAlign='right';g.fillText(f(v,G?4:(narrow?3:4),G),L-4,y+4);
+  if(!G){g.textAlign='left';g.fillText(Math.round(pm*i/4),L+pw+4,YP(pm*i/4)+4)}}
+ var step=xmax>600?200:xmax>400?100:50;g.textAlign='center';for(var d=0;d<=xmax;d+=step)g.fillText(d,X(d),H-Bt+16);
+ g.fillText(T[lang].d,L+pw/2,H-2);
+ function hl(v,col,dash){if(Y(v)>Tp&&Y(v)<Tp+ph){g.setLineDash(dash);g.strokeStyle=col;g.beginPath();g.moveTo(L,Y(v));g.lineTo(L+pw,Y(v));g.stroke();g.setLineDash([])}}
+ if(G){hl(0,'#4a5545',[4,4]);if(fin){hl(0.0025,'#8a6a5a',[2,3]);hl(0.00308,'#c08060',[6,3])}}else hl(.5,'#4a5545',[4,4]);
+ var on=E().onset;if(on){g.setLineDash([2,4]);g.strokeStyle='#5c6a57';g.beginPath();g.moveTo(X(on),Tp);g.lineTo(X(on),Tp+ph);g.stroke();g.setLineDash([]);g.textAlign='left';g.fillText(T[lang].onset,X(on)+3,Tp+11)}
+ function line(r,key,fy,col,w,al){g.globalAlpha=al;g.strokeStyle=col;g.lineWidth=w;g.beginPath();var st=0;r.day.forEach(function(d,j){var v=r[key][j];if(v==null)return;var x=X(d),y=fy(v);st++?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.globalAlpha=1;g.lineWidth=1}
+ if(!G)A.forEach(function(a){line(s[a],'prey',YP,COL[a],1,.3)});
+ series.forEach(function(o){line(o.r,'d',Y,COL[o.a],o.a==='c30'?2.6:2.2,1)});
+ var nm=0;A.forEach(function(a,k){var e=s[a].pred_ext;if(e==null)return;nm++;var x=X(Math.min(e,xmax)),y=Tp+ph-8-k*12;
+  g.strokeStyle=COL[a];g.globalAlpha=.5;g.setLineDash([1,3]);g.beginPath();g.moveTo(x,Tp);g.lineTo(x,Tp+ph);g.stroke();g.setLineDash([]);g.globalAlpha=1;
+  g.fillStyle=COL[a];g.font='bold 13px system-ui,sans-serif';g.textAlign='center';g.fillText('\u2715',x,y+4);g.font='11px system-ui,sans-serif';g.fillStyle='#8f9787'});
+ if(hover!=null){g.strokeStyle='#e8eadf';g.globalAlpha=.4;g.beginPath();g.moveTo(X(hover),Tp);g.lineTo(X(hover),Tp+ph);g.stroke();g.globalAlpha=1}
+ window.__plants={W:W,cw:c.width,n:series.map(function(o){return o.r.d.length}),arms:A.join(','),lo:lo,hi:hi,exp:E().name,seed:seed,view:view,markers:nm,xmax:xmax};
+}
+function render(){
+ var t=T[lang];document.documentElement.lang=lang==='de'?'de-CH':'en';document.title=t.ttl;
+ ['ttl','lang','back','e1','e2','e3','lex','lseed','lview','vD','vG','foot','model'].forEach(function(k){$(k).textContent=t[k]});$('status').textContent=t.st;
+ buttons();var s=S(),A=arms(),G=view==='G';
+ var lg=(G?others():A).map(function(a){return '<span><i style="background:'+COL[a]+'"></i>'+(G?'c0 \u2212 ':'')+t.arm[a]+'</span>'}).join('');
+ if(!G)lg+='<span><i style="background:#c8c8b0;opacity:.45"></i>'+t.prey+'</span>';
+ if(A.some(function(a){return s[a].pred_ext!=null}))lg+='<span>'+t.ext+'</span>';
+ if(G&&E().final)lg+='<span><i style="background:#c08060"></i>'+t.thr+'</span>';
+ $('legend').innerHTML=lg;
+ var d=hover!=null?hover:Math.min.apply(0,A.map(function(a){return last(s[a])}));
+ var parts=A.map(function(a){var v=at(s[a],'d',d);return 'D '+a+' '+(v==null?'\u2013':f(v,5))});
+ var v0=at(s.c0,'d',d);others().forEach(function(a){var v=at(s[a],'d',d);if(v0!=null&&v!=null)parts.push(t.drop+' '+a+' '+f(v0-v,5,1))});
+ var pp=A.map(function(a){var v=at(s[a],'pred',d);return v==null?null:a+' '+v}).filter(Boolean).join(' / ');
+ $('read').textContent=t.read(d,parts,pp);
+ var n=E().note[lang]+'.';var r0=s.c0,r1=s.c30;if(last(r1)<last(r0)-50)n+=' '+t.dead+last(r1)+'.';
+ var ex=A.filter(function(a){return s[a].pred_ext!=null}).map(function(a){return a+' ('+t.d+' '+s[a].pred_ext+')'});if(ex.length)n+=' '+t.extn(ex.join(', '));if(E().final)n+=' '+t.conf;
+ $('note').textContent=n;draw();
+}
+$('lang').addEventListener('click',function(){lang=lang==='de'?'en':'de';try{localStorage.setItem('playbot-lang',lang==='de'?'de-CH':'en')}catch(e){}render()});
+$('vD').addEventListener('click',function(){view='D';hover=null;render()});
+$('vG').addEventListener('click',function(){view='G';hover=null;render()});
+$('cv').addEventListener('pointermove',function(ev){var c=$('cv'),b=c.getBoundingClientRect(),W=b.width,narrow=W<500,L=narrow?50:60,R=narrow?40:52;
+ var xmax=Math.max.apply(0,arms().map(function(a){return last(S()[a])}));var d=Math.round((ev.clientX-b.left-L)/(W-L-R)*xmax/10)*10;hover=Math.max(10,Math.min(xmax,d));render()});
+$('cv').addEventListener('pointerleave',function(){hover=null;render()});
+window.addEventListener('resize',draw);
+render();
+</script></body></html>
