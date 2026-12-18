@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nahaufnahme N7</title><link rel="icon" href="data:,">
+<title>Wildwechsel Nahaufnahme</title><link rel="icon" href="data:,">
 <style>
  html,body{margin:0;background:#111;color:#ddd;font:11px/1.3 system-ui,sans-serif;overflow:hidden}
- #c{display:block;margin:0;touch-action:manipulation}
+ #c{display:block;margin:0;touch-action:none;cursor:grab} #c.dragging{cursor:grabbing}
  #hud{position:fixed;left:6px;top:6px;background:#000a;padding:4px 6px;border-radius:4px;white-space:pre-wrap;max-width:calc(100vw - var(--tbw, 150px));box-sizing:border-box}
  #charts{position:fixed;left:6px;bottom:30px;background:#000a;border-radius:4px}
  #chbtn{position:fixed;left:6px;bottom:6px;font:11px system-ui;background:#000a;color:#ddd;border:1px solid #555;border-radius:4px;cursor:pointer}
@@ -153,9 +153,17 @@
  #reportlink{display:inline-flex;align-items:center;min-height:32px;padding:2px 4px;color:#9fe0ff;text-decoration:underline;font-size:12px}
  body.startopen #topbar{z-index:40}
  body.startopen #topbar > :not(#lang){visibility:hidden}
+ /* PLA-57 pan & zoom: compact zoom bar, left edge, vertically centred (clear of topbar, charts, ticker, inspector) */
+ #zoombar{position:fixed;left:6px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;z-index:6}
+ #zoombar button{width:36px;min-width:36px;height:36px;min-height:36px;padding:0;font:600 16px/1 system-ui,sans-serif;background:#000b;color:#eee;border:1px solid #666;border-radius:6px;cursor:pointer}
+ #zoombar button:hover{background:#1d2a30}
+ #zoombar #zmAll{font-size:12px}
+ #zoombar[hidden]{display:none}
+ @media (max-width:640px){ #zoombar{top:30%} }   /* above the mobile inspector bottom sheet */
 </style></head>
 <body>
-<div id="watchbadge" hidden role="status"></div><canvas id="c"></canvas><div id="hud"></div><div id="topbar"><span id="daybadge"></span><button id="setbtn" type="button" aria-expanded="false">⚙</button><button id="legbtn" type="button" aria-expanded="false">?</button><button id="sndbtn" type="button" aria-pressed="false"></button><button id="lang" type="button"></button></div><canvas id="charts" width="220" height="150"></canvas><button id="chbtn"></button>
+<div id="watchbadge" hidden role="status"></div><canvas id="c"></canvas><div id="hud"></div><div id="topbar"><span id="daybadge"></span><button id="setbtn" type="button" aria-expanded="false">⚙</button><button id="legbtn" type="button" aria-expanded="false">?</button><button id="sndbtn" type="button" aria-pressed="false"></button><button id="lang" type="button"></button></div><canvas id="charts" width="280" height="150"></canvas><button id="chbtn"></button>
+<div id="zoombar" role="group"><button id="zmIn" type="button">+</button><button id="zmOut" type="button">−</button><button id="zmAll" type="button">1×</button></div>
 <div id="ticker"></div>
 <div id="rpbar" hidden role="region"></div><div id="insp" hidden></div><div id="legend" hidden></div>
 <div id="settings" hidden></div>
@@ -176,7 +184,7 @@ const T = {
         daytime: 'daytime', night: 'night', dusk: 'dusk', dawn: 'dawn', sight: 'predator sight',
         evCatch: (d, a, b) => `Day ${d}: predator ${a} caught prey ${b}`, evRest: (d, a, r) => `Day ${d}: predator ${a} rests ${r} days`,
         evWake: (d, a) => `Day ${d}: predator ${a} hunts again`, evStarve: (d, a) => `Day ${d}: predator ${a} starved`, evThirst: (d, a) => `Day ${d}: animal ${a} died of thirst`,
-        drinks: 'drinks prey/pred.', thirstD: 'died of thirst', river: 'blue = river (shallow, wadeable)', follow: 'followed', thirst: 'thirst', noRiver: 'no river', births: 'births prey/pred.', oldAge: 'died of old age', evBirth: (d, a, b) => `Day ${d}: predator #${a} gave birth to #${b}`, evOld: (d, a) => `Day ${d}: predator #${a} died of old age`, evImmig: (d, a) => `Day ${d}: predator #${a} wandered in from the map edge`, chPop: 'population (prey green, predators red)', chSpd: 'prey speed gene', chSate: 'predator sate gene', chMean: 'mean', chBtn: 'Charts',
+        drinks: 'drinks prey/pred.', thirstD: 'died of thirst', river: 'blue = river (shallow, wadeable)', follow: 'followed', thirst: 'thirst', noRiver: 'no river', births: 'births prey/pred.', oldAge: 'died of old age', evBirth: (d, a, b) => `Day ${d}: predator #${a} gave birth to #${b}`, evOld: (d, a) => `Day ${d}: predator #${a} died of old age`, evImmig: (d, a) => `Day ${d}: predator #${a} wandered in from the map edge`, chPop: 'population', chPrey: 'prey', chPred: 'predators', chPlants: 'plants %', zmIn: 'Zoom in (+)', zmOut: 'Zoom out (−)', zmAll: 'Show the whole map (0)', zmGroup: 'Map zoom', chSpd: 'prey speed gene', chSate: 'predator sate gene', chMean: 'mean', chBtn: 'Charts',
         preyN: 'Prey', predN: 'Predator', bornOn: 'born', beforeStart: 'before start', age: 'age', dUnit: 'd', drive: 'doing',
         gut: 'gut', energyB: 'energy', fatigue: 'fatigue', fear: 'fear', thirstB: 'thirst', genes: 'genes', gSpd: 'speed', gSate: 'sate threshold', gRest: 'digest rest',
         story: 'Life story', followB: 'Follow', following: 'Following', closeB: 'Close', collapseB: 'Collapse', expandB: 'Expand',
@@ -220,7 +228,7 @@ const T = {
         daytime: 'Tag', night: 'Nacht', dusk: 'Dämmerung', dawn: 'Morgengrauen', sight: 'Sichtweite Raubtiere',
         evCatch: (d, a, b) => `Tag ${d}: Raubtier ${a} hat Beute ${b} gefangen`, evRest: (d, a, r) => `Tag ${d}: Raubtier ${a} ruht ${r} Tage`,
         evWake: (d, a) => `Tag ${d}: Raubtier ${a} jagt wieder`, evStarve: (d, a) => `Tag ${d}: Raubtier ${a} ist verhungert`, evThirst: (d, a) => `Tag ${d}: Tier ${a} ist verdurstet`,
-        drinks: 'Trinken Beute/Raubt.', thirstD: 'verdurstet', river: 'blau = Fluss (seicht, durchwatbar)', follow: 'verfolgt', thirst: 'Durst', noRiver: 'kein Fluss', births: 'Geburten Beute/Raubt.', oldAge: 'an Altersschwäche gestorben', evBirth: (d, a, b) => `Tag ${d}: Raubtier #${a} hat #${b} geboren`, evOld: (d, a) => `Tag ${d}: Raubtier #${a} an Altersschwäche gestorben`, evImmig: (d, a) => `Tag ${d}: Raubtier #${a} ist vom Kartenrand zugewandert`, chPop: 'Bestand (Beute grün, Raubtiere rot)', chSpd: 'Beute-Gen Tempo', chSate: 'Raubtier-Gen Sättigung', chMean: 'Mittel', chBtn: 'Kurven',
+        drinks: 'Trinken Beute/Raubt.', thirstD: 'verdurstet', river: 'blau = Fluss (seicht, durchwatbar)', follow: 'verfolgt', thirst: 'Durst', noRiver: 'kein Fluss', births: 'Geburten Beute/Raubt.', oldAge: 'an Altersschwäche gestorben', evBirth: (d, a, b) => `Tag ${d}: Raubtier #${a} hat #${b} geboren`, evOld: (d, a) => `Tag ${d}: Raubtier #${a} an Altersschwäche gestorben`, evImmig: (d, a) => `Tag ${d}: Raubtier #${a} ist vom Kartenrand zugewandert`, chPop: 'Bestand', chPrey: 'Beute', chPred: 'Raubtiere', chPlants: 'Pflanzen %', zmIn: 'Hineinzoomen (+)', zmOut: 'Herauszoomen (−)', zmAll: 'Ganze Karte zeigen (0)', zmGroup: 'Kartenzoom', chSpd: 'Beute-Gen Tempo', chSate: 'Raubtier-Gen Sättigung', chMean: 'Mittel', chBtn: 'Kurven',
         preyN: 'Beute', predN: 'Raubtier', bornOn: 'geboren', beforeStart: 'vor Beginn', age: 'Alter', dUnit: 'T', drive: 'tut gerade',
         gut: 'Magen', energyB: 'Energie', fatigue: 'Ermüdung', fear: 'Angst', thirstB: 'Durst', genes: 'Gene', gSpd: 'Tempo', gSate: 'Sättigungsschwelle', gRest: 'Verdauungsruhe',
         story: 'Lebenslauf', followB: 'Folgen', following: 'folgt', closeB: 'Schliessen', collapseB: 'Einklappen', expandB: 'Ausklappen',
@@ -263,7 +271,7 @@ const q = new URLSearchParams(location.search);
 let lang = parseLang(q.get('lang')) ?? (localStorage.getItem('playbot-lang') === 'de-CH' ? 'de-CH' : 'en');
 let uiDirty = true, lastUiT = -1e9, tkOpen = false;
 const btn = document.getElementById('lang');
-function setLang(l) { lang = l; localStorage.setItem('playbot-lang', l); document.documentElement.lang = l === 'en' ? 'en' : 'de-CH'; btn.textContent = T[l].btn; uiDirty = true; if (window.__chLabel) window.__chLabel(); if (window.__inspLang) window.__inspLang(); if (window.__n5c2Lang) window.__n5c2Lang(); if (window.__n6Lang) window.__n6Lang(); if (window.__n6c2Lang) window.__n6c2Lang(); if (window.__n10Lang) window.__n10Lang(); if (window.__syncLayout) window.__syncLayout(); }
+function setLang(l) { lang = l; localStorage.setItem('playbot-lang', l); document.documentElement.lang = l === 'en' ? 'en' : 'de-CH'; btn.textContent = T[l].btn; uiDirty = true; if (window.__chLabel) window.__chLabel(); if (window.__inspLang) window.__inspLang(); if (window.__n5c2Lang) window.__n5c2Lang(); if (window.__n6Lang) window.__n6Lang(); if (window.__n6c2Lang) window.__n6c2Lang(); if (window.__n10Lang) window.__n10Lang(); if (window.__pzLang) window.__pzLang(); if (window.__syncLayout) window.__syncLayout(); }
 btn.onclick = () => { snd.trigger('ui_click'); setLang(lang === 'en' ? 'de-CH' : 'en'); }; setLang(lang);
 // N6c1: same values as before for plain URLs (?seed=42 default, ?speed=4 default, min 1); invalid values fall back to the default
 const seed = parseSeed(q.get('seed'));
@@ -278,7 +286,7 @@ const skipDays = Math.max(0, +(q.get('skip') ?? 0)), maxFrames = Math.max(0, +(q
 const wopts = worldOptsFromQuery(q);   // N6c1 (same mapping as before; ?watch=1 adds predators: 50 via the existing option)
 const w = createWorld(seed, wopts), draw = makeRenderer(document.getElementById('c')), hud = document.getElementById('hud');
 // N4c5 live charts: population every 120 ticks (5/day, last 600 samples = 120 days) + gene histograms (12 bins)
-const hist = [], HS = 120, HMAX = 600; const sample = () => { if (w.tick % HS === 0) { hist.push(w.preyAlive, w.predAlive); if (hist.length > 2 * HMAX) hist.splice(0, 2); } };
+const hist = [], HS = 120, HMAX = 600; const sample = () => { if (w.tick % HS === 0) { hist.push(w.preyAlive, w.predAlive, w.nPlants ? 100 * plantBiomass(w) / (w.nPlants * PLANT.cap) : 0); if (hist.length > 3 * HMAX) hist.splice(0, 3); } };
 // N5c2 trails (UI-side ring buffers, zero sim/RNG impact)
 const trails = new Map(), TRAIL_MAX = 48, TRAIL_STEP = 3;
 function recordTrails(selUid, folIdx) {
@@ -367,16 +375,24 @@ chBtn.onclick = () => { snd.trigger('ui_click'); chOpen = !chOpen; if (chOpen &&
 function geneHist(y0, h, kind, arr, lim, label, col, L) {
   const B = 12, c = new Array(B).fill(0); let s = 0, m = 0;
   for (let i = 0; i < w.n; i++) if (w.alive[i] && w.kind[i] === kind) { const v = arr[i]; let b = Math.floor((v - lim[0]) / (lim[1] - lim[0]) * B); if (b < 0) b = 0; if (b >= B) b = B - 1; c[b]++; s += v; m++; }
-  const mx = Math.max(1, ...c), bw = 200 / B;
+  const mx = Math.max(1, ...c), bw = (cv.width - 20) / B;
   cx2.fillStyle = col; for (let b = 0; b < B; b++) { const bh = (h - 12) * c[b] / mx; cx2.fillRect(10 + b * bw, y0 + h - bh, bw - 1, bh); }
   const dec = v => fmtDec(v, 2, lang);
   cx2.fillStyle = '#ccc'; cx2.fillText(`${label} ${lim[0]}–${lim[1]}  ${L.chMean} ${m ? dec(s / m) : '–'} (n ${m})`, 10, y0 + 9);
 }
+const PLANT_LINE = '#9dff6a';   // PLA-57 plant biomass line (dashed, own 0-100 % scale)
 function drawCharts(L) {
   cx2.clearRect(0, 0, 220, 150); cx2.font = '9px system-ui';
-  const n = hist.length / 2; let mx = 1; for (const v of hist) if (v > mx) mx = v;
-  cx2.fillStyle = '#ccc'; cx2.fillText(`${L.chPop}  max ${mx}`, 10, 9);
-  for (const [o, col] of [[0, '#6c6'], [1, '#e55']]) { cx2.strokeStyle = col; cx2.beginPath(); for (let k = 0; k < n; k++) { const x = 10 + 200 * k / Math.max(1, HMAX - 1), y = 56 - 44 * hist[2 * k + o] / mx; k ? cx2.lineTo(x, y) : cx2.moveTo(x, y); } cx2.stroke(); }
+  const n = hist.length / 3; let mx = 1; for (let k = 0; k < n; k++) { if (hist[3 * k] > mx) mx = hist[3 * k]; if (hist[3 * k + 1] > mx) mx = hist[3 * k + 1]; }
+  // PLA-57: header = title + coloured legend (prey green, predators red, plants light green on its own 0-100 % scale)
+  let hx = 10; cx2.fillStyle = '#ccc'; cx2.fillText(`${L.chPop} max ${mx}`, hx, 9); hx += cx2.measureText(`${L.chPop} max ${mx}`).width + 7;
+  for (const [txt, col] of [[L.chPrey, '#6c6'], [L.chPred, '#e55'], [L.chPlants, PLANT_LINE]]) {
+    cx2.fillStyle = col; cx2.fillRect(hx, 4, 7, 3); hx += 9; cx2.fillStyle = '#ccc'; cx2.fillText(txt, hx, 9); hx += cx2.measureText(txt).width + 6;
+  }
+  for (const [o, col] of [[0, '#6c6'], [1, '#e55']]) { cx2.strokeStyle = col; cx2.beginPath(); for (let k = 0; k < n; k++) { const x = 10 + (cv.width - 20) * k / Math.max(1, HMAX - 1), y = 56 - 44 * hist[3 * k + o] / mx; k ? cx2.lineTo(x, y) : cx2.moveTo(x, y); } cx2.stroke(); }
+  cx2.strokeStyle = PLANT_LINE; cx2.setLineDash([3, 2]); cx2.beginPath();
+  for (let k = 0; k < n; k++) { const x = 10 + (cv.width - 20) * k / Math.max(1, HMAX - 1), y = 56 - 44 * Math.min(100, hist[3 * k + 2]) / 100; k ? cx2.lineTo(x, y) : cx2.moveTo(x, y); }
+  cx2.stroke(); cx2.setLineDash([]);
   geneHist(60, 44, 0, w.gSpd, BIRTH.gSpd, L.chSpd, '#6c6', L); geneHist(104, 44, 1, w.sate, BIRTH.sate, L.chSate, '#e55', L);
 }
 // N2c1 hooks: ?ticks=T extra pre-run ticks; ?pause=1 draws without stepping (exact-state screenshots);
@@ -397,7 +413,7 @@ function frame(now) {
   if (rp.active) { drawReplay(); frames++; }   // N6c2 replay: recorded frame, camera on the hunting predator; HUD/charts keep showing the paused live world
   else {
     follow = findFollow(); view.ring = follow;
-    if (follow >= 0 && follow < w.n) { view.cx = w.x[follow]; view.cy = w.y[follow]; }
+    if (follow >= 0 && follow < w.n && !camFree) { view.cx = w.x[follow]; view.cy = w.y[follow]; }
     if (k) simMs = (performance.now() - t0) / k;
     camStep();   // N5c1/N5c2 follow-cam + start-cam (UI only)
     buildViewTrails();
@@ -423,6 +439,7 @@ function frame(now) {
     hud.textContent = `${dn}\n${L.fps} ${fps.toFixed(0)}  ${L.tick} ${w.tick}  ${L.day} ${day(w)}\n${L.prey} ${w.preyAlive}/${w.nPrey}  ${L.starved} ${w.starved}  ${L.catches} ${w.killed}  ${L.sprints} ${w.sprintsTotal}\n${L.pred} ${w.predAlive}/${w.nPred}  ${L.hunting} ${pc[1] + pc[2]}  ${L.eating} ${pc[3]}  ${L.resting} ${pc[4]}  ${L.pstarved} ${w.predStarved}\n${w.birthsOn ? `${L.births} ${w.births[0]}/${w.births[1]}  ${L.oldAge} ${w.oldAge[0]}/${w.oldAge[1]}\n` : ''}${L.energy} ${dec(meanPreyEnergy(w))}  ${L.plants} ${dec(bio)} %\n${wl}${L.speed} ${fmtSpeed(speed, lang)}× (${fmtSpeed(speed * TICKS_PER_SEC, lang)} ${L.tps})  seed ${seed}  ${L.hash} ${stateHash(w)}\n${evTxt}\n${L.legend} · ${L.river}`;
     if (w.birthsOn && chOpen) drawCharts(L);
     if (!rp.active) inspTick(evTxt, ua, ub, le);   // N5c1
+    { const zb = document.getElementById('zoombar'), hide = rp.active || startOpen || legOpen || setOpen || (innerWidth <= 640 && !insp.hidden); if (zb.hidden !== hide) zb.hidden = hide; }   // PLA-57
     tickerTick(); rpBtnTick(); if (rp.active) replayTick();   // N6c2
     pushAmbient();   // N10
   }
@@ -493,7 +510,7 @@ function deselect() {
   if (wasStart) { view.zoom = 1; view.cx = 500; view.cy = 500; view.yOff = 0; }
 }
 function setFollow(on) {
-  if (on && sel.snap && sel.snap.alive && !sel.snap.gone) { if (!sel.follow) sel.camZoom = Math.max(view.zoom, 4); sel.follow = true; }
+  if (on && sel.snap && sel.snap.alive && !sel.snap.gone) { if (!sel.follow) sel.camZoom = Math.max(view.zoom, 4); sel.follow = true; camFree = false; }   // PLA-57: explicit follow re-attaches the camera
   else sel.follow = false;
   sel.key = ''; uiDirty = true;
 }
@@ -613,15 +630,99 @@ function inspTick(evTxt, ua, ub, le) {
   if (key !== sel.key) { sel.key = key; renderInsp(); }
 }
 window.__inspLang = () => { sel.key = ''; sel.tickKey = ''; };
-// pointer: tap vs drag (drag = pan is not implemented, so any small movement still counts as a tap if < 8 px)
-let pDown = null;
-canvasEl.addEventListener('pointerdown', e => { pDown = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' }; });
-canvasEl.addEventListener('pointerup', e => {
-  if (!pDown) return; const moved = Math.hypot(e.clientX - pDown.x, e.clientY - pDown.y), touch = pDown.touch || e.pointerType !== 'mouse'; pDown = null;
-  if (moved > 8) return;
-  const i = pickAt(e.clientX, e.clientY, touch);
-  if (i >= 0) selectUid(w.uid[i]); else deselect();
+// PLA-57 pan & zoom (UI only; never touches the sim): drag / wheel / pinch / buttons / keys move the camera.
+// camFree = the user took the camera: start-cam, selection follow-cam and ?follow stop steering until the user follows again.
+let camFree = false;
+const ZMIN = 1, ZMAX = 6, DRAG_PX = 6;
+const clampZ = z => Math.min(ZMAX, Math.max(ZMIN, z));
+function camDetach() { camFree = true; startCamUid = -1; if (sel.follow) { sel.follow = false; sel.key = ''; } view.yOff = 0; }
+function camClamp() {
+  const { r, k } = camBox(), visW = r.width / k, visH = r.height / k;
+  view.cx = visW >= WORLD_M ? WORLD_M / 2 : Math.min(WORLD_M - visW / 2, Math.max(visW / 2, view.cx));
+  view.cy = visH >= WORLD_M ? WORLD_M / 2 : Math.min(WORLD_M - visH / 2, Math.max(visH / 2, view.cy));
+  view.cx = Math.min(WORLD_M, Math.max(0, view.cx)); view.cy = Math.min(WORLD_M, Math.max(0, view.cy));
+}
+function zoomAt(sx, sy, nz) {   // zoom so that the world point under (sx, sy) stays under (sx, sy)
+  nz = clampZ(nz);
+  const [wx, wy] = s2w(sx, sy);
+  camDetach();
+  view.zoom = nz;
+  if (nz <= ZMIN + 1e-9) { view.cx = WORLD_M / 2; view.cy = WORLD_M / 2; return; }
+  const r = canvasEl.getBoundingClientRect(), k1 = Math.min(r.width, r.height) / WORLD_M * nz;
+  view.cx = wx - (sx - r.left - r.width / 2) / k1; view.cy = wy - (sy - r.top - r.height / 2) / k1;
+  camClamp();
+}
+function zoomCentre(factor) { const r = canvasEl.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, Math.max(1, view.zoom) * factor); }
+function camShowAll() { camDetach(); view.zoom = 1; view.cx = WORLD_M / 2; view.cy = WORLD_M / 2; }
+function panByPx(dx, dy) {   // content follows the finger: camera moves opposite to the drag
+  camDetach();
+  const b = camBox(), cx0 = b.ox + b.r.width / b.k / 2, cy0 = b.oy + b.r.height / b.k / 2;
+  view.cx = cx0 - dx / b.k; view.cy = cy0 - dy / b.k; camClamp();
+}
+const ptrs = new Map(); let drag = null, pinch = null, gestureMoved = false;
+canvasEl.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  try { canvasEl.setPointerCapture(e.pointerId); } catch (err) {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) { drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, touch: e.pointerType !== 'mouse' }; gestureMoved = false; }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; gestureMoved = true; if (drag) drag.moved = true; }
 });
+canvasEl.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size >= 2 && pinch) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (pinch.d > 0 && d > 0) zoomAt(pinch.mx, pinch.my, Math.max(1, view.zoom) * d / pinch.d);
+    panByPx(mx - pinch.mx, my - pinch.my);
+    pinch = { d, mx, my }; e.preventDefault(); return;
+  }
+  if (!drag || drag.id !== e.pointerId) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > DRAG_PX) { drag.moved = true; canvasEl.classList.add('dragging'); }
+  if (drag.moved) { panByPx(e.clientX - drag.lx, e.clientY - drag.ly); drag.lx = e.clientX; drag.ly = e.clientY; e.preventDefault(); }
+});
+function ptrEnd(e, cancelled) {
+  const wasGesture = gestureMoved;
+  ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch = null;
+  if (ptrs.size === 1) { const [id, p] = [...ptrs.entries()][0]; drag = { id, x0: p.x, y0: p.y, lx: p.x, ly: p.y, moved: true, touch: true }; gestureMoved = true; }
+  if (!ptrs.size) gestureMoved = false;
+  if (!drag || drag.id !== e.pointerId) { if (!ptrs.size) canvasEl.classList.remove('dragging'); return; }
+  const d = drag; drag = null; canvasEl.classList.remove('dragging');
+  if (cancelled || d.moved || wasGesture) return;
+  const i = pickAt(e.clientX, e.clientY, d.touch || e.pointerType !== 'mouse');
+  if (i >= 0) selectUid(w.uid[i]); else deselect();
+}
+canvasEl.addEventListener('pointerup', e => ptrEnd(e, false));
+canvasEl.addEventListener('pointercancel', e => ptrEnd(e, true));
+canvasEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+  zoomAt(e.clientX, e.clientY, Math.max(1, view.zoom) * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)));
+}, { passive: false });
+const zmBar = document.getElementById('zoombar');
+document.getElementById('zmIn').onclick = () => { snd.trigger('ui_click'); zoomCentre(1.5); };
+document.getElementById('zmOut').onclick = () => { snd.trigger('ui_click'); zoomCentre(1 / 1.5); };
+document.getElementById('zmAll').onclick = () => { snd.trigger('ui_click'); camShowAll(); };
+function zmLabels() {
+  const L = T[lang]; zmBar.setAttribute('aria-label', L.zmGroup);
+  for (const [id, key] of [['zmIn', 'zmIn'], ['zmOut', 'zmOut'], ['zmAll', 'zmAll']]) { const b = document.getElementById(id); b.title = L[key]; b.setAttribute('aria-label', L[key]); }
+}
+zmLabels(); window.__pzLang = zmLabels;
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || startOpen || rp.active) return;
+  const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  const r = canvasEl.getBoundingClientRect(), stepPx = Math.min(r.width, r.height) * 0.15;
+  if (e.key === '+' || e.key === '=') zoomCentre(1.5);
+  else if (e.key === '-' || e.key === '_') zoomCentre(1 / 1.5);
+  else if (e.key === '0') camShowAll();
+  else if (e.key === 'ArrowLeft') panByPx(stepPx, 0);
+  else if (e.key === 'ArrowRight') panByPx(-stepPx, 0);
+  else if (e.key === 'ArrowUp') panByPx(0, stepPx);
+  else if (e.key === 'ArrowDown') panByPx(0, -stepPx);
+  else return;
+  e.preventDefault();
+});
+window.__cam = { get free() { return camFree; }, get startCam() { return startCamUid; } };
 ticker.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest) return;
   if (t.closest('#rpbtn')) { startReplay(); return; }
