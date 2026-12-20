@@ -1,0 +1,1619 @@
+/**
+ * Trommelklang Phase 5a/Chunk 5 — Browser UI for the Isospectral Twin Explorer,
+ * modal audio (Klangwerk Phase 4 modal_synth.mjs) and the preregistered ABX blind test
+ * (abx_engine.mjs). Lazy-loads ./data/index.json and ./data/pairs/<id>.json.
+ */
+import {
+  I18N,
+  normalizeLang,
+  fmtNum,
+  fmtSci,
+  decodeDrumMask,
+  decodeDrumModeField,
+  extractNodalCrossings,
+  groupTransplantationRules,
+  formatTransplantationFormula,
+  computeHitExcitation,
+  comparePairSpectra,
+  buildPairCatalog,
+  catalogEntryName,
+  describeAbxResult,
+} from "./explorer_core.mjs";
+import { createModalSynth } from "./modal_synth.mjs";
+import { createAbxSession, PREREGISTRATION } from "./abx_engine.mjs";
+import {
+  INVERSE_I18N,
+  FAMILY_LABELS,
+  getCell,
+  buildMatrix,
+  summarizeNullFinding,
+  filterAndSortPolygons,
+  formatFamilyLabel,
+} from "./inverse_lab.mjs";
+import {
+  DRAW_I18N,
+  DRAW_PRESETS,
+  solveCustomDrum,
+  buildDrumFromSolution,
+} from "./draw_drum.mjs";
+import { pointInPolygon } from "./js_solver_spike.mjs";
+
+const synth = createModalSynth({ maxVoices: 4, targetRms: 0.12 });
+
+const state = {
+  lang: normalizeLang(localStorage.getItem("playbot-lang") || "de-CH"),
+  index: null,
+  catalog: [],
+  pairCache: new Map(),
+  maskCache: new WeakMap(),
+  pair: null,
+  lastConfirmedId: null,
+  obstruction: false,
+  view: "explorer",
+  modeIdx: 0, // 0..15 for Chladni
+  showChladni: true,
+  showTiles: false,
+  showHits: true,
+  selectedHit: { drumIdx: 0, hitIdx: 0 },
+  selectedTargetTile: null,
+  mallet: "medium",
+  muted: false,
+  volume: 0.5,
+  audioAvailable: true,
+  lastStrike: null,
+  prewarmed: new Set(),
+  abx: null, // { session, seed, pairId, heardA, heardX, playing, result }
+  bench: null,
+  inv: {
+    subset: "all",
+    method: "primary",
+    metric: "C",
+    selectedN: 200,
+    selectedSigma: 0,
+    nKey: "est_200",
+    family: "all",
+    sortBy: "absErrC",
+  },
+  draw: {
+    preset: "l_shape",
+    poly: DRAW_PRESETS.l_shape.map(([x, y]) => [x, y]),
+    hitPoint: null,
+    selectedVertex: 0,
+    draggingVertex: -1,
+    tool: "edit", // "edit" | "strike"
+    modeIdx: 0,
+    solution: null,
+    errorCode: null,
+    errorDetail: "",
+    viewBox: [-0.3, -0.3, 2.3, 2.3],
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function t(key) {
+  return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+}
+
+function getMask(drum) {
+  if (!state.maskCache.has(drum)) {
+    state.maskCache.set(drum, decodeDrumMask(drum));
+  }
+  return state.maskCache.get(drum);
+}
+
+// ---------------------------------------------------------------- audio
+
+/** Must be called synchronously from a user gesture. Creates the AudioContext lazily. */
+function unlockAudio() {
+  if (!state.audioAvailable) return;
+  try {
+    synth.unlock();
+  } catch (err) {
+    state.audioAvailable = false;
+    console.warn("Audio unavailable:", err && err.message);
+  }
+}
+
+function strikeDrum(drumIdx, hitIdx, ev) {
+  if (!state.pair || state.obstruction) return null;
+  const drum = state.pair.drums[drumIdx];
+  if (!drum) return null;
+  unlockAudio();
+  let res = null;
+  try {
+    res = synth.strike(drum, hitIdx, {
+      mallet: state.mallet,
+      eventTimeStamp: ev && typeof ev.timeStamp === "number" ? ev.timeStamp : null,
+    });
+  } catch (err) {
+    console.warn("strike failed:", err && err.message);
+  }
+  state.lastStrike = { drumIdx, hitIdx, played: !!(res && res.played) };
+  return res;
+}
+
+function prewarmPair(pair) {
+  if (!pair || state.prewarmed.has(pair.pair_id)) return;
+  state.prewarmed.add(pair.pair_id);
+  const run = () => {
+    try {
+      synth.prewarm(pair.drums, { mallet: state.mallet });
+    } catch (err) {
+      console.warn("prewarm failed:", err && err.message);
+    }
+  };
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 800 });
+  else window.setTimeout(run, 30);
+}
+
+function renderAudioControls() {
+  const muteBtn = $("btn-mute");
+  muteBtn.textContent = state.muted ? t("audioUnmute") : t("audioMute");
+  muteBtn.setAttribute("aria-pressed", String(state.muted));
+  $("t-volume").textContent = t("audioVolume");
+  $("volume-slider").setAttribute("aria-label", t("audioVolume"));
+  $("t-mallet").textContent = t("malletLabel");
+  const names = { soft: t("malletSoft"), medium: t("malletMedium"), hard: t("malletHard") };
+  document.querySelectorAll(".mallet-btn").forEach((b) => {
+    const on = b.dataset.mallet === state.mallet;
+    b.textContent = names[b.dataset.mallet];
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", String(on));
+  });
+  $("btn-strike-a").textContent = t("strikeA");
+  $("btn-strike-b").textContent = t("strikeB");
+
+  let banner;
+  if (!state.audioAvailable) banner = t("audioUnavailable");
+  else if (state.muted) banner = t("audioMutedNote");
+  else if (synth.unlocked) banner = t("audioOn");
+  else banner = t("audioIdle");
+  $("audio-banner").textContent = banner;
+
+  let status = t("strikeHint");
+  if (state.lastStrike && state.pair) {
+    const d = state.pair.drums[state.lastStrike.drumIdx];
+    const hp = d.hit_points[state.lastStrike.hitIdx];
+    const drumName = state.lastStrike.drumIdx === 0 ? t("drumA") : t("drumB");
+    const hpLabel = hp ? (state.lang === "de-CH" ? hp.label_de : hp.label_en) : "";
+    status = t("lastStrike") + ": " + drumName + " · #" + (state.lastStrike.hitIdx + 1) + (hpLabel ? " (" + hpLabel + ")" : "");
+  }
+  $("strike-status").textContent = status;
+}
+
+// ---------------------------------------------------------------- i18n / views
+
+function applyI18n() {
+  document.documentElement.lang = state.lang;
+  $("t-title").textContent = t("title");
+  $("t-subtitle").textContent = t("subtitle");
+  $("t-pair-label").textContent = t("pairLabel");
+  $("t-mode-label").textContent = t("modeLabel");
+  $("t-ov-chladni").textContent = t("overlayChladni");
+  $("t-ov-tiles").textContent = t("overlayTiles");
+  $("t-ov-hits").textContent = t("overlayHits");
+  $("t-hit-title").textContent = t("hitTitle");
+  $("t-hit-hint").textContent = t("hitHint");
+  $("t-transp-title").textContent = t("transpTitle");
+  $("t-transp-hint").textContent = t("transpHint");
+  $("t-spec-title").textContent = t("spectrumTitle");
+  $("t-no-chladni").textContent = t("noChladni");
+  $("th-mode").textContent = t("colMode");
+  $("th-lama").textContent = t("colLamA");
+  $("th-lamb").textContent = t("colLamB");
+  $("th-freq").textContent = t("colFreq");
+  $("th-diff").textContent = t("colRelDiff");
+  $("btn-de").classList.toggle("active", state.lang === "de-CH");
+  $("btn-en").classList.toggle("active", state.lang === "en");
+  $("tab-explorer").textContent = t("viewExplorer");
+  $("tab-abx").textContent = t("viewAbx");
+  $("tab-inverse").textContent = ti("tabInverse");
+  $("tab-draw").textContent = td("tabDraw");
+  $("t-audio-label").textContent = state.lang === "de-CH" ? "Klang" : "Sound";
+  populatePairSelect();
+  renderAll();
+  if (state.view === "inverse") renderInverse();
+  if (state.view === "draw") renderDraw();
+}
+
+function ti(key) {
+  return (INVERSE_I18N[state.lang] && INVERSE_I18N[state.lang][key]) || INVERSE_I18N.en[key] || key;
+}
+
+function td(key) {
+  return (DRAW_I18N[state.lang] && DRAW_I18N[state.lang][key]) || DRAW_I18N.en[key] || key;
+}
+
+async function ensureBenchmarks() {
+  if (state.bench) return state.bench;
+  const resp = await fetch("./data/phase3_benchmarks.json");
+  if (!resp.ok) throw new Error("HTTP " + resp.status + " loading phase3_benchmarks.json");
+  state.bench = await resp.json();
+  return state.bench;
+}
+
+function setView(view) {
+  state.view = view === "abx" ? "abx" : view === "inverse" ? "inverse" : view === "draw" ? "draw" : "explorer";
+  $("view-explorer").hidden = state.view !== "explorer";
+  $("view-abx").hidden = state.view !== "abx";
+  $("view-inverse").hidden = state.view !== "inverse";
+  $("view-draw").hidden = state.view !== "draw";
+  const controlsBar = document.querySelector(".controls-bar");
+  if (controlsBar) controlsBar.hidden = state.view === "inverse" || state.view === "draw";
+  $("tab-explorer").classList.toggle("active", state.view === "explorer");
+  $("tab-abx").classList.toggle("active", state.view === "abx");
+  $("tab-inverse").classList.toggle("active", state.view === "inverse");
+  $("tab-draw").classList.toggle("active", state.view === "draw");
+  $("tab-explorer").setAttribute("aria-selected", String(state.view === "explorer"));
+  $("tab-abx").setAttribute("aria-selected", String(state.view === "abx"));
+  $("tab-inverse").setAttribute("aria-selected", String(state.view === "inverse"));
+  $("tab-draw").setAttribute("aria-selected", String(state.view === "draw"));
+  document.querySelectorAll(".explorer-only").forEach((el) => { el.hidden = state.view !== "explorer"; });
+  if (state.view === "abx") {
+    ensureAbxSession();
+    renderAbx();
+  } else if (state.view === "inverse") {
+    $("inv-title").textContent = ti("loadingBench");
+    ensureBenchmarks().then(() => renderInverse()).catch((err) => {
+      console.error(err);
+      $("inv-title").textContent = "Error: " + err.message;
+    });
+  } else if (state.view === "draw") {
+    if (!state.draw.solution && !state.draw.errorCode) solveDraw();
+    renderDraw();
+  } else {
+    renderAll();
+  }
+}
+
+function sigmaLabel(s) {
+  if (s === 0) return ti("sigmaClean");
+  if (s <= 0.002) return ti("sigmaLow");
+  return ti("sigmaHigh");
+}
+
+function renderInverse() {
+  const b = state.bench;
+  if (!b) return;
+  const inv = state.inv;
+  $("inv-title").textContent = ti("invTitle");
+  $("inv-subtitle").textContent = ti("invSubtitle");
+  $("inv-protocol-badge").textContent = ti("invProtocolLabel");
+  $("inv-protocol-line").textContent = `Holdout: ${b.holdout_count} (${b.in_distribution_count} ${ti("protocolInDist")} + ${b.held_out_families_count} ${ti("protocolHeldOut")}) · Atlas: ${b.training_atlas_count} · SHA-256: ${b.holdout_sha256.slice(0, 16)}…`;
+
+  $("inv-subset-label").textContent = ti("invSubsetLabel");
+  $("inv-method-label").textContent = ti("invMethodLabel");
+  $("inv-metric-label").textContent = ti("invMetricLabel");
+  $("inv-sub-all").textContent = ti("subset_all");
+  $("inv-sub-in").textContent = ti("subset_in_distribution");
+  $("inv-sub-ho").textContent = ti("subset_held_out_families");
+  $("inv-meth-primary").textContent = ti("method_primary");
+  $("inv-meth-baseline").textContent = ti("method_baseline");
+  $("inv-met-A").textContent = ti("metric_A");
+  $("inv-met-L").textContent = ti("metric_L");
+  $("inv-met-C").textContent = ti("metric_C");
+  $("inv-met-shape").textContent = ti("metric_shape");
+
+  document.querySelectorAll("[data-inv-subset]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invSubset === inv.subset));
+  document.querySelectorAll("[data-inv-method]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invMethod === inv.method));
+  document.querySelectorAll("[data-inv-metric]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invMetric === inv.metric));
+  document.querySelectorAll("[data-inv-nkey]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invNkey === inv.nKey));
+
+  // Verdict card
+  const verd = summarizeNullFinding(b, inv.method, inv.subset, state.lang);
+  const vCard = $("inv-verdict");
+  vCard.classList.toggle("pass", verd.pass);
+  $("inv-verdict-headline").textContent = verd.headline;
+  const vBadge = $("inv-verdict-badge");
+  vBadge.textContent = verd.pass ? ti("verdictPassBadge") : ti("verdictNullBadge");
+  vBadge.className = "badge " + (verd.pass ? "pass" : "null");
+  $("inv-verdict-body").textContent = verd.body;
+
+  // 12-cell matrix
+  $("inv-matrix-title").textContent = ti("matrixTitle");
+  $("inv-matrix-hint").textContent = ti("matrixHint");
+  const rows = buildMatrix(b, inv.method, inv.subset, inv.metric);
+  const sigmas = b.grid_sigma || [0, 1e-3, 1e-2];
+  const tbl = $("inv-matrix-table");
+  tbl.innerHTML = "";
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.className = "row-head";
+  corner.textContent = "N \\ σ";
+  hr.appendChild(corner);
+  for (const s of sigmas) {
+    const th = document.createElement("th");
+    th.textContent = sigmaLabel(s);
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  tbl.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const rth = document.createElement("th");
+    rth.className = "row-head";
+    rth.textContent = "N = " + row.N;
+    tr.appendChild(rth);
+    for (const c of row.cells) {
+      const td = document.createElement("td");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isSel = c.N === inv.selectedN && Math.abs(c.sigma - inv.selectedSigma) < 1e-12;
+      btn.className = `inv-cell-btn tone-${c.tone}${isSel ? " selected" : ""}`;
+      btn.dataset.cellN = String(c.N);
+      btn.dataset.cellSigma = String(c.sigma);
+      let mainTxt = "—";
+      let subTxt = "";
+      if (c.sub) {
+        if (inv.metric === "A") {
+          mainTxt = fmtNum(c.sub.A.mape_pct, 2, state.lang) + " %";
+          subTxt = "R² " + fmtNum(c.sub.A.r2, 3, state.lang);
+        } else if (inv.metric === "L") {
+          mainTxt = fmtNum(c.sub.L.mape_pct, 2, state.lang) + " %";
+          subTxt = "R² " + fmtNum(c.sub.L.r2, 3, state.lang);
+        } else if (inv.metric === "C") {
+          mainTxt = fmtNum(c.sub.C.median_ae, 4, state.lang);
+          subTxt = "R² " + fmtNum(c.sub.C.r2, 2, state.lang);
+        } else if (inv.metric === "shape") {
+          mainTxt = c.sub.shape ? fmtNum(c.sub.shape.mean_iou, 3, state.lang) : "—";
+          subTxt = c.sub.shape ? Math.round(c.sub.shape.convexity_accuracy * 100) + ti("convShort") : "";
+        }
+      }
+      btn.innerHTML = `<span class="inv-cell-main">${mainTxt}</span><span class="inv-cell-sub">${subTxt}</span>`;
+      btn.addEventListener("click", () => {
+        inv.selectedN = c.N;
+        inv.selectedSigma = c.sigma;
+        renderInverse();
+      });
+      td.appendChild(btn);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  tbl.appendChild(tbody);
+
+  // Selected cell detail strip
+  const selCell = getCell(b, inv.method, inv.selectedN, inv.selectedSigma);
+  const selSub = selCell ? selCell[inv.subset] : null;
+  const baseCell = getCell(b, "baseline", inv.selectedN, inv.selectedSigma);
+  const baseSub = baseCell ? baseCell[inv.subset] : null;
+  const detail = $("inv-detail");
+  if (selSub) {
+    const convTxt = selSub.shape ? fmtNum(selSub.shape.convexity_accuracy * 100, 1, state.lang) + " %" : "—";
+    const iouTxt = selSub.shape ? fmtNum(selSub.shape.mean_iou, 3, state.lang) : "—";
+    const hdTxt = selSub.shape ? fmtNum(selSub.shape.mean_hausdorff, 3, state.lang) : "—";
+    const cStatus = selSub.C.reliably_audible ? ti("audibleYes") : ti("audibleNo");
+    const cmpLine = baseSub
+      ? `${ti("baselineCmp")} (N = ${inv.selectedN}, σ = ${sigmaLabel(inv.selectedSigma)}): A ${fmtNum(baseSub.A.mape_pct, 2, state.lang)} % · L ${fmtNum(baseSub.L.mape_pct, 2, state.lang)} % · C MedAE ${fmtNum(baseSub.C.median_ae, 4, state.lang)}`
+      : ti("noShapeBaseline");
+    detail.innerHTML = `
+      <div class="inv-detail-item"><span class="stat-label">${ti("statAMape")}</span><strong>${fmtNum(selSub.A.mape_pct, 2, state.lang)} %</strong></div>
+      <div class="inv-detail-item"><span class="stat-label">${ti("statLMape")}</span><strong>${fmtNum(selSub.L.mape_pct, 2, state.lang)} %</strong></div>
+      <div class="inv-detail-item"><span class="stat-label">${ti("statCMedAE")}</span><strong>${fmtNum(selSub.C.median_ae, 4, state.lang)} / ${fmtNum(selSub.C.r2, 3, state.lang)}</strong><div class="hint">${cStatus}</div></div>
+      <div class="inv-detail-item"><span class="stat-label">${ti("statConv")}</span><strong>${convTxt}</strong></div>
+      <div class="inv-detail-item"><span class="stat-label">${ti("statIoU")}</span><strong>${iouTxt}</strong></div>
+      <div class="inv-detail-item"><span class="stat-label">${ti("statHausdorff")}</span><strong>${hdTxt}</strong></div>
+      <div class="inv-detail-cmp">${cmpLine}</div>
+    `;
+  }
+
+  // Scatter / parity plot
+  $("inv-scatter-title").textContent = ti("scatterTitle");
+  $("inv-scatter-hint").textContent = ti("scatterHint");
+  drawInverseScatter(b);
+
+  // Per-polygon inspector
+  $("inv-poly-title").textContent = ti("polyTitle");
+  $("inv-poly-family-label").textContent = ti("polyFamilyLabel");
+  $("inv-poly-sort-label").textContent = ti("polySortLabel");
+  $("inv-th-id").textContent = ti("colId");
+  $("inv-th-family").textContent = ti("colFamily");
+  $("inv-th-group").textContent = ti("colGroup");
+  $("inv-th-a").textContent = ti("colA");
+  $("inv-th-l").textContent = ti("colL");
+  $("inv-th-c").textContent = ti("colC");
+  $("inv-th-iou").textContent = ti("colIoU");
+
+  const famSel = $("inv-family-select");
+  const fams = Object.keys(FAMILY_LABELS[state.lang] || FAMILY_LABELS.en);
+  famSel.innerHTML = "";
+  for (const fk of fams) {
+    const opt = document.createElement("option");
+    opt.value = fk;
+    opt.textContent = formatFamilyLabel(fk, state.lang);
+    famSel.appendChild(opt);
+  }
+  famSel.value = inv.family;
+
+  const sortSel = $("inv-sort-select");
+  const sortKeys = ["absErrC", "relErrA", "relErrL", "iouAsc", "id"];
+  sortSel.innerHTML = "";
+  for (const sk of sortKeys) {
+    const opt = document.createElement("option");
+    opt.value = sk;
+    opt.textContent = ti("sort_" + sk);
+    sortSel.appendChild(opt);
+  }
+  sortSel.value = inv.sortBy;
+
+  const polyRows = filterAndSortPolygons(b, {
+    subset: inv.subset,
+    family: inv.family,
+    sortBy: inv.sortBy,
+    nKey: inv.nKey,
+  });
+  const pBody = $("inv-poly-body");
+  pBody.innerHTML = "";
+  for (const r of polyRows) {
+    const tr = document.createElement("tr");
+    const cClass = r.absErrC > 0.15 ? "err-hi" : "err-ok";
+    const grp = r.is_held_out_family ? ti("groupHeldOut") : ti("groupInDist");
+    tr.innerHTML = `
+      <td><strong>${r.id}</strong></td>
+      <td>${formatFamilyLabel(r.family, state.lang)}</td>
+      <td>${grp}</td>
+      <td>${fmtNum(r.true_A, 3, state.lang)} → ${fmtNum(r.est.A, 3, state.lang)} (${fmtNum(r.relErrA, 2, state.lang)}%)</td>
+      <td>${fmtNum(r.true_L, 2, state.lang)} → ${fmtNum(r.est.L, 2, state.lang)} (${fmtNum(r.relErrL, 2, state.lang)}%)</td>
+      <td class="${cClass}">${fmtNum(r.true_C, 3, state.lang)} → ${fmtNum(r.est.C, 3, state.lang)} (|Δ|=${fmtNum(r.absErrC, 3, state.lang)})</td>
+      <td>${fmtNum(r.iou_200, 3, state.lang)}</td>
+    `;
+    pBody.appendChild(tr);
+  }
+}
+
+function drawInverseScatter(bench) {
+  const canvas = $("inv-scatter");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+
+  const inv = state.inv;
+  const plotMetric = inv.metric === "shape" ? "C" : inv.metric;
+  const trueKey = "true_" + plotMetric;
+  const pts = (bench.per_polygon_clean || []).map((p) => {
+    const estObj = p[inv.nKey] || p.est_200;
+    return {
+      id: p.id,
+      heldOut: p.is_held_out_family,
+      x: p[trueKey],
+      y: estObj[plotMetric],
+    };
+  });
+
+  const pad = { l: 54, r: 20, t: 24, b: 42 };
+  const pw = W - pad.l - pad.r;
+  const ph = H - pad.t - pad.b;
+
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  let vmin = Math.min(...xs, ...ys);
+  let vmax = Math.max(...xs, ...ys);
+  const span = Math.max(0.1, vmax - vmin);
+  vmin -= span * 0.08;
+  vmax += span * 0.08;
+
+  const sx = (v) => pad.l + ((v - vmin) / (vmax - vmin)) * pw;
+  const sy = (v) => pad.t + ph - ((v - vmin) / (vmax - vmin)) * ph;
+
+  // Grid & axes
+  ctx.strokeStyle = "#e7e2d6";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const frac = i / 4;
+    const gx = pad.l + frac * pw;
+    const gy = pad.t + frac * ph;
+    ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+  }
+
+  // y = x diagonal
+  ctx.save();
+  ctx.strokeStyle = "#7a8290";
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(sx(vmin), sy(vmin));
+  ctx.lineTo(sx(vmax), sy(vmax));
+  ctx.stroke();
+  ctx.restore();
+
+  // Points
+  for (const p of pts) {
+    const cx = sx(p.x);
+    const cy = sy(p.y);
+    ctx.beginPath();
+    ctx.arc(cx, cy, p.heldOut ? 5.2 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = p.heldOut ? "rgba(200, 75, 49, 0.85)" : "rgba(39, 93, 173, 0.85)";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // Axis labels
+  ctx.fillStyle = "#5a6475";
+  ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(`${ti("scatterAxisTrue")} ${plotMetric}`, pad.l + pw / 2, H - 10);
+  ctx.save();
+  ctx.translate(15, pad.t + ph / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(`${ti("scatterAxisEst")} ${plotMetric} (${inv.nKey === "est_50" ? "N=50" : "N=200"})`, 0, 0);
+  ctx.restore();
+
+  // Tick min/max
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.textAlign = "left";
+  ctx.fillText(fmtNum(vmin, 2, state.lang), pad.l, H - 24);
+  ctx.textAlign = "right";
+  ctx.fillText(fmtNum(vmax, 2, state.lang), pad.l + pw, H - 24);
+}
+
+function populatePairSelect() {
+  if (!state.catalog.length) return;
+  const sel = $("pair-select");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  for (const p of state.catalog) {
+    const opt = document.createElement("option");
+    opt.value = p.pair_id;
+    opt.textContent = catalogEntryName(p, state.lang);
+    sel.appendChild(opt);
+  }
+  if (prev && state.catalog.some((p) => p.pair_id === prev)) sel.value = prev;
+  else if (state.obstruction) sel.value = "13_6";
+  else if (state.pair) sel.value = state.pair.pair_id;
+}
+
+async function fetchPair(entry) {
+  if (!state.pairCache.has(entry.pair_id)) {
+    const resp = await fetch("./data/" + entry.file);
+    if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + entry.file);
+    state.pairCache.set(entry.pair_id, await resp.json());
+  }
+  return state.pairCache.get(entry.pair_id);
+}
+
+async function loadPair(pairId) {
+  const entry = state.catalog.find((p) => p.pair_id === pairId)
+    || state.catalog.find((p) => p.confirmed);
+  if (!entry) return;
+  $("pair-select").value = entry.pair_id;
+
+  if (!entry.confirmed) {
+    // Honest obstruction entry (13_6): show the explanation card, keep last confirmed pair in memory.
+    state.obstruction = true;
+    state.lastStrike = null;
+    renderAll();
+    if (state.view === "abx") renderAbx();
+    return;
+  }
+
+  const pair = await fetchPair(entry);
+  const changed = !state.pair || state.pair.pair_id !== pair.pair_id;
+  state.pair = pair;
+  state.obstruction = false;
+  state.lastConfirmedId = pair.pair_id;
+  const maxChladni = pair.drums[0].modes.filter((m) => m.chladni).length;
+  $("mode-slider").max = String(Math.max(1, maxChladni));
+  if (state.modeIdx >= maxChladni) state.modeIdx = 0;
+  if (changed) {
+    state.selectedHit = { drumIdx: 0, hitIdx: 0 };
+    state.lastStrike = null;
+  }
+  const rulesMap = groupTransplantationRules(pair.transplantation);
+  if (changed || !state.selectedTargetTile || !rulesMap.has(state.selectedTargetTile)) {
+    state.selectedTargetTile = rulesMap.size > 0 ? [...rulesMap.keys()][0] : null;
+  }
+  prewarmPair(pair);
+  if (changed && state.abx) state.abx = null; // new pair -> fresh blind test session
+  if (state.view === "abx") ensureAbxSession();
+  renderAll();
+  if (state.view === "abx") renderAbx();
+}
+
+// ---------------------------------------------------------------- drawing
+
+function makeTransform(bbox, width, height, pad = 28) {
+  const [xMin, xMax, yMin, yMax] = bbox;
+  const dx = Math.max(xMax - xMin, 1e-6);
+  const dy = Math.max(yMax - yMin, 1e-6);
+  const scale = Math.min((width - 2 * pad) / dx, (height - 2 * pad) / dy);
+  const ox = (width - dx * scale) / 2 - xMin * scale;
+  const oy = (height + dy * scale) / 2 + yMin * scale;
+  return {
+    toScreen: (x, y) => [ox + x * scale, oy - y * scale],
+    scale,
+  };
+}
+
+function colorForValue(normVal) {
+  // Diverging terracotta (+1) <-> cream (0) <-> indigo (-1)
+  const v = Math.max(-1, Math.min(1, normVal));
+  if (v >= 0) {
+    const r = Math.round(251 + (200 - 251) * v);
+    const g = Math.round(250 + (75 - 250) * v);
+    const b = Math.round(247 + (49 - 247) * v);
+    return [r, g, b];
+  }
+  const a = -v;
+  const r = Math.round(251 + (39 - 251) * a);
+  const g = Math.round(250 + (93 - 250) * a);
+  const b = Math.round(247 + (173 - 247) * a);
+  return [r, g, b];
+}
+
+function drawDrum(canvas, drum, drumIdx) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(240, Math.round(rect.width || 420));
+  const h = Math.max(240, Math.round(rect.height || 420));
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const bbox = drum.chladni_grid.bbox;
+  const tf = makeTransform(bbox, w, h, 26);
+
+  // 1. Chladni heatmap + nodal zero-crossings
+  if (state.showChladni) {
+    const field = decodeDrumModeField(drum, state.modeIdx, getMask(drum));
+    if (field) {
+      const [xMin, xMax, yMin, yMax] = field.bbox;
+      const cellW = (xMax - xMin) / (field.nx - 1);
+      const cellH = (yMax - yMin) / (field.ny - 1);
+      const pw = Math.ceil(cellW * tf.scale) + 1;
+      const ph = Math.ceil(cellH * tf.scale) + 1;
+      for (let j = 0; j < field.ny; j++) {
+        const y = yMin + j * cellH;
+        for (let i = 0; i < field.nx; i++) {
+          const idx = j * field.nx + i;
+          if (!field.mask[idx]) continue;
+          const x = xMin + i * cellW;
+          const [sx, sy] = tf.toScreen(x, y);
+          const [r, g, b] = colorForValue(field.values[idx] / field.maxAbs);
+          ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
+          ctx.fillRect(sx - pw / 2, sy - ph / 2, pw, ph);
+        }
+      }
+      // Nodal lines (phi = 0)
+      const segs = extractNodalCrossings(field);
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of segs) {
+        const [sx0, sy0] = tf.toScreen(xMin + x0 * cellW, yMin + y0 * cellH);
+        const [sx1, sy1] = tf.toScreen(xMin + x1 * cellW, yMin + y1 * cellH);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 2. Buser transplantation tiles overlay
+  const transp = state.pair.transplantation;
+  if (state.showTiles && transp) {
+    const tiles = drumIdx === 0 ? transp.tiles_source : transp.tiles_target;
+    const rulesMap = groupTransplantationRules(transp);
+    const activeTerms = state.selectedTargetTile ? rulesMap.get(state.selectedTargetTile) || [] : [];
+    const sourceSign = new Map(activeTerms.map((term) => [term.source, term.sign]));
+
+    for (const [tileId, verts] of Object.entries(tiles || {})) {
+      ctx.beginPath();
+      verts.forEach(([x, y], k) => {
+        const [sx, sy] = tf.toScreen(x, y);
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+
+      let fill = "rgba(24,32,44,0.05)";
+      let stroke = "rgba(24,32,44,0.45)";
+      let lw = 1.2;
+      if (drumIdx === 1 && tileId === state.selectedTargetTile) {
+        fill = "rgba(181,123,40,0.34)";
+        stroke = "#8c5b14";
+        lw = 2.4;
+      } else if (drumIdx === 0 && sourceSign.has(tileId)) {
+        const s = sourceSign.get(tileId);
+        fill = s > 0 ? "rgba(31,122,76,0.32)" : "rgba(200,75,49,0.34)";
+        stroke = s > 0 ? "#145936" : "#9c2f1a";
+        lw = 2.2;
+      }
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+
+      const cx = verts.reduce((a, v) => a + v[0], 0) / verts.length;
+      const cy = verts.reduce((a, v) => a + v[1], 0) / verts.length;
+      const [scx, scy] = tf.toScreen(cx, cy);
+      ctx.fillStyle = "#18202c";
+      ctx.font = "700 12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const prefix = drumIdx === 0 && sourceSign.has(tileId) ? (sourceSign.get(tileId) > 0 ? "+" : "-") : "";
+      ctx.fillText(prefix + tileId, scx, scy);
+    }
+  }
+
+  // 3. Outer polygon boundary
+  ctx.beginPath();
+  drum.polygon.forEach(([x, y], k) => {
+    const [sx, sy] = tf.toScreen(x, y);
+    if (k === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  });
+  ctx.closePath();
+  ctx.strokeStyle = "#18202c";
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // 4. Hit points
+  canvas._hitTargets = [];
+  if (state.showHits) {
+    drum.hit_points.forEach((hp, idx) => {
+      const [sx, sy] = tf.toScreen(hp.x, hp.y);
+      const isSel = state.selectedHit.drumIdx === drumIdx && state.selectedHit.hitIdx === idx;
+      const r = isSel ? 12 : 9;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = isSel ? "#b57b28" : "rgba(255,255,255,0.92)";
+      ctx.fill();
+      ctx.lineWidth = isSel ? 2.4 : 1.6;
+      ctx.strokeStyle = "#18202c";
+      ctx.stroke();
+      ctx.fillStyle = isSel ? "#fff" : "#18202c";
+      ctx.font = "700 10px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(idx + 1), sx, sy + 0.5);
+      canvas._hitTargets.push({ idx, sx, sy, r: Math.max(r, 18) });
+    });
+  }
+}
+
+function renderStats() {
+  const p = state.pair;
+  const dA = p.drums[0];
+  const { maxRelDiff } = comparePairSpectra(p);
+  const transpRes = p.transplantation ? p.transplantation.max_residual : NaN;
+  const gatePass = p.transplantation ? p.transplantation.gate_pass : true;
+
+  const items = [
+    [t("area"), fmtNum(dA.area, 3, state.lang)],
+    [t("perimeter"), fmtNum(dA.perimeter, 3, state.lang)],
+    [t("cornerC"), fmtNum(dA.corner_invariant_C, 4, state.lang)],
+    [t("maxSpecDiff"), fmtSci(maxRelDiff, 2, state.lang), gatePass ? "pass" : ""],
+    [t("transpRes"), fmtSci(transpRes, 2, state.lang), gatePass ? "pass" : ""],
+    [t("accuracyRef"), gatePass ? t("gatePass") : t("gateUnconfirmed"), gatePass ? "pass" : ""],
+  ];
+
+  $("stats-strip").innerHTML = items
+    .map(
+      ([lbl, val, cls = ""]) =>
+        '<div class="stat-item"><span class="stat-label">' + lbl + '</span><span class="stat-value ' + cls + '">' + val + "</span></div>"
+    )
+    .join("");
+}
+
+function renderHitPanel() {
+  const drum = state.pair.drums[state.selectedHit.drumIdx];
+  const hp = drum.hit_points[state.selectedHit.hitIdx] || drum.hit_points[0];
+  const drumName = state.selectedHit.drumIdx === 0 ? t("drumA") : t("drumB");
+  const hpLabel = state.lang === "de-CH" ? hp.label_de : hp.label_en;
+  $("hit-status").innerHTML = '<span class="badge">' + t("hitSelected") + ": " + drumName + " · #" + (state.selectedHit.hitIdx + 1) + " (" + hpLabel + ")</span>";
+
+  const profile = computeHitExcitation(drum, state.selectedHit.hitIdx, 16);
+  $("hit-bars").innerHTML = profile
+    .map((m, idx) => {
+      const pct = Math.round(m.norm * 100);
+      const isCur = idx === state.modeIdx;
+      return '<div class="bar-row">' +
+        "<span>k=" + m.k + "</span>" +
+        '<div class="bar-track"><div class="bar-fill ' + (isCur ? "active" : "") + '" style="width:' + pct + '%"></div></div>' +
+        "<span>" + fmtNum(m.frequency_hz, 0, state.lang) + " Hz</span>" +
+      "</div>";
+    })
+    .join("");
+}
+
+function renderTransplantationPanel() {
+  const transp = state.pair.transplantation;
+  const rulesMap = groupTransplantationRules(transp);
+  const chips = $("transp-chips");
+  chips.innerHTML = "";
+  for (const targetId of rulesMap.keys()) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-btn" + (targetId === state.selectedTargetTile ? " active" : "");
+    btn.textContent = targetId;
+    btn.addEventListener("click", () => {
+      state.selectedTargetTile = targetId;
+      if (!state.showTiles) {
+        state.showTiles = true;
+        $("chk-tiles").checked = true;
+      }
+      renderAll();
+    });
+    chips.appendChild(btn);
+  }
+  const terms = state.selectedTargetTile ? rulesMap.get(state.selectedTargetTile) : [];
+  $("transp-formula").textContent = state.selectedTargetTile
+    ? formatTransplantationFormula(state.selectedTargetTile, terms)
+    : "—";
+}
+
+function renderSpectrumTable() {
+  const { rows } = comparePairSpectra(state.pair);
+  const tbody = $("spec-tbody");
+  tbody.innerHTML = rows
+    .map((r, idx) => {
+      const cls = [r.hasChladni ? "clickable" : "", idx === state.modeIdx ? "selected" : ""].filter(Boolean).join(" ");
+      return '<tr class="' + cls + '" data-mode-idx="' + idx + '">' +
+        "<td>k = " + r.k + "</td>" +
+        "<td>" + fmtNum(r.lambdaA, 5, state.lang) + "</td>" +
+        "<td>" + fmtNum(r.lambdaB, 5, state.lang) + "</td>" +
+        "<td>" + fmtNum(r.frequency_hz, 1, state.lang) + "</td>" +
+        "<td>" + fmtSci(r.relDiff, 2, state.lang) + "</td>" +
+      "</tr>";
+    })
+    .join("");
+
+  tbody.querySelectorAll("tr.clickable").forEach((tr) => {
+    tr.addEventListener("click", () => {
+      state.modeIdx = Number(tr.dataset.modeIdx);
+      $("mode-slider").value = String(state.modeIdx + 1);
+      renderAll();
+    });
+  });
+}
+
+function renderObstruction() {
+  $("obstruction-card").hidden = !state.obstruction;
+  $("explorer-body").hidden = state.obstruction;
+  // mode navigation / overlays make no sense for the 13_6 obstruction card
+  document.querySelectorAll(".explorer-only").forEach((el) => { el.hidden = state.view !== "explorer" || state.obstruction; });
+  if (!state.obstruction) return;
+  $("obstruction-title").textContent = t("obstructionTitle");
+  $("obstruction-badge").textContent = t("obstructionBadge");
+  $("obstruction-body").textContent = t("obstructionBody");
+  $("obstruction-algebra").textContent = t("obstructionAlgebra");
+  $("obstruction-back").textContent = t("obstructionBack");
+}
+
+function renderAll() {
+  renderAudioControls();
+  renderObstruction();
+  if (!state.pair || state.obstruction) return;
+  if (state.view !== "explorer") return;
+  const dA = state.pair.drums[0];
+  const dB = state.pair.drums[1];
+  const mA = dA.modes[state.modeIdx];
+  const mB = dB.modes[state.modeIdx];
+
+  $("mode-readout").textContent = "k = " + mA.k;
+  $("drum-a-title").textContent = t("drumA") + " (" + dA.id + ")";
+  $("drum-b-title").textContent = t("drumB") + " (" + dB.id + ")";
+  $("drum-a-badge").textContent = "λ = " + fmtNum(mA.lambda, 4, state.lang) + " · " + fmtNum(mA.frequency_hz, 1, state.lang) + " Hz";
+  $("drum-b-badge").textContent = "λ = " + fmtNum(mB.lambda, 4, state.lang) + " · " + fmtNum(mB.frequency_hz, 1, state.lang) + " Hz";
+  $("drum-a-meta").textContent = "A = " + fmtNum(dA.area, 3, state.lang) + " · L = " + fmtNum(dA.perimeter, 3, state.lang) + " · C = " + fmtNum(dA.corner_invariant_C, 4, state.lang);
+  $("drum-b-meta").textContent = "A = " + fmtNum(dB.area, 3, state.lang) + " · L = " + fmtNum(dB.perimeter, 3, state.lang) + " · C = " + fmtNum(dB.corner_invariant_C, 4, state.lang);
+
+  renderStats();
+  drawDrum($("canvas-a"), dA, 0);
+  drawDrum($("canvas-b"), dB, 1);
+  renderHitPanel();
+  renderTransplantationPanel();
+  renderSpectrumTable();
+}
+
+function bindCanvasClicks(canvas, drumIdx) {
+  canvas.addEventListener("click", (ev) => {
+    if (!state.pair || state.obstruction) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    const targets = canvas._hitTargets || [];
+    let best = null;
+    let bestD = Infinity;
+    for (const ht of targets) {
+      const d = Math.hypot(x - ht.sx, y - ht.sy);
+      if (d <= ht.r && d < bestD) {
+        best = ht;
+        bestD = d;
+      }
+    }
+    if (best) {
+      state.selectedHit = { drumIdx, hitIdx: best.idx };
+      strikeDrum(drumIdx, best.idx, ev);
+      renderAll();
+    }
+  });
+}
+
+// ---------------------------------------------------------------- ABX blind test
+
+function freshSeed() {
+  const a = new Uint32Array(1);
+  if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
+  else a[0] = Math.floor(Math.random() * 0xffffffff);
+  return a[0] >>> 0;
+}
+
+function newAbxSession(seed = freshSeed()) {
+  if (!state.pair) return;
+  state.abx = {
+    session: createAbxSession(state.pair, { seed }),
+    seed,
+    pairId: state.pair.pair_id,
+    heardA: false,
+    heardX: false,
+    playing: null,
+    playToken: 0,
+    result: null,
+  };
+}
+
+function ensureAbxSession() {
+  if (!state.pair) return;
+  if (!state.abx || state.abx.pairId !== state.pair.pair_id) newAbxSession();
+}
+
+function abxPlay(which, ev) {
+  const a = state.abx;
+  if (!a || a.result || !state.pair) return;
+  const i = a.session.current;
+  if (i < 0) return;
+  const trial = a.session.trials[i];
+  const loc = which === "A" ? trial.A : trial.X;
+  unlockAudio();
+  try {
+    synth.strike(state.pair.drums[loc.drum], loc.hit, {
+      mallet: state.mallet,
+      eventTimeStamp: ev && typeof ev.timeStamp === "number" ? ev.timeStamp : null,
+    });
+  } catch (err) {
+    console.warn("ABX playback failed:", err && err.message);
+  }
+  if (which === "A") a.heardA = true; else a.heardX = true;
+  a.playing = which;
+  const token = ++a.playToken;
+  window.setTimeout(() => {
+    if (state.abx === a && a.playToken === token) {
+      a.playing = null;
+      renderAbx();
+    }
+  }, 1200);
+  renderAbx();
+}
+
+function abxAnswer(resp) {
+  const a = state.abx;
+  if (!a || a.result) return;
+  if (!(a.heardA && a.heardX)) return;
+  const i = a.session.current;
+  if (i < 0) return;
+  a.session.answer(i, resp);
+  a.heardA = false;
+  a.heardX = false;
+  a.playing = null;
+  a.playToken++;
+  if (a.session.current < 0) a.result = a.session.evaluate(state.lang);
+  renderAbx();
+}
+
+function renderAbx() {
+  if (!state.pair) return;
+  ensureAbxSession();
+  const a = state.abx;
+  const entry = state.catalog.find((p) => p.pair_id === state.pair.pair_id);
+  $("abx-title").textContent = t("abxTitle");
+  $("abx-intro").textContent = t("abxIntro");
+  $("abx-pair-badge").textContent = t("abxPairLabel") + ": " + catalogEntryName(entry, state.lang);
+  $("abx-obstruction-note").hidden = !state.obstruction;
+  $("abx-obstruction-note").textContent = t("abxObstructionNote");
+  $("abx-prereg").textContent = t("abxPrereg");
+  $("abx-question").textContent = t("abxQuestion");
+  $("abx-play-a").textContent = t("abxPlayA");
+  $("abx-play-x").textContent = t("abxPlayX");
+  $("abx-answer-same").textContent = t("abxAnswerSame");
+  $("abx-answer-twin").textContent = t("abxAnswerTwin");
+
+  const done = !!a.result;
+  $("abx-run").hidden = done;
+  $("abx-result").hidden = !done;
+
+  if (!done) {
+    const n = PREREGISTRATION.trialsPerSession;
+    const cur = a.session.current; // 0..11
+    const answered = a.session.trials.filter((tr) => tr.answer != null).length;
+    $("abx-progress").textContent = t("abxTrial") + " " + (cur + 1) + " / " + n;
+    $("abx-seed").textContent = t("abxSeed") + " " + a.seed + " · " + answered + " / " + n + " " + t("abxAnswered");
+    $("abx-progress-fill").style.width = (answered / n) * 100 + "%";
+    $("abx-dots").innerHTML = a.session.trials
+      .map((tr, k) => '<span class="dot' + (tr.answer != null ? " done" : k === cur ? " current" : "") + '"></span>')
+      .join("");
+    for (const [id, which, heard] of [["abx-play-a", "A", a.heardA], ["abx-play-x", "X", a.heardX]]) {
+      const b = $(id);
+      b.classList.toggle("playing", a.playing === which);
+      b.classList.toggle("heard", heard && a.playing !== which);
+      b.setAttribute("aria-pressed", String(heard));
+    }
+    const ready = a.heardA && a.heardX;
+    $("abx-answer-same").disabled = !ready;
+    $("abx-answer-twin").disabled = !ready;
+    $("abx-status").textContent = ready ? t("abxAnswerNow") : t("abxListenFirst");
+  } else {
+    const d = describeAbxResult(a.result, state.lang);
+    $("abx-result-title").textContent = t("abxResultTitle");
+    $("abx-score-label").textContent = t("abxScoreLabel");
+    $("abx-p-label").textContent = t("abxPLabel");
+    $("abx-score").textContent = d.score;
+    $("abx-p").textContent = d.pValueText;
+    $("abx-head").textContent = d.head;
+    $("abx-ci").textContent = d.ciLine;
+    $("abx-interpretation").textContent = d.interpretation;
+    $("abx-interpretation").dataset.verdict = d.verdict;
+    $("abx-new").textContent = t("abxNewTest");
+    $("abx-result").dataset.k = String(a.result.k);
+    $("abx-result").dataset.pvalue = String(a.result.pValue);
+  }
+}
+
+
+// ---------------------------------------------------------------- Phase 5b: Draw Your Drum
+
+function computeDrawViewBox(poly) {
+  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
+  for (const [x, y] of poly) {
+    xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
+    ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
+  }
+  const cx = 0.5 * (xmin + xmax), cy = 0.5 * (ymin + ymax);
+  const span = Math.max(xmax - xmin, ymax - ymin, 0.5) * 1.38;
+  return [cx - 0.5 * span, cy - 0.5 * span, cx + 0.5 * span, cy + 0.5 * span];
+}
+
+function selectDrawPreset(name) {
+  const pts = DRAW_PRESETS[name] || DRAW_PRESETS.l_shape;
+  const d = state.draw;
+  d.preset = name;
+  d.poly = pts.map(([x, y]) => [x, y]);
+  d.selectedVertex = 0;
+  d.hitPoint = null;
+  d.modeIdx = 0;
+  d.viewBox = computeDrawViewBox(d.poly);
+  solveDraw();
+  renderDraw();
+}
+
+function solveDraw() {
+  const d = state.draw;
+  const sol = solveCustomDrum(d.poly, {
+    nx: 44,
+    k: 15,
+    shortleyWeller: true,
+    hitPoint: d.hitPoint,
+  });
+  if (sol.ok) {
+    d.solution = sol;
+    d.hitPoint = sol.hitPoint;
+    d.errorCode = null;
+    d.errorDetail = "";
+    d.modeIdx = Math.min(d.modeIdx, sol.values.length - 1);
+  } else {
+    d.solution = null;
+    d.errorCode = sol.errorCode;
+    d.errorDetail = sol.errorDetail || "";
+  }
+}
+
+function strikeCustomDrum() {
+  const d = state.draw;
+  if (!d.solution || !d.solution.drum) return;
+  unlockAudio();
+  if (!state.audioAvailable) return;
+  synth.setMuted(state.muted);
+  synth.setVolume(state.volume);
+  synth.strike(d.solution.drum, 0, { mallet: state.mallet, maxModes: d.solution.drum.modes.length });
+}
+
+function drawCanvasTransform(canvas) {
+  const [xmin, ymin, xmax, ymax] = state.draw.viewBox;
+  const w = canvas.width, h = canvas.height;
+  const pad = 26;
+  const sx = (w - 2 * pad) / Math.max(xmax - xmin, 1e-6);
+  const sy = (h - 2 * pad) / Math.max(ymax - ymin, 1e-6);
+  const scale = Math.min(sx, sy);
+  const ox = (w - (xmax - xmin) * scale) * 0.5;
+  const oy = (h - (ymax - ymin) * scale) * 0.5;
+  return {
+    scale,
+    toScreen: (x, y) => [ox + (x - xmin) * scale, h - oy - (y - ymin) * scale],
+    toWorld: (px, py) => [xmin + (px - ox) / scale, ymin + (h - oy - py) / scale],
+  };
+}
+
+function renderDrawCanvas() {
+  const canvas = $("draw-canvas");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.max(260, Math.round((rect.width || 520) * dpr));
+  const ch = Math.max(220, Math.round((rect.height || 440) * dpr));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, cw, ch);
+
+  const d = state.draw;
+  const tf = drawCanvasTransform(canvas);
+
+  // Subtle background grid
+  ctx.strokeStyle = "#f1ece1";
+  ctx.lineWidth = 1;
+  const [vx0, vy0, vx1, vy1] = d.viewBox;
+  const step = Math.pow(10, Math.floor(Math.log10((vx1 - vx0) / 5)));
+  for (let gx = Math.ceil(vx0 / step) * step; gx <= vx1; gx += step) {
+    const [sx] = tf.toScreen(gx, vy0);
+    ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, ch); ctx.stroke();
+  }
+  for (let gy = Math.ceil(vy0 / step) * step; gy <= vy1; gy += step) {
+    const [, sy] = tf.toScreen(vx0, gy);
+    ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(cw, sy); ctx.stroke();
+  }
+
+  // 1. Chladni heatmap + zero-crossing nodal contours (when solution valid)
+  if (d.solution) {
+    const sol = d.solution;
+    const { mx, my, h: gh, bbox } = sol.grid;
+    const [gxmin, gymin] = bbox;
+    const field = sol.fields[d.modeIdx] || sol.fields[0];
+    let maxAbs = 0;
+    for (let i = 0; i < field.length; i++) {
+      const v = field[i];
+      if (Number.isFinite(v) && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+    }
+    const cellW = gh * tf.scale + 0.8;
+    const cellH = gh * tf.scale + 0.8;
+    if (maxAbs > 0) {
+      for (let j = 0; j < my; j++) {
+        const wy = gymin + j * gh;
+        for (let i = 0; i < mx; i++) {
+          const val = field[j * mx + i];
+          if (!Number.isFinite(val)) continue;
+          const norm = val / maxAbs;
+          const a = Math.min(0.88, Math.pow(Math.abs(norm), 0.72) * 0.88);
+          ctx.fillStyle = norm >= 0 ? `rgba(200,75,49,${a.toFixed(3)})` : `rgba(39,93,173,${a.toFixed(3)})`;
+          const [sx, sy] = tf.toScreen(gxmin + i * gh, wy);
+          ctx.fillRect(sx - cellW * 0.5, sy - cellH * 0.5, cellW, cellH);
+        }
+      }
+      // Nodal zero-contours
+      ctx.strokeStyle = "rgba(24,32,44,0.68)";
+      ctx.lineWidth = Math.max(1.2, 1.4 * dpr);
+      ctx.beginPath();
+      for (let j = 0; j < my - 1; j++) {
+        const wy = gymin + j * gh;
+        for (let i = 0; i < mx - 1; i++) {
+          const v00 = field[j * mx + i];
+          const v10 = field[j * mx + (i + 1)];
+          const v01 = field[(j + 1) * mx + i];
+          if (Number.isFinite(v00) && Number.isFinite(v10) && ((v00 > 0 && v10 <= 0) || (v00 <= 0 && v10 > 0))) {
+            const frac = v00 / (v00 - v10);
+            const [sx, sy] = tf.toScreen(gxmin + (i + frac) * gh, wy);
+            ctx.moveTo(sx, sy - 0.5 * gh * tf.scale);
+            ctx.lineTo(sx, sy + 0.5 * gh * tf.scale);
+          }
+          if (Number.isFinite(v00) && Number.isFinite(v01) && ((v00 > 0 && v01 <= 0) || (v00 <= 0 && v01 > 0))) {
+            const frac = v00 / (v00 - v01);
+            const [sx, sy] = tf.toScreen(gxmin + i * gh, wy + frac * gh);
+            ctx.moveTo(sx - 0.5 * gh * tf.scale, sy);
+            ctx.lineTo(sx + 0.5 * gh * tf.scale, sy);
+          }
+        }
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 2. Polygon outline
+  const poly = d.poly;
+  if (poly.length >= 2) {
+    ctx.beginPath();
+    poly.forEach(([x, y], i) => {
+      const [sx, sy] = tf.toScreen(x, y);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.closePath();
+    if (!d.solution) {
+      ctx.fillStyle = "rgba(200,75,49,0.12)";
+      ctx.fill();
+    }
+    ctx.strokeStyle = d.errorCode ? "#c84b31" : "#18202c";
+    ctx.lineWidth = 2.4 * dpr;
+    ctx.stroke();
+  }
+
+  // 3. Edge midpoint "+" insert handles (edit mode only)
+  canvas._midTargets = [];
+  if (d.tool === "edit" && poly.length < 24) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const mxw = 0.5 * (a[0] + b[0]), myw = 0.5 * (a[1] + b[1]);
+      const [sx, sy] = tf.toScreen(mxw, myw);
+      const r = 9 * dpr;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.fill();
+      ctx.strokeStyle = "#8d8475";
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+      ctx.fillStyle = "#5a6475";
+      ctx.font = `700 ${Math.round(12 * dpr)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("+", sx, sy + 0.5);
+      canvas._midTargets.push({ afterIdx: i, x: mxw, y: myw, sx, sy, r: 20 * dpr });
+    }
+  }
+
+  // 4. Vertex handles (edit mode prominent, strike mode subtle)
+  canvas._vertexTargets = [];
+  poly.forEach(([x, y], i) => {
+    const [sx, sy] = tf.toScreen(x, y);
+    const isSel = i === d.selectedVertex;
+    const r = (d.tool === "edit" ? (isSel ? 9.5 : 7.5) : 4.5) * dpr;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = isSel && d.tool === "edit" ? "#c84b31" : "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#18202c";
+    ctx.lineWidth = (isSel ? 2.4 : 1.6) * dpr;
+    ctx.stroke();
+    canvas._vertexTargets.push({ idx: i, sx, sy, r: 22 * dpr });
+  });
+
+  // 5. Strike point marker
+  if (d.hitPoint && d.solution) {
+    const [sx, sy] = tf.toScreen(d.hitPoint[0], d.hitPoint[1]);
+    const r = 10 * dpr;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = "#b57b28";
+    ctx.fill();
+    ctx.strokeStyle = "#18202c";
+    ctx.lineWidth = 2.2 * dpr;
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `700 ${Math.round(10 * dpr)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("★", sx, sy + 0.5);
+  }
+}
+
+function renderDraw() {
+  const d = state.draw;
+  $("draw-title").textContent = td("drawTitle");
+  $("draw-subtitle").textContent = td("drawSubtitle");
+  $("draw-accuracy-badge").textContent = td("accuracyBadge");
+  $("draw-preset-label").textContent = td("presetLabel");
+  for (const key of Object.keys(DRAW_PRESETS)) {
+    const btn = $("draw-pre-" + key);
+    if (btn) {
+      btn.textContent = td("preset_" + key);
+      btn.classList.toggle("active", d.preset === key);
+    }
+  }
+  $("draw-tool-label").textContent = td("toolLabel");
+  $("draw-tool-edit").textContent = td("toolEdit");
+  $("draw-tool-strike").textContent = td("toolStrike");
+  $("draw-tool-edit").classList.toggle("active", d.tool === "edit");
+  $("draw-tool-strike").classList.toggle("active", d.tool === "strike");
+  $("draw-mode-label").textContent = td("modeLabel");
+  $("draw-mode-slider").value = String(d.modeIdx + 1);
+  $("draw-mode-readout").textContent = "k = " + (d.modeIdx + 1);
+  $("draw-btn-strike").textContent = td("btnStrike");
+  $("draw-btn-strike").disabled = !d.solution;
+  $("draw-btn-del").textContent = td("btnDeleteVertex");
+  $("draw-btn-del").disabled = d.poly.length <= 3;
+  $("draw-btn-reset").textContent = td("btnReset");
+  $("draw-canvas-hint").textContent = d.tool === "edit" ? td("hintEdit") : td("hintStrike");
+  $("draw-spec-title").textContent = td("specTitle");
+  $("draw-spec-hint").textContent = td("specHint");
+  $("draw-th-mode").textContent = td("thMode");
+  $("draw-th-lam").textContent = td("thLambda");
+  $("draw-th-freq").textContent = td("thFreq");
+  $("draw-th-ratio").textContent = td("thRatio");
+  $("draw-th-excite").textContent = td("thExcite");
+  $("draw-f1-note").textContent = td("f1Note");
+
+  const errEl = $("draw-error");
+  if (d.errorCode) {
+    errEl.hidden = false;
+    errEl.textContent = td(d.errorCode) + (d.errorDetail || "");
+  } else {
+    errEl.hidden = true;
+    errEl.textContent = "";
+  }
+
+  renderDrawCanvas();
+
+  // Stats strip & spectrum table
+  if (d.solution) {
+    const sol = d.solution;
+    const inv = sol.invariants;
+    const items = [
+      [td("statArea"), fmtNum(inv.area, 3, state.lang)],
+      [td("statPerim"), fmtNum(inv.perimeter, 3, state.lang)],
+      [td("statCornerC"), fmtNum(inv.cornerC, 4, state.lang)],
+      [td("statConvex"), inv.isConvex ? td("convexYes") : td("convexNo")],
+      [td("statSolve"), fmtNum(sol.solveMs, 1, state.lang) + " ms", sol.solveMs < 200 ? "pass" : ""],
+      [td("statGrid"), `nx=${sol.grid.effNx} · ${sol.grid.ndof} DOF`],
+    ];
+    $("draw-stats").innerHTML = items
+      .map(([lbl, val, cls = ""]) =>
+        '<div class="stat-item"><span class="stat-label">' + lbl + '</span><span class="stat-value ' + cls + '">' + val + "</span></div>"
+      )
+      .join("");
+
+    const modes = sol.drum.modes;
+    let maxPhi = 0;
+    for (const m of modes) maxPhi = Math.max(maxPhi, Math.abs(m.hit_amplitudes[0] || 0));
+    $("draw-spec-tbody").innerHTML = modes
+      .map((m, idx) => {
+        const pct = maxPhi > 0 ? Math.round((Math.abs(m.hit_amplitudes[0] || 0) / maxPhi) * 100) : 0;
+        const cls = "clickable" + (idx === d.modeIdx ? " selected" : "");
+        return '<tr class="' + cls + '" data-draw-mode="' + idx + '">' +
+          "<td>k = " + m.k + "</td>" +
+          "<td>" + fmtNum(m.lambda, 3, state.lang) + "</td>" +
+          "<td>" + fmtNum(m.frequency_hz, 1, state.lang) + "</td>" +
+          "<td>" + fmtNum(m.ratio, 2, state.lang) + "×</td>" +
+          '<td><div class="draw-excite-cell"><div class="draw-excite-track"><div class="draw-excite-fill" style="width:' + pct + '%"></div></div><span>' + pct + "%</span></div></td>" +
+          "</tr>";
+      })
+      .join("");
+    $("draw-spec-tbody").querySelectorAll("tr[data-draw-mode]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        state.draw.modeIdx = Number(tr.dataset.drawMode);
+        renderDraw();
+      });
+    });
+  } else {
+    $("draw-stats").innerHTML = "";
+    $("draw-spec-tbody").innerHTML = "";
+  }
+}
+
+function bindDrawCanvas() {
+  const canvas = $("draw-canvas");
+  if (!canvas) return;
+
+  function getCanvasCoords(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(rect.width, 1);
+    const scaleY = canvas.height / Math.max(rect.height, 1);
+    return [(ev.clientX - rect.left) * scaleX, (ev.clientY - rect.top) * scaleY];
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    const d = state.draw;
+    const [px, py] = getCanvasCoords(ev);
+    const tf = drawCanvasTransform(canvas);
+
+    if (d.tool === "strike") {
+      const [wx, wy] = tf.toWorld(px, py);
+      if (d.solution && pointInPolygon(wx, wy, d.solution.poly)) {
+        d.hitPoint = [wx, wy];
+        d.solution.hitPoint = d.hitPoint;
+        d.solution.drum = buildDrumFromSolution(d.solution, d.hitPoint);
+        renderDraw();
+        strikeCustomDrum();
+      }
+      return;
+    }
+
+    // Edit mode: check vertex handles first
+    for (const v of canvas._vertexTargets || []) {
+      if (Math.hypot(px - v.sx, py - v.sy) <= v.r) {
+        d.selectedVertex = v.idx;
+        d.draggingVertex = v.idx;
+        try { canvas.setPointerCapture(ev.pointerId); } catch {}
+        renderDraw();
+        return;
+      }
+    }
+    // Check edge midpoint "+" insert handles
+    for (const m of canvas._midTargets || []) {
+      if (Math.hypot(px - m.sx, py - m.sy) <= m.r) {
+        d.poly.splice(m.afterIdx + 1, 0, [m.x, m.y]);
+        d.selectedVertex = m.afterIdx + 1;
+        d.draggingVertex = m.afterIdx + 1;
+        try { canvas.setPointerCapture(ev.pointerId); } catch {}
+        solveDraw();
+        renderDraw();
+        return;
+      }
+    }
+  });
+
+  canvas.addEventListener("pointermove", (ev) => {
+    const d = state.draw;
+    if (d.draggingVertex < 0) return;
+    const [px, py] = getCanvasCoords(ev);
+    const tf = drawCanvasTransform(canvas);
+    const [wx, wy] = tf.toWorld(px, py);
+    d.poly[d.draggingVertex] = [wx, wy];
+    renderDrawCanvas();
+  });
+
+  function endDrag(ev) {
+    const d = state.draw;
+    if (d.draggingVertex < 0) return;
+    d.draggingVertex = -1;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch {}
+    solveDraw();
+    renderDraw();
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+}
+
+// ---------------------------------------------------------------- wiring
+
+function setLang(lang) {
+  state.lang = normalizeLang(lang);
+  localStorage.setItem("playbot-lang", state.lang);
+  applyI18n();
+  if (state.view === "abx") renderAbx();
+}
+
+window.Trommelklang = {
+  getState: () => state,
+  getSynth: () => synth,
+  getAudioStats: () => synth.getStats(),
+  loadPair,
+  setView,
+  selectDrawPreset,
+  solveDraw,
+  newAbxSession: (seed) => { newAbxSession(seed); renderAbx(); },
+};
+
+async function init() {
+  $("btn-de").addEventListener("click", () => setLang("de-CH"));
+  $("btn-en").addEventListener("click", () => setLang("en"));
+  $("tab-explorer").addEventListener("click", () => setView("explorer"));
+  $("tab-abx").addEventListener("click", () => setView("abx"));
+  $("tab-inverse").addEventListener("click", () => setView("inverse"));
+  $("tab-draw").addEventListener("click", () => setView("draw"));
+  document.querySelectorAll("[data-draw-preset]").forEach((b) => b.addEventListener("click", () => selectDrawPreset(b.dataset.drawPreset)));
+  document.querySelectorAll("[data-draw-tool]").forEach((b) => b.addEventListener("click", () => { state.draw.tool = b.dataset.drawTool; renderDraw(); }));
+  $("draw-mode-slider").addEventListener("input", (e) => { state.draw.modeIdx = Number(e.target.value) - 1; renderDraw(); });
+  $("draw-mode-prev").addEventListener("click", () => {
+    const max = state.draw.solution ? state.draw.solution.values.length : 15;
+    state.draw.modeIdx = (state.draw.modeIdx - 1 + max) % max;
+    renderDraw();
+  });
+  $("draw-mode-next").addEventListener("click", () => {
+    const max = state.draw.solution ? state.draw.solution.values.length : 15;
+    state.draw.modeIdx = (state.draw.modeIdx + 1) % max;
+    renderDraw();
+  });
+  $("draw-btn-strike").addEventListener("click", () => strikeCustomDrum());
+  $("draw-btn-del").addEventListener("click", () => {
+    const d = state.draw;
+    if (d.poly.length <= 3) return;
+    const idx = Math.max(0, Math.min(d.poly.length - 1, d.selectedVertex));
+    d.poly.splice(idx, 1);
+    d.selectedVertex = Math.max(0, idx - 1);
+    solveDraw();
+    renderDraw();
+  });
+  $("draw-btn-reset").addEventListener("click", () => selectDrawPreset(state.draw.preset));
+  bindDrawCanvas();
+  document.querySelectorAll("[data-inv-subset]").forEach((b) => b.addEventListener("click", () => { state.inv.subset = b.dataset.invSubset; renderInverse(); }));
+  document.querySelectorAll("[data-inv-method]").forEach((b) => b.addEventListener("click", () => { state.inv.method = b.dataset.invMethod; renderInverse(); }));
+  document.querySelectorAll("[data-inv-metric]").forEach((b) => b.addEventListener("click", () => { state.inv.metric = b.dataset.invMetric; renderInverse(); }));
+  document.querySelectorAll("[data-inv-nkey]").forEach((b) => b.addEventListener("click", () => { state.inv.nKey = b.dataset.invNkey; renderInverse(); }));
+  $("inv-family-select").addEventListener("change", (e) => { state.inv.family = e.target.value; renderInverse(); });
+  $("inv-sort-select").addEventListener("change", (e) => { state.inv.sortBy = e.target.value; renderInverse(); });
+  $("pair-select").addEventListener("change", (e) => {
+    loadPair(e.target.value).catch((err) => {
+      console.error(err);
+      $("audio-banner").textContent = "Error: " + err.message;
+    });
+  });
+  $("mode-slider").addEventListener("input", (e) => {
+    state.modeIdx = Number(e.target.value) - 1;
+    renderAll();
+  });
+  $("mode-prev").addEventListener("click", () => {
+    const max = Number($("mode-slider").max);
+    state.modeIdx = (state.modeIdx - 1 + max) % max;
+    $("mode-slider").value = String(state.modeIdx + 1);
+    renderAll();
+  });
+  $("mode-next").addEventListener("click", () => {
+    const max = Number($("mode-slider").max);
+    state.modeIdx = (state.modeIdx + 1) % max;
+    $("mode-slider").value = String(state.modeIdx + 1);
+    renderAll();
+  });
+  $("chk-chladni").addEventListener("change", (e) => { state.showChladni = e.target.checked; renderAll(); });
+  $("chk-tiles").addEventListener("change", (e) => { state.showTiles = e.target.checked; renderAll(); });
+  $("chk-hits").addEventListener("change", (e) => { state.showHits = e.target.checked; renderAll(); });
+
+  // Audio controls
+  $("btn-mute").addEventListener("click", () => {
+    state.muted = !state.muted;
+    synth.setMuted(state.muted);
+    renderAudioControls();
+  });
+  $("volume-slider").addEventListener("input", (e) => {
+    state.volume = Math.min(1, Math.max(0, Number(e.target.value)));
+    synth.setVolume(state.volume);
+  });
+  document.querySelectorAll(".mallet-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.mallet = b.dataset.mallet;
+      state.prewarmed.clear();
+      if (state.pair) prewarmPair(state.pair);
+      renderAudioControls();
+    });
+  });
+  $("btn-strike-a").addEventListener("click", (ev) => {
+    const hit = state.selectedHit.hitIdx || 0;
+    strikeDrum(0, hit, ev);
+    renderAll();
+  });
+  $("btn-strike-b").addEventListener("click", (ev) => {
+    const hit = state.selectedHit.hitIdx || 0;
+    strikeDrum(1, hit, ev);
+    renderAll();
+  });
+
+  // ABX
+  $("abx-play-a").addEventListener("click", (ev) => abxPlay("A", ev));
+  $("abx-play-x").addEventListener("click", (ev) => abxPlay("X", ev));
+  $("abx-answer-same").addEventListener("click", () => abxAnswer("same"));
+  $("abx-answer-twin").addEventListener("click", () => abxAnswer("twin"));
+  $("abx-new").addEventListener("click", () => { newAbxSession(); renderAbx(); });
+
+  bindCanvasClicks($("canvas-a"), 0);
+  bindCanvasClicks($("canvas-b"), 1);
+  window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); });
+
+  const resp = await fetch("./data/index.json");
+  if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ./data/index.json");
+  state.index = await resp.json();
+  state.catalog = buildPairCatalog(state.index);
+  applyI18n();
+  const first = state.catalog.find((p) => p.confirmed);
+  await loadPair(first.pair_id);
+  setView("explorer");
+}
+
+init().catch((err) => {
+  console.error(err);
+  $("audio-banner").textContent = "Error: " + err.message;
+});
