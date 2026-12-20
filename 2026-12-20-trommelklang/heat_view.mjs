@@ -12,14 +12,14 @@ const NLOC=90;
 const X={
 "de-CH":{
 center:"Mitte",corner:"Ecke",drumA:"Trommel A",drumB:"Trommel B",pair:"Aktives Zwillingspaar",
-preset:"Wärmepunkt",kac:"Kac-Asymptotik",trunc:"50-Moden-Abbruch",fitC:"Kac-Fit Ecken C",
-exact:"exakt",zeta:"Spektrale Zeta",fitNote:"Fit aus 50 Moden (A = B); Abweichungen durch den endlichen Moden-Abbruch.",
+preset:"Wärmepunkt",kac:"Kac-Asymptotik",trunc:"{N}-Moden-Abbruch",fitC:"Kac-Näherung Ecken C",
+exact:"exakt",zeta:"Spektrale Zeta",fitNote:"Näherungs-Fit aus {N} Eigenwerten (A = B); Abweichungen durch den endlichen Moden-Abbruch.",
 tNow:"Temperatur am Punkt",neuZero:"Neumann: konstante Nullmode λ0 = 0 ergänzt (Wärme bleibt erhalten).",
 },
 en:{
 center:"Center",corner:"Corner",drumA:"Drum A",drumB:"Drum B",pair:"Active twin pair",
-preset:"Hot spot",kac:"Kac asymptotics",trunc:"50-mode truncation",fitC:"Kac fit Corner C",
-exact:"exact",zeta:"Spectral zeta",fitNote:"Fit from 50 modes (A = B); deviations come from the finite mode truncation.",
+preset:"Hot spot",kac:"Kac asymptotics",trunc:"{N}-mode truncation",fitC:"Kac approx. Corner C",
+exact:"exact",zeta:"Spectral zeta",fitNote:"Approximate fit from {N} eigenvalues (A = B); deviations come from finite mode truncation.",
 tNow:"temperature at spot",neuZero:"Neumann: constant zero mode λ0 = 0 added (heat is conserved).",
 },
 };
@@ -193,7 +193,8 @@ ctx.beginPath();ctx.moveTo(pad.l,sy);ctx.lineTo(pad.l + pw,sy);ctx.stroke();
 ctx.textAlign="right";
 ctx.fillText(num(y,stepY<0.1?2:stepY<1?1:0),pad.l - 4,sy + 4);
 }
-ctx.textAlign="left";ctx.fillText(xLab,pad.l + pw + 4,h - 9);
+const lastTickW=ctx.measureText(num(x1,2)).width;
+ctx.textAlign="left";ctx.fillText(xLab,pad.l + pw + Math.ceil(lastTickW / 2)+ 6,h - 9);
 ctx.fillText(yLab,2,pad.t - 8);
 return{Xc,Yc,pw,ph};
 }
@@ -217,7 +218,7 @@ const c=$("heat-trace-canvas");
 const W=Math.round(c.getBoundingClientRect().width||600);
 const{ctx,w,h}=fitCanvas(c,W<520?220:270);
 const tr=st.cmp.traceA,g=geom();
-const pad={l:40,r:30,t:22,b:26};
+const pad={l:40,r:44,t:22,b:26};
 const sMax=tr.sqrtT[tr.sqrtT.length - 1];
 const nK=120,ks=[],kH=[];
 for(let i=0;i<=nK;i++){
@@ -236,7 +237,7 @@ ctx.fillStyle="rgba(120, 113, 108, 0.16)";
 ctx.fillRect(ax.Xc(0),pad.t,ax.Xc(sLo)- ax.Xc(0),ax.ph);
 ctx.save();
 ctx.fillStyle="#78716c";ctx.font="10px system-ui, sans-serif";ctx.textAlign="left";
-ctx.fillText(X_("trunc"),ax.Xc(0)+ 3,pad.t + 11);
+ctx.fillText(X_("trunc").replace("{N}",String(tr.nModes)),ax.Xc(0)+ 3,pad.t + 11);
 ctx.restore();
 ctx.fillStyle="#18202c";
 ctx.beginPath();ctx.arc(ax.Xc(0),ax.Yc(g.area),3.5,0,Math.PI*2);ctx.fill();
@@ -260,7 +261,7 @@ function drawLocal(){
 const c=$("heat-local-canvas");
 const W=Math.round(c.getBoundingClientRect().width||600);
 const{ctx,w,h}=fitCanvas(c,W<520?200:240);
-const pad={l:40,r:22,t:22,b:26};
+const pad={l:40,r:34,t:22,b:26};
 let yLo=0,yHi=1;
 for(const l of st.local)if(l)for(const v of l.uNorm){yLo=Math.min(yLo,v);yHi=Math.max(yHi,v);}
 yHi*=1.06;
@@ -302,12 +303,15 @@ $("heat-hint").textContent=T("clickHint");
 $("heat-name-a").textContent=T("drumA");
 $("heat-name-b").textContent=T("drumB");
 $("heat-trace-title").textContent=T("traceTitle");
-$("heat-trace-note").textContent=T("traceNote");
-$("heat-fit-note").textContent=X_("fitNote");
+const nEig=String(st.cmp?st.cmp.traceA.nModes:50);
+const nSpa=String(st.drums[0]?st.drums[0].modes.length:(st.bc==="neumann"?9:16));
+const truncLbl=X_("trunc").replace("{N}",nEig);
+$("heat-trace-note").textContent=T("traceNote").replace("{N}",nEig);
+$("heat-fit-note").textContent=X_("fitNote").replace("{N}",nEig);
 $("heat-local-title").textContent=T("localTitle");
-$("heat-local-note").textContent=T("localNote");
+$("heat-local-note").textContent=T("localNote").replace("{M}",nSpa);
 $("heat-trace-legend").innerHTML='<span><i style="background:' + COL[0]+ '"></i>A</span><span><i style="background:' + COL[1]+ '"></i>B (≡ A)</span>' +
-'<span><i class="dashed"></i>' + X_("kac")+ '</span><span><i class="heat-shade"></i>' + X_("trunc")+ '</span>';
+'<span><i class="dashed"></i>' + X_("kac")+ '</span><span><i class="heat-shade"></i>' + truncLbl + '</span>';
 $("heat-local-legend").innerHTML='<span><i style="background:' + COL[0]+ '"></i>' + X_("drumA")+ '</span><span><i style="background:' + COL[1]+ '"></i>' + X_("drumB")+ '</span>';
 }
 function renderControls(){
