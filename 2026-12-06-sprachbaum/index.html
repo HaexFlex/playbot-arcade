@@ -53553,6 +53553,2052 @@ globalThis.SprachbaumAblation23b={
  }
 }
 ;
+'use strict';
+// Sprachbaum Step 24a/24b: self-contained, browser-ready Blind Comparative Reconstruction & Cladistics Engine
+// for "Bring Your Own Wordlist" (BYOW).
+//
+// STRICTLY BLIND: analyzeFamily() only ever sees the daughter forms. A 'proto' / 'gold' / '*...' column in a
+// wordlist is stripped by parseWordlist() into 'hiddenGold' and is NEVER passed into the inference pipeline.
+// Gold forms are read only by evaluateAgainstGold(), AFTER the blind analysis is finished.
+//
+// Pipeline:
+//   A. progressive feature-guided MSA per cognate (medoid-seeded profile alignment, feature segDist)
+//   B. blind cladistics: exact unrooted sankoff_consonants tree search (N <= 6; NJ fallback N >= 7) + midpoint rooting
+//      (+ UPGMA comparison), seeded bootstrap (B, seed) with rooted-clade support
+//   C. two-pass Dollo+EB (emp_sub_all) + split_indel_cap BLW-Sankoff (alpha, R_max) on the blind tree,
+//      plus a sym_flat baseline
+//   D. branch-mapped sound changes on every edge of the blind tree
+//
+// Conventions reused unchanged from Steps 18a-23a: GAP '\u2205', feature segDist, ALIGN_GAP 0.5, parameterized
+// directional cost (makeParamCost), Laplace-shrunk directional skew with kappa=10, universal Dollo indel prior
+// (del=0.6, ins=1.0), NNLS branch lengths + split_indel_cap sibling-ratio cap.
+//
+// Node: require('./live-comparative.js'); browser: globalThis.SprachbaumLiveComparative. No require() inside.
+// CLI (Node only): node real/live-comparative.js   (prints a short demo on the Romance preset)
+(function (root) {
+  const GAP = '\u2205';
+  const VERSION = '24b';
+  const ALIGN_GAP = 0.5;
+  const DEFAULTS = { bootstrap: 100, seed: 24024, alpha: 1.0, rMax: 1.5, kappa: 10 };
+  const DOLLO = { del: 0.6, ins: 1.0 };
+  const DIR = { base: 0.3, d: 0.15, floor: 0.1 };
+  const OBS = new Set(['stop', 'affr', 'fric']);
+  const SON = new Set(['glide', 'lat', 'rhot']);
+  const FRONT = { back: 0, central: 1, front: 2 };
+  const RANK = { stop: 3, affr: 2, fric: 1 };
+  const EPS = 0.25, MIN_EDGE = 0.01, ROOT_CLAMP = 0.10;
+  const SUB_AXES = ['voice', 'lenit', 'sonor', 'palat', 'vlen', 'vfront', 'schwa'];
+  const AXES = ['indel'].concat(SUB_AXES);
+
+  const r3 = (x) => (typeof x === 'number' ? Math.round(x * 1e3) / 1e3 : x);
+  const r4 = (x) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : x);
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+
+  // ================================================================ IPA feature table
+  // Base table = engine.js SEG (copied, engine.js is NOT modified) + the local extensions of the
+  // Polynesian / Uralic / Semitic benches + further common IPA segments for user wordlists.
+  const C = (place, manner, voice, extra) => Object.assign({ type: 'C', place, manner, voice }, extra || {});
+  const V = (height, back, round, long) => ({ type: 'V', height, back, round, long: !!long });
+  const SEG = {
+    p: C('lab', 'stop', false), b: C('lab', 'stop', true), t: C('alv', 'stop', false), d: C('alv', 'stop', true),
+    k: C('vel', 'stop', false), g: C('vel', 'stop', true), f: C('lab', 'fric', false), v: C('lab', 'fric', true),
+    '\u03b8': C('dent', 'fric', false), '\u00f0': C('dent', 'fric', true), s: C('alv', 'fric', false), z: C('alv', 'fric', true),
+    '\u0283': C('pal', 'fric', false), '\u0292': C('pal', 'fric', true), x: C('vel', 'fric', false), '\u0263': C('vel', 'fric', true),
+    h: C('glot', 'fric', false), ts: C('alv', 'affr', false), dz: C('alv', 'affr', true),
+    't\u0283': C('pal', 'affr', false), 'd\u0292': C('pal', 'affr', true),
+    m: C('lab', 'nasal', true), n: C('alv', 'nasal', true), '\u0272': C('pal', 'nasal', true), '\u014b': C('vel', 'nasal', true),
+    l: C('alv', 'lat', true), r: C('alv', 'rhot', true), j: C('pal', 'glide', true), w: C('lab', 'glide', true),
+    i: V('high', 'front', false), y: V('high', 'front', true), u: V('high', 'back', true),
+    e: V('mid', 'front', false), '\u00f8': V('mid', 'front', true), o: V('mid', 'back', true),
+    '\u0259': V('mid', 'central', false), a: V('low', 'central', false),
+    'a\u02d0': V('low', 'central', false, true), 'e\u02d0': V('mid', 'front', false, true), 'i\u02d0': V('high', 'front', false, true),
+    'o\u02d0': V('mid', 'back', true, true), 'u\u02d0': V('high', 'back', true, true),
+    ai: { type: 'V', diph: true, parts: ['a', 'i'] }, au: { type: 'V', diph: true, parts: ['a', 'u'] },
+    ei: { type: 'V', diph: true, parts: ['e', 'i'] }, ou: { type: 'V', diph: true, parts: ['o', 'u'] },
+    // local extensions of earlier steps
+    '\u0294': C('glot', 'stop', false),
+    '\u00e6': V('low', 'front', false), '\u00e6\u02d0': V('low', 'front', false, true),
+    'y\u02d0': V('high', 'front', true, true), '\u00f8\u02d0': V('mid', 'front', true, true),
+    '\u0264': V('mid', 'back', false), '\u0268': V('high', 'central', false), '\u0252': V('low', 'back', true),
+    '\u025b': V('mid', 'front', false), '\u0255': C('pal', 'fric', false), 't\u0255': C('pal', 'affr', false),
+    '\u025f': C('pal', 'stop', true), '\u028e': C('pal', 'lat', true), 'd\u0291': C('pal', 'affr', true),
+    q: C('uvul', 'stop', false), '\u0127': C('phar', 'fric', false), '\u0295': C('phar', 'fric', true),
+    '\u026c': C('alv', 'fric', false), 't\u02bc': C('alv', 'stop', false), 's\u02bc': C('alv', 'fric', false),
+    // further common IPA segments (user wordlists, Germanic, etc.)
+    '\u0251': V('low', 'back', false), '\u0254': V('mid', 'back', true), '\u028a': V('high', 'back', true),
+    '\u026a': V('high', 'front', false), '\u028f': V('high', 'front', true), '\u028c': V('mid', 'back', false),
+    '\u0250': V('low', 'central', false), '\u025c': V('mid', 'central', false), '\u0275': V('mid', 'central', true),
+    '\u0258': V('mid', 'central', false), '\u0276': V('low', 'front', true), '\u0153': V('mid', 'front', true),
+    '\u0289': V('high', 'central', true), '\u026f': V('high', 'back', false), '\u025e': V('mid', 'central', true),
+    '\u027e': C('alv', 'rhot', true), '\u0279': C('alv', 'rhot', true), '\u0281': C('uvul', 'rhot', true),
+    '\u0280': C('uvul', 'rhot', true), '\u027d': C('rflx', 'rhot', true), '\u027b': C('rflx', 'rhot', true),
+    '\u03b2': C('lab', 'fric', true), '\u0278': C('lab', 'fric', false), '\u028b': C('lab', 'glide', true),
+    '\u028d': C('lab', 'glide', false), '\u0265': C('pal', 'glide', true), '\u029d': C('pal', 'fric', true),
+    '\u00e7': C('pal', 'fric', false), '\u03c7': C('uvul', 'fric', false), '\u0282': C('rflx', 'fric', false),
+    '\u0290': C('rflx', 'fric', true), '\u026e': C('alv', 'fric', true), '\u0266': C('glot', 'fric', true),
+    '\u0261': C('vel', 'stop', true), '\u0262': C('uvul', 'stop', true), '\u0256': C('rflx', 'stop', true),
+    '\u0288': C('rflx', 'stop', false), c: C('pal', 'stop', false),
+    '\u0273': C('rflx', 'nasal', true), '\u0271': C('lab', 'nasal', true),
+    '\u0274': C('uvul', 'nasal', true), '\u026d': C('rflx', 'lat', true), '\u029f': C('vel', 'lat', true),
+    '\u01c0': C('dent', 'stop', false),
+    '\u02a7': C('pal', 'affr', false), '\u02a4': C('pal', 'affr', true),
+    '\u02a6': C('alv', 'affr', false), '\u02a3': C('alv', 'affr', true),
+    'pf': C('lab', 'affr', false), 'bv': C('lab', 'affr', true), 'kx': C('vel', 'affr', false),
+  };
+
+  // heuristic fallback for symbols not in the table
+  const CONS_PLACE = {
+    p: 'lab', b: 'lab', '\u03b2': 'lab', '\u0278': 'lab', f: 'lab', v: 'lab', m: 'lab', w: 'lab', '\u028b': 'lab', '\u0271': 'lab',
+    '\u03b8': 'dent', '\u00f0': 'dent', t: 'alv', d: 'alv', s: 'alv', z: 'alv', n: 'alv', l: 'alv', r: 'alv', '\u027e': 'alv',
+    '\u0283': 'pal', '\u0292': 'pal', '\u0255': 'pal', '\u0291': 'pal', '\u0272': 'pal', '\u028e': 'pal', j: 'pal', c: 'pal', '\u025f': 'pal',
+    '\u0282': 'rflx', '\u0290': 'rflx', '\u0288': 'rflx', '\u0256': 'rflx', '\u0273': 'rflx',
+    k: 'vel', g: 'vel', '\u0261': 'vel', x: 'vel', '\u0263': 'vel', '\u014b': 'vel',
+    q: 'uvul', '\u0262': 'uvul', '\u03c7': 'uvul', '\u0281': 'uvul', '\u0274': 'uvul',
+    '\u0127': 'phar', '\u0295': 'phar', h: 'glot', '\u0294': 'glot', '\u0266': 'glot',
+  };
+  const CONS_MANNER = {
+    p: 'stop', b: 'stop', t: 'stop', d: 'stop', k: 'stop', g: 'stop', '\u0261': 'stop', q: 'stop', '\u0262': 'stop',
+    '\u0294': 'stop', c: 'stop', '\u025f': 'stop', '\u0288': 'stop', '\u0256': 'stop',
+    '\u03b2': 'fric', '\u0278': 'fric', f: 'fric', v: 'fric', '\u03b8': 'fric', '\u00f0': 'fric', s: 'fric', z: 'fric',
+    '\u0283': 'fric', '\u0292': 'fric', '\u0255': 'fric', '\u0291': 'fric', x: 'fric', '\u0263': 'fric', h: 'fric', '\u0127': 'fric',
+    '\u0295': 'fric', '\u03c7': 'fric', '\u0282': 'fric', '\u0290': 'fric', '\u0266': 'fric',
+    m: 'nasal', n: 'nasal', '\u0272': 'nasal', '\u014b': 'nasal', '\u0271': 'nasal', '\u0273': 'nasal', '\u0274': 'nasal',
+    l: 'lat', '\u028e': 'lat', r: 'rhot', '\u027e': 'rhot', '\u0279': 'rhot', '\u0281': 'rhot', '\u0280': 'rhot',
+    w: 'glide', j: 'glide', '\u028b': 'glide',
+  };
+  const VOICELESS = new Set(['p', 't', 'k', 'q', 'c', '\u0288', 'f', '\u0278', '\u03b8', 's', '\u0283', '\u0255', 'x', '\u03c7', 'h', '\u0127', '\u0294', '\u0282']);
+  const VOWEL_CHARS = new Set([...'aeiouy', '\u00e6', '\u0251', '\u0252', '\u0254', '\u0259', '\u025a', '\u025b', '\u025c', '\u025e', '\u0258',
+    '\u0250', '\u0264', '\u0268', '\u026a', '\u026f', '\u0275', '\u0276', '\u0289', '\u028a', '\u028c', '\u028f', '\u0153', '\u00f8', '\u00f5', '\u00e3', '\u1ebd']);
+
+  function heuristicFeat(sym) {
+    const chars = [...sym];
+    const base = chars[0];
+    const mods = chars.slice(1).join('');
+    if (VOWEL_CHARS.has(base) && !CONS_MANNER[base]) {
+      const ref = SEG[base] || SEG[base.normalize('NFD')[0]] || null;
+      const f = ref && ref.type === 'V' ? Object.assign({}, ref) : V('mid', 'central', false);
+      f.long = /\u02d0|:/.test(mods);
+      delete f.diph; delete f.parts;
+      return f;
+    }
+    if (CONS_MANNER[base]) {
+      let manner = CONS_MANNER[base];
+      let voice = !VOICELESS.has(base);
+      if (/\u0325|\u030a|\u0325/.test(mods)) voice = false;
+      if (/\u032c/.test(mods)) voice = true;
+      return C(CONS_PLACE[base] || 'alv', manner, voice);
+    }
+    return null;
+  }
+
+  // Symbols with length marks / aspiration / devoicing etc.: derive from the base symbol if it is known.
+  function derivedFeat(sym) {
+    const chars = [...sym];
+    if (chars.length < 2) return null;
+    const mods = [];
+    let base = '';
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      if (i > 0 && (MODIFIERS.has(ch) || COMBINING(ch))) mods.push(ch); else base += ch;
+    }
+    if (!mods.length || !base.length) return null;
+    const b = SEG[base];
+    if (!b) return null;
+    const f = Object.assign({}, b);
+    if (mods.includes('\u02d0') || mods.includes('\u02d1')) f.long = true;
+    if (b.type === 'C') {
+      if (mods.includes('\u0325') || mods.includes('\u030a')) f.voice = false;
+      if (mods.includes('\u032c')) f.voice = true;
+      if (mods.includes('\u02b0')) f.aspirated = true;
+      if (mods.includes('\u02b7')) f.labialized = true;
+      if (mods.includes('\u02b2')) f.palatalized = true;
+    }
+    f.derived = true;
+    return f;
+  }
+
+  // Feature lookup with cache + unknown-symbol bookkeeping
+  function makeFeatLookup(warnings) {
+    const cache = new Map();
+    const unknown = new Set();
+    function feat(s) {
+      if (s === GAP || s === null || s === undefined) return null;
+      if (cache.has(s)) return cache.get(s);
+      let f = SEG[s] || null;
+      if (!f) f = derivedFeat(s);
+      if (!f) {
+        f = heuristicFeat(s);
+        if (!f) {
+          f = { type: 'C', place: 'alv', manner: 'stop', voice: false, unknown: true };
+        }
+        if (!unknown.has(s)) {
+          unknown.add(s);
+          warnings.push('unknown IPA symbol ' + JSON.stringify(s) + ' (U+' + [...s].map((ch) => ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join(' U+') + '): '
+            + (f.unknown ? 'treated as generic voiceless consonant' : 'features guessed heuristically'));
+        }
+      }
+      cache.set(s, f);
+      return f;
+    }
+    return { feat, unknown };
+  }
+
+  // ================================================================ tokenizer
+  const TIE = /[\u0361\u035c]/g;
+  const STRESS = /[\u02c8\u02cc\u0301\u0300\u0302\u0303\u0308\u030b\u0304\u0325\u0329\u032f]/g; // stress, accents, syllabicity marks
+  const SKIP = /[\s.\-\u2010\u2011_()\[\]\/,;|<>{}\u00ab\u00bb"'\u2019\u2020\u0361\u035c\u200b]/;
+  const AFFR_SECOND = { t: ['\u0283', 's', '\u0255', '\u0282', '\u0255'], d: ['\u0292', 'z', '\u0291', '\u0290'], p: ['f', '\u0278'], b: ['v', '\u03b2'], k: ['x'], g: ['\u0263', '\u0263'] };
+  const MODIFIERS = new Set(['\u02d0', '\u02d1', '\u02b0', '\u02b7', '\u02b2', '\u02e0', '\u02e4', '\u02bc', '\u02be', '\u02bf', '\u0325', '\u032c',
+    '\u0329', '\u0303', '\u031a', '\u031f', '\u0320', '\u031d', '\u031e', '\u0318', '\u0319', '\u0334', '\u0330', '\u0324', '\u033c', '\u032a', '\u033a',
+    '\u031c', '\u0339', '\u02de', '\u02e1', '\u207f', '\u02e2', '\u02e3', '\u1d4a', '\u1d9c', '\u1da0']);
+  const COMBINING = (ch) => { const c = ch.codePointAt(0); return (c >= 0x0300 && c <= 0x036f) || (c >= 0x1ab0 && c <= 0x1aff) || (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0xfe20 && c <= 0xfe2f); };
+
+  function normalizeForm(str) {
+    let s = String(str).normalize('NFC');
+    s = s.replace(/^\s*\*+/, '');
+    s = s.replace(TIE, '');
+    // decompose only accents so that e.g. 'á' -> 'a' + acute, while 'ː' and precomposed letters stay intact
+    s = s.normalize('NFD').replace(/[\u0301\u0300\u0302\u030b\u030f\u030c]/g, '').normalize('NFC');
+    s = s.replace(/[\u02c8\u02cc]/g, '');
+    s = s.replace(/:/g, '\u02d0');
+    s = s.replace(/[\u02b9\u2019']/g, '\u02bc');
+    return s;
+  }
+
+  function tokenizeContiguous(s) {
+    const chars = [...s];
+    const out = [];
+    let i = 0;
+    while (i < chars.length) {
+      const ch = chars[i];
+      if (SKIP.test(ch) || ch === '\u00b7') { i++; continue; }
+      let tok = ch;
+      i++;
+      // affricate: t + ʃ/s/ɕ ... possibly with length
+      const nx = chars[i];
+      if (nx && AFFR_SECOND[ch] && AFFR_SECOND[ch].includes(nx)) { tok += nx; i++; }
+      // trailing modifiers (length, aspiration, labialization, ejectives, combining diacritics)
+      while (i < chars.length) {
+        const m = chars[i];
+        if (m === '\u02d0' || m === '\u02d1') { tok += '\u02d0'; i++; continue; }
+        if (MODIFIERS.has(m) || COMBINING(m)) { tok += m; i++; continue; }
+        break;
+      }
+      out.push(tok.replace(/\u02d1/g, '\u02d0'));
+    }
+    return out;
+  }
+
+  function tokenizeForm(str) {
+    if (Array.isArray(str)) return str.map((x) => normalizeForm(x)).filter((x) => x.length);
+    if (str === null || str === undefined) return [];
+    const s = normalizeForm(str);
+    if (/\s/.test(s.trim())) {
+      return s.trim().split(/\s+/).map((t) => t.replace(TIE, '')).filter((t) => t.length && !/^[.\-\u2010]$/.test(t));
+    }
+    return tokenizeContiguous(s.trim());
+  }
+
+  // ================================================================ parseWordlist
+  function splitLine(line, delim) {
+    const out = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q;
+      } else if (ch === delim && !q) { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out.map((x) => x.trim());
+  }
+
+  function detectDelim(line) {
+    if (line.includes('\t')) return '\t';
+    if (line.includes('|')) return '|';
+    if (line.includes(',')) return ',';
+    if (line.includes(';')) return ';';
+    return null;
+  }
+
+  const MISSING = new Set(['', '-', '\u2013', '\u2014', '?', 'NA', 'N/A', 'na', 'n/a', '\u2205', 'null', 'NULL']);
+  const isGoldName = (h) => /^(proto|gold)\b|^(proto|gold)[-_ ]|^\*/i.test(h.trim()) || /^(proto|gold)$/i.test(h.trim());
+
+  function parseWordlist(text) {
+    if (typeof text !== 'string') throw new Error('parseWordlist: expected a string (CSV, TSV or pipe-delimited table)');
+    const warnings = [];
+    const lines = text.replace(/^\ufeff/, '').split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => l.length && !l.startsWith('#'));
+    if (!lines.length) throw new Error('parseWordlist: empty wordlist (no header row)');
+    let delim = detectDelim(lines[0]);
+    const stripOuterPipes = (cells) => {
+      if (delim !== '|') return cells;
+      const c = cells.slice();
+      if (c.length && c[0] === '') c.shift();
+      if (c.length && c[c.length - 1] === '') c.pop();
+      return c;
+    };
+    let header = delim ? stripOuterPipes(splitLine(lines[0], delim)) : lines[0].trim().split(/\s{2,}/);
+    if (!delim && header.length < 2) throw new Error('parseWordlist: cannot detect a delimiter (use comma, tab or pipe) in header: ' + lines[0]);
+    if (header.length < 2) throw new Error('parseWordlist: header needs a gloss column and language columns');
+
+    const langCols = [], goldCols = [];
+    for (let c = 1; c < header.length; c++) {
+      const h = header[c];
+      if (!h.length) continue;
+      if (isGoldName(h)) goldCols.push(c); else langCols.push(c);
+    }
+    if (langCols.length < 3 || langCols.length > 8) {
+      throw new Error('parseWordlist: need 3..8 language columns, found ' + langCols.length + ' (' + langCols.map((c) => header[c]).join(', ') + ')');
+    }
+    const langs = langCols.map((c) => header[c]);
+    if (new Set(langs).size !== langs.length) throw new Error('parseWordlist: duplicate language column names');
+    const goldNames = goldCols.map((c) => header[c]);
+
+    const words = [];
+    const hiddenGold = {};
+    const seen = new Set();
+    for (let li = 1; li < lines.length; li++) {
+      const cells = delim ? stripOuterPipes(splitLine(lines[li], delim)) : lines[li].trim().split(/\s{2,}/);
+      let gloss = (cells[0] || '').trim();
+      if (!gloss.length) { warnings.push('row ' + (li + 1) + ': empty gloss, skipped'); continue; }
+      if (seen.has(gloss)) {
+        let k = 2; while (seen.has(gloss + '#' + k)) k++;
+        warnings.push('duplicate gloss ' + JSON.stringify(gloss) + ' renamed to ' + JSON.stringify(gloss + '#' + k));
+        gloss = gloss + '#' + k;
+      }
+      const forms = {};
+      let present = 0;
+      for (let m = 0; m < langCols.length; m++) {
+        const raw = (cells[langCols[m]] === undefined ? '' : cells[langCols[m]]).trim();
+        if (MISSING.has(raw)) continue;
+        const toks = tokenizeForm(raw);
+        if (!toks.length) continue;
+        forms[langs[m]] = toks;
+        present++;
+      }
+      if (goldCols.length) {
+        const g = (cells[goldCols[0]] === undefined ? '' : cells[goldCols[0]]).trim();
+        if (!MISSING.has(g)) hiddenGold[gloss] = tokenizeForm(g);
+      }
+      if (present < 2) { warnings.push('row ' + JSON.stringify(gloss) + ': fewer than 2 daughter forms, skipped'); continue; }
+      seen.add(gloss);
+      words.push({ gloss, forms });
+    }
+    if (!words.length) throw new Error('parseWordlist: no usable cognate rows (each needs >= 2 daughter forms)');
+    return {
+      langs, words, hiddenGold, goldColumns: goldNames, warnings,
+      format: delim === '\t' ? 'tsv' : delim === '|' ? 'pipe' : delim === ';' ? 'semicolon' : delim === ',' ? 'csv' : 'spaces',
+    };
+  }
+
+  // Normalize any accepted input into { langs, words, hiddenGold, warnings }
+  function normalizeInput(input) {
+    if (typeof input === 'string') return parseWordlist(input);
+    if (!input || typeof input !== 'object') throw new Error('analyzeFamily: input must be a CSV/TSV string or { langs, words }');
+    const warnings = (input.warnings || []).slice();
+    let langs = Array.isArray(input.langs) ? input.langs.slice() : null;
+    const hiddenGold = {};
+    if (input.hiddenGold && typeof input.hiddenGold === 'object') {
+      for (const [g, v] of Object.entries(input.hiddenGold)) hiddenGold[g] = tokenizeForm(v);
+    }
+    const srcWords = Array.isArray(input.words) ? input.words : null;
+    if (!srcWords) throw new Error('analyzeFamily: input.words must be an array');
+    if (!langs) {
+      const set = [];
+      for (const w of srcWords) for (const k of Object.keys(w.forms || {})) if (!set.includes(k)) set.push(k);
+      langs = set;
+    }
+    const goldLangs = langs.filter((k) => isGoldName(k));
+    langs = langs.filter((k) => !isGoldName(k));
+    if (langs.length < 3 || langs.length > 8) throw new Error('analyzeFamily: need 3..8 languages, found ' + langs.length);
+    const words = [];
+    const seen = new Set();
+    srcWords.forEach((w, wi) => {
+      let gloss = String(w.gloss !== undefined ? w.gloss : (w.id !== undefined ? w.id : 'w' + (wi + 1)));
+      if (seen.has(gloss)) { let k = 2; while (seen.has(gloss + '#' + k)) k++; gloss = gloss + '#' + k; }
+      const forms = {};
+      let present = 0;
+      for (const k of langs) {
+        const v = w.forms ? w.forms[k] : undefined;
+        if (v === undefined || v === null) continue;
+        if (!Array.isArray(v) && MISSING.has(String(v).trim())) continue;
+        const toks = tokenizeForm(v);
+        if (!toks.length) continue;
+        forms[k] = toks; present++;
+      }
+      for (const g of goldLangs) {
+        const v = w.forms ? w.forms[g] : undefined;
+        if (v !== undefined && v !== null && hiddenGold[gloss] === undefined) hiddenGold[gloss] = tokenizeForm(v);
+      }
+      if (present < 2) { warnings.push('cognate ' + JSON.stringify(gloss) + ': fewer than 2 daughter forms, skipped'); return; }
+      seen.add(gloss);
+      words.push({ gloss, forms });
+    });
+    if (!words.length) throw new Error('analyzeFamily: no usable cognates (each needs >= 2 daughter forms)');
+    return { langs, words, hiddenGold, warnings };
+  }
+
+  // ================================================================ segment distance & alignment
+  function makeSegDist(feat) {
+    function segDist(a, b) {
+      if (a === b) return 0;
+      const A = feat(a), B = feat(b);
+      if (!A || !B) return 1;
+      if (A.type !== B.type) return 1.2;
+      if (A.type === 'V') {
+        if (A.diph || B.diph) {
+          const pa = A.diph ? A.parts : [a, a], pb = B.diph ? B.parts : [b, b];
+          return Math.min(0.8, 0.12 + 0.5 * (segDist(pa[0], pb[0]) + segDist(pa[1], pb[1])));
+        }
+        if (a === '\u0259' || b === '\u0259') return 0.3;
+        return Math.min(0.8, (A.height !== B.height ? 0.2 : 0) + (A.back !== B.back ? 0.15 : 0) + (A.round !== B.round ? 0.1 : 0) + (A.long !== B.long ? 0.1 : 0));
+      }
+      let d = 0;
+      if (A.place !== B.place) d += (A.place === 'glot' || B.place === 'glot') ? 0.2 : 0.25;
+      if (A.manner !== B.manner) d += OBS.has(A.manner) && OBS.has(B.manner) ? 0.15 : 0.35;
+      if (A.voice !== B.voice) d += 0.1;
+      return Math.min(0.9, d);
+    }
+    return segDist;
+  }
+
+  function dp(xs, ys, sub, gapX, gapY) {
+    const n = xs.length, m = ys.length;
+    const D = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+    for (let i = 1; i <= n; i++) D[i][0] = D[i - 1][0] + gapX(xs[i - 1]);
+    for (let j = 1; j <= m; j++) D[0][j] = D[0][j - 1] + gapY(ys[j - 1]);
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+      D[i][j] = Math.min(D[i - 1][j - 1] + sub(xs[i - 1], ys[j - 1]), D[i - 1][j] + gapX(xs[i - 1]), D[i][j - 1] + gapY(ys[j - 1]));
+    }
+    const pairs = []; let i = n, j = m; const eq = (a, b) => Math.abs(a - b) < 1e-9;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && eq(D[i][j], D[i - 1][j - 1] + sub(xs[i - 1], ys[j - 1]))) { pairs.push([i - 1, j - 1]); i--; j--; }
+      else if (i > 0 && (j === 0 || eq(D[i][j], D[i - 1][j] + gapX(xs[i - 1])))) { pairs.push([i - 1, null]); i--; }
+      else { pairs.push([null, j - 1]); j--; }
+    }
+    return { cost: D[n][m], pairs: pairs.reverse() };
+  }
+
+  // Progressive multiple alignment of present forms (same algorithm as Steps 19a/20a multiAlign).
+  // Returns columns: arrays of length forms.length with null = gap.
+  function multiAlign(forms, segDist, wordDist) {
+    const n = forms.length;
+    const sumD = forms.map((a) => forms.reduce((s, b) => s + wordDist(a, b), 0));
+    const order = forms.map((_, i) => i).sort((a, b) => sumD[a] - sumD[b] || a - b);
+    const med = order[0];
+    const rest = order.slice(1).sort((a, b) => wordDist(forms[med], forms[a]) - wordDist(forms[med], forms[b]) || a - b);
+    let cols = forms[med].map((s) => { const c = new Array(n).fill(null); c[med] = s; return c; });
+    const colCost = (col, s) => { let t = 0, k = 0; for (const x of col) { if (x === null) continue; t += segDist(x, s); k++; } return k ? t / k : ALIGN_GAP; };
+    for (const w of rest) {
+      const { pairs } = dp(cols, forms[w], colCost, () => ALIGN_GAP, () => ALIGN_GAP);
+      cols = pairs.map(([ci, si]) => { const c = ci === null ? new Array(n).fill(null) : cols[ci].slice(); if (si !== null) c[w] = forms[w][si]; return c; });
+    }
+    return cols;
+  }
+
+  // ================================================================ tree helpers (unrooted binary trees)
+  // Unrooted tree: { adj: {id: [ids]}, len: { 'a|b': length }, leafName: {id: name} }
+  const ek = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+
+  function njUnrooted(labels, D) {
+    const n = labels.length;
+    const adj = {}, len = {}, leafName = {};
+    let nextId = n;
+    let nodes = [];
+    for (let i = 0; i < n; i++) { adj[i] = []; leafName[i] = labels[i]; nodes.push(i); }
+    let d = {};
+    for (let i = 0; i < n; i++) { d[i] = {}; for (let j = 0; j < n; j++) d[i][j] = D[i][j]; }
+    const link = (a, b, l) => { adj[a].push(b); adj[b].push(a); len[ek(a, b)] = Math.max(0, l); };
+    while (nodes.length > 2) {
+      const m = nodes.length;
+      if (m === 3) {
+        const [a, b, c] = nodes;
+        const u = nextId++; adj[u] = [];
+        link(u, a, 0.5 * (d[a][b] + d[a][c] - d[b][c]));
+        link(u, b, 0.5 * (d[a][b] + d[b][c] - d[a][c]));
+        link(u, c, 0.5 * (d[a][c] + d[b][c] - d[a][b]));
+        break;
+      }
+      const r = {};
+      for (const i of nodes) r[i] = nodes.reduce((s, k) => s + (k === i ? 0 : d[i][k]), 0);
+      let bi = nodes[0], bj = nodes[1], bq = Infinity;
+      for (let x = 0; x < m; x++) for (let y = x + 1; y < m; y++) {
+        const i = nodes[x], j = nodes[y];
+        const q = (m - 2) * d[i][j] - r[i] - r[j];
+        if (q < bq - 1e-12) { bq = q; bi = i; bj = j; }
+      }
+      const u = nextId++; adj[u] = [];
+      const li = 0.5 * d[bi][bj] + (r[bi] - r[bj]) / (2 * (m - 2));
+      const lj = d[bi][bj] - li;
+      link(u, bi, li); link(u, bj, lj);
+      const nd = {};
+      for (const k of nodes) if (k !== bi && k !== bj) nd[k] = 0.5 * (d[bi][k] + d[bj][k] - d[bi][bj]);
+      nodes = nodes.filter((k) => k !== bi && k !== bj);
+      d[u] = { [u]: 0 };
+      for (const k of nodes) { d[u][k] = nd[k]; d[k][u] = nd[k]; }
+      nodes.push(u);
+    }
+    if (nodes.length === 2) link(nodes[0], nodes[1], d[nodes[0]][nodes[1]]);
+    return { adj, len, leafName, n };
+  }
+
+  function upgmaUnrooted(labels, D) {
+    const n = labels.length;
+    const adj = {}, len = {}, leafName = {}, height = {}, size = {};
+    let nextId = n;
+    let nodes = [];
+    for (let i = 0; i < n; i++) { adj[i] = []; leafName[i] = labels[i]; nodes.push(i); height[i] = 0; size[i] = 1; }
+    let d = {};
+    for (let i = 0; i < n; i++) { d[i] = {}; for (let j = 0; j < n; j++) d[i][j] = D[i][j]; }
+    const link = (a, b, l) => { adj[a].push(b); adj[b].push(a); len[ek(a, b)] = Math.max(0, l); };
+    while (nodes.length > 2) {
+      let bi = nodes[0], bj = nodes[1], bd = Infinity;
+      for (let x = 0; x < nodes.length; x++) for (let y = x + 1; y < nodes.length; y++) {
+        const v = d[nodes[x]][nodes[y]];
+        if (v < bd - 1e-12) { bd = v; bi = nodes[x]; bj = nodes[y]; }
+      }
+      const u = nextId++; adj[u] = [];
+      height[u] = bd / 2; size[u] = size[bi] + size[bj];
+      link(u, bi, height[u] - height[bi]); link(u, bj, height[u] - height[bj]);
+      const rest = nodes.filter((k) => k !== bi && k !== bj);
+      d[u] = { [u]: 0 };
+      for (const k of rest) { const v = (d[bi][k] * size[bi] + d[bj][k] * size[bj]) / (size[bi] + size[bj]); d[u][k] = v; d[k][u] = v; }
+      nodes = rest.concat([u]);
+    }
+    // root at the midpoint of the final join: both subtrees get half of the joining distance
+    const [a, b] = nodes;
+    const u = nextId++; adj[u] = [];
+    const dj = d[a][b] / 2;
+    link(u, a, dj - height[a]); link(u, b, dj - height[b]);
+    return { adj, len, leafName, n, upgmaRoot: u };
+  }
+
+  function leavesUnder(T, v, from) {
+    if (v < T.n) return [T.leafName[v]];
+    const out = [];
+    for (const u of T.adj[v]) if (u !== from) out.push(...leavesUnder(T, u, v));
+    return out;
+  }
+
+  function pathBetween(T, src, dst) {
+    const prev = { [src]: -1 };
+    const q = [src];
+    while (q.length) {
+      const u = q.shift();
+      if (u === dst) break;
+      for (const v of T.adj[u]) if (prev[v] === undefined) { prev[v] = u; q.push(v); }
+    }
+    const p = []; let cur = dst;
+    while (cur !== -1) { p.push(cur); cur = prev[cur]; }
+    return p.reverse();
+  }
+
+  // Deterministic ordering of children: by smallest leaf label (language input order), then by clade string.
+  function orderKey(labels, langRank) {
+    return labels.slice().sort((a, b) => langRank[a] - langRank[b])[0];
+  }
+
+  // Midpoint rooting of an unrooted tree with edge lengths. Root is always placed ON an edge -> binary rooted tree.
+  function midpointRoot(T, langRank) {
+    const leafIds = [];
+    for (let i = 0; i < T.n; i++) leafIds.push(i);
+    let best = null;
+    for (let x = 0; x < leafIds.length; x++) for (let y = x + 1; y < leafIds.length; y++) {
+      const p = pathBetween(T, leafIds[x], leafIds[y]);
+      let dd = 0;
+      for (let i = 1; i < p.length; i++) dd += T.len[ek(p[i - 1], p[i])];
+      if (!best || dd > best.d + 1e-12) best = { d: dd, p };
+    }
+    const half = best.d / 2;
+    let acc = 0, a = best.p[0], b = best.p[1], into = 0;
+    for (let i = 1; i < best.p.length; i++) {
+      const e = T.len[ek(best.p[i - 1], best.p[i])];
+      if (acc + e >= half - 1e-12 || i === best.p.length - 1) { a = best.p[i - 1]; b = best.p[i]; into = half - acc; break; }
+      acc += e;
+    }
+    const eLen = T.len[ek(a, b)];
+    into = Math.max(0, Math.min(eLen, into));
+    return rootOnEdge(T, a, b, into, eLen - into, langRank);
+  }
+
+  // Build a rooted tree { name, kids, len } ; 'side a' gets root branch lenA.
+  function rootOnEdge(T, a, b, lenA, lenB, langRank) {
+    let counter = 0;
+    const build = (v, from) => {
+      if (v < T.n) return T.leafName[v];
+      const kids = T.adj[v].filter((u) => u !== from).map((u) => ({ node: build(u, v), len: T.len[ek(v, u)] }));
+      kids.sort((p, q) => langRank[firstLeaf(p.node)] - langRank[firstLeaf(q.node)]);
+      return { kids };
+    };
+    const firstLeaf = (nd) => {
+      if (typeof nd === 'string') return nd;
+      return nd.kids.map((k) => firstLeaf(k.node)).sort((x, y) => langRank[x] - langRank[y])[0];
+    };
+    const sideA = { node: build(a, b), len: lenA };
+    const sideB = { node: build(b, a), len: lenB };
+    const sides = [sideA, sideB].sort((p, q) => langRank[firstLeaf(p.node)] - langRank[firstLeaf(q.node)]);
+    // name internal nodes in preorder
+    const nameRec = (nd) => {
+      if (typeof nd === 'string') return nd;
+      const kids = nd.kids.map((k) => ({ node: nameRec(k.node), len: k.len }));
+      return { name: 'N' + (++counter), kids };
+    };
+    const rootKids = sides.map((s) => ({ node: nameRec(s.node), len: s.len }));
+    return { name: 'Root', kids: rootKids };
+  }
+
+  // Convert { node, len } wrappers into plain tree: internal node = { name, kids: [...] }, leaf = string.
+  function plainTree(t) {
+    const conv = (k) => (typeof k.node === 'string' ? k.node : { name: k.node.name, kids: k.node.kids.map(conv) });
+    return { name: t.name, kids: t.kids.map(conv) };
+  }
+  function edgeLenMap(t) {
+    const out = {};
+    const walk = (n) => {
+      for (const k of n.kids) {
+        const key = typeof k.node === 'string' ? k.node : k.node.name;
+        out[n.name + '->' + key] = k.len;
+        if (typeof k.node !== 'string') walk(k.node);
+      }
+    };
+    walk(t);
+    return out;
+  }
+  const keyOf = (k) => (typeof k === 'string' ? k : k.name);
+  function leavesOf(n) {
+    if (typeof n === 'string') return [n];
+    return n.kids.flatMap(leavesOf);
+  }
+  function internalNodes(tree) {
+    const out = [];
+    const walk = (n) => { if (typeof n === 'string') return; out.push(n); n.kids.forEach(walk); };
+    walk(tree);
+    return out;
+  }
+  function cladeKey(leaves, langRank) {
+    return leaves.slice().sort((a, b) => langRank[a] - langRank[b]).join('+');
+  }
+  // rooted clades: descendant sets of internal nodes with 2..n-1 leaves
+  function rootedClades(tree, langRank) {
+    const n = leavesOf(tree).length;
+    const out = [];
+    for (const nd of internalNodes(tree)) {
+      const lv = leavesOf(nd);
+      if (lv.length >= 2 && lv.length <= n - 2) out.push(cladeKey(lv, langRank));
+    }
+    return [...new Set(out)].sort();
+  }
+  function newickOf(tree, support, lens) {
+    const rec = (n, parentName) => {
+      if (typeof n === 'string') return n + (lens && parentName ? ':' + r4(lens[parentName + '->' + n] || 0) : '');
+      let s = '(' + n.kids.map((k) => rec(k, n.name)).join(',') + ')';
+      if (support && parentName !== null && support[n.name] !== undefined && support[n.name] !== null) s += support[n.name];
+      if (lens && parentName) s += ':' + r4(lens[parentName + '->' + n.name] || 0);
+      return s;
+    };
+    return rec(tree, null) + ';';
+  }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ================================================================ blind branch lengths (NNLS) on a rooted binary tree
+  // Same procedure as Step 21a estimateBlindBranchLengths: pairwise column-mismatch distances, unrooted edge
+  // lengths by deterministic coordinate descent (L >= MIN_EDGE), root split by subtree heights (clamped 10%..90%).
+  function pairwiseMismatch(cols, langs) {
+    const n = langs.length;
+    const diff = Array.from({ length: n }, () => Array(n).fill(0));
+    const both = Array.from({ length: n }, () => Array(n).fill(0));
+    for (const col of cols) {
+      for (let i = 0; i < n; i++) {
+        if (col.arr[i] === undefined) continue;
+        const si = col.arr[i] === null ? GAP : col.arr[i];
+        for (let j = i + 1; j < n; j++) {
+          if (col.arr[j] === undefined) continue;
+          const sj = col.arr[j] === null ? GAP : col.arr[j];
+          both[i][j]++; both[j][i]++;
+          if (si !== sj) { diff[i][j]++; diff[j][i]++; }
+        }
+      }
+    }
+    const D = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const d = both[i][j] > 0 ? diff[i][j] / both[i][j] : 0;
+      D[i][j] = D[j][i] = d;
+    }
+    return D;
+  }
+
+  function estimateBlindBranchLengths(tree, cols, langs) {
+    const D = pairwiseMismatch(cols, langs);
+    const langIdx = Object.fromEntries(langs.map((k, i) => [k, i]));
+    const uAdj = {};
+    const addU = (a, b) => { (uAdj[a] = uAdj[a] || []).push(b); (uAdj[b] = uAdj[b] || []).push(a); };
+    const uEdges = [];
+    const kL = tree.kids[0], kR = tree.kids[1];
+    const uL = keyOf(kL), uR = keyOf(kR);
+    addU(uL, uR);
+    uEdges.push({ id: uL + '--' + uR, a: uL, b: uR, isRootEdge: true });
+    const walkSub = (n) => {
+      if (typeof n === 'string') return;
+      for (const k of n.kids) {
+        const ck = keyOf(k);
+        addU(n.name, ck);
+        uEdges.push({ id: n.name + '->' + ck, a: n.name, b: ck, isRootEdge: false });
+        walkSub(k);
+      }
+    };
+    walkSub(kL); walkSub(kR);
+    const edgeIdx = {};
+    uEdges.forEach((e, idx) => { edgeIdx[e.a + '|' + e.b] = idx; edgeIdx[e.b + '|' + e.a] = idx; });
+    const m = uEdges.length;
+    const A = [], dVec = [];
+    const findPath = (src, dst) => {
+      const prev = { [src]: null }; const q = [src];
+      while (q.length) {
+        const u = q.shift();
+        if (u === dst) break;
+        for (const v of uAdj[u]) if (prev[v] === undefined) { prev[v] = u; q.push(v); }
+      }
+      const p = []; let cur = dst;
+      while (cur !== null) { p.push(cur); cur = prev[cur]; }
+      return p.reverse();
+    };
+    for (let i = 0; i < langs.length; i++) for (let j = i + 1; j < langs.length; j++) {
+      const path = findPath(langs[i], langs[j]);
+      const row = Array(m).fill(0);
+      for (let t = 1; t < path.length; t++) row[edgeIdx[path[t - 1] + '|' + path[t]]] = 1;
+      A.push(row); dVec.push(D[i][j]);
+    }
+    const L = Array(m).fill(0.1);
+    const colNormSq = Array(m).fill(0);
+    for (let e = 0; e < m; e++) { let s = 0; for (let rr = 0; rr < A.length; rr++) s += A[rr][e] * A[rr][e]; colNormSq[e] = s; }
+    for (let iter = 0; iter < 5000; iter++) {
+      let maxDelta = 0;
+      for (let e = 0; e < m; e++) {
+        if (colNormSq[e] === 0) continue;
+        let num = 0;
+        for (let rr = 0; rr < A.length; rr++) {
+          if (A[rr][e] === 0) continue;
+          let pred = 0;
+          for (let k = 0; k < m; k++) if (k !== e) pred += A[rr][k] * L[k];
+          num += A[rr][e] * (dVec[rr] - pred);
+        }
+        const next = Math.max(MIN_EDGE, num / colNormSq[e]);
+        const delta = Math.abs(next - L[e]);
+        if (delta > maxDelta) maxDelta = delta;
+        L[e] = next;
+      }
+      if (maxDelta < 1e-12) break;
+    }
+    const dirLen = {};
+    uEdges.forEach((e, idx) => { if (!e.isRootEdge) dirLen[e.id] = L[idx]; });
+    const meanHeight = (node) => {
+      if (typeof node === 'string') return 0;
+      const dists = [];
+      const dfs = (cur, acc) => {
+        if (typeof cur === 'string') { dists.push(acc); return; }
+        for (const k of cur.kids) dfs(k, acc + dirLen[cur.name + '->' + keyOf(k)]);
+      };
+      dfs(node, 0);
+      return dists.reduce((a, b) => a + b, 0) / dists.length;
+    };
+    const Lroot = L[0];
+    const rawRootL = 0.5 * (Lroot + meanHeight(kR) - meanHeight(kL));
+    const lenRootL = Math.max(ROOT_CLAMP * Lroot, Math.min((1 - ROOT_CLAMP) * Lroot, rawRootL));
+    dirLen[tree.name + '->' + uL] = lenRootL;
+    dirLen[tree.name + '->' + uR] = Lroot - lenRootL;
+    const allVals = Object.values(dirLen);
+    const meanLen = allVals.reduce((a, b) => a + b, 0) / allVals.length;
+    const normLen = {};
+    for (const [k, v] of Object.entries(dirLen)) normLen[k] = meanLen > 0 ? v / meanLen : 1;
+    return { dirLen, normLen, meanLen };
+  }
+
+  function capSiblingWeights(tree, rawWeights, rMax) {
+    const out = { ...rawWeights };
+    const walk = (node) => {
+      if (typeof node === 'string') return;
+      if (node.kids.length === 2) {
+        const e1 = node.name + '->' + keyOf(node.kids[0]);
+        const e2 = node.name + '->' + keyOf(node.kids[1]);
+        const w1 = out[e1], w2 = out[e2];
+        if (w1 > 0 && w2 > 0) {
+          const ratio = w1 >= w2 ? w1 / w2 : w2 / w1;
+          if (ratio > rMax) {
+            const g = Math.sqrt(w1 * w2), s = Math.sqrt(rMax);
+            if (w1 >= w2) { out[e1] = g * s; out[e2] = g / s; } else { out[e1] = g / s; out[e2] = g * s; }
+          }
+        }
+      }
+      for (const k of node.kids) walk(k);
+    };
+    walk(tree);
+    return out;
+  }
+
+  function splitIndelCapWeights(tree, blInfo, alpha, rMax) {
+    const raw = {};
+    for (const [k, nl] of Object.entries(blInfo.normLen)) raw[k] = alpha === 0 ? 1.0 : Math.pow((1 + EPS) / (nl + EPS), alpha);
+    return { subW: raw, indelW: capSiblingWeights(tree, raw, rMax) };
+  }
+
+  // ================================================================ parameterized directional cost
+  function makeParamCost(feat, segDist, opts) {
+    if (opts.flat) return (p, c) => (p === c ? 0 : 1);
+    const isPal = (s) => { const f = feat(s); return !!f && (f.place === 'pal' || f.manner === 'affr'); };
+    const w = opts.weights;
+    const delCost = 0.8 - 0.2 * (w.indel || 0);
+    const insCost = 0.8 + 0.2 * (w.indel || 0);
+    const Dd = DIR.d;
+    return function costFn(p, c, ctx) {
+      if (p === c) return 0;
+      if (c === GAP) return delCost;
+      if (p === GAP) return insCost;
+      const A = feat(p), B = feat(c);
+      if (!A || !B) return 1;
+      const vv = ctx === 'V_V';
+      let cost = DIR.base + segDist(p, c);
+      if (A.type === 'C' && B.type === 'C') {
+        if (OBS.has(A.manner) && OBS.has(B.manner)) {
+          const dV = Dd * (w.voice || 0);
+          if (dV !== 0) {
+            if (!A.voice && B.voice) cost -= vv ? 2 * dV : dV;
+            if (A.voice && !B.voice) cost += dV;
+          }
+          const dL = Dd * (w.lenit || 0);
+          if (dL !== 0) {
+            if (RANK[B.manner] < RANK[A.manner]) cost -= vv ? 2 * dL : dL;
+            if (RANK[B.manner] > RANK[A.manner]) cost += dL;
+          }
+        }
+        const dS = Dd * (w.sonor || 0);
+        if (dS !== 0) {
+          if (OBS.has(A.manner) && SON.has(B.manner)) cost -= dS;
+          if (SON.has(A.manner) && OBS.has(B.manner)) cost += dS;
+        }
+        const dP = Dd * (w.palat || 0);
+        if (dP !== 0) {
+          if (!isPal(p) && isPal(c)) cost -= dP;
+          if (isPal(p) && !isPal(c) && OBS.has(B.manner)) cost += dP;
+        }
+      }
+      if (A.type === 'V' && B.type === 'V' && !A.diph && !B.diph) {
+        const dSch = Dd * (w.schwa || 0);
+        if (dSch !== 0) { if (c === '\u0259') cost -= dSch; else if (p === '\u0259') cost += dSch; }
+        const dVl = Dd * (w.vlen || 0);
+        if (dVl !== 0) { if (A.long && !B.long) cost -= dVl; else if (!A.long && B.long) cost += dVl; }
+        const dVf = (Dd / 3) * (w.vfront || 0);
+        if (dVf !== 0) { if (FRONT[B.back] > FRONT[A.back]) cost -= dVf; else if (FRONT[B.back] < FRONT[A.back]) cost += dVf; }
+      }
+      return Math.max(DIR.floor, cost);
+    };
+  }
+  const ZERO_W = () => ({ indel: 0, voice: 0, lenit: 0, sonor: 0, palat: 0, vlen: 0, vfront: 0, schwa: 0 });
+
+  // ================================================================ split-weighted Sankoff (Step 21a2)
+  function sankoffSplitWeighted(tree, wc, cost, langs, isV, isC, subW, indelW) {
+    const cls = (j, dir) => {
+      while (j >= 0 && j < wc.length) {
+        const a = wc[j].arr.filter((x) => x !== undefined && x !== null);
+        if (a.length) { const v = a.filter(isV).length; return v * 2 >= a.length ? 'V' : 'C'; }
+        j += dir;
+      }
+      return '#';
+    };
+    const ctxs = wc.map((_, i) => {
+      const l = cls(i - 1, -1), rr = cls(i + 1, 1);
+      if (l === '#') return '#_';
+      if (rr === '#') return '_#';
+      return l + '_' + rr;
+    });
+    const edgeCost = (edgeKey, pState, cState, ctx) => {
+      if (pState === cState) return 0;
+      const wt = (pState === GAP || cState === GAP) ? indelW[edgeKey] : subW[edgeKey];
+      return wt * cost(pState, cState, ctx);
+    };
+    const out = wc.map(() => ({}));
+    wc.forEach((col, ci) => {
+      const ctx = ctxs[ci];
+      const obs = {};
+      langs.forEach((k, j) => { obs[k] = col.arr[j] === undefined ? undefined : (col.arr[j] === null ? GAP : col.arr[j]); });
+      const states = [...new Set(Object.values(obs).filter((x) => x !== undefined))].sort();
+      if (!states.includes(GAP)) states.push(GAP);
+      const down = new Map();
+      const calc = (n, parentName) => {
+        if (typeof n === 'string') {
+          const o = obs[n];
+          const eKey = parentName + '->' + n;
+          const arr = states.map((s) => (o === undefined ? 0 : edgeCost(eKey, s, o, ctx)));
+          down.set(n, arr);
+          return arr;
+        }
+        const kd = n.kids.map((k) => calc(k, n.name));
+        const arr = states.map((s) => n.kids.reduce((acc, k, ki) => {
+          const eKey = n.name + '->' + keyOf(k);
+          let best = Infinity;
+          for (let ti = 0; ti < states.length; ti++) {
+            const v = edgeCost(eKey, s, states[ti], ctx) + kd[ki][ti];
+            if (v < best) best = v;
+          }
+          return acc + best;
+        }, 0));
+        down.set(n.name, arr);
+        return arr;
+      };
+      calc(tree, null);
+      const cnt = (s) => Object.values(obs).filter((x) => x === s).length;
+      const pick = (cands, parent) => {
+        const best = Math.min(...cands.map((x) => x.v));
+        let t = cands.filter((x) => x.v < best + 1e-9);
+        if (t.length > 1 && parent !== undefined) { const sm = t.filter((x) => x.s === parent); if (sm.length) t = sm; }
+        if (t.length > 1) { const mc = Math.max(...t.map((x) => cnt(x.s))); t = t.filter((x) => cnt(x.s) === mc); }
+        if (t.length > 1) { const ng = t.filter((x) => x.s !== GAP); if (ng.length) t = ng; }
+        t.sort((a, b) => (a.s < b.s ? -1 : 1));
+        return t[0].s;
+      };
+      const rd = down.get(tree.name);
+      const rs = pick(states.map((s, i) => ({ s, v: rd[i] })));
+      out[ci][tree.name] = rs;
+      const td = (n, ps) => {
+        for (const k of n.kids) {
+          const leaf = typeof k === 'string';
+          const key = keyOf(k);
+          const eKey = n.name + '->' + key;
+          const arr = down.get(key);
+          const s = leaf && obs[k] !== undefined
+            ? obs[k]
+            : pick(states.map((t, ti) => ({ s: t, v: edgeCost(eKey, ps, t, ctx) + arr[ti] })), ps);
+          out[ci][key] = s;
+          if (!leaf) td(k, s);
+        }
+      };
+      td(tree, rs);
+    });
+    return out;
+  }
+
+  // ================================================================ blind empirical-Bayes weights (emp_sub_all)
+  function treeEdges(tree) {
+    const out = [];
+    const walk = (n) => {
+      if (typeof n === 'string') return;
+      for (const k of n.kids) { out.push([n.name, keyOf(k)]); if (typeof k !== 'string') walk(k); }
+    };
+    walk(tree);
+    return out;
+  }
+
+  function estimateEmpiricalWeights(colsByWord, tree, feat, kappa) {
+    const edges = treeEdges(tree);
+    const isPal = (s) => { const f = feat(s); return !!f && (f.place === 'pal' || f.manner === 'affr'); };
+    const counts = {};
+    for (const ax of AXES) counts[ax] = { fwd: 0, rev: 0 };
+    for (const colList of Object.values(colsByWord)) {
+      for (const col of colList) {
+        for (const [pn, cn] of edges) {
+          const p = col[pn], c = col[cn];
+          if (!p || !c || p === c) continue;
+          if (c === GAP && p !== GAP) { counts.indel.fwd++; continue; }
+          if (p === GAP && c !== GAP) { counts.indel.rev++; continue; }
+          const A = feat(p), B = feat(c);
+          if (!A || !B) continue;
+          if (A.type === 'C' && B.type === 'C') {
+            if (OBS.has(A.manner) && OBS.has(B.manner)) {
+              if (!A.voice && B.voice) counts.voice.fwd++;
+              else if (A.voice && !B.voice) counts.voice.rev++;
+              if (RANK[B.manner] < RANK[A.manner]) counts.lenit.fwd++;
+              else if (RANK[B.manner] > RANK[A.manner]) counts.lenit.rev++;
+            }
+            if (OBS.has(A.manner) && SON.has(B.manner)) counts.sonor.fwd++;
+            else if (SON.has(A.manner) && OBS.has(B.manner)) counts.sonor.rev++;
+            if (!isPal(p) && isPal(c)) counts.palat.fwd++;
+            else if (isPal(p) && !isPal(c) && OBS.has(B.manner)) counts.palat.rev++;
+          }
+          if (A.type === 'V' && B.type === 'V' && !A.diph && !B.diph) {
+            if (c === '\u0259' && p !== '\u0259') counts.schwa.fwd++;
+            else if (p === '\u0259' && c !== '\u0259') counts.schwa.rev++;
+            if (A.long && !B.long) counts.vlen.fwd++;
+            else if (!A.long && B.long) counts.vlen.rev++;
+            if (FRONT[B.back] > FRONT[A.back]) counts.vfront.fwd++;
+            else if (FRONT[B.back] < FRONT[A.back]) counts.vfront.rev++;
+          }
+        }
+      }
+    }
+    const weights = {};
+    for (const ax of AXES) { const { fwd, rev } = counts[ax]; weights[ax] = r4((fwd - rev) / (fwd + rev + kappa)); }
+    return { weights, counts, edgeCount: edges.length, kappa };
+  }
+
+  // ================================================================ exact unrooted Sankoff parsimony on consonant columns (Step 24b)
+  // Mirrors sankoff_consonants of Step 17a (romance-cladistics.js) / Step 22a (semitic-bench.js):
+  // token-weighted unrooted Sankoff score of every unrooted binary topology, using the solver changeCost
+  // (directional, feature-based; insertion 0.9, deletion 0.55). Consonant column = majority of attested
+  // segments are consonants (Step 22a rule; identical to 'pure C' columns except for mixed C/V columns).
+  const SHORT_MAP = { 'a\u02d0': 'a', 'e\u02d0': 'e', 'i\u02d0': 'i', 'o\u02d0': 'o', 'u\u02d0': 'u' };
+  const LONG_MAP = { a: 'a\u02d0', e: 'e\u02d0', i: 'i\u02d0', o: 'o\u02d0', u: 'u\u02d0' };
+  const MANNER_RANK = { stop: 0, affr: 1, fric: 2, nasal: 3, lat: 4, rhot: 4, glide: 5 };
+  const EXACT_MAX_N = 6;
+
+  function makeSolverChangeCost(feat, segDist) {
+    return function solverChangeCost(p, r) {
+      if (p === null) return r === null ? 0 : 0.9;
+      if (r === null) return 0.55;
+      if (p === r) return 0;
+      const P = feat(p), R = feat(r);
+      if (!P || !R) return 1;
+      const d = segDist(p, r);
+      if (P.type !== R.type) return (P.type === 'V' && R.manner === 'glide') ? 0.6 : 1.4;
+      if (P.type === 'V') {
+        if (r === '\u0259') return 0.15;
+        if (P.long && !P.diph && SHORT_MAP[p] === r) return 0.12;
+        if (P.diph && R.long && !R.diph && P.parts && segDist(P.parts[1], SHORT_MAP[r] || r) <= 0.2 + 1e-9) return 0.2;
+        if (P.long && P.height === 'high' && R.diph && R.parts && R.parts[1] === (SHORT_MAP[p] || p)) return 0.22;
+        if (!P.long && LONG_MAP[p] === r) return 0.25;
+        return d * 0.8;
+      }
+      let nat = false;
+      if (P.manner === R.manner && P.place === R.place) nat = true;
+      if (MANNER_RANK[R.manner] > MANNER_RANK[P.manner] && OBS.has(P.manner) && OBS.has(R.manner) && (P.place === R.place || R.place === 'dent' || R.place === 'pal')) nat = true;
+      if ((P.manner === 'stop' || P.place === 'alv' || P.place === 'vel') && (R.manner === 'affr' || R.place === 'pal') && OBS.has(P.manner)) nat = true;
+      if (OBS.has(P.manner) && P.manner === 'fric' && r === 'h') nat = true;
+      if ((p === 's' || p === 'z') && r === 'r') nat = true;
+      if (P.manner === 'nasal' && R.manner === 'nasal') nat = true;
+      if ((p === 'l' && r === 'r') || (p === 'r' && r === 'l')) nat = true;
+      return nat ? d * 0.45 : d * 1.1 + 0.1;
+    };
+  }
+
+  // All unrooted binary topologies on leaves 0..N-1, generated by successive leaf insertion on edges.
+  // Node ids: leaves 0..N-1, internal >= N. Returns [{ adj: {id: [ids]}, edges: [[a,b]...] }]
+  const TOPO_CACHE = {};
+  function allUnrootedTopologies(N) {
+    if (TOPO_CACHE[N]) return TOPO_CACHE[N];
+    const mk = () => ({ adj: { 0: [N], 1: [N], 2: [N], [N]: [0, 1, 2] }, next: N + 1 });
+    let trees = [mk()];
+    for (let leaf = 3; leaf < N; leaf++) {
+      const out = [];
+      for (const T of trees) {
+        const edges = [];
+        for (const [a, nbs] of Object.entries(T.adj)) for (const b of nbs) if (Number(a) < b) edges.push([Number(a), b]);
+        edges.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+        for (const [a, b] of edges) {
+          const adj = {};
+          for (const [k, v] of Object.entries(T.adj)) adj[k] = v.slice();
+          const u = T.next;
+          adj[a] = adj[a].map((x) => (x === b ? u : x));
+          adj[b] = adj[b].map((x) => (x === a ? u : x));
+          adj[u] = [a, b, leaf];
+          adj[leaf] = [u];
+          out.push({ adj, next: u + 1 });
+        }
+      }
+      trees = out;
+    }
+    // canonical key for deterministic ordering + split list
+    const res = trees.map((T) => {
+      const leavesUnderU = (v, from) => (v < N ? [v] : T.adj[v].filter((u) => u !== from).flatMap((u) => leavesUnderU(u, v)));
+      const splits = [];
+      for (const [a, nbs] of Object.entries(T.adj)) for (const b of nbs) {
+        if (Number(a) >= b) continue;
+        const A = Number(a), side = leavesUnderU(A, b);
+        const other = leavesUnderU(b, A);
+        if (side.length < 2 || other.length < 2) continue;
+        let s = side;
+        if (s.length > other.length || (s.length === other.length && s.includes(0) && !other.includes(0))) s = other;
+        if (s.length === other.length && !s.includes(0) && !other.includes(0)) s = s[0] < other[0] ? s : other;
+        splits.push(s.slice().sort((x, y) => x - y));
+      }
+      const key = splits.map((s) => s.join('+')).sort().join(' | ');
+      return { adj: T.adj, key, splits };
+    }).sort((a, b) => (a.key < b.key ? -1 : 1));
+    TOPO_CACHE[N] = res;
+    return res;
+  }
+
+  // Unrooted Sankoff score of one column (arr: segment | null gap | undefined missing) on topology T.
+  function sankoffUnrootedScore(T, arr, N, SIDX, CM, K, buf) {
+    const down = (v, from) => {
+      const out = buf[v]; out.fill(0);
+      if (v < N) {
+        const x = arr[v];
+        if (x === undefined) return out;
+        const ci = SIDX.get(x === null ? GAP : x);
+        for (let p = 0; p < K; p++) out[p] = CM[p * K + ci];
+        return out;
+      }
+      for (const u of T.adj[v]) {
+        if (u === from) continue;
+        const wc = down(u, v);
+        for (let p = 0; p < K; p++) {
+          let mn = Infinity; const base = p * K;
+          for (let c = 0; c < K; c++) { const y = CM[base + c] + wc[c]; if (y < mn) mn = y; }
+          out[p] += mn;
+        }
+      }
+      return out;
+    };
+    // root the unrooted DP at the centroid internal node (as Step 17a/22a root it at the central node 'IM' / 7)
+    let start = N, bestEcc = Infinity;
+    for (const kk of Object.keys(T.adj).map(Number).sort((a, b) => a - b)) {
+      if (kk < N) continue;
+      const dist = { [kk]: 0 }; const q = [kk];
+      while (q.length) { const u = q.shift(); for (const v of T.adj[u]) if (dist[v] === undefined) { dist[v] = dist[u] + 1; q.push(v); } }
+      let ecc = 0; for (let l = 0; l < N; l++) ecc = Math.max(ecc, dist[l]);
+      if (ecc < bestEcc) { bestEcc = ecc; start = kk; }
+    }
+    const v = down(start, -1);
+    let best = Infinity;
+    for (let p = 0; p < K; p++) if (v[p] < best) best = v[p];
+    return best;
+  }
+
+  // Rank all topologies by token-weighted Sankoff score on the given columns.
+  function sankoffRankTopologies(cols, N, costFn, tieKeyOf) {
+    const topos = allUnrootedTopologies(N);
+    const set = new Set();
+    for (const arr of cols) for (const x of arr) if (x !== undefined) set.add(x === null ? GAP : x);
+    const states = [...set].sort();
+    if (!states.includes(GAP)) states.push(GAP);
+    const K = states.length;
+    const SIDX = new Map(states.map((x, i) => [x, i]));
+    const CM = new Float64Array(K * K);
+    for (let p = 0; p < K; p++) for (let c = 0; c < K; c++) {
+      const ps = states[p] === GAP ? null : states[p], cs = states[c] === GAP ? null : states[c];
+      // unrooted Sankoff: symmetric edge; use the solver cost in both orientations averaged? Step 17a uses
+      // CM[p][c] = changeCost(p -> c) with the recursion passing parent state p. Keep the same convention.
+      CM[p * K + c] = costFn(ps, cs);
+    }
+    let maxId = 0;
+    for (const T of topos) for (const k of Object.keys(T.adj)) maxId = Math.max(maxId, Number(k));
+    const buf = Array.from({ length: maxId + 1 }, () => new Float64Array(K));
+    // deduplicate identical columns with counts
+    const pm = new Map();
+    for (const arr of cols) { const k = arr.map((x) => (x === undefined ? '?' : x === null ? GAP : x)).join('\u0001'); const e = pm.get(k); if (e) e.w++; else pm.set(k, { arr, w: 1 }); }
+    const pats = [...pm.values()];
+    const rows = topos.map((T) => {
+      let sc = 0;
+      for (const p of pats) sc += p.w * sankoffUnrootedScore(T, p.arr, N, SIDX, CM, K, buf);
+      return { T, key: T.key, score: sc };
+    });
+    rows.sort((a, b) => a.score - b.score || (tieKeyOf(a) < tieKeyOf(b) ? -1 : 1));
+    return { best: rows[0], ranking: rows, margin: rows.length > 1 ? rows[1].score - rows[0].score : 0, nCols: cols.length, nPatterns: pats.length };
+  }
+
+  // Least-squares unrooted edge lengths of topology T from a pairwise distance matrix D (clamped >= 0).
+  function fitUnrootedLengths(T, D, N) {
+    const edges = [];
+    for (const [a, nbs] of Object.entries(T.adj)) for (const b of nbs) if (Number(a) < b) edges.push([Number(a), b]);
+    const eIdx = new Map(edges.map((e, i) => [ek(e[0], e[1]), i]));
+    const m = edges.length;
+    const A = Array.from({ length: m }, () => new Array(m).fill(0));
+    const rhs = new Array(m).fill(0);
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+      const p = pathBetween({ adj: T.adj, n: N }, i, j);
+      const row = new Array(m).fill(0);
+      for (let q = 1; q < p.length; q++) row[eIdx.get(ek(p[q - 1], p[q]))] = 1;
+      for (let x = 0; x < m; x++) {
+        if (!row[x]) continue;
+        for (let y = 0; y < m; y++) A[x][y] += row[x] * row[y];
+        rhs[x] += row[x] * D[i][j];
+      }
+    }
+    for (let x = 0; x < m; x++) A[x][x] += 1e-9;
+    // Gaussian elimination
+    for (let c = 0; c < m; c++) {
+      let piv = c;
+      for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+      [A[c], A[piv]] = [A[piv], A[c]]; [rhs[c], rhs[piv]] = [rhs[piv], rhs[c]];
+      if (Math.abs(A[c][c]) < 1e-12) continue;
+      for (let r = 0; r < m; r++) {
+        if (r === c) continue;
+        const f = A[r][c] / A[c][c];
+        for (let k = c; k < m; k++) A[r][k] -= f * A[c][k];
+        rhs[r] -= f * rhs[c];
+      }
+    }
+    const len = {};
+    edges.forEach((e, i) => { const v = Math.abs(A[i][i]) < 1e-12 ? 0 : rhs[i] / A[i][i]; len[ek(e[0], e[1])] = Math.max(0, v); });
+    return len;
+  }
+
+  // ================================================================ analyzeFamily
+  function analyzeFamily(input, opts) {
+    const t0 = now();
+    const o = Object.assign({}, DEFAULTS, opts || {});
+    const B = Math.max(0, Math.floor(o.bootstrap));
+    const norm = normalizeInput(input);
+    const langs = norm.langs, words = norm.words;
+    const warnings = norm.warnings.slice();
+    const N = langs.length;
+    const langRank = Object.fromEntries(langs.map((k, i) => [k, i]));
+    const { feat } = makeFeatLookup(warnings);
+    const segDist = makeSegDist(feat);
+    const isV = (s) => { const f = feat(s); return !!(s && s !== GAP && f && f.type === 'V'); };
+    const isC = (s) => { const f = feat(s); return !!(s && s !== GAP && f && f.type === 'C'); };
+    const wordDist = (a, b) => dp(a, b, segDist, () => ALIGN_GAP, () => ALIGN_GAP).cost / Math.max(a.length, b.length, 1);
+
+    // record unknown symbols (tokenizer output) once
+    for (const w of words) for (const k of langs) if (w.forms[k]) for (const s of w.forms[k]) feat(s);
+
+    // ---------------------------------------------------------- Step A: MSA per cognate
+    const tA = now();
+    const aligned = words.map((w) => {
+      const presentIdx = [], forms = [];
+      langs.forEach((k, j) => { if (w.forms[k] && w.forms[k].length) { presentIdx.push(j); forms.push(w.forms[k]); } });
+      const cols = multiAlign(forms, segDist, wordDist);
+      return cols.map((col) => {
+        const arr = new Array(N).fill(undefined);
+        presentIdx.forEach((j, m) => { arr[j] = col[m]; });
+        return { arr };
+      });
+    });
+    const allCols = [];
+    aligned.forEach((wc) => wc.forEach((c) => allCols.push(c)));
+    const tA1 = now();
+
+    // ---------------------------------------------------------- Step B: cladistics
+    // consonant-skeleton pairwise distances (feature-weighted word distance on consonants only)
+    const skel = words.map((w) => {
+      const o2 = {};
+      for (const k of langs) if (w.forms[k]) { const c = w.forms[k].filter(isC); o2[k] = c.length ? c : w.forms[k]; }
+      return o2;
+    });
+    const pairD = words.map((_, wi) => {
+      const M = Array.from({ length: N }, () => new Array(N).fill(null));
+      for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) {
+        const fa = skel[wi][langs[a]], fb = skel[wi][langs[b]];
+        if (!fa || !fb) continue;
+        const d = wordDist(fa, fb);
+        M[a][b] = M[b][a] = d;
+      }
+      return M;
+    });
+    const distFrom = (sample) => {
+      const D = Array.from({ length: N }, () => new Array(N).fill(0));
+      for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) {
+        let s = 0, k = 0;
+        for (const wi of sample) { const v = pairD[wi][a][b]; if (v !== null) { s += v; k++; } }
+        D[a][b] = D[b][a] = k ? s / k : 1;
+      }
+      return D;
+    };
+    const allIdx = words.map((_, i) => i);
+    const D = distFrom(allIdx);
+    const njU = njUnrooted(langs, D);
+    const njRootedWrap = midpointRoot(njU, langRank);
+    const njTree = plainTree(njRootedWrap);
+    // Step 24b: exact sankoff_consonants tree search for N <= 6, NJ fallback for N >= 7.
+    const useExact = N <= EXACT_MAX_N && o.treeMethod !== 'nj';
+    const solverCost = makeSolverChangeCost(feat, segDist);
+    const consColsOf = (alignedWords, sample) => {
+      const out = [];
+      for (const wi of sample) {
+        for (const col of alignedWords[wi]) {
+          const segs = col.arr.filter((x) => x !== undefined && x !== null);
+          const cCnt = segs.filter(isC).length, vCnt = segs.filter(isV).length;
+          if (cCnt > 0 && !(vCnt > cCnt)) out.push(col.arr);
+        }
+      }
+      return out;
+    };
+    const tieKeyOf = (row) => row.T.splits.map((sd) => cladeKey(sd.map((i) => langs[i]), langRank)).sort().join(' | ');
+    const exactUnrooted = (sample) => {
+      const cols = consColsOf(aligned, sample);
+      const rk = sankoffRankTopologies(cols, N, solverCost, tieKeyOf);
+      const T = rk.best.T;
+      const Ds = distFrom(sample);
+      const leafName = {}; for (let i = 0; i < N; i++) leafName[i] = langs[i];
+      return { U: { adj: T.adj, len: fitUnrootedLengths(T, Ds, N), leafName, n: N }, rk };
+    };
+    let sankoffInfo = null;
+    let chosenWrap;
+    if (useExact) {
+      const ex = exactUnrooted(allIdx);
+      chosenWrap = midpointRoot(ex.U, langRank);
+      sankoffInfo = {
+        topologies: ex.rk.ranking.length,
+        consonantColumns: ex.rk.nCols,
+        patterns: ex.rk.nPatterns,
+        bestScore: r3(ex.rk.best.score),
+        margin: r3(ex.rk.margin),
+        ranking: ex.rk.ranking.map((r) => ({ splits: tieKeyOf(r), score: r3(r.score) })),
+      };
+    } else chosenWrap = njRootedWrap;
+    const tree = plainTree(chosenWrap);
+    const njLens = edgeLenMap(chosenWrap);
+    const upU = upgmaUnrooted(langs, D);
+    // UPGMA is rooted at its own ultrametric root
+    const upRoot = upU.upgmaRoot;
+    const upWrap = (() => {
+      let counter = 0;
+      const firstLeaf = (nd) => (typeof nd === 'string' ? nd : nd.kids.map((k) => firstLeaf(k.node)).sort((x, y) => langRank[x] - langRank[y])[0]);
+      const build = (v, from) => {
+        if (v < upU.n) return upU.leafName[v];
+        const kids = upU.adj[v].filter((u) => u !== from).map((u) => ({ node: build(u, v), len: upU.len[ek(v, u)] }));
+        kids.sort((p, q) => langRank[firstLeaf(p.node)] - langRank[firstLeaf(q.node)]);
+        return { kids };
+      };
+      const kids = upU.adj[upRoot].map((u) => ({ node: build(u, upRoot), len: upU.len[ek(upRoot, u)] }));
+      kids.sort((p, q) => langRank[firstLeaf(p.node)] - langRank[firstLeaf(q.node)]);
+      const nameRec = (nd) => {
+        if (typeof nd === 'string') return nd;
+        return { name: 'U' + (++counter), kids: nd.kids.map((k) => ({ node: nameRec(k.node), len: k.len })) };
+      };
+      return { name: 'URoot', kids: kids.map((k) => ({ node: nameRec(k.node), len: k.len })) };
+    })();
+    const upTree = plainTree(upWrap);
+
+    // bootstrap
+    const rnd = mulberry32(o.seed >>> 0);
+    const cladeCnt = {};
+    const topoCnt = {};
+    for (let b = 0; b < B; b++) {
+      const sample = allIdx.map(() => Math.floor(rnd() * allIdx.length));
+      const Db = distFrom(sample);
+      const tb = useExact ? plainTree(midpointRoot(exactUnrooted(sample).U, langRank)) : plainTree(midpointRoot(njUnrooted(langs, Db), langRank));
+      const cl = rootedClades(tb, langRank);
+      for (const c of cl) cladeCnt[c] = (cladeCnt[c] || 0) + 1;
+      const tk = cl.join(' | ');
+      topoCnt[tk] = (topoCnt[tk] || 0) + 1;
+    }
+    const support = {};
+    const nodeClades = {};
+    for (const nd of internalNodes(tree)) {
+      const lv = leavesOf(nd);
+      if (nd.name === 'Root' || lv.length < 2 || lv.length >= N - 1) { support[nd.name] = 100; nodeClades[nd.name] = cladeKey(lv, langRank); continue; }
+      const ck = cladeKey(lv, langRank);
+      nodeClades[nd.name] = ck;
+      support[nd.name] = B > 0 ? r3(100 * (cladeCnt[ck] || 0) / B) : null;
+    }
+    const upSupport = {};
+    for (const nd of internalNodes(upTree)) {
+      const lv = leavesOf(nd);
+      const ck = cladeKey(lv, langRank);
+      upSupport[nd.name] = (nd.name === 'URoot' || lv.length >= N - 1) ? 100 : (B > 0 ? r3(100 * (cladeCnt[ck] || 0) / B) : null);
+    }
+    const myClades = rootedClades(tree, langRank);
+    const topoKeyMine = myClades.join(' | ');
+    const tB1 = now();
+
+    // ---------------------------------------------------------- Step C: reconstruction
+    const blInfo = estimateBlindBranchLengths(tree, allCols, N === langs.length ? langs : langs);
+    const { subW, indelW } = splitIndelCapWeights(tree, blInfo, o.alpha, o.rMax);
+
+    const runModel = (cost) => {
+      const colsByWord = {};
+      words.forEach((w, wi) => { colsByWord[w.gloss] = sankoffSplitWeighted(tree, aligned[wi], cost, langs, isV, isC, subW, indelW); });
+      return colsByWord;
+    };
+    const seqAt = (cols, name) => cols.map((c) => c[name]).filter((x) => x !== GAP && x !== undefined);
+    const nodesAll = [];
+    { const walk = (n) => { if (typeof n === 'string') return; nodesAll.push(n.name); n.kids.forEach(walk); }; walk(tree); }
+
+    // Pass 1: indel_asym (sym_feat + Dollo indel asymmetry del=0.6 / ins=1.0), as in Step 23a
+    const indelAsymCost = makeParamCost(feat, segDist, { flat: false, weights: { ...ZERO_W(), indel: 1 } });
+    const pass1 = runModel(indelAsymCost);
+    const est = estimateEmpiricalWeights(pass1, tree, feat, o.kappa);
+    const learned = { ...est.weights, indel: 1.0 };
+    // Pass 2: Dollo + EB
+    const pass2Cost = makeParamCost(feat, segDist, { flat: false, weights: learned });
+    const pass2 = runModel(pass2Cost);
+    // sym_flat baseline
+    const flatCost = makeParamCost(feat, segDist, { flat: true });
+    const flat = runModel(flatCost);
+    const tC1 = now();
+
+    const reconstructions = words.map((w) => {
+      const g = w.gloss;
+      const nodesEB = {}, nodesFlat = {};
+      for (const nm of nodesAll) { nodesEB[nm] = seqAt(pass2[g], nm); nodesFlat[nm] = seqAt(flat[g], nm); }
+      return {
+        gloss: g,
+        daughters: Object.fromEntries(langs.filter((k) => w.forms[k]).map((k) => [k, w.forms[k]])),
+        alignment: aligned[words.indexOf(w)].map((c) => c.arr.map((x) => (x === undefined ? null : x === null ? GAP : x))),
+        dolloEB: { root: nodesEB.Root, nodes: nodesEB },
+        symFlat: { root: nodesFlat.Root, nodes: nodesFlat },
+      };
+    });
+
+    // ---------------------------------------------------------- Step D: branch-mapped sound changes
+    const edges = treeEdges(tree);
+    const branchChanges = {};
+    for (const [pn, cn] of edges) {
+      const br = pn + '->' + cn;
+      const grp = new Map();
+      let totalChanges = 0, totalCols = 0;
+      const fromCount = {};
+      for (const w of words) {
+        for (const col of pass2[w.gloss]) {
+          const p = col[pn], c = col[cn];
+          if (p === undefined || c === undefined) continue;
+          totalCols++;
+          fromCount[p] = (fromCount[p] || 0) + 1;
+          if (p === c) continue;
+          totalChanges++;
+          const k = p + '>' + c;
+          if (!grp.has(k)) grp.set(k, { from: p, to: c, count: 0, examples: [] });
+          const gg = grp.get(k);
+          gg.count++;
+          if (gg.examples.length < 3 && !gg.examples.includes(w.gloss)) gg.examples.push(w.gloss);
+        }
+      }
+      const list = [...grp.values()].map((x) => ({ ...x, rate: r3(x.count / Math.max(1, fromCount[x.from])) }));
+      list.sort((a, b) => b.count - a.count || ((a.from + '>' + a.to) < (b.from + '>' + b.to) ? -1 : 1));
+      branchChanges[br] = { changes: list, totalChanges, columns: totalCols };
+    }
+    const tEnd = now();
+
+    const distMatrix = {
+      langs: langs.slice(),
+      values: D.map((row) => row.map(r4)),
+      kind: 'mean normalized feature-weighted distance on consonant skeletons',
+    };
+
+    return {
+      meta: {
+        version: VERSION,
+        langs: langs.slice(),
+        nLangs: N,
+        nWords: words.length,
+        glosses: words.map((w) => w.gloss),
+        options: { bootstrap: B, seed: o.seed, alpha: o.alpha, rMax: o.rMax, kappa: o.kappa },
+        method: 'progressive feature MSA; ' + (useExact ? 'exact unrooted sankoff_consonants tree search (' + sankoffInfo.topologies + ' topologies)' : 'consonant-skeleton NJ') + ' + midpoint rooting; bootstrap rooted-clade support; two-pass Dollo+EB (emp_sub_all, Pass 1 = indel_asym) + split_indel_cap BLW-Sankoff',
+        blind: true,
+        hiddenGoldColumnsSeen: false,
+      },
+      warnings,
+      tree: {
+        rooted: tree,
+        newick: newickOf(tree, support, njLens),
+        method: useExact ? 'sankoff_consonants' : 'nj',
+        methodLabel: useExact ? 'exact sankoff_consonants (N <= 6)' : 'NJ fallback (N >= 7)',
+        sankoff: sankoffInfo,
+        nj: { newick: newickOf(njTree, null, null), rootedClades: rootedClades(njTree, langRank) },
+        newickTopology: newickOf(tree, null, null),
+        support,
+        clades: nodeClades,
+        rootedClades: myClades,
+        branchLengths: Object.fromEntries(Object.entries(njLens).map(([k, v]) => [k, r4(v)])),
+        bootstrap: {
+          B, seed: o.seed,
+          topologySupport: B > 0 ? r3(100 * (topoCnt[topoKeyMine] || 0) / B) : null,
+          topologies: Object.fromEntries(Object.entries(topoCnt).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, r3(100 * v / B)])),
+        },
+        upgma: {
+          rooted: upTree,
+          newick: newickOf(upTree, null, null),
+          rootedClades: rootedClades(upTree, langRank),
+          agreesWithNJ: rootedClades(upTree, langRank).join(' | ') === rootedClades(njTree, langRank).join(' | '),
+          agreesWithChosen: rootedClades(upTree, langRank).join(' | ') === myClades.join(' | '),
+        },
+        blwBranchLengths: Object.fromEntries(Object.entries(blInfo.dirLen).map(([k, v]) => [k, r4(v)])),
+        edgeWeights: {
+          subW: Object.fromEntries(Object.entries(subW).map(([k, v]) => [k, r4(v)])),
+          indelW: Object.fromEntries(Object.entries(indelW).map(([k, v]) => [k, r4(v)])),
+        },
+      },
+      distMatrix,
+      learnedWeights: {
+        weights: learned,
+        estimated: est.weights,
+        counts: est.counts,
+        kappa: o.kappa,
+        indelPrior: { ...DOLLO },
+        pass1: 'indel_asym',
+        note: 'substitution axes Laplace-shrunk (fwd-rev)/(fwd+rev+kappa) from Pass-1 indel_asym assignments on all rooted edges; indel fixed to the universal Dollo prior del=0.6, ins=1.0',
+      },
+      reconstructions,
+      branchChanges,
+      timingMs: { total: r3(tEnd - t0), align: r3(tA1 - tA), cladistics: r3(tB1 - tA1), reconstruction: r3(tC1 - tB1), branchChanges: r3(tEnd - tC1) },
+    };
+  }
+
+  // ================================================================ evaluateAgainstGold (benchmark only)
+  function lev(a, b) {
+    const m = b.length; let prev = Array.from({ length: m + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= m; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[m];
+  }
+
+  function evaluateAgainstGold(analysis, goldMap, opts) {
+    const o = opts || {};
+    const warnings = [];
+    const { feat } = makeFeatLookup(warnings);
+    const segDist = makeSegDist(feat);
+    const isV = (s) => { const f = feat(s); return !!(s && f && f.type === 'V'); };
+    const isC = (s) => { const f = feat(s); return !!(s && f && f.type === 'C'); };
+    const stripLen = (arr) => arr.map((s) => s.replace(/\u02d0/g, ''));
+    const gold = {};
+    for (const [g, v] of Object.entries(goldMap || {})) {
+      if (v === undefined || v === null) continue;
+      if (!Array.isArray(v) && MISSING.has(String(v).trim())) continue;
+      const t = tokenizeForm(v);
+      if (t.length) gold[g] = t;
+    }
+    const score = (model) => {
+      let sumED = 0, sumEDnl = 0, exact = 0, exactNL = 0, total = 0;
+      let cHit = 0, cTot = 0, vHit = 0, vTot = 0;
+      const per = {};
+      for (const rec of analysis.reconstructions) {
+        const tg0 = gold[rec.gloss];
+        if (!tg0) continue;
+        let rc = (model === 'symFlat' ? rec.symFlat.root : rec.dolloEB.root).slice();
+        let tg = tg0.slice();
+        if (o.stripFinalM && tg.length && tg[tg.length - 1] === 'm') tg = tg.slice(0, -1);
+        const ed = lev(rc, tg);
+        const ednl = lev(stripLen(rc), stripLen(tg));
+        sumED += ed; sumEDnl += ednl; total++;
+        if (ed === 0) exact++;
+        if (ednl === 0) exactNL++;
+        const sub = (x, y) => (x === y ? 0 : (isV(x) && isV(y) ? 0.5 : (isC(x) && isC(y) ? 0.8 : 1.2)));
+        const { pairs } = dp(tg, rc, sub, () => 1, () => 1);
+        for (const [gi, pi] of pairs) {
+          if (gi === null) continue;
+          const gseg = tg[gi], pseg = pi === null ? null : rc[pi];
+          if (isC(gseg)) { cTot++; if (pseg === gseg) cHit++; }
+          else if (isV(gseg)) { vTot++; if (pseg === gseg) vHit++; }
+        }
+        per[rec.gloss] = { gold: tg.join(' '), recon: rc.join(' '), ed };
+      }
+      return {
+        meanED: total ? r3(sumED / total) : null,
+        meanEDStripLen: total ? r3(sumEDnl / total) : null,
+        exactMatches: exact,
+        exactStripLen: exactNL,
+        total,
+        consAcc: cTot ? r3(100 * cHit / cTot) : null,
+        vowAcc: vTot ? r3(100 * vHit / vTot) : null,
+        per,
+      };
+    };
+    const dolloEB = score('dolloEB');
+    const symFlat = score('symFlat');
+    return {
+      dolloEB, symFlat,
+      meanED: dolloEB.meanED, exactMatches: dolloEB.exactMatches, total: dolloEB.total, consAcc: dolloEB.consAcc, vowAcc: dolloEB.vowAcc,
+    };
+  }
+
+  // Compare inferred rooted clades with a textbook unrooted split list (e.g. ['es+pt','it+ro']).
+  function compareWithTextbook(analysis, textbookSplits) {
+    const langs = analysis.meta.langs;
+    const langRank = Object.fromEntries(langs.map((k, i) => [k, i]));
+    const canon = (side) => {
+      let s = side.slice();
+      const comp = langs.filter((x) => !s.includes(x));
+      const k1 = cladeKey(s, langRank), k2 = cladeKey(comp, langRank);
+      // canonical unrooted split: the side NOT containing the first language; tie -> shorter
+      return s.includes(langs[0]) ? k2 : k1;
+    };
+    const inf = [...new Set(analysis.tree.rootedClades.map((c) => canon(c.split('+'))))].sort();
+    const tb = [...new Set(textbookSplits.map((c) => canon(c.split('+'))))].sort();
+    const hits = tb.filter((x) => inf.includes(x)).length;
+    const upg = [...new Set(analysis.tree.upgma.rootedClades.map((c) => canon(c.split('+'))))].sort();
+    return {
+      inferred: inf, textbook: tb, hits, total: tb.length,
+      exact: hits === tb.length,
+      upgmaHits: tb.filter((x) => upg.includes(x)).length,
+      upgmaExact: tb.filter((x) => upg.includes(x)).length === tb.length,
+    };
+  }
+
+  // ================================================================ presets (15 cognates each; 'proto' column = hidden gold)
+  const PRESETS = {
+    romance_mini: {
+      id: 'romance_mini',
+      title: { en: 'Romance mini (Spanish, Portuguese, Italian, Old French, Romanian)', de: 'Romanisch mini (Spanisch, Portugiesisch, Italienisch, Altfranzösisch, Rumänisch)' },
+      description: {
+        en: '15 cognates from the Sprachbaum Romance teaching set. The hidden gold column is Classical Latin (the reconstruction target used in earlier steps drops the final -m).',
+        de: '15 Kognaten aus dem romanischen Sprachbaum-Lehrset. Die versteckte Gold-Spalte ist klassisches Latein (das Rekonstruktionsziel früherer Schritte lässt das auslautende -m weg).',
+      },
+      langs: ['es', 'pt', 'it', 'fr', 'ro'],
+      gold: 'proto',
+      textbookSplits: ['es+pt', 'it+ro'],
+      csv: [
+        'gloss,es,pt,it,fr,ro,proto',
+        'wolf,lóbo,lóbo,lúpo,léw,lúp,lúpum',
+        'life,bída,vída,víta,víə,vítə,víːtam',
+        'friend,amígo,amígo,amíko,amí,amík,amíːkum',
+        'all,tódo,tódo,tútto,tót,tót,tóːtum',
+        'ripe,madúro,madúro,matúro,məýr,matúr,maːtúːrum',
+        'mouth,bóka,bóka,bókka,bótʃə,búkə,búkkam',
+        'father,pádre,pádre,pádre,pérə,páter,pátrem',
+        'mother,mádre,mádre,mádre,mérə,-,máːtrem',
+        'smoke,úmo,fúmo,fúmo,fým,fúm,fúːmum',
+        'thread,ílo,fío,fílo,fíl,fír,fíːlum',
+        'night,nótʃe,nóite,nótte,nýit,noápte,nóktem',
+        'milk,létʃe,léite,látte,láit,lápte,láktem',
+        'moon,lúna,lúa,lúna,lýnə,lúnə,lúːnam',
+        'hand,máno,máw,máno,máin,mɨ́nə,mánum',
+        'door,pwérta,pórta,pórta,pórtə,poártə,pórtam',
+      ].join('\n') + '\n',
+    },
+    polynesian_mini: {
+      id: 'polynesian_mini',
+      title: { en: 'Polynesian mini (Tongan, Samoan, Māori, Tahitian, Hawaiian)', de: 'Polynesisch mini (Tongaisch, Samoanisch, Māori, Tahitianisch, Hawaiianisch)' },
+      description: {
+        en: '15 cognates from the Sprachbaum Polynesian benchmark; hidden gold = Proto-Polynesian.',
+        de: '15 Kognaten aus dem polynesischen Sprachbaum-Benchmark; verstecktes Gold = Proto-Polynesisch.',
+      },
+      langs: ['to', 'sm', 'mi', 'ty', 'haw'],
+      gold: 'proto',
+      textbookSplits: ['mi+ty', 'to+sm'],
+      csv: [
+        'gloss,to,sm,mi,ty,haw,proto',
+        'fish,i k a,i ʔ a,i k a,i ʔ a,i ʔ a,i k a',
+        'canoe,v a k a,v a ʔ a,w a k a,v a ʔ a,w a ʔ a,w a k a',
+        'breadfruit,k u l u,ʔ u l u,k u r u,ʔ u r u,ʔ u l u,k u l u',
+        'adze,t o k i,t o ʔ i,t o k i,t o ʔ i,k o ʔ i,t o k i',
+        'person,t a ŋ a t a,t a ŋ a t a,t a ŋ a t a,t a ʔ a t a,k a n a k a,t a ŋ a t a',
+        'three,t o l u,t o l u,t o r u,t o r u,k o l u,t o l u',
+        'eye,m a t a,m a t a,m a t a,m a t a,m a k a,m a t a',
+        'name,h i ŋ o a,i ŋ o a,i ŋ o a,i ʔ o a,i n o a,h i ŋ o a',
+        'star,f e t u ʔ u,f e t uː,f e t uː,f e t i ʔ a,h oː k uː,f e t u ʔ u',
+        'two,u a,l u a,r u a,r u a,l u a,r u a',
+        'house,f a l e,f a l e,f a r e,f a r e,h a l e,f a l e',
+        'tooth,n i f o,n i f o,n i h o,n i h o,n i h o,n i f o',
+        'woman,f e f i n e,f a f i n e,w a h i n e,v a h i n e,w a h i n e,f a f i n e',
+        'one,t a h a,t a s i,t a h i,t a h i,k a h i,t a s i',
+        'new,f o ʔ o u,f o u,h oː u,h o u,h o u,f o ʔ o u',
+      ].join('\n') + '\n',
+    },
+    semitic_mini: {
+      id: 'semitic_mini',
+      title: { en: 'Semitic mini (Arabic, Hebrew, Syriac, Ge\'ez, Akkadian)', de: 'Semitisch mini (Arabisch, Hebräisch, Syrisch, Ge\'ez, Akkadisch)' },
+      description: {
+        en: '15 cognates from the Sprachbaum Semitic benchmark; hidden gold = Proto-Semitic.',
+        de: '15 Kognaten aus dem semitischen Sprachbaum-Benchmark; verstecktes Gold = Proto-Semitisch.',
+      },
+      langs: ['ar', 'he', 'syc', 'gez', 'akk'],
+      gold: 'proto',
+      textbookSplits: ['he+syc', 'akk+gez'],
+      csv: [
+        'gloss,ar,he,syc,gez,akk,proto',
+        'dog,k a l b,k e l e b,k a l b,k a l b,k a l b,k a l b',
+        'hand,j a d,j aː d,ʔ iː d,ʔ ə d,i d,j a d',
+        'eye,ʕ a j n,ʕ a j i n,ʕ a j n,ʕ a j n,iː n,ʕ a j n',
+        'ear,ʔ u ð n,ʔ oː z e n,ʔ e d n,ʔ ə z n,u z n,ʔ u ð n',
+        'head,r a ʔ ʃ,r oː ʃ,r eː ʃ,r ə ʔ s,r eː ʃ,r a ʔ ʃ',
+        'tooth,s i n n,ʃ eː n,ʃ e n n,s ə n n,ʃ i n n,ʃ i n n',
+        'heart,l u b b,l eː b,l e b b,l ə b b,l i b b,l i b b',
+        'father,ʔ a b,ʔ aː b,ʔ a b,ʔ a b,a b,ʔ a b',
+        'mother,ʔ u m m,ʔ eː m,ʔ e m m,ʔ ə m m,u m m,ʔ u m m',
+        'house,b a j t,b a j i t,b a j t,b eː t,b iː t,b a j t',
+        'water,m aː ʔ,m a j i m,m a j j aː,m aː j,m uː,m a j',
+        'bull,θ a w r,ʃ oː r,t a w r,s oː r,ʃ uː r,θ a w r',
+        'three,θ a l aː θ,ʃ aː l oː ʃ,t l aː t,s a l aː s,ʃ a l aː ʃ,θ a l aː θ',
+        'ten,ʕ a ʃ r,ʕ e s e r,ʕ s a r,ʕ a ɬ r,e ʃ e r,ʕ a ɬ r',
+        'hundred,m i ʔ a t,m eː ʔ aː,m aː ʔ,m ə ʔ t,m e ʔ a t,m i ʔ a t',
+      ].join('\n') + '\n',
+    },
+    germanic_mini: {
+      id: 'germanic_mini',
+      title: { en: 'Germanic mini (English, German, Dutch, Swedish, Icelandic)', de: 'Germanisch mini (Englisch, Deutsch, Niederländisch, Schwedisch, Isländisch)' },
+      description: {
+        en: '15 attested West and North Germanic cognates in broad IPA (space-separated phonemes); hidden gold = Proto-Germanic citation forms in simplified IPA.',
+        de: '15 belegte west- und nordgermanische Kognaten in breiter IPA (leerzeichengetrennte Phoneme); verstecktes Gold = protogermanische Zitierformen in vereinfachter IPA.',
+      },
+      langs: ['en', 'de', 'nl', 'sv', 'is'],
+      gold: 'proto',
+      textbookSplits: ['sv+is'],
+      csv: [
+        'gloss,en,de,nl,sv,is,proto',
+        'foot,f ʊ t,f uː s,v u t,f uː t,f o uː t,f oː t s',
+        'water,w ɔː t ə,v a s ɐ,ʋ aː t ə r,v a tː ɛ n,v a t n̥,w a t oː r',
+        'father,f ɑː ð ə,f aː t ɐ,v aː d ə r,f ɑː d ɛ r,f aː ð ɪ r,f a ð eː r',
+        'mother,m ʌ ð ə,m ʊ t ɐ,m u d ə r,m uː d ɛ r,m o uː ð ɪ r,m oː ð eː r',
+        'brother,b r ʌ ð ə,b r uː d ɐ,b r u d ə r,b r uː d ɛ r,p r o uː ð ɪ r,b r oː θ eː r',
+        'tooth,t uː θ,ts aː n,t a n t,t a nː d,tʰ œ nː,t a n θ s',
+        'ten,t ɛ n,ts eː n,t i n,t iː ʊ,tʰ iː ʏ,t e h u n',
+        'heart,h ɑː t,h ɛ r ts,h ɑ r t,j æ ʈː a,ç a r̥ t a,h e r t oː',
+        'night,n a ɪ t,n a x t,n ɑ x t,n a tː,n o u h t,n a h t s',
+        'stone,s t ə ʊ n,ʃ t a ɪ n,s t eː n,s t eː n,s t e i t n̥,s t a i n a z',
+        'bone,b ə ʊ n,b a ɪ n,b eː n,b eː n,p e iː n,b a i n a n',
+        'name,n e ɪ m,n aː m ə,n aː m,n a mː n,n a p n̥,n a m oː',
+        'mouse,m a ʊ s,m a ʊ s,m œ y s,m ʉː s,m uː s,m uː s',
+        'house,h a ʊ s,h a ʊ s,h œ y s,h ʉː s,h uː s,h uː s a n',
+        'fish,f ɪ ʃ,f ɪ ʃ,v ɪ s,f ɪ sː k,f ɪ s k,f i s k a z',
+      ].join('\n') + '\n',
+    },
+  };
+
+  const api = {
+    VERSION, GAP, DEFAULTS, AXES, SUB_AXES, SEG, PRESETS,
+    tokenizeForm, parseWordlist, analyzeFamily, evaluateAgainstGold, compareWithTextbook,
+  };
+
+  if (typeof module === 'object' && module !== null && module.exports) module.exports = api;
+  root.SprachbaumLiveComparative = api;
+
+  if (typeof module === 'object' && module !== null && typeof require === 'function' && typeof process !== 'undefined' && require.main === module) {
+    const p = PRESETS.romance_mini;
+    const parsed = parseWordlist(p.csv);
+    const res = analyzeFamily(parsed);
+    console.log(p.title.en);
+    console.log('tree', res.tree.newick);
+    console.log('weights', JSON.stringify(res.learnedWeights.weights));
+    for (const rc of res.reconstructions) console.log(rc.gloss.padEnd(8), '*', rc.dolloEB.root.join(''), ' flat *', rc.symFlat.root.join(''), ' gold', (parsed.hiddenGold[rc.gloss] || []).join(''));
+    console.log(JSON.stringify(evaluateAgainstGold(res, parsed.hiddenGold, { stripFinalM: true }).dolloEB.meanED));
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+'use strict';
+// Step 24b: interactive "Bring Your Own Wordlist" / "Eigene Sprachfamilie" sandbox.
+// Injected by web/build.js together with real/live-comparative.js (globalThis.SprachbaumLiveComparative).
+(function () {
+  const LC = globalThis.SprachbaumLiveComparative;
+  if (!LC) return;
+  const GAP = LC.GAP;
+  const isDe = () => { try { return localStorage.getItem('playbot-lang') === 'de' || document.documentElement.lang === 'de-CH'; } catch (e) { return document.documentElement.lang === 'de-CH'; } };
+  const S = {
+    en: {
+      title: 'Bring Your Own Wordlist: your own language family',
+      intro: 'Paste a cognate wordlist (CSV, TSV or a pipe table; 3-8 languages, IPA or plain letters, space-separated phonemes or compact IPA). The blind engine aligns the forms, infers the family tree, reconstructs proto-forms and learns directional sound-change tendencies. A column named proto / gold or starting with * is hidden from the inference.',
+      preset: 'Preset:', custom: '(edited wordlist)', load: 'Load preset',
+      editor: 'Wordlist (editable, one cognate per line)', run: 'Run analysis', reset: 'Reset to preset', addRow: '+ Add cognate row',
+      boot: 'Bootstrap replicates:',
+      okRun: (n, w, ms) => 'Analysis finished: ' + n + ' languages, ' + w + ' cognates, ' + ms + ' ms.',
+      errPrefix: 'Could not analyse this wordlist: ',
+      treeH: 'Phylogeny (midpoint-rooted, bootstrap support in %)',
+      methodExact: (k) => 'Tree method: exact sankoff_consonants search over all ' + k + ' unrooted topologies (N <= 6), midpoint rooting.',
+      methodNJ: 'Tree method: Neighbor-Joining on consonant-skeleton distances (NJ fallback for N >= 7), midpoint rooting.',
+      topoSup: (s, B) => 'Bootstrap support of the whole topology: ' + s + ' (' + B + ' replicates).',
+      njCmp: (nw) => 'For comparison, NJ would give: ' + nw,
+      legend: 'Numbers at internal nodes = bootstrap support (%). The root is the midpoint of the longest leaf-to-leaf path.',
+      protoH: 'Reconstructed proto-forms (Dollo + empirical Bayes) and daughter forms',
+      gloss: 'gloss', proto: 'proto', flat: 'sym. flat', corr: 'alignment (columns)',
+      axesH: 'Empirical-Bayes directional axes (Pass 1 = indel_asym, Pass 2 = Dollo + EB)',
+      axesNote: 'Positive = the change in the named direction is cheaper (more common) than its reverse; indel is fixed to the universal Dollo prior (deletion 0.6 < insertion 1.0).',
+      axisDesc: { indel: 'deletion cheaper than insertion', voice: 'voicing', lenit: 'lenition (stop > fricative)', sonor: 'sonorization', palat: 'palatalization', vlen: 'vowel shortening', vfront: 'vowel fronting', schwa: 'reduction to schwa' },
+      chH: 'Branch-mapped sound changes (top 3 per branch)',
+      notesH: 'Method & honest notes',
+      notes: [
+        'Blind: only the daughter forms enter the inference; the tree is not taken from a textbook.',
+        'For N <= 6 languages the tree is the exact unrooted sankoff_consonants optimum (Steps 17a/22a); for 7-8 languages NJ is used.',
+        'Honest limit: token-weighted sankoff_consonants recovers the textbook tree for Semitic, Uralic and Germanic, but on full Romance it keeps it+ro while pairing pt+fr (textbook rank #2 in Step 17a), and on Polynesian it falls into the *k > glottal homoplasy to+mi | ty+haw (Step 19a). Treat small wordlists as exploratory.',
+        'Midpoint rooting can place the root next to a strongly divergent daughter.',
+        'Proto-forms cannot recover sounds lost in every daughter (e.g. Latin final -m).',
+      ],
+      timing: (t) => 'Timing: total ' + t.total + ' ms (alignment ' + t.align + ', tree ' + t.cladistics + ', reconstruction ' + t.reconstruction + ', sound changes ' + t.branchChanges + ').',
+      warn: 'Warnings:', none: '(no changes)', src: 'Engine: real/live-comparative.js (Step 24b), running locally in your browser.',
+      fmtErr: { empty: 'empty input' },
+    },
+    de: {
+      title: 'Eigene Sprachfamilie: eigene Wortliste einbringen',
+      intro: 'Füge eine Kognaten-Wortliste ein (CSV, TSV oder Pipe-Tabelle; 3-8 Sprachen, IPA oder einfache Buchstaben, leerzeichengetrennte Phoneme oder kompakte IPA). Die blinde Engine richtet die Formen aus, erschliesst den Stammbaum, rekonstruiert Proto-Formen und lernt gerichtete Lautwandel-Tendenzen. Eine Spalte namens proto / gold oder mit * am Anfang wird vor der Inferenz versteckt.',
+      preset: 'Vorlage:', custom: '(bearbeitete Wortliste)', load: 'Vorlage laden',
+      editor: 'Wortliste (editierbar, eine Kognate pro Zeile)', run: 'Analyse starten', reset: 'Auf Vorlage zurücksetzen', addRow: '+ Kognatenzeile',
+      boot: 'Bootstrap-Replikate:',
+      okRun: (n, w, ms) => 'Analyse fertig: ' + n + ' Sprachen, ' + w + ' Kognaten, ' + ms + ' ms.',
+      errPrefix: 'Diese Wortliste konnte nicht analysiert werden: ',
+      treeH: 'Stammbaum (Midpoint-Wurzel, Bootstrap-Support in %)',
+      methodExact: (k) => 'Baummethode: exakte sankoff_consonants-Suche über alle ' + k + ' ungewurzelten Topologien (N <= 6), Midpoint-Wurzel.',
+      methodNJ: 'Baummethode: Neighbor-Joining auf Konsonantenskelett-Distanzen (NJ-Fallback für N >= 7), Midpoint-Wurzel.',
+      topoSup: (s, B) => 'Bootstrap-Support der ganzen Topologie: ' + s + ' (' + B + ' Replikate).',
+      njCmp: (nw) => 'Zum Vergleich, NJ ergäbe: ' + nw,
+      legend: 'Zahlen an inneren Knoten = Bootstrap-Support (%). Die Wurzel ist der Mittelpunkt des laengsten Pfads zwischen zwei Blaettern.',
+      protoH: 'Rekonstruierte Proto-Formen (Dollo + Empirical Bayes) und Tochterformen',
+      gloss: 'Glosse', proto: 'Proto', flat: 'sym. flach', corr: 'Alignment (Spalten)',
+      axesH: 'Empirisch-bayessche Richtungsachsen (Pass 1 = indel_asym, Pass 2 = Dollo + EB)',
+      axesNote: 'Positiv = der Wandel in der genannten Richtung ist günstiger (häufiger) als seine Umkehrung; indel ist auf den universellen Dollo-Prior fixiert (Tilgung 0.6 < Einschub 1.0).',
+      axisDesc: { indel: 'Tilgung günstiger als Einschub', voice: 'Sonorisierung (Stimmton)', lenit: 'Lenisierung (Verschluss > Reibelaut)', sonor: 'Sonorantisierung', palat: 'Palatalisierung', vlen: 'Vokalkürzung', vfront: 'Vokalvorverlagerung', schwa: 'Reduktion zu Schwa' },
+      chH: 'Astkartierte Lautwandel (Top 3 pro Ast)',
+      notesH: 'Methode & ehrliche Hinweise',
+      notes: [
+        'Blind: nur die Tochterformen fliessen in die Inferenz ein; der Baum stammt nicht aus einem Lehrbuch.',
+        'Für N <= 6 Sprachen ist der Baum das exakte ungewurzelte sankoff_consonants-Optimum (Schritte 17a/22a); für 7-8 Sprachen wird NJ verwendet.',
+        'Ehrliche Grenze: token-gewichtetes sankoff_consonants findet den Lehrbuchbaum für Semitisch, Uralisch und Germanisch, behält aber im vollen Romanisch it+ro und paart pt+fr (Lehrbuch Rang #2 in Schritt 17a), und fällt im Polynesischen in die Homoplasie *k > glottal to+mi | ty+haw (Schritt 19a). Kleine Wortlisten nur explorativ deuten.',
+        'Midpoint-Wurzeln kann die Wurzel neben eine stark abweichende Tochter setzen.',
+        'Proto-Formen können Laute nicht zurückgewinnen, die in allen Töchtern verloren gingen (z. B. lateinisches Auslaut--m).',
+      ],
+      timing: (t) => 'Rechenzeit: total ' + t.total + ' ms (Alignment ' + t.align + ', Baum ' + t.cladistics + ', Rekonstruktion ' + t.reconstruction + ', Lautwandel ' + t.branchChanges + ').',
+      warn: 'Warnungen:', none: '(keine Wandel)', src: 'Engine: real/live-comparative.js (Schritt 24b), laeuft lokal in deinem Browser.',
+      fmtErr: { empty: 'leere Eingabe' },
+    },
+  };
+  const L = () => (isDe() ? S.de : S.en);
+  const num = (v, d) => { const s = Number(v).toFixed(d); return isDe() ? s.replace('.', ',') : s; };
+  const pctS = (v) => (v === null || v === undefined ? '-' : num(v, v % 1 ? 1 : 0) + (isDe() ? ' %' : '%'));
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const el = (tag, attrs, text) => { const e = document.createElement(tag); if (attrs) for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
+
+  const css = document.createElement('style');
+  css.textContent = [
+    '#secByow { max-width:100%; box-sizing:border-box; }',
+    '#secByow h3 { margin:.8rem 0 .3rem; font-size:.96rem; }',
+    '#secByow p { margin:.3rem 0; font-size:.88rem; line-height:1.4; }',
+    '#secByow .byowRow { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.35rem 0; }',
+    '#secByow button.on { background:var(--acc); color:#fff; border-color:var(--acc); }',
+    '#secByow button.primary { background:var(--acc); color:#fff; border-color:var(--acc); font-weight:600; }',
+    '#byowText { width:100%; box-sizing:border-box; font:12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding:.4rem; border:1px solid var(--line); border-radius:6px; background:#fff; resize:vertical; }',
+    '#byowStatus { font-size:.84rem; margin:.3rem 0; }',
+    '#byowStatus.err { color:#8a2b18; background:#fbeae4; border:1px solid #e2b3a4; border-radius:6px; padding:.3rem .5rem; }',
+    '#byowStatus.ok { color:#1f5244; }',
+    '#byowWarn { font-size:.8rem; color:#8a3b18; }',
+    '#secByow .scroll { overflow-x:auto; max-width:100%; width:100%; min-width:0; box-sizing:border-box; }',
+    '#secByow { overflow-x:clip; }',
+    '#byowPresets button { white-space:normal; text-align:left; max-width:100%; }',
+    '#byowChanges li, #byowNotes li, #byowNewick, #byowNjCmp { overflow-wrap:anywhere; }',
+    '#byowTreeSvg { width:100%; max-width:720px; height:auto; display:block; background:#fff; border:1px solid var(--line); border-radius:6px; }',
+    '#secByow table { min-width:0; font-size:.8rem; border-collapse:collapse; }',
+    '#secByow th, #secByow td { padding:.18rem .4rem; border-bottom:1px solid #e6dfcd; text-align:left; vertical-align:top; white-space:nowrap; }',
+    '#secByow td.proto { font-weight:700; color:#1f5244; }',
+    '#byowAxes td.num { text-align:right; font-variant-numeric:tabular-nums; }',
+    '#byowAxes { width:100%; } #byowAxes td:last-child { white-space:normal; }',
+    '#byowAxes .bar { display:inline-block; height:.6rem; vertical-align:middle; }',
+    '#byowChanges { font-size:.82rem; } #byowChanges li { margin:.1rem 0; }',
+    '#byowNotes { font-size:.8rem; color:#4d493f; }',
+    '@media (max-width:420px) { #secByow table { font-size:.74rem; } }',
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const main = document.querySelector('main');
+  const sec = el('section', { class: 'wide', id: 'secByow' });
+  main.appendChild(sec);
+
+  let presetId = 'romance_mini';
+  let lastResult = null; // { parsed, analysis } or { error }
+  let bootB = 100;
+
+  function build() {
+    const t = L();
+    sec.textContent = '';
+    sec.appendChild(el('h2', { id: 'byowTitle' }, t.title));
+    sec.appendChild(el('p', { class: 'meta', id: 'byowIntro' }, t.intro));
+    const pr = el('div', { class: 'byowRow', id: 'byowPresets' });
+    pr.appendChild(el('span', {}, t.preset));
+    for (const [k, p] of Object.entries(LC.PRESETS)) {
+      const b = el('button', { type: 'button', 'data-preset': k }, (isDe() ? p.title.de : p.title.en));
+      if (k === presetId) b.classList.add('on');
+      b.setAttribute('aria-pressed', k === presetId ? 'true' : 'false');
+      b.addEventListener('click', () => { presetId = k; setText(p.csv); run(); build(); });
+      pr.appendChild(b);
+    }
+    sec.appendChild(pr);
+    const desc = LC.PRESETS[presetId];
+    if (desc) sec.appendChild(el('p', { class: 'meta', id: 'byowPresetDesc' }, isDe() ? desc.description.de : desc.description.en));
+    sec.appendChild(el('label', { for: 'byowText', id: 'byowEditorLabel' }, t.editor));
+    const ta = el('textarea', { id: 'byowText', rows: '10', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off' });
+    ta.value = currentText;
+    ta.addEventListener('input', () => { currentText = ta.value; });
+    sec.appendChild(ta);
+    const ctl = el('div', { class: 'byowRow' });
+    const runB = el('button', { type: 'button', id: 'byowRun', class: 'primary' }, t.run);
+    runB.addEventListener('click', () => { currentText = ta.value; run(); render(); });
+    const addB = el('button', { type: 'button', id: 'byowAddRow' }, t.addRow);
+    addB.addEventListener('click', () => {
+      const lines = ta.value.replace(/\s+$/, '').split('\n');
+      const hdr = lines.find((l) => l.trim() && !l.startsWith('#')) || '';
+      const delim = hdr.includes('\t') ? '\t' : (hdr.trim().startsWith('|') ? '|' : ',');
+      const ncol = delim === '|' ? hdr.split('|').length - 2 : hdr.split(delim).length;
+      const row = delim === '|' ? '| neu |' + new Array(Math.max(0, ncol - 1)).fill(' ').join('|') + '|' : ['neu'].concat(new Array(Math.max(0, ncol - 1)).fill('')).join(delim);
+      ta.value = ta.value.replace(/\s*$/, '\n') + row + '\n'; currentText = ta.value; ta.focus();
+    });
+    const resB = el('button', { type: 'button', id: 'byowReset' }, t.reset);
+    resB.addEventListener('click', () => { if (presetId) { setText(LC.PRESETS[presetId].csv); run(); build(); } });
+    const lab = el('label', {}, t.boot + ' ');
+    const sel = el('select', { id: 'byowBoot' });
+    for (const b of [0, 20, 100, 200]) { const o = el('option', { value: String(b) }, String(b)); if (b === bootB) o.selected = true; sel.appendChild(o); }
+    sel.addEventListener('change', () => { bootB = Number(sel.value); currentText = ta.value; run(); render(); });
+    lab.appendChild(sel);
+    ctl.append(runB, addB, resB, lab);
+    sec.appendChild(ctl);
+    sec.appendChild(el('div', { id: 'byowStatus', role: 'status', 'aria-live': 'polite' }));
+    const out = el('div', { id: 'byowOut' });
+    sec.appendChild(out);
+    render();
+  }
+
+  let currentText = LC.PRESETS.romance_mini.csv;
+  function setText(s) { currentText = s; }
+
+  function run() {
+    const t0 = performance.now();
+    try {
+      const parsed = LC.parseWordlist(currentText);
+      const analysis = LC.analyzeFamily(parsed, { bootstrap: bootB });
+      lastResult = { parsed, analysis, wall: performance.now() - t0 };
+    } catch (e) {
+      lastResult = { error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  function render() {
+    const t = L();
+    const st = document.getElementById('byowStatus');
+    const out = document.getElementById('byowOut');
+    if (!st || !out) return;
+    out.textContent = '';
+    if (!lastResult) { st.textContent = ''; return; }
+    if (lastResult.error) {
+      st.className = 'err'; st.textContent = t.errPrefix + lastResult.error;
+      out.dataset.state = 'error';
+      return;
+    }
+    const a = lastResult.analysis;
+    st.className = 'ok';
+    st.textContent = t.okRun(a.meta.nLangs, a.meta.nWords, num(lastResult.wall, 1));
+    out.dataset.state = 'ok';
+    out.dataset.method = a.tree.method;
+    if (a.warnings.length) out.appendChild(el('div', { id: 'byowWarn' }, t.warn + ' ' + a.warnings.join(' | ')));
+
+    // tree
+    out.appendChild(el('h3', {}, t.treeH));
+    out.appendChild(el('p', { id: 'byowMethod', class: 'meta' }, a.tree.method === 'sankoff_consonants' ? t.methodExact(a.tree.sankoff.topologies) : t.methodNJ));
+    out.appendChild(treeSvg(a));
+    out.appendChild(el('p', { class: 'meta', id: 'byowNewick' }, 'Newick: ' + a.tree.newick));
+    out.appendChild(el('p', { class: 'meta' }, t.topoSup(pctS(a.tree.bootstrap.topologySupport), a.tree.bootstrap.B)));
+    if (a.tree.method === 'sankoff_consonants' && a.tree.nj) out.appendChild(el('p', { class: 'meta', id: 'byowNjCmp' }, t.njCmp(a.tree.nj.newick)));
+    out.appendChild(el('p', { class: 'meta' }, t.legend));
+
+    // proto table
+    out.appendChild(el('h3', {}, t.protoH));
+    const sc = el('div', { class: 'scroll' });
+    const tab = el('table', { id: 'byowProtoTable' });
+    const langs = a.meta.langs;
+    const hr = el('tr');
+    [t.gloss, t.proto].concat(langs, [t.flat]).forEach((h) => hr.appendChild(el('th', {}, h)));
+    tab.appendChild(hr);
+    for (const r of a.reconstructions) {
+      const tr = el('tr', { 'data-gloss': r.gloss });
+      tr.appendChild(el('td', {}, r.gloss));
+      tr.appendChild(el('td', { class: 'proto' }, '*' + r.dolloEB.root.join('')));
+      for (const k of langs) tr.appendChild(el('td', {}, r.daughters[k] ? r.daughters[k].join('') : '-'));
+      tr.appendChild(el('td', {}, '*' + r.symFlat.root.join('')));
+      tab.appendChild(tr);
+    }
+    sc.appendChild(tab);
+    out.appendChild(sc);
+
+    // axes
+    out.appendChild(el('h3', {}, t.axesH));
+    const at = el('table', { id: 'byowAxes' });
+    const w = a.learnedWeights.weights;
+    for (const ax of LC.AXES) {
+      const tr = el('tr', { 'data-axis': ax });
+      tr.appendChild(el('td', {}, ax));
+      const v = w[ax];
+      tr.appendChild(el('td', { class: 'num' }, (v > 0 ? '+' : v < 0 ? '\u2212' : '') + num(Math.abs(v), 2)));
+      const bar = el('td');
+      const b = el('span', { class: 'bar' });
+      b.style.width = Math.round(Math.abs(v) * 60) + 'px';
+      b.style.background = v >= 0 ? '#2f6f5e' : '#b5562b';
+      bar.appendChild(b);
+      tr.appendChild(bar);
+      tr.appendChild(el('td', {}, t.axisDesc[ax] || ''));
+      at.appendChild(tr);
+    }
+    out.appendChild(at);
+    out.appendChild(el('p', { class: 'meta' }, t.axesNote));
+
+    // branch changes
+    out.appendChild(el('h3', {}, t.chH));
+    const ul = el('ul', { id: 'byowChanges' });
+    for (const [br, v] of Object.entries(a.branchChanges)) {
+      const txt = v.changes.slice(0, 3).map((c) => c.from + ' > ' + c.to + ' \u00d7' + c.count + ' (' + c.examples.join(', ') + ')').join('; ') || t.none;
+      const li = el('li', { 'data-branch': br });
+      li.appendChild(el('b', {}, br + ': '));
+      li.appendChild(document.createTextNode(txt));
+      ul.appendChild(li);
+    }
+    out.appendChild(ul);
+
+    // notes
+    out.appendChild(el('h3', {}, t.notesH));
+    const nl = el('ul', { id: 'byowNotes' });
+    t.notes.forEach((n) => nl.appendChild(el('li', {}, n)));
+    nl.appendChild(el('li', { id: 'byowTiming' }, t.timing(Object.fromEntries(Object.entries(a.timingMs).map(([k, v]) => [k, num(v, 1)])))));
+    nl.appendChild(el('li', {}, t.src));
+    out.appendChild(nl);
+  }
+
+  function treeSvg(a) {
+    const tree = a.tree.rooted;
+    const support = a.tree.support || {};
+    const lens = a.tree.branchLengths || {};
+    const leaves = [];
+    const collect = (n) => { if (typeof n === 'string') leaves.push(n); else n.kids.forEach((k) => collect(k.node !== undefined ? k.node : k)); };
+    // rooted tree format: internal { name, kids: [node...] }? Check both plain and wrapped.
+    const kidsOf = (n) => n.kids.map((k) => (k && typeof k === 'object' && k.node !== undefined ? k.node : k));
+    leaves.length = 0;
+    const collect2 = (n) => { if (typeof n === 'string') leaves.push(n); else kidsOf(n).forEach(collect2); };
+    collect2(tree);
+    const depth = {};
+    const walkD = (n, parent, d) => {
+      if (typeof n === 'string') { depth[n] = d + (lens[(parent || '') + '->' + n] || 0.05); return; }
+      const dd = parent === null ? 0 : d + (lens[parent + '->' + n.name] || 0.02);
+      depth[n.name] = dd;
+      kidsOf(n).forEach((k) => walkD(k, n.name, dd));
+    };
+    walkD(tree, null, 0);
+    const maxD = Math.max(...leaves.map((l) => depth[l]), 0.001);
+    const W = 640, left = 70, right = 90, top = 18, rh = 30;
+    const H = top * 2 + leaves.length * rh;
+    const X = (d) => left + (W - left - right) * (d / maxD);
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('id', 'byowTreeSvg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('role', 'img');
+    svg.dataset.method = a.tree.method;
+    const mk = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
+    let li = 0;
+    const ypos = {};
+    const draw = (n, parent) => {
+      if (typeof n === 'string') {
+        const y = top + li * rh + rh / 2; li++;
+        ypos[n] = y;
+        const x = X(maxD);
+        svg.appendChild(mk('line', { x1: X(depth[n]), y1: y, x2: x, y2: y, stroke: '#2b2a26', 'stroke-width': 1.6 }));
+        svg.appendChild(mk('text', { x: x + 6, y: y + 4.5, 'font-size': 14, 'font-weight': 600, fill: '#2b2a26', class: 'byowLeaf', 'data-lang': n }, n));
+        return y;
+      }
+      const ys = kidsOf(n).map((k) => draw(k, n.name));
+      const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const x = X(depth[n.name]);
+      svg.appendChild(mk('line', { x1: x, y1: Math.min(...ys), x2: x, y2: Math.max(...ys), stroke: '#2b2a26', 'stroke-width': 1.6 }));
+      for (let i = 0; i < ys.length; i++) {
+        const k = kidsOf(n)[i];
+        const kx = typeof k === 'string' ? X(depth[k]) : X(depth[k.name]);
+        svg.appendChild(mk('line', { x1: x, y1: ys[i], x2: kx, y2: ys[i], stroke: '#2b2a26', 'stroke-width': 1.6 }));
+      }
+      if (n.name === 'Root') {
+        svg.appendChild(mk('circle', { cx: x, cy: y, r: 4.5, fill: '#b5562b', id: 'byowRootDot' }));
+      } else {
+        const s = support[n.name];
+        svg.appendChild(mk('circle', { cx: x, cy: y, r: 3, fill: '#2f6f5e' }));
+        if (s !== undefined && s !== null) svg.appendChild(mk('text', { x: x + 4, y: y - 5, 'font-size': 11.5, fill: '#1f5244', class: 'byowSupport', 'data-node': n.name }, String(isDe() ? String(s).replace('.', ',') : s)));
+      }
+      return y;
+    };
+    draw(tree, null);
+    return svg;
+  }
+
+  // re-render on language switch
+  const relang = () => setTimeout(() => { const txt = document.getElementById('byowText'); if (txt) currentText = txt.value; build(); }, 0);
+  ['lang-en', 'lang-de'].forEach((id) => { const b = document.getElementById(id); if (b) b.addEventListener('click', relang); });
+  new MutationObserver(() => { const want = isDe() ? 'de' : 'en'; if (sec.dataset.lang !== want) { sec.dataset.lang = want; relang(); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  sec.dataset.lang = isDe() ? 'de' : 'en';
+
+  run();
+  build();
+  globalThis.SprachbaumByow24b = { getResult: () => lastResult };
+})();
+
 </script>
 <script>
 'use strict';
