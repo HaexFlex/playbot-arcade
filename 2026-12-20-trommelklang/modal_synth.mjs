@@ -80,6 +80,38 @@ out.push({ k: m.k ?? k + 1, f, omega: 2 * Math.PI * f, amp, sigma });
 return out;
 }
 
+/**
+* Moden-Parameter direkt aus Frequenzen (Hz) und freien Anregungskoeffizienten c_k(x_hit).
+* Nutzt dieselbe Schlaegel-, Mikrofon- und Daempfungsformel wie modalPartials.
+*/
+export function partialsFromCoefficients(frequencies, coeffs, opts = {}) {
+const o = { ...DEFAULT_RENDER, ...opts };
+if (!frequencies || typeof frequencies.length !== "number" || frequencies.length === 0) {
+throw new TypeError("frequencies fehlt");
+}
+if (!coeffs || typeof coeffs.length !== "number") {
+throw new TypeError("coeffs fehlt");
+}
+const n = Math.min(frequencies.length, coeffs.length, Math.max(1, o.maxModes));
+const decays = o.decays;
+const f1Raw = Number(frequencies[0]);
+const f1 = (Number.isFinite(f1Raw) ? f1Raw : 0) * o.pitchScale;
+const out = [];
+for (let k = 0; k < n; k++) {
+const fRaw = Number(frequencies[k]);
+const f = fRaw * o.pitchScale;
+if (!(f > 0) || f >= o.sampleRate / 2) continue;
+const ck = Number(coeffs[k]);
+const modeStub = { k: k + 1, frequency_hz: fRaw };
+const amp = Math.abs(Number.isFinite(ck) ? ck : 0) * micWeightFor(o.micWeight, modeStub, k) * malletGain(o.mallet, f);
+const dRaw = decays && decays.length > k ? Number(decays[k]) : NaN;
+const decay = Number.isFinite(dRaw) ? dRaw : 0.8 + 0.004 * fRaw;
+const sigma = Math.max(0.05, decay * o.decayScale + o.extraDamping * Math.max(0, f - f1) / 100);
+out.push({ k: k + 1, f, omega: 2 * Math.PI * f, amp, sigma });
+}
+return out;
+}
+
 export function rms(pcm) {
 let s = 0;
 for (let i = 0; i < pcm.length; i++) s += pcm[i] * pcm[i];
@@ -100,12 +132,9 @@ const y = knee + span * Math.tanh((a - knee) / span);
 return x < 0 ? -y : y;
 }
 
-/** Unnormierter Rohrender (vor Normalisierung), deterministisch. */
-export function renderStrikeRaw(drum, hitIndex, opts = {}) {
-const o = { ...DEFAULT_RENDER, ...opts };
+function renderPartialsRaw(parts, o) {
 const sr = o.sampleRate;
 const n = Math.max(1, Math.round(sr * o.duration));
-const parts = modalPartials(drum, hitIndex, o);
 const y = new Float64Array(n);
 const dt = 1 / sr;
 for (const p of parts) {
@@ -145,13 +174,7 @@ for (let j = 0; j < Math.min(rel, n); j++) { const i = n - 1 - j; out[i] *= 0.5 
 return out;
 }
 
-/**
-* Deterministischer Offline-Render: Float32Array, RMS = targetRms (<= 0.1 dB), Peak < peakCeiling.
-* Gleiche Eingaben -> bitgleiche Ausgabe.
-*/
-export function renderStrikePCM(drum, hitIndex, opts = {}) {
-const o = { ...DEFAULT_RENDER, ...opts };
-const out = renderStrikeRaw(drum, hitIndex, o);
+function normalizePCM(out, o) {
 if (!o.normalize) return out;
 const n = out.length;
 const ceiling = Math.min(o.peakCeiling, 0.89);
@@ -172,6 +195,33 @@ const pk = peak(out);
 if (pk > ceiling) { const g = ceiling / pk; for (let i = 0; i < n; i++) out[i] *= g; }
 Object.defineProperty(out, "limited", { value: limited, enumerable: false });
 return out;
+}
+
+/** Unnormierter Rohrender (vor Normalisierung), deterministisch. */
+export function renderStrikeRaw(drum, hitIndex, opts = {}) {
+const o = { ...DEFAULT_RENDER, ...opts };
+return renderPartialsRaw(modalPartials(drum, hitIndex, o), o);
+}
+
+/**
+* Deterministischer Offline-Render: Float32Array, RMS = targetRms (<= 0.1 dB), Peak < peakCeiling.
+* Gleiche Eingaben -> bitgleiche Ausgabe.
+*/
+export function renderStrikePCM(drum, hitIndex, opts = {}) {
+const o = { ...DEFAULT_RENDER, ...opts };
+return normalizePCM(renderStrikeRaw(drum, hitIndex, o), o);
+}
+
+/** Unnormierter Rohrender fuer freie Anregungskoeffizienten c_k(x_hit). */
+export function renderCoefficientsRaw(frequencies, coeffs, opts = {}) {
+const o = { ...DEFAULT_RENDER, ...opts };
+return renderPartialsRaw(partialsFromCoefficients(frequencies, coeffs, o), o);
+}
+
+/** Deterministischer Offline-Render fuer freie Anregungskoeffizienten c_k(x_hit). */
+export function renderCoefficientsPCM(frequencies, coeffs, opts = {}) {
+const o = { ...DEFAULT_RENDER, ...opts };
+return normalizePCM(renderCoefficientsRaw(frequencies, coeffs, o), o);
 }
 
 /** Log-Magnitude-Spektrum (Hann, FFT radix-2, zero-padded). */
@@ -351,15 +401,31 @@ if (typeof cfg.onLatency === "function") { try { cfg.onLatency(ms, getStats()); 
 * Anschlag abspielen. eventTimeStamp optional: DOM-Event timeStamp (performance.now-Basis)
 * fuer die Messung Eingabe -> Ton.
 */
-function strike(drum, hitIndex, opts = {}) {
-stats.totalStrikes++;
-if (disposed || !ctx) { stats.blockedStrikes++; return { played: false, reason: disposed ? "disposed" : "locked" }; }
-if (ctx.state === "suspended" && typeof ctx.resume === "function") { try { ctx.resume(); } catch { /* egal */ } }
-const t0 = now();
-const { velocity = 1, eventTimeStamp = null, ...renderOpts } = opts || {};
-const o = { ...renderDefaults, sampleRate: ctx.sampleRate || renderDefaults.sampleRate || 44100, ...renderOpts };
-const pcm = getPCM(drum, hitIndex, o);
+function cacheKeyCoeffs(frequencies, coeffs, o, customKey) {
+if (typeof customKey === "string" && customKey.length) return "coeff|" + customKey;
+const n = Math.min(frequencies.length, coeffs.length, o.maxModes ?? DEFAULT_RENDER.maxModes);
+let sig = "coeff|" + n + "|";
+for (let k = 0; k < n; k++) {
+sig += Math.round(Number(frequencies[k]) * 10) + ":" + Math.round(Math.abs(Number(coeffs[k])) * 1e4) + ",";
+}
+const { decays: _d, ...rest } = o;
+return sig + "|" + JSON.stringify(rest, Object.keys(rest).sort());
+}
 
+function getCoeffsPCM(frequencies, coeffs, o, customKey) {
+const key = cacheKeyCoeffs(frequencies, coeffs, o, customKey);
+let pcm = cache.get(key);
+if (pcm) { stats.cacheHits++; cache.delete(key); cache.set(key, pcm); return pcm; }
+stats.cacheMisses++;
+const t0 = now();
+pcm = renderCoefficientsPCM(frequencies, coeffs, o);
+stats.lastRenderMs = now() - t0;
+cache.set(key, pcm);
+if (cache.size > cfg.cacheSize) cache.delete(cache.keys().next().value);
+return pcm;
+}
+
+function playPCM(pcm, sampleRate, velocity, eventTimeStamp, t0) {
 while (voices.length >= cfg.maxVoices) {
 const oldest = voices.find((v) => !v.stopping) || voices[0];
 fadeVoice(oldest, cfg.stealFadeMs);
@@ -367,7 +433,7 @@ removeVoice(oldest);
 stats.stolenVoices++;
 }
 
-const buf = ctx.createBuffer(1, pcm.length, o.sampleRate);
+const buf = ctx.createBuffer(1, pcm.length, sampleRate);
 if (typeof buf.copyToChannel === "function") buf.copyToChannel(pcm, 0);
 else buf.getChannelData(0).set(pcm);
 const src = ctx.createBufferSource();
@@ -389,6 +455,32 @@ const outLat = ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000;
 const inputLag = (typeof eventTimeStamp === "number" && eventTimeStamp > 0) ? Math.max(0, t0 - eventTimeStamp) : 0;
 recordLatency(sched + outLat + inputLag);
 return { played: true, voice: v, pcm, latencyMs: stats.lastLatencyMs };
+}
+
+function strike(drum, hitIndex, opts = {}) {
+stats.totalStrikes++;
+if (disposed || !ctx) { stats.blockedStrikes++; return { played: false, reason: disposed ? "disposed" : "locked" }; }
+if (ctx.state === "suspended" && typeof ctx.resume === "function") { try { ctx.resume(); } catch { /* egal */ } }
+const t0 = now();
+const { velocity = 1, eventTimeStamp = null, ...renderOpts } = opts || {};
+const o = { ...renderDefaults, sampleRate: ctx.sampleRate || renderDefaults.sampleRate || 44100, ...renderOpts };
+const pcm = getPCM(drum, hitIndex, o);
+return playPCM(pcm, o.sampleRate, velocity, eventTimeStamp, t0);
+}
+
+/**
+* Freier Anschlag aus Frequenzen (Hz) und Modalkoeffizienten c_k(x_hit),
+* z. B. fuer beliebige Klickpunkte im Wellenmodus.
+*/
+function strikeFromCoefficients(frequencies, coeffs, opts = {}) {
+stats.totalStrikes++;
+if (disposed || !ctx) { stats.blockedStrikes++; return { played: false, reason: disposed ? "disposed" : "locked" }; }
+if (ctx.state === "suspended" && typeof ctx.resume === "function") { try { ctx.resume(); } catch { /* egal */ } }
+const t0 = now();
+const { velocity = 1, eventTimeStamp = null, cacheKey: customKey = null, ...renderOpts } = opts || {};
+const o = { ...renderDefaults, sampleRate: ctx.sampleRate || renderDefaults.sampleRate || 44100, ...renderOpts };
+const pcm = getCoeffsPCM(frequencies, coeffs, o, customKey);
+return playPCM(pcm, o.sampleRate, velocity, eventTimeStamp, t0);
 }
 
 function stopAll(fadeMs = 15) {
@@ -451,8 +543,9 @@ ctx = null; master = null;
 
 return {
 unlock, unlockAudio: unlock,
-strike, stopAll, setMuted, isMuted, setVolume, getVolume, getStats, prewarm, dispose,
+strike, strikeFromCoefficients, stopAll, setMuted, isMuted, setVolume, getVolume, getStats, prewarm, dispose,
 renderStrikePCM: (drum, hitIndex, opts = {}) => renderStrikePCM(drum, hitIndex, { ...renderDefaults, ...opts }),
+renderCoefficientsPCM: (frequencies, coeffs, opts = {}) => renderCoefficientsPCM(frequencies, coeffs, { ...renderDefaults, ...opts }),
 get context() { return ctx; },
 get unlocked() { return !!ctx; },
 };

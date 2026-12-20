@@ -1,7 +1,7 @@
 /**
 * Trommelklang Phase 5a/Chunk 5 — Browser UI for the Isospectral Twin Explorer,
 * modal audio (Klangwerk Phase 4 modal_synth.mjs) and the preregistered ABX blind test
-* (abx_engine.mjs). Lazy-loads ./data/index.json and ./data/pairs/<id>.json.
+* (abx_engine.mjs). Lazy-loads ../data/index.json and ../data/pairs/<id>.json.
 */
 import {
 I18N,
@@ -269,7 +269,7 @@ return (ROBIN_I18N[state.lang] && ROBIN_I18N[state.lang][key]) || ROBIN_I18N.en[
 
 async function ensureRobinData() {
 if (state.robinData) return state.robinData;
-const resp = await fetch("./data/robin_phase6c.json");
+const resp = await fetch("../data/robin_phase6c.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading robin_phase6c.json");
 state.robinData = await resp.json();
 return state.robinData;
@@ -277,7 +277,7 @@ return state.robinData;
 
 async function ensureBenchmarks() {
 if (state.bench) return state.bench;
-const resp = await fetch("./data/phase3_benchmarks.json");
+const resp = await fetch("../data/phase3_benchmarks.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading phase3_benchmarks.json");
 state.bench = await resp.json();
 return state.bench;
@@ -634,7 +634,7 @@ else if (state.pair) sel.value = state.pair.pair_id;
 
 async function fetchPair(entry) {
 if (!state.pairCache.has(entry.pair_id)) {
-const resp = await fetch("./data/" + entry.file);
+const resp = await fetch("../data/" + entry.file);
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + entry.file);
 state.pairCache.set(entry.pair_id, await resp.json());
 }
@@ -644,7 +644,7 @@ return state.pairCache.get(entry.pair_id);
 async function fetchNeumannPair(pairId) {
 if (!state.neumannCache.has(pairId)) {
 const file = "neumann/" + pairId + ".json";
-const resp = await fetch("./data/" + file);
+const resp = await fetch("../data/" + file);
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + file);
 state.neumannCache.set(pairId, await resp.json());
 }
@@ -2246,18 +2246,35 @@ wave.e0[i] = r.energy || 1;
 }
 }
 
-function strikeNearestHitPoint(drumIdx, hit, ev) {
-const drum = state.pair.drums[drumIdx];
+function strikeWaveDrum(drumIdx, ev) {
 const b = wave.bases[drumIdx];
-if (!drum.hit_points || !drum.hit_points.length || !b) return;
-const [wx, wy] = gridToWorld(b, hit.nx * (b.nx - 1), hit.ny * (b.ny - 1));
-let best = 0;
-let bestD = Infinity;
-drum.hit_points.forEach((hp, idx) => {
-const d = Math.hypot(hp.x - wx, hp.y - wy);
-if (d < bestD) { bestD = d; best = idx; }
+const cObj = wave.coeffs[drumIdx];
+const hit = wave.hits[drumIdx];
+if (!b || !cObj || !cObj.coeffs || !hit) return null;
+const K = waveModeCount(drumIdx);
+unlockAudio();
+let res = null;
+try {
+const freqs = b.freq.subarray(0, K);
+const coeffs = cObj.coeffs.subarray(0, K);
+const decays = b.gamma.subarray(0, K);
+const col = Math.round(hit.nx * (b.nx - 1));
+const row = Math.round(hit.ny * (b.ny - 1));
+const cacheKey = waveKey() + "|d" + drumIdx + "|" + col + "," + row + "|K" + K + "|" + state.mallet;
+res = synth.strikeFromCoefficients(freqs, coeffs, {
+decays,
+mallet: state.mallet,
+maxModes: K,
+cacheKey,
+eventTimeStamp: ev && typeof ev.timeStamp === "number" ? ev.timeStamp : null,
 });
-strikeDrum(drumIdx, best, ev);
+} catch (err) {
+console.warn("wave strike failed:", err && err.message);
+}
+const played = !!(res && res.played);
+wave.lastAudio = { drumIdx, mode: "coefficients", K, nx: hit.nx, ny: hit.ny, played };
+state.lastStrike = { drumIdx, hitIdx: -1, mode: "coefficients", K, played };
+return res;
 }
 
 /** Schlaegt beide Trommeln an ihren aktuellen Anschlagpunkten an und startet t = 0. */
@@ -2274,7 +2291,7 @@ computeWaveInitialEnergy();
 wave.strikes++;
 if (withSound && wave.sound) {
 const targets = drumIdx === null ? [0, 1] : [drumIdx];
-for (const d of targets) strikeNearestHitPoint(d, wave.hits[d], ev);
+for (const d of targets) strikeWaveDrum(d, ev);
 }
 startWaveLoop();
 renderWaveControls();
@@ -2717,8 +2734,8 @@ bindCanvasClicks($("canvas-a"), 0);
 bindCanvasClicks($("canvas-b"), 1);
 window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); });
 
-const resp = await fetch("./data/index.json");
-if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ./data/index.json");
+const resp = await fetch("../data/index.json");
+if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ../data/index.json");
 state.index = await resp.json();
 state.catalog = buildPairCatalog(state.index);
 applyI18n();
