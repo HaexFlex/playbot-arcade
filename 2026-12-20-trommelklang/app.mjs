@@ -18,6 +18,8 @@ import {
   buildPairCatalog,
   catalogEntryName,
   describeAbxResult,
+  mergeNeumannPair,
+  summarizeWeylComparison,
 } from "./explorer_core.mjs";
 import { createModalSynth } from "./modal_synth.mjs";
 import { createAbxSession, PREREGISTRATION } from "./abx_engine.mjs";
@@ -45,7 +47,10 @@ const state = {
   index: null,
   catalog: [],
   pairCache: new Map(),
+  neumannCache: new Map(),
   maskCache: new WeakMap(),
+  bc: "dirichlet",
+  dirichletPair: null,
   pair: null,
   lastConfirmedId: null,
   obstruction: false,
@@ -134,8 +139,9 @@ function strikeDrum(drumIdx, hitIdx, ev) {
 }
 
 function prewarmPair(pair) {
-  if (!pair || state.prewarmed.has(pair.pair_id)) return;
-  state.prewarmed.add(pair.pair_id);
+  const key = pair ? pair.pair_id + ":" + (pair.bc || "dirichlet") : "";
+  if (!pair || state.prewarmed.has(key)) return;
+  state.prewarmed.add(key);
   const run = () => {
     try {
       synth.prewarm(pair.drums, { mallet: state.mallet });
@@ -189,6 +195,11 @@ function applyI18n() {
   $("t-title").textContent = t("title");
   $("t-subtitle").textContent = t("subtitle");
   $("t-pair-label").textContent = t("pairLabel");
+  $("t-bc-label").textContent = t("bcLabel");
+  $("btn-bc-dirichlet").textContent = t("bcDirichlet");
+  $("btn-bc-neumann").textContent = t("bcNeumann");
+  $("t-weyl-title").textContent = t("weylTitle");
+  $("t-weyl-hint").textContent = t("weylHint");
   $("t-mode-label").textContent = t("modeLabel");
   $("t-ov-chladni").textContent = t("overlayChladni");
   $("t-ov-tiles").textContent = t("overlayTiles");
@@ -582,6 +593,63 @@ async function fetchPair(entry) {
   return state.pairCache.get(entry.pair_id);
 }
 
+async function fetchNeumannPair(pairId) {
+  if (!state.neumannCache.has(pairId)) {
+    const file = "neumann/" + pairId + ".json";
+    const resp = await fetch("./data/" + file);
+    if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + file);
+    state.neumannCache.set(pairId, await resp.json());
+  }
+  return state.neumannCache.get(pairId);
+}
+
+function renderBcToggle() {
+  document.querySelectorAll(".bc-btn").forEach((b) => {
+    const on = b.dataset.bc === state.bc;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", String(on));
+  });
+}
+
+async function applyActivePair(dirichletPair, pairChanged) {
+  let activePair = dirichletPair;
+  if (state.bc === "neumann") {
+    const np = await fetchNeumannPair(dirichletPair.pair_id);
+    activePair = mergeNeumannPair(dirichletPair, np);
+  }
+  state.dirichletPair = dirichletPair;
+  state.pair = activePair;
+  state.obstruction = false;
+  state.lastConfirmedId = dirichletPair.pair_id;
+
+  const maxChladni = activePair.drums[0].modes.filter((m) => m.chladni).length;
+  $("mode-slider").max = String(Math.max(1, maxChladni));
+  if (state.modeIdx >= maxChladni) {
+    state.modeIdx = Math.max(0, maxChladni - 1);
+    $("mode-slider").value = String(state.modeIdx + 1);
+  }
+  if (pairChanged) {
+    state.selectedHit = { drumIdx: 0, hitIdx: 0 };
+    state.lastStrike = null;
+  }
+  const rulesMap = groupTransplantationRules(activePair.transplantation);
+  if (pairChanged || !state.selectedTargetTile || !rulesMap.has(state.selectedTargetTile)) {
+    state.selectedTargetTile = rulesMap.size > 0 ? [...rulesMap.keys()][0] : null;
+  }
+  prewarmPair(activePair);
+}
+
+async function setBoundaryCondition(bc) {
+  const next = bc === "neumann" ? "neumann" : "dirichlet";
+  if (next === state.bc) return;
+  state.bc = next;
+  renderBcToggle();
+  if (state.dirichletPair && !state.obstruction) {
+    await applyActivePair(state.dirichletPair, false);
+    renderAll();
+  }
+}
+
 async function loadPair(pairId) {
   const entry = state.catalog.find((p) => p.pair_id === pairId)
     || state.catalog.find((p) => p.confirmed);
@@ -597,23 +665,9 @@ async function loadPair(pairId) {
     return;
   }
 
-  const pair = await fetchPair(entry);
-  const changed = !state.pair || state.pair.pair_id !== pair.pair_id;
-  state.pair = pair;
-  state.obstruction = false;
-  state.lastConfirmedId = pair.pair_id;
-  const maxChladni = pair.drums[0].modes.filter((m) => m.chladni).length;
-  $("mode-slider").max = String(Math.max(1, maxChladni));
-  if (state.modeIdx >= maxChladni) state.modeIdx = 0;
-  if (changed) {
-    state.selectedHit = { drumIdx: 0, hitIdx: 0 };
-    state.lastStrike = null;
-  }
-  const rulesMap = groupTransplantationRules(pair.transplantation);
-  if (changed || !state.selectedTargetTile || !rulesMap.has(state.selectedTargetTile)) {
-    state.selectedTargetTile = rulesMap.size > 0 ? [...rulesMap.keys()][0] : null;
-  }
-  prewarmPair(pair);
+  const dirichletPair = await fetchPair(entry);
+  const changed = !state.dirichletPair || state.dirichletPair.pair_id !== dirichletPair.pair_id;
+  await applyActivePair(dirichletPair, changed);
   if (changed && state.abx) state.abx = null; // new pair -> fresh blind test session
   if (state.view === "abx") ensureAbxSession();
   renderAll();
@@ -676,6 +730,17 @@ function drawDrum(canvas, drum, drumIdx) {
       const cellH = (yMax - yMin) / (field.ny - 1);
       const pw = Math.ceil(cellW * tf.scale) + 1;
       const ph = Math.ceil(cellH * tf.scale) + 1;
+      ctx.save();
+      if (drum.polygon && drum.polygon.length >= 3) {
+        ctx.beginPath();
+        drum.polygon.forEach(([px, py], k) => {
+          const [psx, psy] = tf.toScreen(px, py);
+          if (k === 0) ctx.moveTo(psx, psy);
+          else ctx.lineTo(psx, psy);
+        });
+        ctx.closePath();
+        ctx.clip();
+      }
       for (let j = 0; j < field.ny; j++) {
         const y = yMin + j * cellH;
         for (let i = 0; i < field.nx; i++) {
@@ -700,6 +765,7 @@ function drawDrum(canvas, drum, drumIdx) {
         ctx.lineTo(sx1, sy1);
       }
       ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -834,6 +900,9 @@ function renderHitPanel() {
 
 function renderTransplantationPanel() {
   const transp = state.pair.transplantation;
+  const isNeumann = state.bc === "neumann";
+  $("t-transp-hint").textContent = isNeumann ? t("transpHintNeumann") : t("transpHint");
+  $("transp-sign-badge").textContent = isNeumann ? t("bcSignsAllPlus") : t("bcSignsSigned");
   const rulesMap = groupTransplantationRules(transp);
   const chips = $("transp-chips");
   chips.innerHTML = "";
@@ -858,7 +927,116 @@ function renderTransplantationPanel() {
     : "—";
 }
 
+function renderWeylPanel() {
+  const card = $("weyl-card");
+  const isNeumann = state.bc === "neumann" && state.pair && state.pair.weyl_comparison;
+  card.hidden = !isNeumann;
+  if (!isNeumann) return;
+  const f1D = state.dirichletPair?.drums?.[0]?.modes?.[0]?.frequency_hz ?? 110;
+  const f1N = state.pair.drums[0].modes[0]?.frequency_hz ?? NaN;
+  const s = summarizeWeylComparison(state.pair.weyl_comparison, f1D, f1N);
+  $("weyl-badge").textContent = "f₁: " + fmtNum(s.f1Dirichlet, 1, state.lang) + " → " + fmtNum(s.f1Neumann, 1, state.lang) + " Hz (−" + fmtNum(s.dropPct, 1, state.lang) + " %)";
+  const items = [
+    [t("weylEmpirical"), "+" + fmtNum(s.deltaEmpirical, 0, state.lang) + " (" + s.nNeumann + " vs " + s.nDirichlet + ")"],
+    [t("weylTheory"), "+" + fmtNum(s.deltaTheory, 2, state.lang)],
+    [t("weylRatio"), fmtNum(s.ratio, 3, state.lang)],
+    [t("weylFundDrop"), fmtNum(s.f1Neumann, 1, state.lang) + " Hz (" + fmtNum(s.f1Ratio, 3, state.lang) + "×)"],
+  ];
+  $("weyl-stats").innerHTML = items
+    .map(([lbl, val]) => '<div class="weyl-stat"><span class="stat-label">' + lbl + '</span><span class="stat-value">' + val + "</span></div>")
+    .join("");
+  drawWeylChart(s);
+}
+
+function drawWeylChart(s) {
+  const canvas = $("canvas-weyl");
+  if (!canvas || !s || !s.curve.length) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(280, Math.floor(canvas.parentElement?.clientWidth || 720) - 12);
+  const cssH = cssW < 440 ? 190 : 210;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  canvas.style.width = cssW + "px";
+  canvas.style.height = cssH + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const pad = { l: 46, r: 16, t: 28, b: 36 };
+  const pw = cssW - pad.l - pad.r;
+  const ph = cssH - pad.t - pad.b;
+  const pts = s.curve;
+  const maxLam = Math.max(1, s.lambdaMax, ...pts.map((p) => p.lambda));
+  const maxY = Math.max(5, ...pts.map((p) => Math.max(p.n_n - p.n_d, p.weyl_delta))) * 1.12;
+  const sx = (lam) => pad.l + (lam / maxLam) * pw;
+  const sy = (dy) => pad.t + ph - (dy / maxY) * ph;
+
+  // Grid & axes
+  ctx.strokeStyle = "#e6dfd0";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + (ph * i) / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke();
+  }
+  ctx.strokeStyle = "#9aa3b2";
+  ctx.beginPath();
+  ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph);
+  ctx.stroke();
+
+  // Weyl theory curve (+L/(2pi)*sqrt(lam))
+  ctx.strokeStyle = "#234c78";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  pts.forEach((p, idx) => {
+    const x = sx(p.lambda), y = sy(p.weyl_delta);
+    if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Empirical N_N - N_D curve
+  ctx.strokeStyle = "#c84b31";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  pts.forEach((p, idx) => {
+    const x = sx(p.lambda), y = sy(p.n_n - p.n_d);
+    if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.fillStyle = "#c84b31";
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(sx(p.lambda), sy(p.n_n - p.n_d), 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Labels & legend
+  ctx.fillStyle = "#5a6475";
+  ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(t("weylAxisLam") + " (0 .. " + fmtNum(maxLam, 1, state.lang) + ")", pad.l + pw / 2, cssH - 8);
+  ctx.textAlign = "right";
+  ctx.fillText(fmtNum(maxY, 0, state.lang), pad.l - 6, pad.t + 8);
+  ctx.fillText("0", pad.l - 6, pad.t + ph + 3);
+
+  // Legend top-left
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#c84b31";
+  ctx.fillRect(pad.l + 6, 10, 12, 3);
+  ctx.fillStyle = "#18202c";
+  ctx.fillText(t("weylLegendEmp"), pad.l + 22, 15);
+  const leg2X = cssW < 460 ? pad.l + 6 : pad.l + Math.min(260, pw * 0.52);
+  const leg2Y = cssW < 460 ? 24 : 10;
+  ctx.fillStyle = "#234c78";
+  ctx.fillRect(leg2X, leg2Y, 12, 3);
+  ctx.fillStyle = "#18202c";
+  ctx.fillText(t("weylLegendTheory"), leg2X + 16, leg2Y + 5);
+}
+
 function renderSpectrumTable() {
+  $("t-spec-title").textContent = state.bc === "neumann" ? t("spectrumTitleNeumann") : t("spectrumTitle");
+  $("t-no-chladni").textContent = state.bc === "neumann" ? t("noChladniNeumann") : t("noChladni");
   const { rows } = comparePairSpectra(state.pair);
   const tbody = $("spec-tbody");
   tbody.innerHTML = rows
@@ -907,8 +1085,9 @@ function renderAll() {
   const mB = dB.modes[state.modeIdx];
 
   $("mode-readout").textContent = "k = " + mA.k;
-  $("drum-a-title").textContent = t("drumA") + " (" + dA.id + ")";
-  $("drum-b-title").textContent = t("drumB") + " (" + dB.id + ")";
+  renderBcToggle();
+  $("drum-a-title").textContent = t("drumA") + " (" + (dA.display_id || dA.id) + ")";
+  $("drum-b-title").textContent = t("drumB") + " (" + (dB.display_id || dB.id) + ")";
   $("drum-a-badge").textContent = "λ = " + fmtNum(mA.lambda, 4, state.lang) + " · " + fmtNum(mA.frequency_hz, 1, state.lang) + " Hz";
   $("drum-b-badge").textContent = "λ = " + fmtNum(mB.lambda, 4, state.lang) + " · " + fmtNum(mB.frequency_hz, 1, state.lang) + " Hz";
   $("drum-a-meta").textContent = "A = " + fmtNum(dA.area, 3, state.lang) + " · L = " + fmtNum(dA.perimeter, 3, state.lang) + " · C = " + fmtNum(dA.corner_invariant_C, 4, state.lang);
@@ -919,6 +1098,7 @@ function renderAll() {
   drawDrum($("canvas-b"), dB, 1);
   renderHitPanel();
   renderTransplantationPanel();
+  renderWeylPanel();
   renderSpectrumTable();
 }
 
@@ -955,12 +1135,17 @@ function freshSeed() {
   return a[0] >>> 0;
 }
 
+function getAbxPair() {
+  return state.dirichletPair || state.pair;
+}
+
 function newAbxSession(seed = freshSeed()) {
-  if (!state.pair) return;
+  const abxPair = getAbxPair();
+  if (!abxPair) return;
   state.abx = {
-    session: createAbxSession(state.pair, { seed }),
+    session: createAbxSession(abxPair, { seed }),
     seed,
-    pairId: state.pair.pair_id,
+    pairId: abxPair.pair_id,
     heardA: false,
     heardX: false,
     playing: null,
@@ -982,8 +1167,9 @@ function abxPlay(which, ev) {
   const trial = a.session.trials[i];
   const loc = which === "A" ? trial.A : trial.X;
   unlockAudio();
+  const abxPair = getAbxPair();
   try {
-    synth.strike(state.pair.drums[loc.drum], loc.hit, {
+    synth.strike(abxPair.drums[loc.drum], loc.hit, {
       mallet: state.mallet,
       eventTimeStamp: ev && typeof ev.timeStamp === "number" ? ev.timeStamp : null,
     });
@@ -1562,6 +1748,16 @@ async function init() {
   $("chk-chladni").addEventListener("change", (e) => { state.showChladni = e.target.checked; renderAll(); });
   $("chk-tiles").addEventListener("change", (e) => { state.showTiles = e.target.checked; renderAll(); });
   $("chk-hits").addEventListener("change", (e) => { state.showHits = e.target.checked; renderAll(); });
+
+  // Boundary condition toggle (Phase 6b)
+  document.querySelectorAll(".bc-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      setBoundaryCondition(b.dataset.bc).catch((err) => {
+        console.error(err);
+        $("audio-banner").textContent = "Error: " + err.message;
+      });
+    });
+  });
 
   // Audio controls
   $("btn-mute").addEventListener("click", () => {

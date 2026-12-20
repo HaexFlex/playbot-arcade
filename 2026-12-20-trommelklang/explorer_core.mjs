@@ -455,3 +455,138 @@ Object.assign(I18N["de-CH"], {
   abxVerdictLabel: "Deutung",
   abxPrereg: "Präregistriert: 12 Durchgänge, Zufallsniveau 50 %, exakter zweiseitiger Binomialtest, Alpha 0,05. Das Ergebnis wird auch berichtet, wenn es nicht signifikant ist.",
 });
+
+// ---------------------------------------------------------------- Phase 6b: Neumann BC merge & Weyl comparison
+
+/**
+ * Merge a Dirichlet pair payload (providing geometry, hit points and tile polygons)
+ * with an on-demand Neumann pair payload (providing free-boundary eigenvalues,
+ * Chladni patterns for modes 1..8, all-+1 transplantation rules and Weyl curve).
+ * Uses a distinct drum.id suffix so modal_synth PCM caches never collide with Dirichlet.
+ */
+export function mergeNeumannPair(dirichletPair, neumannPayload) {
+  if (!dirichletPair || !neumannPayload) {
+    throw new Error("mergeNeumannPair requires both dirichletPair and neumannPayload");
+  }
+  if (dirichletPair.pair_id !== neumannPayload.pair_id) {
+    throw new Error("Pair ID mismatch: " + dirichletPair.pair_id + " vs " + neumannPayload.pair_id);
+  }
+  const drums = [0, 1].map((i) => {
+    const dd = dirichletPair.drums[i];
+    const nd = neumannPayload.drums[i];
+    return {
+      ...dd,
+      id: nd.id + "_neumann",
+      display_id: nd.id,
+      bc: "neumann",
+      lambda_0: nd.lambda_0 ?? 0,
+      eigenvalues: nd.eigenvalues,
+      eigenvalues_unit_area: nd.eigenvalues_unit_area,
+      chladni_grid: nd.chladni_grid,
+      modes: nd.modes,
+    };
+  });
+
+  const tn = neumannPayload.transplantation_neumann;
+  const dt = dirichletPair.transplantation;
+  const rules = (tn && Array.isArray(tn.pairs) ? tn.pairs : []).map(([tIdx, sIdx]) => ({
+    target: "b" + tIdx,
+    source: "a" + sIdx,
+    sign: 1,
+  }));
+
+  const transplantation = {
+    source_drum: tn?.source_drum || dt.source_drum,
+    target_drum: tn?.target_drum || dt.target_drum,
+    tiles_source: dt.tiles_source,
+    tiles_target: dt.tiles_target,
+    rules,
+    all_signs_positive: true,
+    max_residual: tn?.max_residual ?? NaN,
+    gate_pass: Boolean(tn?.gate_pass),
+  };
+
+  return {
+    ...dirichletPair,
+    bc: "neumann",
+    reference_c: neumannPayload.reference_c,
+    fundamental_ratio_N_over_D: neumannPayload.fundamental_ratio_N_over_D,
+    drums,
+    transplantation,
+    weyl_comparison: neumannPayload.weyl_comparison || null,
+    meta: neumannPayload.meta || dirichletPair.meta,
+  };
+}
+
+/**
+ * Summarize the Weyl perimeter sign-flip comparison between Neumann and Dirichlet.
+ */
+export function summarizeWeylComparison(weyl, f1Dirichlet = 110, f1Neumann = NaN) {
+  if (!weyl) return null;
+  const f1Ratio = Number.isFinite(f1Dirichlet) && f1Dirichlet > 0 && Number.isFinite(f1Neumann)
+    ? f1Neumann / f1Dirichlet
+    : NaN;
+  return {
+    lambdaMax: weyl.lambda_max,
+    nNeumann: weyl.N_neumann,
+    nDirichlet: weyl.N_dirichlet,
+    deltaEmpirical: weyl.delta_empirical,
+    deltaTheory: weyl.delta_weyl_theory,
+    ratio: weyl.ratio,
+    f1Dirichlet,
+    f1Neumann,
+    f1Ratio,
+    dropPct: Number.isFinite(f1Ratio) ? (1 - f1Ratio) * 100 : NaN,
+    curve: Array.isArray(weyl.curve) ? weyl.curve : [],
+  };
+}
+
+Object.assign(I18N.en, {
+  bcLabel: "Boundary",
+  bcDirichlet: "Dirichlet (clamped)",
+  bcNeumann: "Neumann (free)",
+  bcDirichletShort: "Dirichlet",
+  bcNeumannShort: "Neumann",
+  statBc: "Boundary",
+  statLambda0: "Constant mode λ₀",
+  noChladniNeumann: "Chladni patterns available for modes 1–8 (Neumann).",
+  spectrumTitleNeumann: "First 50 Neumann eigenvalues (excluding λ₀ = 0)",
+  transpHintNeumann: "Click a target tile (b) to see its Neumann source tiles (a). All signs are +1 (even reflection at the free boundary).",
+  bcSignsAllPlus: "All +1",
+  bcSignsSigned: "±1 signed",
+  weylTitle: "Weyl perimeter sign flip (Neumann vs. Dirichlet)",
+  weylHint: "Free boundaries admit more low modes than clamped ones: N_N(λ) − N_D(λ) ≈ +L/(2π)·√λ (including constant mode λ₀ = 0).",
+  weylEmpirical: "Observed N_N − N_D",
+  weylTheory: "Weyl +L/(2π)·√λ",
+  weylRatio: "Obs. / Theory",
+  weylFundDrop: "Fundamental f₁ (same c)",
+  weylLegendEmp: "N_N(λ) − N_D(λ) (empirical)",
+  weylLegendTheory: "+L/(2π)·√λ (Weyl theory)",
+  weylAxisLam: "Eigenvalue λ",
+  weylAxisDelta: "Mode excess ΔN",
+});
+
+Object.assign(I18N["de-CH"], {
+  bcLabel: "Randbedingung",
+  bcDirichlet: "Dirichlet (eingespannt)",
+  bcNeumann: "Neumann (frei)",
+  bcDirichletShort: "Dirichlet",
+  bcNeumannShort: "Neumann",
+  statBc: "Rand",
+  statLambda0: "Konstantmode λ₀",
+  noChladniNeumann: "Chladni-Muster für Moden 1–8 verfügbar (Neumann).",
+  spectrumTitleNeumann: "Erste 50 Neumann-Eigenwerte (ohne λ₀ = 0)",
+  transpHintNeumann: "Klicke auf eine Zielkachel (b), um ihre Neumann-Quellkacheln (a) zu sehen. Alle Vorzeichen sind +1 (gerade Spiegelung am freien Rand).",
+  bcSignsAllPlus: "Alle +1",
+  bcSignsSigned: "±1 mit Vorzeichen",
+  weylTitle: "Weylscher Umfangs-Vorzeichenwechsel (Neumann vs. Dirichlet)",
+  weylHint: "Freie Ränder erlauben mehr tiefe Moden als eingespannte: N_N(λ) − N_D(λ) ≈ +L/(2π)·√λ (inkl. Konstantmode λ₀ = 0).",
+  weylEmpirical: "Beobachtet N_N − N_D",
+  weylTheory: "Weyl +L/(2π)·√λ",
+  weylRatio: "Beob. / Theorie",
+  weylFundDrop: "Grundton f₁ (gleiches c)",
+  weylLegendEmp: "N_N(λ) − N_D(λ) (empirisch)",
+  weylLegendTheory: "+L/(2π)·√λ (Weyl-Theorie)",
+  weylAxisLam: "Eigenwert λ",
+  weylAxisDelta: "Moden-Überschuss ΔN",
+});
