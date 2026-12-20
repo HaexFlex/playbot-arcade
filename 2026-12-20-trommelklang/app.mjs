@@ -39,6 +39,16 @@ import {
   buildDrumFromSolution,
 } from "./draw_drum.mjs";
 import { pointInPolygon } from "./js_solver_spike.mjs";
+import {
+  ROBIN_PAIR_ORDER,
+  ROBIN_PAIR_META,
+  ROBIN_I18N,
+  formatAlphaLabel,
+  eigsToModalDrum,
+  compareRobinRow,
+  summarizeBellCurve,
+  comparePerturbRow,
+} from "./robin_lab.mjs";
 
 const synth = createModalSynth({ maxVoices: 4, targetRms: 0.12 });
 
@@ -69,6 +79,14 @@ const state = {
   prewarmed: new Set(),
   abx: null, // { session, seed, pairId, heardA, heardX, playing, result }
   bench: null,
+  robinData: null,
+  robin: {
+    pairId: "7_1",
+    alphaIdx: 5, // alpha = 5 (peak for 7_1)
+    metric: "cents", // "cents" | "rel"
+    perturbMode: "nonuniform", // "nonuniform" | "vertex"
+    perturbIdx: 2, // d_alpha = 0.5 (20.7 cents)
+  },
   inv: {
     subset: "all",
     method: "primary",
@@ -221,11 +239,13 @@ function applyI18n() {
   $("tab-abx").textContent = t("viewAbx");
   $("tab-inverse").textContent = ti("tabInverse");
   $("tab-draw").textContent = td("tabDraw");
+  $("tab-robin").textContent = tr("tabRobin");
   $("t-audio-label").textContent = state.lang === "de-CH" ? "Klang" : "Sound";
   populatePairSelect();
   renderAll();
   if (state.view === "inverse") renderInverse();
   if (state.view === "draw") renderDraw();
+  if (state.view === "robin") renderRobin();
 }
 
 function ti(key) {
@@ -234,6 +254,18 @@ function ti(key) {
 
 function td(key) {
   return (DRAW_I18N[state.lang] && DRAW_I18N[state.lang][key]) || DRAW_I18N.en[key] || key;
+}
+
+function tr(key) {
+  return (ROBIN_I18N[state.lang] && ROBIN_I18N[state.lang][key]) || ROBIN_I18N.en[key] || key;
+}
+
+async function ensureRobinData() {
+  if (state.robinData) return state.robinData;
+  const resp = await fetch("./data/robin_phase6c.json");
+  if (!resp.ok) throw new Error("HTTP " + resp.status + " loading robin_phase6c.json");
+  state.robinData = await resp.json();
+  return state.robinData;
 }
 
 async function ensureBenchmarks() {
@@ -245,21 +277,24 @@ async function ensureBenchmarks() {
 }
 
 function setView(view) {
-  state.view = view === "abx" ? "abx" : view === "inverse" ? "inverse" : view === "draw" ? "draw" : "explorer";
+  state.view = view === "abx" ? "abx" : view === "inverse" ? "inverse" : view === "draw" ? "draw" : view === "robin" ? "robin" : "explorer";
   $("view-explorer").hidden = state.view !== "explorer";
   $("view-abx").hidden = state.view !== "abx";
   $("view-inverse").hidden = state.view !== "inverse";
   $("view-draw").hidden = state.view !== "draw";
+  $("view-robin").hidden = state.view !== "robin";
   const controlsBar = document.querySelector(".controls-bar");
-  if (controlsBar) controlsBar.hidden = state.view === "inverse" || state.view === "draw";
+  if (controlsBar) controlsBar.hidden = state.view === "inverse" || state.view === "draw" || state.view === "robin";
   $("tab-explorer").classList.toggle("active", state.view === "explorer");
   $("tab-abx").classList.toggle("active", state.view === "abx");
   $("tab-inverse").classList.toggle("active", state.view === "inverse");
   $("tab-draw").classList.toggle("active", state.view === "draw");
+  $("tab-robin").classList.toggle("active", state.view === "robin");
   $("tab-explorer").setAttribute("aria-selected", String(state.view === "explorer"));
   $("tab-abx").setAttribute("aria-selected", String(state.view === "abx"));
   $("tab-inverse").setAttribute("aria-selected", String(state.view === "inverse"));
   $("tab-draw").setAttribute("aria-selected", String(state.view === "draw"));
+  $("tab-robin").setAttribute("aria-selected", String(state.view === "robin"));
   document.querySelectorAll(".explorer-only").forEach((el) => { el.hidden = state.view !== "explorer"; });
   if (state.view === "abx") {
     ensureAbxSession();
@@ -273,6 +308,12 @@ function setView(view) {
   } else if (state.view === "draw") {
     if (!state.draw.solution && !state.draw.errorCode) solveDraw();
     renderDraw();
+  } else if (state.view === "robin") {
+    $("robin-hero-title").textContent = tr("loading");
+    ensureRobinData().then(() => renderRobin()).catch((err) => {
+      console.error(err);
+      $("robin-hero-title").textContent = tr("loadError") + " (" + err.message + ")";
+    });
   } else {
     renderAll();
   }
@@ -1674,6 +1715,406 @@ function setLang(lang) {
   if (state.view === "abx") renderAbx();
 }
 
+
+// --------------------------------------------------------------------------------------
+// Phase 6d: Robin Homotopy & Isospectrality-Breaking Lab
+// --------------------------------------------------------------------------------------
+let robinSeqTimer = null;
+
+function strikeRobinDrum(drumObj) {
+  if (state.muted) {
+    $("robin-audio-status").textContent = tr("audioMutedNote");
+    return;
+  }
+  $("robin-audio-status").textContent = "";
+  unlockAudio();
+  if (!state.audioAvailable) return;
+  try {
+    synth.setMuted(state.muted);
+    synth.setVolume(state.volume);
+    synth.strike(drumObj, 0, { mallet: state.mallet, maxModes: drumObj.modes.length });
+  } catch (err) {
+    console.warn("Robin audio strike failed:", err);
+  }
+}
+
+function playRobinHomotopy(which) {
+  if (!state.robinData) return;
+  if (robinSeqTimer) { clearTimeout(robinSeqTimer); robinSeqTimer = null; }
+  const r = state.robin;
+  const pairData = state.robinData.pairs[r.pairId];
+  const row = pairData.rows[r.alphaIdx];
+  const anchor = state.robinData.anchor_f1_dirichlet_hz || 110;
+  const drumA = eigsToModalDrum(`rob_${r.pairId}_A_${row.label}`, row.eigs_a, pairData.dirichlet_lam1, anchor);
+  const drumB = eigsToModalDrum(`rob_${r.pairId}_B_${row.label}`, row.eigs_b, pairData.dirichlet_lam1, anchor);
+  if (which === "a") strikeRobinDrum(drumA);
+  else if (which === "b") strikeRobinDrum(drumB);
+  else if (which === "ab") {
+    strikeRobinDrum(drumA);
+    robinSeqTimer = setTimeout(() => strikeRobinDrum(drumB), 560);
+  } else if (which === "beat") {
+    strikeRobinDrum(drumA);
+    strikeRobinDrum(drumB);
+  }
+}
+
+function playRobinPerturb(which) {
+  if (!state.robinData) return;
+  if (robinSeqTimer) { clearTimeout(robinSeqTimer); robinSeqTimer = null; }
+  const r = state.robin;
+  const isNu = r.perturbMode === "nonuniform";
+  const src = isNu ? state.robinData.nonuniform_robin_7_1 : state.robinData.vertex_perturbation_7_1;
+  const row = src.rows[Math.min(r.perturbIdx, src.rows.length - 1)];
+  const refLam = isNu ? state.robinData.pairs["7_1"].dirichlet_lam1 : src.dirichlet_lam1;
+  const anchor = state.robinData.anchor_f1_dirichlet_hz || 110;
+  const drumA = eigsToModalDrum(`pert_${r.perturbMode}_A_${r.perturbIdx}`, row.eigs_a, refLam, anchor);
+  const drumB = eigsToModalDrum(`pert_${r.perturbMode}_B_${r.perturbIdx}`, row.eigs_b, refLam, anchor);
+  if (which === "b") strikeRobinDrum(drumB);
+  else if (which === "a") strikeRobinDrum(drumA);
+  else if (which === "ab") {
+    strikeRobinDrum(drumB);
+    robinSeqTimer = setTimeout(() => strikeRobinDrum(drumA), 560);
+  } else if (which === "beat") {
+    strikeRobinDrum(drumB);
+    strikeRobinDrum(drumA);
+  }
+}
+
+function drawRobinBellCanvas() {
+  const canvas = $("robin-bell-canvas");
+  if (!canvas || !state.robinData) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(280, Math.floor(canvas.parentElement?.clientWidth - 22 || 560));
+  const cssH = 260;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const pad = { l: 48, r: 18, t: 22, b: 36 };
+  const pw = cssW - pad.l - pad.r;
+  const ph = cssH - pad.t - pad.b;
+  const useCents = state.robin.metric === "cents";
+
+  const pairs = state.robinData.pairs;
+  const refRows = pairs["7_1"].rows;
+  const nX = refRows.length;
+  let maxY = useCents ? 46 : 5.2;
+  for (const pid of ROBIN_PAIR_ORDER) {
+    for (const row of pairs[pid].rows) {
+      const v = useCents ? (row.max_cents_30 ?? row.max_cents) : row.max_rel_diff * 100;
+      if (v > maxY) maxY = v * 1.1;
+    }
+  }
+
+  const xOf = (i) => pad.l + (i / (nX - 1)) * pw;
+  const yOf = (v) => pad.t + ph - Math.min(1, Math.max(0, v / maxY)) * ph;
+
+  // Grid & axes
+  ctx.strokeStyle = "#e2dccb";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#5c6670";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  const yTicks = useCents ? [0, 10, 20, 30, 40] : [0, 1, 2, 3, 4, 5];
+  for (const yt of yTicks) {
+    const y = yOf(yt);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(cssW - pad.r, y);
+    ctx.stroke();
+    ctx.fillText(useCents ? yt + " ¢" : yt + "%", pad.l - 6, y);
+  }
+
+  // 10-cent JND threshold line
+  if (useCents) {
+    const yJnd = yOf(10);
+    ctx.save();
+    ctx.strokeStyle = "#b6344b";
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, yJnd);
+    ctx.lineTo(cssW - pad.r, yJnd);
+    ctx.stroke();
+    ctx.fillStyle = "#b6344b";
+    ctx.textAlign = "left";
+    ctx.fillText("10 ¢ JND", pad.l + 6, yJnd - 8);
+    ctx.restore();
+  }
+
+  // Active alpha vertical cursor
+  const xCur = xOf(state.robin.alphaIdx);
+  ctx.save();
+  ctx.strokeStyle = "rgba(24, 32, 44, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(xCur, pad.t);
+  ctx.lineTo(xCur, pad.t + ph);
+  ctx.stroke();
+  ctx.restore();
+
+  // Plot each pair's bell curve
+  for (const pid of ROBIN_PAIR_ORDER) {
+    const meta = ROBIN_PAIR_META[pid];
+    const active = pid === state.robin.pairId;
+    const rows = pairs[pid].rows;
+    ctx.save();
+    ctx.strokeStyle = meta.color;
+    ctx.globalAlpha = active ? 1 : 0.42;
+    ctx.lineWidth = active ? 2.8 : 1.5;
+    ctx.beginPath();
+    rows.forEach((row, i) => {
+      const v = useCents ? (row.max_cents_30 ?? row.max_cents) : row.max_rel_diff * 100;
+      const x = xOf(i);
+      const y = yOf(v);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    if (active) {
+      rows.forEach((row, i) => {
+        const v = useCents ? (row.max_cents_30 ?? row.max_cents) : row.max_rel_diff * 100;
+        const x = xOf(i);
+        const y = yOf(v);
+        ctx.fillStyle = i === state.robin.alphaIdx ? "#18202c" : meta.color;
+        ctx.beginPath();
+        ctx.arc(x, y, i === state.robin.alphaIdx ? 5 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.restore();
+  }
+
+  // X tick labels
+  ctx.fillStyle = "#48525c";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  refRows.forEach((row, i) => {
+    const lbl = formatAlphaLabel(row, state.lang);
+    if (cssW < 380 && i % 2 === 1 && i !== state.robin.alphaIdx) return;
+    ctx.font = i === state.robin.alphaIdx ? "bold 11px system-ui, sans-serif" : "10.5px system-ui, sans-serif";
+    ctx.fillText(lbl, xOf(i), pad.t + ph + 8);
+  });
+
+  // Compact legend top-right
+  let lx = cssW - pad.r;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "top";
+  ctx.font = "11px system-ui, sans-serif";
+  for (let i = ROBIN_PAIR_ORDER.length - 1; i >= 0; i--) {
+    const pid = ROBIN_PAIR_ORDER[i];
+    const meta = ROBIN_PAIR_META[pid];
+    const lbl = pid.replace("_", "₁").replace("7₁", "7₁").replace("7_2", "7₂");
+    const shortLbl = pid === "7_1" ? "7₁" : pid === "7_2" ? "7₂" : pid === "13_1" ? "13₁" : "15₁";
+    ctx.fillStyle = meta.color;
+    ctx.fillText("● " + shortLbl, lx, 4);
+    lx -= 38;
+  }
+}
+
+function drawRobinPerturbCanvas() {
+  const canvas = $("robin-perturb-canvas");
+  if (!canvas || !state.robinData) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(280, Math.floor(canvas.parentElement?.clientWidth - 22 || 560));
+  const cssH = 210;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const isNu = state.robin.perturbMode === "nonuniform";
+  const src = isNu ? state.robinData.nonuniform_robin_7_1 : state.robinData.vertex_perturbation_7_1;
+  const rows = src.rows;
+  const pad = { l: 52, r: 18, t: 18, b: 34 };
+  const pw = cssW - pad.l - pad.r;
+  const ph = cssH - pad.t - pad.b;
+  const maxY = Math.max(22, Math.max(...rows.map((r) => r.max_cents_20)) * 1.12);
+  const xOf = (i) => pad.l + (i / (rows.length - 1)) * pw;
+  const yOf = (v) => pad.t + ph - Math.min(1, Math.max(0, v / maxY)) * ph;
+
+  // Grid
+  ctx.strokeStyle = "#e2dccb";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#5c6670";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  const step = maxY > 100 ? 40 : 5;
+  for (let yt = 0; yt <= maxY; yt += step) {
+    const y = yOf(yt);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(cssW - pad.r, y);
+    ctx.stroke();
+    ctx.fillText(yt + " ¢", pad.l - 6, y);
+  }
+
+  // 10-cent JND line
+  const yJnd = yOf(10);
+  ctx.save();
+  ctx.strokeStyle = "#b6344b";
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, yJnd);
+  ctx.lineTo(cssW - pad.r, yJnd);
+  ctx.stroke();
+  ctx.fillStyle = "#b6344b";
+  ctx.textAlign = "left";
+  ctx.fillText("10 ¢ JND", pad.l + 6, yJnd - 8);
+  ctx.restore();
+
+  // Max cents curve (blue) and Mode 1 cents curve (green)
+  const plotSeries = (key, color, width) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    rows.forEach((row, i) => {
+      const x = xOf(i);
+      const y = yOf(row[key]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    rows.forEach((row, i) => {
+      const x = xOf(i);
+      const y = yOf(row[key]);
+      ctx.fillStyle = i === state.robin.perturbIdx ? "#18202c" : color;
+      ctx.beginPath();
+      ctx.arc(x, y, i === state.robin.perturbIdx ? 5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  };
+  plotSeries("max_cents_20", "#2b59c3", 2.6);
+  plotSeries("mode1_cents", "#0e8a6d", 1.8);
+
+  // X labels
+  ctx.fillStyle = "#48525c";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  rows.forEach((row, i) => {
+    const val = isNu ? row.delta_alpha : row.eps;
+    ctx.font = i === state.robin.perturbIdx ? "bold 11px system-ui, sans-serif" : "10.5px system-ui, sans-serif";
+    ctx.fillText(state.lang === "de-CH" ? String(val).replace(".", ",") : String(val), xOf(i), pad.t + ph + 8);
+  });
+}
+
+function renderRobin() {
+  if (!state.robinData) return;
+  const r = state.robin;
+  const pairData = state.robinData.pairs[r.pairId];
+  const bell = summarizeBellCurve(pairData);
+  const row = pairData.rows[r.alphaIdx];
+  const anchor = state.robinData.anchor_f1_dirichlet_hz || 110;
+  const cmp = compareRobinRow(row, pairData.dirichlet_lam1, anchor, 10);
+
+  $("robin-hero-title").textContent = tr("heroTitle");
+  $("robin-hero-lead").textContent = tr("heroLead");
+  $("robin-hero-badge").textContent = tr("heroBadge");
+  $("robin-homotopy-title").textContent = tr("homotopyTitle");
+  $("robin-pair-label").textContent = tr("pairLabel");
+  $("robin-metric-label").textContent = tr("metricLabel");
+  $("robin-met-cents").textContent = tr("metricCents");
+  $("robin-met-rel").textContent = tr("metricRel");
+  $("robin-alpha-label").textContent = tr("alphaLabel");
+  $("robin-alpha-readout").textContent = "α = " + formatAlphaLabel(row, state.lang);
+  $("robin-alpha-slider").value = String(r.alphaIdx);
+  $("robin-jump-neumann").textContent = tr("jumpNeumann");
+  $("robin-jump-peak").textContent = tr("jumpPeak") + " (" + formatAlphaLabel(bell.peakRow, state.lang) + ")";
+  $("robin-jump-dirichlet").textContent = tr("jumpDirichlet");
+  $("robin-play-a").textContent = tr("playA");
+  $("robin-play-b").textContent = tr("playB");
+  $("robin-play-ab").textContent = tr("playAB");
+  $("robin-play-beat").textContent = tr("playBeat");
+  $("robin-curve-hint").textContent = tr("curveHint");
+  $("robin-spec-title").textContent = tr("specTitle");
+  $("robin-th-mode").textContent = tr("thMode");
+  $("robin-th-fa").textContent = tr("thFA");
+  $("robin-th-fb").textContent = tr("thFB");
+  $("robin-th-cents").textContent = tr("thCents");
+  $("robin-th-rel").textContent = tr("thRel");
+  $("robin-why-title").textContent = tr("whyTitle");
+  $("robin-why-body").textContent = tr("whyBody");
+
+  document.querySelectorAll("[data-robin-pair]").forEach((b) => b.classList.toggle("active", b.dataset.robinPair === r.pairId));
+  document.querySelectorAll("[data-robin-metric]").forEach((b) => b.classList.toggle("active", b.dataset.robinMetric === r.metric));
+
+  const vBadge = $("robin-verdict-badge");
+  vBadge.className = "badge " + (cmp.isExactIso ? "pass" : cmp.audibleJnd10 ? "null" : "warn");
+  vBadge.textContent = cmp.isExactIso ? tr("verdictIso") : cmp.audibleJnd10 ? tr("verdictAudible") : tr("verdictSubtle");
+
+  const diffStr = cmp.isExactIso ? fmtSci(cmp.maxRelDiff, state.lang) : fmtNum(cmp.maxRelPct, 2, state.lang) + " %";
+  const fmtCents = (c) => fmtNum(c, c >= 9.5 && c < 10.5 ? 2 : 1, state.lang) + " ¢";
+  const centsStr = fmtCents(cmp.maxCents30);
+  const tnStr = row.alpha === null
+    ? "T_D = 0"
+    : (cmp.tnRes >= 0.01 ? fmtNum(cmp.tnRes, cmp.tnRes >= 1 ? 2 : 3, state.lang) : fmtSci(cmp.tnRes, state.lang));
+  const f1Str = fmtNum(cmp.f1A, 1, state.lang) + " / " + fmtNum(cmp.f1B, 1, state.lang) + " Hz";
+  $("robin-kpi-grid").innerHTML = [
+    [tr("kpiMaxDiff"), diffStr],
+    [tr("kpiMaxCents"), centsStr],
+    [tr("kpiTnRes"), tnStr],
+    [tr("kpiF1"), f1Str],
+  ].map(([lbl, val]) => `<div class="robin-kpi"><span class="robin-kpi-label">${lbl}</span><span class="robin-kpi-val">${val}</span></div>`).join("");
+
+  $("robin-spec-tbody").innerHTML = cmp.modes.map((m) => {
+    const hot = m.cents >= 10 ? ' class="robin-split-hot"' : "";
+    return `<tr><td>k=${m.k}</td><td>${fmtNum(m.fA, 1, state.lang)}</td><td>${fmtNum(m.fB, 1, state.lang)}</td><td${hot}>${fmtNum(m.cents, 1, state.lang)} ¢</td><td>${fmtNum(m.relPct, 2, state.lang)} %</td></tr>`;
+  }).join("");
+
+  drawRobinBellCanvas();
+
+  // Controlled breaking section
+  const isNu = r.perturbMode === "nonuniform";
+  const src = isNu ? state.robinData.nonuniform_robin_7_1 : state.robinData.vertex_perturbation_7_1;
+  if (r.perturbIdx >= src.rows.length) r.perturbIdx = src.rows.length - 1;
+  const pRow = src.rows[r.perturbIdx];
+  const refLam = isNu ? state.robinData.pairs["7_1"].dirichlet_lam1 : src.dirichlet_lam1;
+  const pCmp = comparePerturbRow(r.perturbMode, pRow, refLam, anchor);
+
+  $("robin-perturb-title").textContent = tr("perturbTitle");
+  $("robin-perturb-mode-label").textContent = tr("perturbModeLabel");
+  $("robin-pmode-nonuniform").textContent = tr("modeNonuniform");
+  $("robin-pmode-vertex").textContent = tr("modeVertex");
+  document.querySelectorAll("[data-robin-pmode]").forEach((b) => b.classList.toggle("active", b.dataset.robinPmode === r.perturbMode));
+
+  $("robin-perturb-param-label").textContent = isNu ? tr("perturbParamNonuniform") : tr("perturbParamVertex");
+  $("robin-perturb-readout").textContent = (isNu ? "Δα = " : "ε = ") + fmtNum(pCmp.paramValue, isNu ? 1 : 3, state.lang);
+  const pSlider = $("robin-perturb-slider");
+  pSlider.max = String(src.rows.length - 1);
+  pSlider.value = String(r.perturbIdx);
+
+  $("robin-p-play-b").textContent = tr("perturbPlayA");
+  $("robin-p-play-a").textContent = tr("perturbPlayB");
+  $("robin-p-play-ab").textContent = tr("perturbPlayAB");
+  $("robin-p-play-beat").textContent = tr("perturbPlayBeat");
+
+  const pBadge = $("robin-perturb-jnd-badge");
+  pBadge.className = "badge " + (pCmp.audibleJnd10 ? "null" : "pass");
+  pBadge.textContent = pCmp.audibleJnd10 ? tr("jndAbove") : tr("jndBelow");
+
+  const fourthKpi = isNu
+    ? [tr("perturbKpiBase"), "α₀ = " + fmtNum(src.alpha_base, 1, state.lang)]
+    : [tr("perturbKpiSlope"), fmtNum(src.hadamard_slope, 3, state.lang) + " (≈ 1)"];
+
+  $("robin-perturb-kpis").innerHTML = [
+    [tr("perturbKpiMaxCents"), fmtCents(pCmp.maxCents20)],
+    [tr("perturbKpiMode1"), fmtCents(pCmp.mode1Cents)],
+    [tr("perturbKpiJnd"), pCmp.audibleJnd10 ? tr("jndAbove") : tr("jndBelow")],
+    fourthKpi,
+  ].map(([lbl, val]) => `<div class="robin-kpi"><span class="robin-kpi-label">${lbl}</span><span class="robin-kpi-val">${val}</span></div>`).join("");
+
+  $("robin-perturb-hint").textContent = isNu ? tr("perturbHintNonuniform") : tr("perturbHintVertex");
+  drawRobinPerturbCanvas();
+}
+
 window.Trommelklang = {
   getState: () => state,
   getSynth: () => synth,
@@ -1692,6 +2133,44 @@ async function init() {
   $("tab-abx").addEventListener("click", () => setView("abx"));
   $("tab-inverse").addEventListener("click", () => setView("inverse"));
   $("tab-draw").addEventListener("click", () => setView("draw"));
+  $("tab-robin").addEventListener("click", () => setView("robin"));
+  document.querySelectorAll("[data-robin-pair]").forEach((b) => b.addEventListener("click", () => {
+    state.robin.pairId = b.dataset.robinPair;
+    renderRobin();
+  }));
+  document.querySelectorAll("[data-robin-metric]").forEach((b) => b.addEventListener("click", () => {
+    state.robin.metric = b.dataset.robinMetric;
+    renderRobin();
+  }));
+  $("robin-alpha-slider").addEventListener("input", (e) => {
+    state.robin.alphaIdx = Number(e.target.value);
+    renderRobin();
+  });
+  $("robin-jump-neumann").addEventListener("click", () => { state.robin.alphaIdx = 0; renderRobin(); });
+  $("robin-jump-peak").addEventListener("click", () => {
+    if (!state.robinData) return;
+    const bell = summarizeBellCurve(state.robinData.pairs[state.robin.pairId]);
+    state.robin.alphaIdx = bell.peakIdx;
+    renderRobin();
+  });
+  $("robin-jump-dirichlet").addEventListener("click", () => { state.robin.alphaIdx = 10; renderRobin(); });
+  $("robin-play-a").addEventListener("click", () => playRobinHomotopy("a"));
+  $("robin-play-b").addEventListener("click", () => playRobinHomotopy("b"));
+  $("robin-play-ab").addEventListener("click", () => playRobinHomotopy("ab"));
+  $("robin-play-beat").addEventListener("click", () => playRobinHomotopy("beat"));
+  document.querySelectorAll("[data-robin-pmode]").forEach((b) => b.addEventListener("click", () => {
+    state.robin.perturbMode = b.dataset.robinPmode;
+    state.robin.perturbIdx = b.dataset.robinPmode === "nonuniform" ? 2 : 5;
+    renderRobin();
+  }));
+  $("robin-perturb-slider").addEventListener("input", (e) => {
+    state.robin.perturbIdx = Number(e.target.value);
+    renderRobin();
+  });
+  $("robin-p-play-b").addEventListener("click", () => playRobinPerturb("b"));
+  $("robin-p-play-a").addEventListener("click", () => playRobinPerturb("a"));
+  $("robin-p-play-ab").addEventListener("click", () => playRobinPerturb("ab"));
+  $("robin-p-play-beat").addEventListener("click", () => playRobinPerturb("beat"));
   document.querySelectorAll("[data-draw-preset]").forEach((b) => b.addEventListener("click", () => selectDrawPreset(b.dataset.drawPreset)));
   document.querySelectorAll("[data-draw-tool]").forEach((b) => b.addEventListener("click", () => { state.draw.tool = b.dataset.drawTool; renderDraw(); }));
   $("draw-mode-slider").addEventListener("input", (e) => { state.draw.modeIdx = Number(e.target.value) - 1; renderDraw(); });
