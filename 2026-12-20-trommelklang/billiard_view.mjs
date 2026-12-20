@@ -17,7 +17,7 @@ bcLabel: "Wellenspur", reset: "Strahl zurücksetzen", drumA: "Trommel A", drumB:
 origin: "Start", bounces: "Reflexionen", corner: "Ecke", closed: "schliesst sich nach",
 length: "Länge L", legendRay: "Strahl", legendOrbit: "periodische Bahn",
 peaks: "Spitzen", orbits: "Bahnen", peak: "Spitze", orbit: "Bahn", none: "keine",
-noMatch: "keine gefundene Bahn nahe dieser Länge",
+noMatch: "keine periodische Bahn bis 12 Reflexionen nahe dieser Länge (höhere Reflexionszahl oder diffraktive Ecken-Spitze)",
 diffBounce: "gleiche Länge, verschiedene Reflexionszahlen",
 pairNote: "Aktives Zwillingspaar",
 explain: "Nach Duistermaat–Guillemin (und Poisson) häufen sich die Eigenwerte so, dass |F(L)| genau bei den Längen geschlossener Billardbahnen Spitzen zeigt; isospektrale Zwillinge haben darum dasselbe Längenspektrum, auch wenn ihre Bahnen verschieden oft reflektieren.",
@@ -27,7 +27,7 @@ bcLabel: "Wave trace", reset: "Reset ray", drumA: "Drum A", drumB: "Drum B",
 origin: "Start", bounces: "bounces", corner: "corner", closed: "closes after",
 length: "Length L", legendRay: "ray", legendOrbit: "periodic orbit",
 peaks: "peaks", orbits: "orbits", peak: "peak", orbit: "orbit", none: "none",
-noMatch: "no orbit found near this length",
+noMatch: "no periodic orbit up to 12 bounces near this length (higher bounce count or diffractive corner peak)",
 diffBounce: "same length, different bounce counts",
 pairNote: "Active twin pair",
 explain: "By Duistermaat–Guillemin (and Poisson), the eigenvalues cluster so that |F(L)| peaks exactly at the lengths of closed billiard orbits; isospectral twins therefore share the same length spectrum even when their orbits bounce a different number of times.",
@@ -47,7 +47,12 @@ if (!Number.isFinite(v)) return "—";
 const s = v.toFixed(d);
 return lang() === "de-CH" ? s.replace(".", ",") : s;
 };
-const sci = (v) => (Number.isFinite(v) ? v.toExponential(1).replace("e-", "e−") : "—");
+const sci = (v) => {
+if (!Number.isFinite(v)) return "—";
+if (v === 0) return "0";
+const s = v.toExponential(1).replace("e-", "e−");
+return lang() === "de-CH" ? s.replace(".", ",") : s;
+};
 function fitCanvas(c, cssH) {
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
 const w = Math.max(120, Math.round(c.getBoundingClientRect().width || 300));
@@ -186,7 +191,7 @@ const c = $("bil-trace-canvas");
 const W = Math.round(c.getBoundingClientRect().width || 600);
 const { ctx, w, h } = fitCanvas(c, W < 520 ? 210 : 260);
 const cmp = st.cmp;
-const pad = { l: 40, r: 12, t: 22, b: 28 };
+const pad = { l: 42, r: 22, t: 22, b: 28 };
 const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
 const Ls = cmp.traceA.L;
 const L0 = Ls[0], L1 = Ls[Ls.length - 1];
@@ -210,7 +215,7 @@ ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke();
 ctx.textAlign = "right"; ctx.fillText(num((ymax * f) / 1.12, 2), pad.l - 4, y + 4);
 }
 ctx.fillText("|F|", pad.l - 4, pad.t - 8);
-ctx.textAlign = "right"; ctx.fillText("L", w - pad.r, h - 10);
+ctx.textAlign = "left"; ctx.fillText("L", pad.l + pw + 7, h - 10);
 st.items.forEach((it, i) => {
 const x = X_(it.L);
 const sel = i === st.sel;
@@ -235,12 +240,6 @@ ctx.stroke(); ctx.restore();
 };
 curve(cmp.traceA, RAY[0], 3.2, []);
 curve(cmp.traceB, RAY[1], 1.6, [5, 4]);
-ctx.font = "bold 11px system-ui, sans-serif"; ctx.textAlign = "left";
-let lx = pad.l + 6;
-for (const [lab, col] of [["|F_A(L)|", RAY[0]], ["|F_B(L)|", RAY[1]]]) {
-ctx.fillStyle = col; ctx.fillRect(lx, pad.t + 4, 16, 3);
-ctx.fillText(lab, lx + 20, pad.t + 9); lx += 76;
-}
 }
 function renderTexts() {
 $("tab-billiard").textContent = T("tab");
@@ -257,7 +256,8 @@ $("bil-hint").textContent = T("clickHint");
 $("bil-name-a").textContent = X_("drumA");
 $("bil-name-b").textContent = X_("drumB");
 $("bil-trace-title").textContent = "|F(L)| — " + T("waveTraceTitle").replace(/^.*?W\(L\) — /, "");
-$("bil-trace-hint").textContent = T("waveTraceHint");
+$("bil-trace-hint").textContent = T("waveTraceHint").replaceAll("W(L)", "|F(L)|");
+$("bil-trace-legend").innerHTML = `<span><i style="background:${RAY[0]}"></i>|F_A(L)|</span><span><i class="dashed"></i>|F_B(L)|</span>`;
 $("bil-explain").textContent = X_("explain");
 $("bil-legend").innerHTML = `<span><i style="background:${RAY[0]}"></i><i style="background:${RAY[1]}"></i>${X_("legendRay")} A/B</span>` +
 `<span><i style="background:${ORB[0]}"></i><i style="background:${ORB[1]}"></i>${X_("legendOrbit")} A/B</span>` +
@@ -358,8 +358,26 @@ st.neu = n;
 if (!st.cmp) computeTrace();
 return true;
 }
+function renderObstruction() {
+const obs = !!(deps.isObstruction && deps.isObstruction());
+$("bil-obstruction").hidden = !obs;
+$("bil-body").hidden = obs;
+const sec = $("view-billiard");
+sec.dataset.obstruction = String(obs);
+if (!obs) return false;
+sec.dataset.pair = "13_6";
+const tx = deps.getObstructionTexts ? deps.getObstructionTexts() : {};
+$("bil-obs-title").textContent = tx.title || "";
+$("bil-obs-badge").textContent = tx.badge || "";
+$("bil-obs-body").textContent = tx.body || "";
+$("bil-obs-algebra").textContent = tx.algebra || "";
+$("bil-obs-back").textContent = tx.back || "";
+return true;
+}
 async function render() {
 try {
+renderTexts();
+if (renderObstruction()) return;
 if (await ensureData()) renderAll();
 } catch (err) {
 console.error(err);
@@ -422,8 +440,8 @@ if (b) selectItem(Number(b.dataset.bilItem));
 });
 }
 export function renderBilliard() { return render(); }
-export function refreshBilliardLang() { renderTexts(); if (st.geo && deps.isActive()) renderAll(); }
-export function resizeBilliard() { if (st.geo && deps.isActive()) { drawDrum(0); drawDrum(1); drawChart(); } }
+export function refreshBilliardLang() { renderTexts(); if (!deps.isActive()) return; if (renderObstruction()) return; if (st.geo) renderAll(); }
+export function resizeBilliard() { if (!deps.isActive() || (deps.isObstruction && deps.isObstruction())) return; if (st.geo) { drawDrum(0); drawDrum(1); drawChart(); } }
 export function getBilliardState() {
 return {
 pairId: st.pairId, bc: st.bc, angle: st.angle, bounces: st.bounces, sel: st.sel,

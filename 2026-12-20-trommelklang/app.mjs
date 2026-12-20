@@ -653,6 +653,7 @@ state.obstruction = true;
 state.lastStrike = null;
 renderAll();
 if (state.view === "abx") renderAbx();
+if (state.view === "billiard") renderBilliard();
 return;
 }
 const dirichletPair = await fetchPair(entry);
@@ -2425,6 +2426,11 @@ getPairId: () => (state.dirichletPair ? state.dirichletPair.pair_id : null),
 fetchDirichlet: async (id) => fetchPair(state.catalog.find((p) => p.pair_id === id)),
 fetchNeumann: (id) => fetchNeumannPair(id),
 isActive: () => state.view === "billiard",
+isObstruction: () => !!state.obstruction,
+getObstructionTexts: () => ({
+title: t("obstructionTitle"), badge: t("obstructionBadge"),
+body: t("obstructionBody"), algebra: t("obstructionAlgebra"), back: t("obstructionBack"),
+}),
 });
 document.querySelectorAll("[data-robin-pair]").forEach((b) => b.addEventListener("click", () => {
 state.robin.pairId = b.dataset.robinPair;
