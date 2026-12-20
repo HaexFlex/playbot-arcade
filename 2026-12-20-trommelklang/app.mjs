@@ -1,7 +1,7 @@
 /**
 * Trommelklang Phase 5a/Chunk 5 — Browser UI for the Isospectral Twin Explorer,
 * modal audio (Klangwerk Phase 4 modal_synth.mjs) and the preregistered ABX blind test
-* (abx_engine.mjs). Lazy-loads ../data/index.json and ../data/pairs/<id>.json.
+* (abx_engine.mjs). Lazy-loads ./data/index.json and ./data/pairs/<id>.json.
 */
 import {
 I18N,
@@ -269,7 +269,7 @@ return (ROBIN_I18N[state.lang] && ROBIN_I18N[state.lang][key]) || ROBIN_I18N.en[
 
 async function ensureRobinData() {
 if (state.robinData) return state.robinData;
-const resp = await fetch("../data/robin_phase6c.json");
+const resp = await fetch("./data/robin_phase6c.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading robin_phase6c.json");
 state.robinData = await resp.json();
 return state.robinData;
@@ -277,7 +277,7 @@ return state.robinData;
 
 async function ensureBenchmarks() {
 if (state.bench) return state.bench;
-const resp = await fetch("../data/phase3_benchmarks.json");
+const resp = await fetch("./data/phase3_benchmarks.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading phase3_benchmarks.json");
 state.bench = await resp.json();
 return state.bench;
@@ -634,7 +634,7 @@ else if (state.pair) sel.value = state.pair.pair_id;
 
 async function fetchPair(entry) {
 if (!state.pairCache.has(entry.pair_id)) {
-const resp = await fetch("../data/" + entry.file);
+const resp = await fetch("./data/" + entry.file);
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + entry.file);
 state.pairCache.set(entry.pair_id, await resp.json());
 }
@@ -644,7 +644,7 @@ return state.pairCache.get(entry.pair_id);
 async function fetchNeumannPair(pairId) {
 if (!state.neumannCache.has(pairId)) {
 const file = "neumann/" + pairId + ".json";
-const resp = await fetch("../data/" + file);
+const resp = await fetch("./data/" + file);
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading " + file);
 state.neumannCache.set(pairId, await resp.json());
 }
@@ -2734,8 +2734,8 @@ bindCanvasClicks($("canvas-a"), 0);
 bindCanvasClicks($("canvas-b"), 1);
 window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); });
 
-const resp = await fetch("../data/index.json");
-if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ../data/index.json");
+const resp = await fetch("./data/index.json");
+if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ./data/index.json");
 state.index = await resp.json();
 state.catalog = buildPairCatalog(state.index);
 applyI18n();
