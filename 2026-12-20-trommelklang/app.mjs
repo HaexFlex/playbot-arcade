@@ -1,8 +1,3 @@
-/**
-* Trommelklang Phase 5a/Chunk 5 — Browser UI for the Isospectral Twin Explorer,
-* modal audio (Klangwerk Phase 4 modal_synth.mjs) and the preregistered ABX blind test
-* (abx_engine.mjs). Lazy-loads ./data/index.json and ./data/pairs/<id>.json.
-*/
 import {
 I18N,
 normalizeLang,
@@ -57,9 +52,7 @@ compareRobinRow,
 summarizeBellCurve,
 comparePerturbRow,
 } from "./robin_lab.mjs";
-
 const synth = createModalSynth({ maxVoices: 4, targetRms: 0.12 });
-
 const state = {
 lang: normalizeLang(localStorage.getItem("playbot-lang") || "de-CH"),
 index: null,
@@ -73,7 +66,7 @@ pair: null,
 lastConfirmedId: null,
 obstruction: false,
 view: "explorer",
-modeIdx: 0, // 0..15 for Chladni
+modeIdx: 0,
 showChladni: true,
 showTiles: false,
 showHits: true,
@@ -85,15 +78,15 @@ volume: 0.5,
 audioAvailable: true,
 lastStrike: null,
 prewarmed: new Set(),
-abx: null, // { session, seed, pairId, heardA, heardX, playing, result }
+abx: null,
 bench: null,
 robinData: null,
 robin: {
 pairId: "7_1",
-alphaIdx: 5, // alpha = 5 (peak for 7_1)
-metric: "cents", // "cents" | "rel"
-perturbMode: "nonuniform", // "nonuniform" | "vertex"
-perturbIdx: 2, // d_alpha = 0.5 (20.7 cents)
+alphaIdx: 5,
+metric: "cents",
+perturbMode: "nonuniform",
+perturbIdx: 2,
 },
 inv: {
 subset: "all",
@@ -111,7 +104,7 @@ poly: DRAW_PRESETS.l_shape.map(([x, y]) => [x, y]),
 hitPoint: null,
 selectedVertex: 0,
 draggingVertex: -1,
-tool: "edit", // "edit" | "strike"
+tool: "edit",
 modeIdx: 0,
 solution: null,
 errorCode: null,
@@ -119,23 +112,16 @@ errorDetail: "",
 viewBox: [-0.3, -0.3, 2.3, 2.3],
 },
 };
-
 const $ = (id) => document.getElementById(id);
-
 function t(key) {
 return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
 }
-
 function getMask(drum) {
 if (!state.maskCache.has(drum)) {
 state.maskCache.set(drum, decodeDrumMask(drum));
 }
 return state.maskCache.get(drum);
 }
-
-// ---------------------------------------------------------------- audio
-
-/** Must be called synchronously from a user gesture. Creates the AudioContext lazily. */
 function unlockAudio() {
 if (!state.audioAvailable) return;
 try {
@@ -145,7 +131,6 @@ state.audioAvailable = false;
 console.warn("Audio unavailable:", err && err.message);
 }
 }
-
 function strikeDrum(drumIdx, hitIdx, ev) {
 if (!state.pair || state.obstruction) return null;
 const drum = state.pair.drums[drumIdx];
@@ -163,7 +148,6 @@ console.warn("strike failed:", err && err.message);
 state.lastStrike = { drumIdx, hitIdx, played: !!(res && res.played) };
 return res;
 }
-
 function prewarmPair(pair) {
 const key = pair ? pair.pair_id + ":" + (pair.bc || "dirichlet") : "";
 if (!pair || state.prewarmed.has(key)) return;
@@ -178,7 +162,6 @@ console.warn("prewarm failed:", err && err.message);
 if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 800 });
 else window.setTimeout(run, 30);
 }
-
 function renderAudioControls() {
 const muteBtn = $("btn-mute");
 muteBtn.textContent = state.muted ? t("audioUnmute") : t("audioMute");
@@ -195,14 +178,12 @@ b.setAttribute("aria-checked", String(on));
 });
 $("btn-strike-a").textContent = t("strikeA");
 $("btn-strike-b").textContent = t("strikeB");
-
 let banner;
 if (!state.audioAvailable) banner = t("audioUnavailable");
 else if (state.muted) banner = t("audioMutedNote");
 else if (synth.unlocked) banner = t("audioOn");
 else banner = t("audioIdle");
 $("audio-banner").textContent = banner;
-
 let status = t("strikeHint");
 if (state.lastStrike && state.pair) {
 const d = state.pair.drums[state.lastStrike.drumIdx];
@@ -213,9 +194,6 @@ status = t("lastStrike") + ": " + drumName + " · #" + (state.lastStrike.hitIdx 
 }
 $("strike-status").textContent = status;
 }
-
-// ---------------------------------------------------------------- i18n / views
-
 function applyI18n() {
 document.documentElement.lang = state.lang;
 $("t-title").textContent = t("title");
@@ -255,19 +233,15 @@ if (state.view === "inverse") renderInverse();
 if (state.view === "draw") renderDraw();
 if (state.view === "robin") renderRobin();
 }
-
 function ti(key) {
 return (INVERSE_I18N[state.lang] && INVERSE_I18N[state.lang][key]) || INVERSE_I18N.en[key] || key;
 }
-
 function td(key) {
 return (DRAW_I18N[state.lang] && DRAW_I18N[state.lang][key]) || DRAW_I18N.en[key] || key;
 }
-
 function tr(key) {
 return (ROBIN_I18N[state.lang] && ROBIN_I18N[state.lang][key]) || ROBIN_I18N.en[key] || key;
 }
-
 async function ensureRobinData() {
 if (state.robinData) return state.robinData;
 const resp = await fetch("./data/robin_phase6c.json");
@@ -275,7 +249,6 @@ if (!resp.ok) throw new Error("HTTP " + resp.status + " loading robin_phase6c.js
 state.robinData = await resp.json();
 return state.robinData;
 }
-
 async function ensureBenchmarks() {
 if (state.bench) return state.bench;
 const resp = await fetch("./data/phase3_benchmarks.json");
@@ -283,7 +256,6 @@ if (!resp.ok) throw new Error("HTTP " + resp.status + " loading phase3_benchmark
 state.bench = await resp.json();
 return state.bench;
 }
-
 function setView(view) {
 state.view = view === "abx" ? "abx" : view === "inverse" ? "inverse" : view === "draw" ? "draw" : view === "robin" ? "robin" : "explorer";
 $("view-explorer").hidden = state.view !== "explorer";
@@ -326,13 +298,11 @@ $("robin-hero-title").textContent = tr("loadError") + " (" + err.message + ")";
 renderAll();
 }
 }
-
 function sigmaLabel(s) {
 if (s === 0) return ti("sigmaClean");
 if (s <= 0.002) return ti("sigmaLow");
 return ti("sigmaHigh");
 }
-
 function renderInverse() {
 const b = state.bench;
 if (!b) return;
@@ -341,7 +311,6 @@ $("inv-title").textContent = ti("invTitle");
 $("inv-subtitle").textContent = ti("invSubtitle");
 $("inv-protocol-badge").textContent = ti("invProtocolLabel");
 $("inv-protocol-line").textContent = `Holdout: ${b.holdout_count} (${b.in_distribution_count} ${ti("protocolInDist")} + ${b.held_out_families_count} ${ti("protocolHeldOut")}) · Atlas: ${b.training_atlas_count} · SHA-256: ${b.holdout_sha256.slice(0, 16)}…`;
-
 $("inv-subset-label").textContent = ti("invSubsetLabel");
 $("inv-method-label").textContent = ti("invMethodLabel");
 $("inv-metric-label").textContent = ti("invMetricLabel");
@@ -354,13 +323,10 @@ $("inv-met-A").textContent = ti("metric_A");
 $("inv-met-L").textContent = ti("metric_L");
 $("inv-met-C").textContent = ti("metric_C");
 $("inv-met-shape").textContent = ti("metric_shape");
-
 document.querySelectorAll("[data-inv-subset]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invSubset === inv.subset));
 document.querySelectorAll("[data-inv-method]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invMethod === inv.method));
 document.querySelectorAll("[data-inv-metric]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invMetric === inv.metric));
 document.querySelectorAll("[data-inv-nkey]").forEach((btn) => btn.classList.toggle("active", btn.dataset.invNkey === inv.nKey));
-
-// Verdict card
 const verd = summarizeNullFinding(b, inv.method, inv.subset, state.lang);
 const vCard = $("inv-verdict");
 vCard.classList.toggle("pass", verd.pass);
@@ -369,8 +335,6 @@ const vBadge = $("inv-verdict-badge");
 vBadge.textContent = verd.pass ? ti("verdictPassBadge") : ti("verdictNullBadge");
 vBadge.className = "badge " + (verd.pass ? "pass" : "null");
 $("inv-verdict-body").textContent = verd.body;
-
-// 12-cell matrix
 $("inv-matrix-title").textContent = ti("matrixTitle");
 $("inv-matrix-hint").textContent = ti("matrixHint");
 const rows = buildMatrix(b, inv.method, inv.subset, inv.metric);
@@ -390,7 +354,6 @@ hr.appendChild(th);
 }
 thead.appendChild(hr);
 tbl.appendChild(thead);
-
 const tbody = document.createElement("tbody");
 for (const row of rows) {
 const tr = document.createElement("tr");
@@ -435,8 +398,6 @@ tr.appendChild(td);
 tbody.appendChild(tr);
 }
 tbl.appendChild(tbody);
-
-// Selected cell detail strip
 const selCell = getCell(b, inv.method, inv.selectedN, inv.selectedSigma);
 const selSub = selCell ? selCell[inv.subset] : null;
 const baseCell = getCell(b, "baseline", inv.selectedN, inv.selectedSigma);
@@ -460,13 +421,9 @@ detail.innerHTML = `
 <div class="inv-detail-cmp">${cmpLine}</div>
 `;
 }
-
-// Scatter / parity plot
 $("inv-scatter-title").textContent = ti("scatterTitle");
 $("inv-scatter-hint").textContent = ti("scatterHint");
 drawInverseScatter(b);
-
-// Per-polygon inspector
 $("inv-poly-title").textContent = ti("polyTitle");
 $("inv-poly-family-label").textContent = ti("polyFamilyLabel");
 $("inv-poly-sort-label").textContent = ti("polySortLabel");
@@ -477,7 +434,6 @@ $("inv-th-a").textContent = ti("colA");
 $("inv-th-l").textContent = ti("colL");
 $("inv-th-c").textContent = ti("colC");
 $("inv-th-iou").textContent = ti("colIoU");
-
 const famSel = $("inv-family-select");
 const fams = Object.keys(FAMILY_LABELS[state.lang] || FAMILY_LABELS.en);
 famSel.innerHTML = "";
@@ -488,7 +444,6 @@ opt.textContent = formatFamilyLabel(fk, state.lang);
 famSel.appendChild(opt);
 }
 famSel.value = inv.family;
-
 const sortSel = $("inv-sort-select");
 const sortKeys = ["absErrC", "relErrA", "relErrL", "iouAsc", "id"];
 sortSel.innerHTML = "";
@@ -499,7 +454,6 @@ opt.textContent = ti("sort_" + sk);
 sortSel.appendChild(opt);
 }
 sortSel.value = inv.sortBy;
-
 const polyRows = filterAndSortPolygons(b, {
 subset: inv.subset,
 family: inv.family,
@@ -524,7 +478,6 @@ tr.innerHTML = `
 pBody.appendChild(tr);
 }
 }
-
 function drawInverseScatter(bench) {
 const canvas = $("inv-scatter");
 if (!canvas) return;
@@ -534,7 +487,6 @@ const H = canvas.height;
 ctx.clearRect(0, 0, W, H);
 ctx.fillStyle = "#ffffff";
 ctx.fillRect(0, 0, W, H);
-
 const inv = state.inv;
 const plotMetric = inv.metric === "shape" ? "C" : inv.metric;
 const trueKey = "true_" + plotMetric;
@@ -547,11 +499,9 @@ x: p[trueKey],
 y: estObj[plotMetric],
 };
 });
-
 const pad = { l: 54, r: 20, t: 24, b: 42 };
 const pw = W - pad.l - pad.r;
 const ph = H - pad.t - pad.b;
-
 const xs = pts.map((p) => p.x);
 const ys = pts.map((p) => p.y);
 let vmin = Math.min(...xs, ...ys);
@@ -559,11 +509,8 @@ let vmax = Math.max(...xs, ...ys);
 const span = Math.max(0.1, vmax - vmin);
 vmin -= span * 0.08;
 vmax += span * 0.08;
-
 const sx = (v) => pad.l + ((v - vmin) / (vmax - vmin)) * pw;
 const sy = (v) => pad.t + ph - ((v - vmin) / (vmax - vmin)) * ph;
-
-// Grid & axes
 ctx.strokeStyle = "#e7e2d6";
 ctx.lineWidth = 1;
 for (let i = 0; i <= 4; i++) {
@@ -573,8 +520,6 @@ const gy = pad.t + frac * ph;
 ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
 ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
 }
-
-// y = x diagonal
 ctx.save();
 ctx.strokeStyle = "#7a8290";
 ctx.setLineDash([5, 4]);
@@ -584,8 +529,6 @@ ctx.moveTo(sx(vmin), sy(vmin));
 ctx.lineTo(sx(vmax), sy(vmax));
 ctx.stroke();
 ctx.restore();
-
-// Points
 for (const p of pts) {
 const cx = sx(p.x);
 const cy = sy(p.y);
@@ -597,8 +540,6 @@ ctx.strokeStyle = "#fff";
 ctx.lineWidth = 1.2;
 ctx.stroke();
 }
-
-// Axis labels
 ctx.fillStyle = "#5a6475";
 ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
 ctx.textAlign = "center";
@@ -608,15 +549,12 @@ ctx.translate(15, pad.t + ph / 2);
 ctx.rotate(-Math.PI / 2);
 ctx.fillText(`${ti("scatterAxisEst")} ${plotMetric} (${inv.nKey === "est_50" ? "N=50" : "N=200"})`, 0, 0);
 ctx.restore();
-
-// Tick min/max
 ctx.font = "10px ui-monospace, monospace";
 ctx.textAlign = "left";
 ctx.fillText(fmtNum(vmin, 2, state.lang), pad.l, H - 24);
 ctx.textAlign = "right";
 ctx.fillText(fmtNum(vmax, 2, state.lang), pad.l + pw, H - 24);
 }
-
 function populatePairSelect() {
 if (!state.catalog.length) return;
 const sel = $("pair-select");
@@ -632,7 +570,6 @@ if (prev && state.catalog.some((p) => p.pair_id === prev)) sel.value = prev;
 else if (state.obstruction) sel.value = "13_6";
 else if (state.pair) sel.value = state.pair.pair_id;
 }
-
 async function fetchPair(entry) {
 if (!state.pairCache.has(entry.pair_id)) {
 const resp = await fetch("./data/" + entry.file);
@@ -641,7 +578,6 @@ state.pairCache.set(entry.pair_id, await resp.json());
 }
 return state.pairCache.get(entry.pair_id);
 }
-
 async function fetchNeumannPair(pairId) {
 if (!state.neumannCache.has(pairId)) {
 const file = "neumann/" + pairId + ".json";
@@ -651,7 +587,6 @@ state.neumannCache.set(pairId, await resp.json());
 }
 return state.neumannCache.get(pairId);
 }
-
 function renderBcToggle() {
 document.querySelectorAll(".bc-btn").forEach((b) => {
 const on = b.dataset.bc === state.bc;
@@ -659,7 +594,6 @@ b.classList.toggle("active", on);
 b.setAttribute("aria-checked", String(on));
 });
 }
-
 async function applyActivePair(dirichletPair, pairChanged) {
 let activePair = dirichletPair;
 if (state.bc === "neumann") {
@@ -670,7 +604,6 @@ state.dirichletPair = dirichletPair;
 state.pair = activePair;
 state.obstruction = false;
 state.lastConfirmedId = dirichletPair.pair_id;
-
 const maxChladni = activePair.drums[0].modes.filter((m) => m.chladni).length;
 $("mode-slider").max = String(Math.max(1, maxChladni));
 if (state.modeIdx >= maxChladni) {
@@ -687,7 +620,6 @@ state.selectedTargetTile = rulesMap.size > 0 ? [...rulesMap.keys()][0] : null;
 }
 prewarmPair(activePair);
 }
-
 async function setBoundaryCondition(bc) {
 const next = bc === "neumann" ? "neumann" : "dirichlet";
 if (next === state.bc) return;
@@ -698,33 +630,26 @@ await applyActivePair(state.dirichletPair, false);
 renderAll();
 }
 }
-
 async function loadPair(pairId) {
 const entry = state.catalog.find((p) => p.pair_id === pairId)
 || state.catalog.find((p) => p.confirmed);
 if (!entry) return;
 $("pair-select").value = entry.pair_id;
-
 if (!entry.confirmed) {
-// Honest obstruction entry (13_6): show the explanation card, keep last confirmed pair in memory.
 state.obstruction = true;
 state.lastStrike = null;
 renderAll();
 if (state.view === "abx") renderAbx();
 return;
 }
-
 const dirichletPair = await fetchPair(entry);
 const changed = !state.dirichletPair || state.dirichletPair.pair_id !== dirichletPair.pair_id;
 await applyActivePair(dirichletPair, changed);
-if (changed && state.abx) state.abx = null; // new pair -> fresh blind test session
+if (changed && state.abx) state.abx = null;
 if (state.view === "abx") ensureAbxSession();
 renderAll();
 if (state.view === "abx") renderAbx();
 }
-
-// ---------------------------------------------------------------- drawing
-
 function makeTransform(bbox, width, height, pad = 28) {
 const [xMin, xMax, yMin, yMax] = bbox;
 const dx = Math.max(xMax - xMin, 1e-6);
@@ -737,9 +662,7 @@ toScreen: (x, y) => [ox + x * scale, oy - y * scale],
 scale,
 };
 }
-
 function colorForValue(normVal) {
-// Diverging terracotta (+1) <-> cream (0) <-> indigo (-1)
 const v = Math.max(-1, Math.min(1, normVal));
 if (v >= 0) {
 const r = Math.round(251 + (200 - 251) * v);
@@ -753,7 +676,6 @@ const g = Math.round(250 + (93 - 250) * a);
 const b = Math.round(247 + (173 - 247) * a);
 return [r, g, b];
 }
-
 function drawDrum(canvas, drum, drumIdx) {
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
 const rect = canvas.getBoundingClientRect();
@@ -766,11 +688,8 @@ canvas.height = Math.round(h * dpr);
 const ctx = canvas.getContext("2d");
 ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 ctx.clearRect(0, 0, w, h);
-
 const bbox = drum.chladni_grid.bbox;
 const tf = makeTransform(bbox, w, h, 26);
-
-// 1. Chladni heatmap + nodal zero-crossings
 if (state.showChladni) {
 const field = decodeDrumModeField(drum, state.modeIdx, getMask(drum));
 if (field) {
@@ -802,7 +721,6 @@ ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
 ctx.fillRect(sx - pw / 2, sy - ph / 2, pw, ph);
 }
 }
-// Nodal lines (phi = 0)
 const segs = extractNodalCrossings(field);
 ctx.strokeStyle = "rgba(255,255,255,0.92)";
 ctx.lineWidth = 1.8;
@@ -817,15 +735,12 @@ ctx.stroke();
 ctx.restore();
 }
 }
-
-// 2. Buser transplantation tiles overlay
 const transp = state.pair.transplantation;
 if (state.showTiles && transp) {
 const tiles = drumIdx === 0 ? transp.tiles_source : transp.tiles_target;
 const rulesMap = groupTransplantationRules(transp);
 const activeTerms = state.selectedTargetTile ? rulesMap.get(state.selectedTargetTile) || [] : [];
 const sourceSign = new Map(activeTerms.map((term) => [term.source, term.sign]));
-
 for (const [tileId, verts] of Object.entries(tiles || {})) {
 ctx.beginPath();
 verts.forEach(([x, y], k) => {
@@ -834,7 +749,6 @@ if (k === 0) ctx.moveTo(sx, sy);
 else ctx.lineTo(sx, sy);
 });
 ctx.closePath();
-
 let fill = "rgba(24,32,44,0.05)";
 let stroke = "rgba(24,32,44,0.45)";
 let lw = 1.2;
@@ -853,7 +767,6 @@ ctx.fill();
 ctx.strokeStyle = stroke;
 ctx.lineWidth = lw;
 ctx.stroke();
-
 const cx = verts.reduce((a, v) => a + v[0], 0) / verts.length;
 const cy = verts.reduce((a, v) => a + v[1], 0) / verts.length;
 const [scx, scy] = tf.toScreen(cx, cy);
@@ -865,8 +778,6 @@ const prefix = drumIdx === 0 && sourceSign.has(tileId) ? (sourceSign.get(tileId)
 ctx.fillText(prefix + tileId, scx, scy);
 }
 }
-
-// 3. Outer polygon boundary
 ctx.beginPath();
 drum.polygon.forEach(([x, y], k) => {
 const [sx, sy] = tf.toScreen(x, y);
@@ -877,8 +788,6 @@ ctx.closePath();
 ctx.strokeStyle = "#18202c";
 ctx.lineWidth = 2.4;
 ctx.stroke();
-
-// 4. Hit points
 canvas._hitTargets = [];
 if (state.showHits) {
 drum.hit_points.forEach((hp, idx) => {
@@ -901,14 +810,12 @@ canvas._hitTargets.push({ idx, sx, sy, r: Math.max(r, 18) });
 });
 }
 }
-
 function renderStats() {
 const p = state.pair;
 const dA = p.drums[0];
 const { maxRelDiff } = comparePairSpectra(p);
 const transpRes = p.transplantation ? p.transplantation.max_residual : NaN;
 const gatePass = p.transplantation ? p.transplantation.gate_pass : true;
-
 const items = [
 [t("area"), fmtNum(dA.area, 3, state.lang)],
 [t("perimeter"), fmtNum(dA.perimeter, 3, state.lang)],
@@ -917,7 +824,6 @@ const items = [
 [t("transpRes"), fmtSci(transpRes, 2, state.lang), gatePass ? "pass" : ""],
 [t("accuracyRef"), gatePass ? t("gatePass") : t("gateUnconfirmed"), gatePass ? "pass" : ""],
 ];
-
 $("stats-strip").innerHTML = items
 .map(
 ([lbl, val, cls = ""]) =>
@@ -925,7 +831,6 @@ $("stats-strip").innerHTML = items
 )
 .join("");
 }
-
 function renderHitPanel() {
 if (wave.view === "wave" && ensureWaveBases()) {
 $("t-hit-hint").textContent = tw("hitHint");
@@ -975,14 +880,12 @@ return (
 $("hit-bars").innerHTML = leg + rowsHtml;
 return;
 }
-
 $("t-hit-hint").textContent = t("hitHint");
 const drum = state.pair.drums[state.selectedHit.drumIdx];
 const hp = drum.hit_points[state.selectedHit.hitIdx] || drum.hit_points[0];
 const drumName = state.selectedHit.drumIdx === 0 ? t("drumA") : t("drumB");
 const hpLabel = state.lang === "de-CH" ? hp.label_de : hp.label_en;
 $("hit-status").innerHTML = '<span class="badge">' + t("hitSelected") + ": " + drumName + " · #" + (state.selectedHit.hitIdx + 1) + " (" + hpLabel + ")</span>";
-
 const profile = computeHitExcitation(drum, state.selectedHit.hitIdx, 16);
 $("hit-bars").innerHTML = profile
 .map((m, idx) => {
@@ -996,7 +899,6 @@ return '<div class="bar-row">' +
 })
 .join("");
 }
-
 function renderTransplantationPanel() {
 const transp = state.pair.transplantation;
 const isNeumann = state.bc === "neumann";
@@ -1025,7 +927,6 @@ $("transp-formula").textContent = state.selectedTargetTile
 ? formatTransplantationFormula(state.selectedTargetTile, terms)
 : "—";
 }
-
 function renderWeylPanel() {
 const card = $("weyl-card");
 const isNeumann = state.bc === "neumann" && state.pair && state.pair.weyl_comparison;
@@ -1046,7 +947,6 @@ $("weyl-stats").innerHTML = items
 .join("");
 drawWeylChart(s);
 }
-
 function drawWeylChart(s) {
 const canvas = $("canvas-weyl");
 if (!canvas || !s || !s.curve.length) return;
@@ -1060,7 +960,6 @@ canvas.style.height = cssH + "px";
 const ctx = canvas.getContext("2d");
 ctx.scale(dpr, dpr);
 ctx.clearRect(0, 0, cssW, cssH);
-
 const pad = { l: 46, r: 16, t: 28, b: 36 };
 const pw = cssW - pad.l - pad.r;
 const ph = cssH - pad.t - pad.b;
@@ -1069,8 +968,6 @@ const maxLam = Math.max(1, s.lambdaMax, ...pts.map((p) => p.lambda));
 const maxY = Math.max(5, ...pts.map((p) => Math.max(p.n_n - p.n_d, p.weyl_delta))) * 1.12;
 const sx = (lam) => pad.l + (lam / maxLam) * pw;
 const sy = (dy) => pad.t + ph - (dy / maxY) * ph;
-
-// Grid & axes
 ctx.strokeStyle = "#e6dfd0";
 ctx.lineWidth = 1;
 for (let i = 0; i <= 4; i++) {
@@ -1081,8 +978,6 @@ ctx.strokeStyle = "#9aa3b2";
 ctx.beginPath();
 ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph);
 ctx.stroke();
-
-// Weyl theory curve (+L/(2pi)*sqrt(lam))
 ctx.strokeStyle = "#234c78";
 ctx.lineWidth = 2;
 ctx.setLineDash([5, 4]);
@@ -1093,8 +988,6 @@ if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
 });
 ctx.stroke();
 ctx.setLineDash([]);
-
-// Empirical N_N - N_D curve
 ctx.strokeStyle = "#c84b31";
 ctx.lineWidth = 2.4;
 ctx.beginPath();
@@ -1109,8 +1002,6 @@ ctx.beginPath();
 ctx.arc(sx(p.lambda), sy(p.n_n - p.n_d), 2.8, 0, Math.PI * 2);
 ctx.fill();
 }
-
-// Labels & legend
 ctx.fillStyle = "#5a6475";
 ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
 ctx.textAlign = "center";
@@ -1118,8 +1009,6 @@ ctx.fillText(t("weylAxisLam") + " (0 .. " + fmtNum(maxLam, 1, state.lang) + ")",
 ctx.textAlign = "right";
 ctx.fillText(fmtNum(maxY, 0, state.lang), pad.l - 6, pad.t + 8);
 ctx.fillText("0", pad.l - 6, pad.t + ph + 3);
-
-// Legend top-left
 ctx.textAlign = "left";
 ctx.fillStyle = "#c84b31";
 ctx.fillRect(pad.l + 6, 10, 12, 3);
@@ -1132,7 +1021,6 @@ ctx.fillRect(leg2X, leg2Y, 12, 3);
 ctx.fillStyle = "#18202c";
 ctx.fillText(t("weylLegendTheory"), leg2X + 16, leg2Y + 5);
 }
-
 function renderSpectrumTable() {
 $("t-spec-title").textContent = state.bc === "neumann" ? t("spectrumTitleNeumann") : t("spectrumTitle");
 $("t-no-chladni").textContent = state.bc === "neumann" ? t("noChladniNeumann") : t("noChladni");
@@ -1150,7 +1038,6 @@ return '<tr class="' + cls + '" data-mode-idx="' + idx + '">' +
 "</tr>";
 })
 .join("");
-
 tbody.querySelectorAll("tr.clickable").forEach((tr) => {
 tr.addEventListener("click", () => {
 state.modeIdx = Number(tr.dataset.modeIdx);
@@ -1159,11 +1046,9 @@ renderAll();
 });
 });
 }
-
 function renderObstruction() {
 $("obstruction-card").hidden = !state.obstruction;
 $("explorer-body").hidden = state.obstruction;
-// mode navigation / overlays make no sense for the 13_6 obstruction card
 document.querySelectorAll(".explorer-only").forEach((el) => { el.hidden = state.view !== "explorer" || state.obstruction; });
 if (!state.obstruction) return;
 $("obstruction-title").textContent = t("obstructionTitle");
@@ -1172,7 +1057,6 @@ $("obstruction-body").textContent = t("obstructionBody");
 $("obstruction-algebra").textContent = t("obstructionAlgebra");
 $("obstruction-back").textContent = t("obstructionBack");
 }
-
 function renderAll() {
 renderAudioControls();
 renderObstruction();
@@ -1182,7 +1066,6 @@ const dA = state.pair.drums[0];
 const dB = state.pair.drums[1];
 const mA = dA.modes[state.modeIdx];
 const mB = dB.modes[state.modeIdx];
-
 $("mode-readout").textContent = "k = " + mA.k;
 renderBcToggle();
 $("drum-a-title").textContent = t("drumA") + " (" + (dA.display_id || dA.id) + ")";
@@ -1196,7 +1079,6 @@ $("drum-b-badge").textContent = "K = " + kk[1] + " · f₁ = " + fmtNum(wave.bas
 }
 $("drum-a-meta").textContent = "A = " + fmtNum(dA.area, 3, state.lang) + " · L = " + fmtNum(dA.perimeter, 3, state.lang) + " · C = " + fmtNum(dA.corner_invariant_C, 4, state.lang);
 $("drum-b-meta").textContent = "A = " + fmtNum(dB.area, 3, state.lang) + " · L = " + fmtNum(dB.perimeter, 3, state.lang) + " · C = " + fmtNum(dB.corner_invariant_C, 4, state.lang);
-
 renderStats();
 renderWaveControls();
 if (wave.view === "wave" && ensureWaveBases()) {
@@ -1211,7 +1093,6 @@ renderTransplantationPanel();
 renderWeylPanel();
 renderSpectrumTable();
 }
-
 function bindCanvasClicks(canvas, drumIdx) {
 canvas.addEventListener("click", (ev) => {
 if (!state.pair || state.obstruction) return;
@@ -1243,20 +1124,15 @@ renderAll();
 }
 });
 }
-
-// ---------------------------------------------------------------- ABX blind test
-
 function freshSeed() {
 const a = new Uint32Array(1);
 if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
 else a[0] = Math.floor(Math.random() * 0xffffffff);
 return a[0] >>> 0;
 }
-
 function getAbxPair() {
 return state.dirichletPair || state.pair;
 }
-
 function newAbxSession(seed = freshSeed()) {
 const abxPair = getAbxPair();
 if (!abxPair) return;
@@ -1271,12 +1147,10 @@ playToken: 0,
 result: null,
 };
 }
-
 function ensureAbxSession() {
 if (!state.pair) return;
 if (!state.abx || state.abx.pairId !== state.pair.pair_id) newAbxSession();
 }
-
 function abxPlay(which, ev) {
 const a = state.abx;
 if (!a || a.result || !state.pair) return;
@@ -1305,7 +1179,6 @@ renderAbx();
 }, 1200);
 renderAbx();
 }
-
 function abxAnswer(resp) {
 const a = state.abx;
 if (!a || a.result) return;
@@ -1320,7 +1193,6 @@ a.playToken++;
 if (a.session.current < 0) a.result = a.session.evaluate(state.lang);
 renderAbx();
 }
-
 function renderAbx() {
 if (!state.pair) return;
 ensureAbxSession();
@@ -1337,14 +1209,12 @@ $("abx-play-a").textContent = t("abxPlayA");
 $("abx-play-x").textContent = t("abxPlayX");
 $("abx-answer-same").textContent = t("abxAnswerSame");
 $("abx-answer-twin").textContent = t("abxAnswerTwin");
-
 const done = !!a.result;
 $("abx-run").hidden = done;
 $("abx-result").hidden = !done;
-
 if (!done) {
 const n = PREREGISTRATION.trialsPerSession;
-const cur = a.session.current; // 0..11
+const cur = a.session.current;
 const answered = a.session.trials.filter((tr) => tr.answer != null).length;
 $("abx-progress").textContent = t("abxTrial") + " " + (cur + 1) + " / " + n;
 $("abx-seed").textContent = t("abxSeed") + " " + a.seed + " · " + answered + " / " + n + " " + t("abxAnswered");
@@ -1378,10 +1248,6 @@ $("abx-result").dataset.k = String(a.result.k);
 $("abx-result").dataset.pvalue = String(a.result.pValue);
 }
 }
-
-
-// ---------------------------------------------------------------- Phase 5b: Draw Your Drum
-
 function computeDrawViewBox(poly) {
 let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
 for (const [x, y] of poly) {
@@ -1392,7 +1258,6 @@ const cx = 0.5 * (xmin + xmax), cy = 0.5 * (ymin + ymax);
 const span = Math.max(xmax - xmin, ymax - ymin, 0.5) * 1.38;
 return [cx - 0.5 * span, cy - 0.5 * span, cx + 0.5 * span, cy + 0.5 * span];
 }
-
 function selectDrawPreset(name) {
 const pts = DRAW_PRESETS[name] || DRAW_PRESETS.l_shape;
 const d = state.draw;
@@ -1405,7 +1270,6 @@ d.viewBox = computeDrawViewBox(d.poly);
 solveDraw();
 renderDraw();
 }
-
 function solveDraw() {
 const d = state.draw;
 const sol = solveCustomDrum(d.poly, {
@@ -1426,7 +1290,6 @@ d.errorCode = sol.errorCode;
 d.errorDetail = sol.errorDetail || "";
 }
 }
-
 function strikeCustomDrum() {
 const d = state.draw;
 if (!d.solution || !d.solution.drum) return;
@@ -1436,7 +1299,6 @@ synth.setMuted(state.muted);
 synth.setVolume(state.volume);
 synth.strike(d.solution.drum, 0, { mallet: state.mallet, maxModes: d.solution.drum.modes.length });
 }
-
 function drawCanvasTransform(canvas) {
 const [xmin, ymin, xmax, ymax] = state.draw.viewBox;
 const w = canvas.width, h = canvas.height;
@@ -1452,7 +1314,6 @@ toScreen: (x, y) => [ox + (x - xmin) * scale, h - oy - (y - ymin) * scale],
 toWorld: (px, py) => [xmin + (px - ox) / scale, ymin + (h - oy - py) / scale],
 };
 }
-
 function renderDrawCanvas() {
 const canvas = $("draw-canvas");
 if (!canvas) return;
@@ -1466,11 +1327,8 @@ canvas.height = ch;
 }
 const ctx = canvas.getContext("2d");
 ctx.clearRect(0, 0, cw, ch);
-
 const d = state.draw;
 const tf = drawCanvasTransform(canvas);
-
-// Subtle background grid
 ctx.strokeStyle = "#f1ece1";
 ctx.lineWidth = 1;
 const [vx0, vy0, vx1, vy1] = d.viewBox;
@@ -1483,8 +1341,6 @@ for (let gy = Math.ceil(vy0 / step) * step; gy <= vy1; gy += step) {
 const [, sy] = tf.toScreen(vx0, gy);
 ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(cw, sy); ctx.stroke();
 }
-
-// 1. Chladni heatmap + zero-crossing nodal contours (when solution valid)
 if (d.solution) {
 const sol = d.solution;
 const { mx, my, h: gh, bbox } = sol.grid;
@@ -1510,7 +1366,6 @@ const [sx, sy] = tf.toScreen(gxmin + i * gh, wy);
 ctx.fillRect(sx - cellW * 0.5, sy - cellH * 0.5, cellW, cellH);
 }
 }
-// Nodal zero-contours
 ctx.strokeStyle = "rgba(24,32,44,0.68)";
 ctx.lineWidth = Math.max(1.2, 1.4 * dpr);
 ctx.beginPath();
@@ -1537,8 +1392,6 @@ ctx.lineTo(sx + 0.5 * gh * tf.scale, sy);
 ctx.stroke();
 }
 }
-
-// 2. Polygon outline
 const poly = d.poly;
 if (poly.length >= 2) {
 ctx.beginPath();
@@ -1556,8 +1409,6 @@ ctx.strokeStyle = d.errorCode ? "#c84b31" : "#18202c";
 ctx.lineWidth = 2.4 * dpr;
 ctx.stroke();
 }
-
-// 3. Edge midpoint "+" insert handles (edit mode only)
 canvas._midTargets = [];
 if (d.tool === "edit" && poly.length < 24) {
 for (let i = 0; i < poly.length; i++) {
@@ -1580,8 +1431,6 @@ ctx.fillText("+", sx, sy + 0.5);
 canvas._midTargets.push({ afterIdx: i, x: mxw, y: myw, sx, sy, r: 20 * dpr });
 }
 }
-
-// 4. Vertex handles (edit mode prominent, strike mode subtle)
 canvas._vertexTargets = [];
 poly.forEach(([x, y], i) => {
 const [sx, sy] = tf.toScreen(x, y);
@@ -1596,8 +1445,6 @@ ctx.lineWidth = (isSel ? 2.4 : 1.6) * dpr;
 ctx.stroke();
 canvas._vertexTargets.push({ idx: i, sx, sy, r: 22 * dpr });
 });
-
-// 5. Strike point marker
 if (d.hitPoint && d.solution) {
 const [sx, sy] = tf.toScreen(d.hitPoint[0], d.hitPoint[1]);
 const r = 10 * dpr;
@@ -1615,7 +1462,6 @@ ctx.textBaseline = "middle";
 ctx.fillText("★", sx, sy + 0.5);
 }
 }
-
 function renderDraw() {
 const d = state.draw;
 $("draw-title").textContent = td("drawTitle");
@@ -1651,7 +1497,6 @@ $("draw-th-freq").textContent = td("thFreq");
 $("draw-th-ratio").textContent = td("thRatio");
 $("draw-th-excite").textContent = td("thExcite");
 $("draw-f1-note").textContent = td("f1Note");
-
 const errEl = $("draw-error");
 if (d.errorCode) {
 errEl.hidden = false;
@@ -1660,10 +1505,7 @@ errEl.textContent = td(d.errorCode) + (d.errorDetail || "");
 errEl.hidden = true;
 errEl.textContent = "";
 }
-
 renderDrawCanvas();
-
-// Stats strip & spectrum table
 if (d.solution) {
 const sol = d.solution;
 const inv = sol.invariants;
@@ -1680,7 +1522,6 @@ $("draw-stats").innerHTML = items
 '<div class="stat-item"><span class="stat-label">' + lbl + '</span><span class="stat-value ' + cls + '">' + val + "</span></div>"
 )
 .join("");
-
 const modes = sol.drum.modes;
 let maxPhi = 0;
 for (const m of modes) maxPhi = Math.max(maxPhi, Math.abs(m.hit_amplitudes[0] || 0));
@@ -1708,23 +1549,19 @@ $("draw-stats").innerHTML = "";
 $("draw-spec-tbody").innerHTML = "";
 }
 }
-
 function bindDrawCanvas() {
 const canvas = $("draw-canvas");
 if (!canvas) return;
-
 function getCanvasCoords(ev) {
 const rect = canvas.getBoundingClientRect();
 const scaleX = canvas.width / Math.max(rect.width, 1);
 const scaleY = canvas.height / Math.max(rect.height, 1);
 return [(ev.clientX - rect.left) * scaleX, (ev.clientY - rect.top) * scaleY];
 }
-
 canvas.addEventListener("pointerdown", (ev) => {
 const d = state.draw;
 const [px, py] = getCanvasCoords(ev);
 const tf = drawCanvasTransform(canvas);
-
 if (d.tool === "strike") {
 const [wx, wy] = tf.toWorld(px, py);
 if (d.solution && pointInPolygon(wx, wy, d.solution.poly)) {
@@ -1736,8 +1573,6 @@ strikeCustomDrum();
 }
 return;
 }
-
-// Edit mode: check vertex handles first
 for (const v of canvas._vertexTargets || []) {
 if (Math.hypot(px - v.sx, py - v.sy) <= v.r) {
 d.selectedVertex = v.idx;
@@ -1747,7 +1582,6 @@ renderDraw();
 return;
 }
 }
-// Check edge midpoint "+" insert handles
 for (const m of canvas._midTargets || []) {
 if (Math.hypot(px - m.sx, py - m.sy) <= m.r) {
 d.poly.splice(m.afterIdx + 1, 0, [m.x, m.y]);
@@ -1760,7 +1594,6 @@ return;
 }
 }
 });
-
 canvas.addEventListener("pointermove", (ev) => {
 const d = state.draw;
 if (d.draggingVertex < 0) return;
@@ -1770,7 +1603,6 @@ const [wx, wy] = tf.toWorld(px, py);
 d.poly[d.draggingVertex] = [wx, wy];
 renderDrawCanvas();
 });
-
 function endDrag(ev) {
 const d = state.draw;
 if (d.draggingVertex < 0) return;
@@ -1782,22 +1614,13 @@ renderDraw();
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
 }
-
-// ---------------------------------------------------------------- wiring
-
 function setLang(lang) {
 state.lang = normalizeLang(lang);
 localStorage.setItem("playbot-lang", state.lang);
 applyI18n();
 if (state.view === "abx") renderAbx();
 }
-
-
-// --------------------------------------------------------------------------------------
-// Phase 6d: Robin Homotopy & Isospectrality-Breaking Lab
-// --------------------------------------------------------------------------------------
 let robinSeqTimer = null;
-
 function strikeRobinDrum(drumObj) {
 if (state.muted) {
 $("robin-audio-status").textContent = tr("audioMutedNote");
@@ -1814,7 +1637,6 @@ synth.strike(drumObj, 0, { mallet: state.mallet, maxModes: drumObj.modes.length 
 console.warn("Robin audio strike failed:", err);
 }
 }
-
 function playRobinHomotopy(which) {
 if (!state.robinData) return;
 if (robinSeqTimer) { clearTimeout(robinSeqTimer); robinSeqTimer = null; }
@@ -1834,7 +1656,6 @@ strikeRobinDrum(drumA);
 strikeRobinDrum(drumB);
 }
 }
-
 function playRobinPerturb(which) {
 if (!state.robinData) return;
 if (robinSeqTimer) { clearTimeout(robinSeqTimer); robinSeqTimer = null; }
@@ -1856,7 +1677,6 @@ strikeRobinDrum(drumB);
 strikeRobinDrum(drumA);
 }
 }
-
 function drawRobinBellCanvas() {
 const canvas = $("robin-bell-canvas");
 if (!canvas || !state.robinData) return;
@@ -1868,12 +1688,10 @@ canvas.height = Math.round(cssH * dpr);
 const ctx = canvas.getContext("2d");
 ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 ctx.clearRect(0, 0, cssW, cssH);
-
 const pad = { l: 48, r: 18, t: 22, b: 36 };
 const pw = cssW - pad.l - pad.r;
 const ph = cssH - pad.t - pad.b;
 const useCents = state.robin.metric === "cents";
-
 const pairs = state.robinData.pairs;
 const refRows = pairs["7_1"].rows;
 const nX = refRows.length;
@@ -1884,11 +1702,8 @@ const v = useCents ? (row.max_cents_30 ?? row.max_cents) : row.max_rel_diff * 10
 if (v > maxY) maxY = v * 1.1;
 }
 }
-
 const xOf = (i) => pad.l + (i / (nX - 1)) * pw;
 const yOf = (v) => pad.t + ph - Math.min(1, Math.max(0, v / maxY)) * ph;
-
-// Grid & axes
 ctx.strokeStyle = "#e2dccb";
 ctx.lineWidth = 1;
 ctx.fillStyle = "#5c6670";
@@ -1904,8 +1719,6 @@ ctx.lineTo(cssW - pad.r, y);
 ctx.stroke();
 ctx.fillText(useCents ? yt + " ¢" : yt + "%", pad.l - 6, y);
 }
-
-// 10-cent JND threshold line
 if (useCents) {
 const yJnd = yOf(10);
 ctx.save();
@@ -1921,8 +1734,6 @@ ctx.textAlign = "left";
 ctx.fillText("10 ¢ JND", pad.l + 6, yJnd - 8);
 ctx.restore();
 }
-
-// Active alpha vertical cursor
 const xCur = xOf(state.robin.alphaIdx);
 ctx.save();
 ctx.strokeStyle = "rgba(24, 32, 44, 0.35)";
@@ -1932,8 +1743,6 @@ ctx.moveTo(xCur, pad.t);
 ctx.lineTo(xCur, pad.t + ph);
 ctx.stroke();
 ctx.restore();
-
-// Plot each pair's bell curve
 for (const pid of ROBIN_PAIR_ORDER) {
 const meta = ROBIN_PAIR_META[pid];
 const active = pid === state.robin.pairId;
@@ -1964,8 +1773,6 @@ ctx.fill();
 }
 ctx.restore();
 }
-
-// X tick labels
 ctx.fillStyle = "#48525c";
 ctx.textAlign = "center";
 ctx.textBaseline = "top";
@@ -1975,8 +1782,6 @@ if (cssW < 380 && i % 2 === 1 && i !== state.robin.alphaIdx) return;
 ctx.font = i === state.robin.alphaIdx ? "bold 11px system-ui, sans-serif" : "10.5px system-ui, sans-serif";
 ctx.fillText(lbl, xOf(i), pad.t + ph + 8);
 });
-
-// Compact legend top-right
 let lx = cssW - pad.r;
 ctx.textAlign = "right";
 ctx.textBaseline = "top";
@@ -1991,7 +1796,6 @@ ctx.fillText("● " + shortLbl, lx, 4);
 lx -= 38;
 }
 }
-
 function drawRobinPerturbCanvas() {
 const canvas = $("robin-perturb-canvas");
 if (!canvas || !state.robinData) return;
@@ -2003,7 +1807,6 @@ canvas.height = Math.round(cssH * dpr);
 const ctx = canvas.getContext("2d");
 ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 ctx.clearRect(0, 0, cssW, cssH);
-
 const isNu = state.robin.perturbMode === "nonuniform";
 const src = isNu ? state.robinData.nonuniform_robin_7_1 : state.robinData.vertex_perturbation_7_1;
 const rows = src.rows;
@@ -2013,8 +1816,6 @@ const ph = cssH - pad.t - pad.b;
 const maxY = Math.max(22, Math.max(...rows.map((r) => r.max_cents_20)) * 1.12);
 const xOf = (i) => pad.l + (i / (rows.length - 1)) * pw;
 const yOf = (v) => pad.t + ph - Math.min(1, Math.max(0, v / maxY)) * ph;
-
-// Grid
 ctx.strokeStyle = "#e2dccb";
 ctx.lineWidth = 1;
 ctx.fillStyle = "#5c6670";
@@ -2030,8 +1831,6 @@ ctx.lineTo(cssW - pad.r, y);
 ctx.stroke();
 ctx.fillText(yt + " ¢", pad.l - 6, y);
 }
-
-// 10-cent JND line
 const yJnd = yOf(10);
 ctx.save();
 ctx.strokeStyle = "#b6344b";
@@ -2045,8 +1844,6 @@ ctx.fillStyle = "#b6344b";
 ctx.textAlign = "left";
 ctx.fillText("10 ¢ JND", pad.l + 6, yJnd - 8);
 ctx.restore();
-
-// Max cents curve (blue) and Mode 1 cents curve (green)
 const plotSeries = (key, color, width) => {
 ctx.save();
 ctx.strokeStyle = color;
@@ -2071,8 +1868,6 @@ ctx.restore();
 };
 plotSeries("max_cents_20", "#2b59c3", 2.6);
 plotSeries("mode1_cents", "#0e8a6d", 1.8);
-
-// X labels
 ctx.fillStyle = "#48525c";
 ctx.textAlign = "center";
 ctx.textBaseline = "top";
@@ -2082,7 +1877,6 @@ ctx.font = i === state.robin.perturbIdx ? "bold 11px system-ui, sans-serif" : "1
 ctx.fillText(state.lang === "de-CH" ? String(val).replace(".", ",") : String(val), xOf(i), pad.t + ph + 8);
 });
 }
-
 function renderRobin() {
 if (!state.robinData) return;
 const r = state.robin;
@@ -2091,7 +1885,6 @@ const bell = summarizeBellCurve(pairData);
 const row = pairData.rows[r.alphaIdx];
 const anchor = state.robinData.anchor_f1_dirichlet_hz || 110;
 const cmp = compareRobinRow(row, pairData.dirichlet_lam1, anchor, 10);
-
 $("robin-hero-title").textContent = tr("heroTitle");
 $("robin-hero-lead").textContent = tr("heroLead");
 $("robin-hero-badge").textContent = tr("heroBadge");
@@ -2119,14 +1912,11 @@ $("robin-th-cents").textContent = tr("thCents");
 $("robin-th-rel").textContent = tr("thRel");
 $("robin-why-title").textContent = tr("whyTitle");
 $("robin-why-body").textContent = tr("whyBody");
-
 document.querySelectorAll("[data-robin-pair]").forEach((b) => b.classList.toggle("active", b.dataset.robinPair === r.pairId));
 document.querySelectorAll("[data-robin-metric]").forEach((b) => b.classList.toggle("active", b.dataset.robinMetric === r.metric));
-
 const vBadge = $("robin-verdict-badge");
 vBadge.className = "badge " + (cmp.isExactIso ? "pass" : cmp.audibleJnd10 ? "null" : "warn");
 vBadge.textContent = cmp.isExactIso ? tr("verdictIso") : cmp.audibleJnd10 ? tr("verdictAudible") : tr("verdictSubtle");
-
 const diffStr = cmp.isExactIso ? fmtSci(cmp.maxRelDiff, state.lang) : fmtNum(cmp.maxRelPct, 2, state.lang) + " %";
 const fmtCents = (c) => fmtNum(c, c >= 9.5 && c < 10.5 ? 2 : 1, state.lang) + " ¢";
 const centsStr = fmtCents(cmp.maxCents30);
@@ -2140,60 +1930,46 @@ $("robin-kpi-grid").innerHTML = [
 [tr("kpiTnRes"), tnStr],
 [tr("kpiF1"), f1Str],
 ].map(([lbl, val]) => `<div class="robin-kpi"><span class="robin-kpi-label">${lbl}</span><span class="robin-kpi-val">${val}</span></div>`).join("");
-
 $("robin-spec-tbody").innerHTML = cmp.modes.map((m) => {
 const hot = m.cents >= 10 ? ' class="robin-split-hot"' : "";
 return `<tr><td>k=${m.k}</td><td>${fmtNum(m.fA, 1, state.lang)}</td><td>${fmtNum(m.fB, 1, state.lang)}</td><td${hot}>${fmtNum(m.cents, 1, state.lang)} ¢</td><td>${fmtNum(m.relPct, 2, state.lang)} %</td></tr>`;
 }).join("");
-
 drawRobinBellCanvas();
-
-// Controlled breaking section
 const isNu = r.perturbMode === "nonuniform";
 const src = isNu ? state.robinData.nonuniform_robin_7_1 : state.robinData.vertex_perturbation_7_1;
 if (r.perturbIdx >= src.rows.length) r.perturbIdx = src.rows.length - 1;
 const pRow = src.rows[r.perturbIdx];
 const refLam = isNu ? state.robinData.pairs["7_1"].dirichlet_lam1 : src.dirichlet_lam1;
 const pCmp = comparePerturbRow(r.perturbMode, pRow, refLam, anchor);
-
 $("robin-perturb-title").textContent = tr("perturbTitle");
 $("robin-perturb-mode-label").textContent = tr("perturbModeLabel");
 $("robin-pmode-nonuniform").textContent = tr("modeNonuniform");
 $("robin-pmode-vertex").textContent = tr("modeVertex");
 document.querySelectorAll("[data-robin-pmode]").forEach((b) => b.classList.toggle("active", b.dataset.robinPmode === r.perturbMode));
-
 $("robin-perturb-param-label").textContent = isNu ? tr("perturbParamNonuniform") : tr("perturbParamVertex");
 $("robin-perturb-readout").textContent = (isNu ? "Δα = " : "ε = ") + fmtNum(pCmp.paramValue, isNu ? 1 : 3, state.lang);
 const pSlider = $("robin-perturb-slider");
 pSlider.max = String(src.rows.length - 1);
 pSlider.value = String(r.perturbIdx);
-
 $("robin-p-play-b").textContent = tr("perturbPlayA");
 $("robin-p-play-a").textContent = tr("perturbPlayB");
 $("robin-p-play-ab").textContent = tr("perturbPlayAB");
 $("robin-p-play-beat").textContent = tr("perturbPlayBeat");
-
 const pBadge = $("robin-perturb-jnd-badge");
 pBadge.className = "badge " + (pCmp.audibleJnd10 ? "null" : "pass");
 pBadge.textContent = pCmp.audibleJnd10 ? tr("jndAbove") : tr("jndBelow");
-
 const fourthKpi = isNu
 ? [tr("perturbKpiBase"), "α₀ = " + fmtNum(src.alpha_base, 1, state.lang)]
 : [tr("perturbKpiSlope"), fmtNum(src.hadamard_slope, 3, state.lang) + " (≈ 1)"];
-
 $("robin-perturb-kpis").innerHTML = [
 [tr("perturbKpiMaxCents"), fmtCents(pCmp.maxCents20)],
 [tr("perturbKpiMode1"), fmtCents(pCmp.mode1Cents)],
 [tr("perturbKpiJnd"), pCmp.audibleJnd10 ? tr("jndAbove") : tr("jndBelow")],
 fourthKpi,
 ].map(([lbl, val]) => `<div class="robin-kpi"><span class="robin-kpi-label">${lbl}</span><span class="robin-kpi-val">${val}</span></div>`).join("");
-
 $("robin-perturb-hint").textContent = isNu ? tr("perturbHintNonuniform") : tr("perturbHintVertex");
 drawRobinPerturbCanvas();
 }
-
-// ---------------------------------------------------------------- Phase 7a: wave propagation
-
 const WAVE_I18N = {
 "de-CH": {
 viewLabel: "Ansicht",
@@ -2246,11 +2022,9 @@ hitLegendB: "B",
 hitDiff: "Mean |A−B|",
 },
 };
-
 function tw(key) {
 return (WAVE_I18N[state.lang] && WAVE_I18N[state.lang][key]) || WAVE_I18N.en[key] || key;
 }
-
 const wave = {
 view: "eigen",
 playing: false,
@@ -2271,15 +2045,12 @@ strikes: 0,
 activeDrum: 0,
 excitation: null,
 };
-
 function waveActive() {
 return wave.view === "wave" && state.view === "explorer" && !!state.pair && !state.obstruction;
 }
-
 function waveKey() {
 return state.pair ? state.pair.pair_id + ":" + (state.pair.bc || "dirichlet") : "";
 }
-
 function ensureWaveBases() {
 if (!state.pair || state.obstruction) return false;
 const key = waveKey();
@@ -2296,14 +2067,12 @@ wave.t = 0;
 computeWaveInitialEnergy();
 return true;
 }
-
 function waveModeCount(i) {
 const b = wave.bases[i];
 if (!b) return 0;
 if (wave.modeSel === "max") return b.count;
 return Math.max(1, Math.min(b.count, Number(wave.modeSel)));
 }
-
 function computeWaveInitialEnergy() {
 for (let i = 0; i < 2; i++) {
 const b = wave.bases[i];
@@ -2312,7 +2081,6 @@ const r = evaluateWaveField(b, wave.coeffs[i].coeffs, 0, wave.bufs[i], waveModeC
 wave.e0[i] = r.energy || 1;
 }
 }
-
 function strikeWaveDrum(drumIdx, ev) {
 const b = wave.bases[drumIdx];
 const cObj = wave.coeffs[drumIdx];
@@ -2343,8 +2111,6 @@ wave.lastAudio = { drumIdx, mode: "coefficients", K, nx: hit.nx, ny: hit.ny, pla
 state.lastStrike = { drumIdx, hitIdx: -1, mode: "coefficients", K, played };
 return res;
 }
-
-/** Schlaegt beide Trommeln an ihren aktuellen Anschlagpunkten an und startet t = 0. */
 function waveStrike(drumIdx, hitNorm, ev, withSound) {
 if (!ensureWaveBases()) return;
 if (drumIdx !== null && hitNorm) {
@@ -2366,7 +2132,6 @@ renderWaveControls();
 renderHitPanel();
 drawWaveFrame();
 }
-
 function startWaveLoop() {
 if (wave.raf) return;
 wave.lastTs = 0;
@@ -2383,13 +2148,11 @@ if (wave.playing) wave.raf = requestAnimationFrame(step);
 };
 wave.raf = requestAnimationFrame(step);
 }
-
 function stopWaveLoop() {
 if (wave.raf) cancelAnimationFrame(wave.raf);
 wave.raf = 0;
 wave.lastTs = 0;
 }
-
 function drawWaveDrum(canvas, drum, drumIdx) {
 const b = wave.bases[drumIdx];
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2407,11 +2170,9 @@ const bbox = drum.chladni_grid.bbox;
 const tf = makeTransform(bbox, w, h, 26);
 canvas._waveMap = { tf, bbox, w, h };
 canvas._hitTargets = [];
-
 const res = evaluateWaveField(b, wave.coeffs[drumIdx].coeffs, wave.t, wave.bufs[drumIdx], waveModeCount(drumIdx));
 wave.last[drumIdx] = res;
 const scaleRef = Math.sqrt(wave.e0[drumIdx] / Math.max(1, b.nInt)) * 2.2 || 1;
-
 const [xMin, xMax, yMin, yMax] = bbox;
 const cellW = (xMax - xMin) / (b.nx - 1);
 const cellH = (yMax - yMin) / (b.ny - 1);
@@ -2441,7 +2202,6 @@ ctx.fillStyle = "rgb(" + r + "," + g + "," + bl + ")";
 ctx.fillRect(sx - pw / 2, sy - ph / 2, pw, ph);
 }
 }
-// feine Nulllinien der Momentaufnahme
 const segs = extractNodalCrossings({ nx: b.nx, ny: b.ny, mask: b.mask, values: buf });
 ctx.strokeStyle = "rgba(255,255,255,0.55)";
 ctx.lineWidth = 1;
@@ -2454,8 +2214,6 @@ ctx.lineTo(sx1, sy1);
 }
 ctx.stroke();
 ctx.restore();
-
-// Randmaske / Kontur
 ctx.beginPath();
 drum.polygon.forEach(([x, y], k) => {
 const [sx, sy] = tf.toScreen(x, y);
@@ -2466,8 +2224,6 @@ ctx.closePath();
 ctx.strokeStyle = "#18202c";
 ctx.lineWidth = 2.4;
 ctx.stroke();
-
-// Anschlag-Marker
 const hit = wave.hits[drumIdx];
 const [wx, wy] = gridToWorld(b, hit.nx * (b.nx - 1), hit.ny * (b.ny - 1));
 const [mx, my] = tf.toScreen(wx, wy);
@@ -2484,8 +2240,6 @@ ctx.lineWidth = 1.4;
 ctx.strokeStyle = "rgba(24,32,44,0.7)";
 ctx.stroke();
 }
-
-/** Modale Gesamtenergie (Auslenkung + Geschwindigkeit) relativ zu t = 0: ~ sum c_k^2 exp(-2 gamma_k t). */
 function waveModalEnergyRatio(i) {
 const b = wave.bases[i];
 if (!b) return 1;
@@ -2500,7 +2254,6 @@ e += ck * Math.exp(-2 * b.gamma[k] * wave.t);
 }
 return e0 > 0 ? e / e0 : 1;
 }
-
 function updateWaveLive() {
 const lang = state.lang;
 $("wave-time").textContent = fmtNum(wave.t * 1000, 3, lang) + " ms";
@@ -2512,14 +2265,12 @@ parts.push((i === 0 ? "A " : "B ") + fmtNum(pct, 1, lang) + " %");
 $("wave-energy").textContent = parts.join(" · ");
 $("wave-k").textContent = "A " + waveModeCount(0) + " · B " + waveModeCount(1);
 }
-
 function drawWaveFrame() {
 if (!waveActive() || !ensureWaveBases()) return;
 drawWaveDrum($("canvas-a"), state.pair.drums[0], 0);
 drawWaveDrum($("canvas-b"), state.pair.drums[1], 1);
 updateWaveLive();
 }
-
 function renderWaveControls() {
 const bar = $("wave-bar");
 if (!bar) return;
@@ -2566,7 +2317,6 @@ $("wave-energy-label").textContent = tw("energy");
 $("wave-k-label").textContent = tw("kLabel");
 $("wave-hint").textContent = tw("hint") + (state.bc === "neumann" ? " " + tw("hintNeumann") : "");
 }
-
 function setWaveView(view) {
 const next = view === "wave" ? "wave" : "eigen";
 if (next === wave.view) return;
@@ -2585,8 +2335,6 @@ stopWaveLoop();
 renderAll();
 }
 }
-
-/** Liefert normierte Rasterkoordinaten eines Klicks auf das Canvas (oder null ausserhalb). */
 function waveClickToNorm(canvas, drumIdx, ev) {
 const map = canvas._waveMap;
 const b = wave.bases[drumIdx];
@@ -2595,7 +2343,6 @@ const rect = canvas.getBoundingClientRect();
 const sx = ev.clientX - rect.left;
 const sy = ev.clientY - rect.top;
 const { tf, bbox } = map;
-// inverse Abbildung von makeTransform
 const [xMin, xMax, yMin, yMax] = bbox;
 const scale = tf.scale;
 const dx = Math.max(xMax - xMin, 1e-6);
@@ -2606,7 +2353,6 @@ const wx = (sx - ox) / scale;
 const wy = (oy - sy) / scale;
 return { nx: (wx - xMin) / dx, ny: (wy - yMin) / dy };
 }
-
 function bindWaveControls() {
 document.querySelectorAll("[data-wave-view]").forEach((b) => {
 b.addEventListener("click", () => setWaveView(b.dataset.waveView));
@@ -2637,7 +2383,6 @@ drawWaveFrame();
 });
 });
 }
-
 window.Trommelklang = {
 getState: () => state,
 getSynth: () => synth,
@@ -2650,7 +2395,6 @@ newAbxSession: (seed) => { newAbxSession(seed); renderAbx(); },
 getWave: () => wave,
 setWaveView,
 };
-
 async function init() {
 $("btn-de").addEventListener("click", () => setLang("de-CH"));
 $("btn-en").addEventListener("click", () => setLang("en"));
@@ -2752,8 +2496,6 @@ renderAll();
 $("chk-chladni").addEventListener("change", (e) => { state.showChladni = e.target.checked; renderAll(); });
 $("chk-tiles").addEventListener("change", (e) => { state.showTiles = e.target.checked; renderAll(); });
 $("chk-hits").addEventListener("change", (e) => { state.showHits = e.target.checked; renderAll(); });
-
-// Boundary condition toggle (Phase 6b)
 document.querySelectorAll(".bc-btn").forEach((b) => {
 b.addEventListener("click", () => {
 setBoundaryCondition(b.dataset.bc).catch((err) => {
@@ -2762,8 +2504,6 @@ $("audio-banner").textContent = "Error: " + err.message;
 });
 });
 });
-
-// Audio controls
 $("btn-mute").addEventListener("click", () => {
 state.muted = !state.muted;
 synth.setMuted(state.muted);
@@ -2791,19 +2531,15 @@ const hit = state.selectedHit.hitIdx || 0;
 strikeDrum(1, hit, ev);
 renderAll();
 });
-
-// ABX
 $("abx-play-a").addEventListener("click", (ev) => abxPlay("A", ev));
 $("abx-play-x").addEventListener("click", (ev) => abxPlay("X", ev));
 $("abx-answer-same").addEventListener("click", () => abxAnswer("same"));
 $("abx-answer-twin").addEventListener("click", () => abxAnswer("twin"));
 $("abx-new").addEventListener("click", () => { newAbxSession(); renderAbx(); });
-
 bindWaveControls();
 bindCanvasClicks($("canvas-a"), 0);
 bindCanvasClicks($("canvas-b"), 1);
 window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); });
-
 const resp = await fetch("./data/index.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ./data/index.json");
 state.index = await resp.json();
@@ -2813,7 +2549,6 @@ const first = state.catalog.find((p) => p.confirmed);
 await loadPair(first.pair_id);
 setView("explorer");
 }
-
 init().catch((err) => {
 console.error(err);
 $("audio-banner").textContent = "Error: " + err.message;

@@ -1,9 +1,4 @@
-/**
-* Trommelklang Phase 5a — Pure DOM-free core logic for the Isospectral Twin Explorer.
-* Works identically in Node.js (tests) and the browser (ES module).
-*/
 import { unpackMask, decodeChladniGrid } from "./decode_chladni.mjs";
-
 export const I18N = {
 en: {
 title: "Trommelklang — Isospectral Twin Explorer",
@@ -74,36 +69,25 @@ gatePass: "Gate bestanden",
 gateUnconfirmed: "Unbestätigt",
 },
 };
-
 export function normalizeLang(raw) {
 if (!raw) return "de-CH";
 return String(raw).toLowerCase().startsWith("en") ? "en" : "de-CH";
 }
-
 export function fmtNum(val, digits = 3, lang = "de-CH") {
 if (!Number.isFinite(val)) return "—";
 const s = val.toFixed(digits);
 return lang === "de-CH" ? s.replace(".", ",") : s;
 }
-
 export function fmtSci(val, digits = 2, lang = "de-CH") {
 if (!Number.isFinite(val)) return "—";
 if (val === 0) return "0";
 const s = val.toExponential(digits);
 return lang === "de-CH" ? s.replace(".", ",") : s;
 }
-
-/**
-* Decode a drum's packed bitmask once and cache it on a WeakMap or return it directly.
-*/
 export function decodeDrumMask(drum) {
 const cg = drum.chladni_grid;
 return unpackMask(cg.mask_b64, cg.grid_nx, cg.grid_ny);
 }
-
-/**
-* Decode a single mode's Chladni field for a drum, returning { nx, ny, bbox, mask, values, maxAbs }.
-*/
 export function decodeDrumModeField(drum, modeIndex, cachedMask = null) {
 const mode = drum.modes[modeIndex];
 if (!mode || !mode.chladni) return null;
@@ -126,11 +110,6 @@ values,
 maxAbs: maxAbs || 1,
 };
 }
-
-/**
-* Extract nodal zero-crossing segments (marching-squares-lite on interior cell edges)
-* in grid coordinates [0..nx-1, 0..ny-1].
-*/
 export function extractNodalCrossings(field) {
 const { nx, ny, mask, values } = field;
 const segments = [];
@@ -172,11 +151,6 @@ segments.push([pts[2][0], pts[2][1], pts[3][0], pts[3][1]]);
 }
 return segments;
 }
-
-/**
-* Group Buser transplantation rules by target tile id.
-* Returns Map<string, Array<{ source: string, sign: number }>> and formula string.
-*/
 export function groupTransplantationRules(transplantation) {
 const byTarget = new Map();
 if (!transplantation || !Array.isArray(transplantation.rules)) return byTarget;
@@ -186,7 +160,6 @@ byTarget.get(r.target).push({ source: r.source, sign: r.sign });
 }
 return byTarget;
 }
-
 export function formatTransplantationFormula(targetId, terms) {
 if (!terms || terms.length === 0) return `${targetId} = 0`;
 const rhs = terms
@@ -197,11 +170,6 @@ return `${s}${t.source}`;
 .join("");
 return `${targetId} = ${rhs}`;
 }
-
-/**
-* Compute modal excitation profile for a given hit point index on a drum (first nModes modes).
-* Returns normalized energies [0..1] and raw |phi_k(x_hit)| values.
-*/
 export function computeHitExcitation(drum, hitIndex, nModes = 16) {
 const count = Math.min(nModes, drum.modes.length);
 const raw = [];
@@ -219,10 +187,6 @@ if (a > maxAmp) maxAmp = a;
 const denom = maxAmp || 1;
 return raw.map((r) => ({ ...r, norm: r.amp / denom }));
 }
-
-/**
-* Compute twin eigenvalue comparison table and summary stats for a pair.
-*/
 export function comparePairSpectra(pair) {
 const dA = pair.drums[0];
 const dB = pair.drums[1];
@@ -245,17 +209,6 @@ hasChladni: Boolean(dA.modes[i].chladni && dB.modes[i].chladni),
 }
 return { rows, maxRelDiff };
 }
-
-// ---------------------------------------------------------------------------
-// Chunk 5: pair catalog (16 confirmed BCDS pairs + honest 13_6 obstruction),
-// audio / ABX UI strings and de-CH-aware formatting of ABX results.
-// ---------------------------------------------------------------------------
-
-/**
-* BCDS 13_6 is NOT exported as a polygon file: Rechenknecht's Phase 2 data/index.json
-* lists only the 16 confirmed pairs (confirmed_count 16 of total_bcds_families 17).
-* The metadata below mirrors phase2_summary.json (status "unconfirmed").
-*/
 export const OBSTRUCTION_13_6 = Object.freeze({
 pair_id: "13_6",
 family: "BCDS-13",
@@ -272,16 +225,10 @@ file: null,
 name_en: "BCDS 13_6 (unconfirmed)",
 name_de: "BCDS 13_6 (unbestätigt)",
 });
-
 export const CONFIRMED_BCDS_IDS = Object.freeze([
 "7_1", "7_2", "7_3", "13_1", "13_2", "13_3", "13_4", "13_5", "13_7", "13_8", "13_9",
 "15_1", "15_2", "15_3", "15_4", "21_1",
 ]);
-
-/**
-* Build the selector catalog from data/index.json: all confirmed entries (gate_pass !== false
-* and with a file), plus the honest 13_6 obstruction entry inserted in numeric BCDS order.
-*/
 export function buildPairCatalog(index) {
 const pairs = (index && Array.isArray(index.pairs) ? index.pairs : [])
 .filter((p) => p && p.pair_id !== "13_6" && p.gate_pass !== false && p.file)
@@ -297,13 +244,10 @@ if (at < 0) at = out.length;
 out.splice(at, 0, { ...OBSTRUCTION_13_6 });
 return out;
 }
-
 export function catalogEntryName(entry, lang) {
 if (!entry) return "";
 return (lang === "de-CH" ? entry.name_de : entry.name_en) || entry.name_en || entry.pair_id;
 }
-
-/** Format a p-value for users (de-CH decimal comma). */
 export function fmtPValue(p, lang = "de-CH") {
 if (!Number.isFinite(p)) return "—";
 let s;
@@ -315,17 +259,11 @@ s = p.toFixed(3);
 }
 return lang === "de-CH" ? s.replace(".", ",") : s;
 }
-
 export function fmtPercent(x, lang = "de-CH") {
 if (!Number.isFinite(x)) return "—";
 const s = (x * 100).toFixed(1) + " %";
 return lang === "de-CH" ? s.replace(".", ",") : s;
 }
-
-/**
-* Structured, properly spelled (de-CH with umlauts, never Eszett) summary of an
-* evaluated ABX session. Uses the engine's numeric result, not its ASCII text.
-*/
 export function describeAbxResult(result, lang = "de-CH") {
 const L = lang === "en" ? "en" : "de-CH";
 if (!result || !result.complete) {
@@ -363,7 +301,6 @@ interpretation: interp,
 lines: [T.head, T.p, T.ci, interp],
 };
 }
-
 Object.assign(I18N.en, {
 viewExplorer: "Explorer",
 viewAbx: "ABX Blind Test",
@@ -409,7 +346,6 @@ abxPLabel: "Binomial p-value (two-sided)",
 abxVerdictLabel: "Interpretation",
 abxPrereg: "Preregistered: 12 trials, chance level 50 %, exact two-sided binomial test, alpha 0.05. The result is reported even if it is not significant.",
 });
-
 Object.assign(I18N["de-CH"], {
 viewExplorer: "Explorer",
 viewAbx: "ABX-Blindtest",
@@ -455,15 +391,6 @@ abxPLabel: "Binomial-p-Wert (zweiseitig)",
 abxVerdictLabel: "Deutung",
 abxPrereg: "Präregistriert: 12 Durchgänge, Zufallsniveau 50 %, exakter zweiseitiger Binomialtest, Alpha 0,05. Das Ergebnis wird auch berichtet, wenn es nicht signifikant ist.",
 });
-
-// ---------------------------------------------------------------- Phase 6b: Neumann BC merge & Weyl comparison
-
-/**
-* Merge a Dirichlet pair payload (providing geometry, hit points and tile polygons)
-* with an on-demand Neumann pair payload (providing free-boundary eigenvalues,
-* Chladni patterns for modes 1..8, all-+1 transplantation rules and Weyl curve).
-* Uses a distinct drum.id suffix so modal_synth PCM caches never collide with Dirichlet.
-*/
 export function mergeNeumannPair(dirichletPair, neumannPayload) {
 if (!dirichletPair || !neumannPayload) {
 throw new Error("mergeNeumannPair requires both dirichletPair and neumannPayload");
@@ -486,7 +413,6 @@ chladni_grid: nd.chladni_grid,
 modes: nd.modes,
 };
 });
-
 const tn = neumannPayload.transplantation_neumann;
 const dt = dirichletPair.transplantation;
 const rules = (tn && Array.isArray(tn.pairs) ? tn.pairs : []).map(([tIdx, sIdx]) => ({
@@ -494,7 +420,6 @@ target: "b" + tIdx,
 source: "a" + sIdx,
 sign: 1,
 }));
-
 const transplantation = {
 source_drum: tn?.source_drum || dt.source_drum,
 target_drum: tn?.target_drum || dt.target_drum,
@@ -505,7 +430,6 @@ all_signs_positive: true,
 max_residual: tn?.max_residual ?? NaN,
 gate_pass: Boolean(tn?.gate_pass),
 };
-
 return {
 ...dirichletPair,
 bc: "neumann",
@@ -517,10 +441,6 @@ weyl_comparison: neumannPayload.weyl_comparison || null,
 meta: neumannPayload.meta || dirichletPair.meta,
 };
 }
-
-/**
-* Summarize the Weyl perimeter sign-flip comparison between Neumann and Dirichlet.
-*/
 export function summarizeWeylComparison(weyl, f1Dirichlet = 110, f1Neumann = NaN) {
 if (!weyl) return null;
 const f1Ratio = Number.isFinite(f1Dirichlet) && f1Dirichlet > 0 && Number.isFinite(f1Neumann)
@@ -540,7 +460,6 @@ dropPct: Number.isFinite(f1Ratio) ? (1 - f1Ratio) * 100 : NaN,
 curve: Array.isArray(weyl.curve) ? weyl.curve : [],
 };
 }
-
 Object.assign(I18N.en, {
 bcLabel: "Boundary",
 bcDirichlet: "Dirichlet (clamped)",
@@ -565,7 +484,6 @@ weylLegendTheory: "+L/(2π)·√λ (Weyl theory)",
 weylAxisLam: "Eigenvalue λ",
 weylAxisDelta: "Mode excess ΔN",
 });
-
 Object.assign(I18N["de-CH"], {
 bcLabel: "Randbedingung",
 bcDirichlet: "Dirichlet (eingespannt)",

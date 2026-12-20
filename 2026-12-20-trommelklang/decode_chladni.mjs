@@ -1,7 +1,3 @@
-/**
-* Browser / Node.js decoder for Trommelklang Schema v1.0 masked Chladni grids.
-* Works with both Node.js (Buffer) and browsers (atob).
-*/
 function b64ToBytes(b64) {
 if (typeof Buffer !== "undefined") {
 const buf = Buffer.from(b64, "base64");
@@ -12,7 +8,6 @@ const out = new Uint8Array(bin.length);
 for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
 return out;
 }
-
 export function unpackMask(maskB64, nx, ny) {
 const bytes = b64ToBytes(maskB64);
 const n = nx * ny;
@@ -22,7 +17,6 @@ mask[i] = (bytes[i >> 3] >> (i & 7)) & 1;
 }
 return mask;
 }
-
 export function decodeChladniGrid(chladni, mask) {
 const { grid_nx: nx, grid_ny: ny, dtype, scale, data_b64 } = chladni;
 const n = nx * ny;

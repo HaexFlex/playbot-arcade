@@ -1,15 +1,6 @@
-/**
-* Trommelklang Phase 5c — Pure-JS core for the Blind Inverse Spectral Geometry Lab.
-* Visualizes data/phase3_benchmarks.json (36-polygon SHA-256 frozen holdout,
-* 12 cells N in {20,50,100,200} x sigma in {0,1e-3,1e-2}, Heat-Trace vs. Weyl-OLS,
-* honest Kac-C null-result rule, and per-polygon inspector).
-* Zero DOM dependencies so it is directly unit-tested in Node.js.
-*/
-
 export const SUBSET_KEYS = ["all", "in_distribution", "held_out_families"];
 export const METHOD_KEYS = ["primary", "baseline"];
 export const METRIC_KEYS = ["A", "L", "C", "shape"];
-
 export const FAMILY_LABELS = {
 "de-CH": {
 all: "Alle 6 Familien",
@@ -30,7 +21,6 @@ concave_rectilinear: "Concave rectilinear (held-out)",
 spiral_chevron: "Spiral / chevron (held-out)",
 },
 };
-
 export const INVERSE_I18N = {
 "de-CH": {
 tabInverse: "Invers-Labor",
@@ -157,18 +147,15 @@ protocolInDist: "In-Dist",
 protocolHeldOut: "Held-Out",
 },
 };
-
 export function formatFamilyLabel(family, lang = "de-CH") {
 const dict = FAMILY_LABELS[lang] || FAMILY_LABELS.en;
 return dict[family] || family;
 }
-
 export function getCell(bench, method, N, sigma) {
 const list = method === "baseline" ? bench.baseline_cells : bench.primary_cells;
 if (!Array.isArray(list)) return null;
 return list.find((c) => Number(c.N) === Number(N) && Math.abs(Number(c.sigma) - Number(sigma)) < 1e-12) || null;
 }
-
 export function classifyMetricTone(metric, sub) {
 if (!sub) return "neutral";
 if (metric === "A") {
@@ -194,7 +181,6 @@ return "bad";
 }
 return "neutral";
 }
-
 export function buildMatrix(bench, method = "primary", subset = "all", metric = "C") {
 const gridN = bench.grid_N || [20, 50, 100, 200];
 const gridSigma = bench.grid_sigma || [0, 1e-3, 1e-2];
@@ -212,7 +198,6 @@ tone: classifyMetricTone(metric, sub),
 }),
 }));
 }
-
 export function summarizeNullFinding(bench, method = "primary", subset = "all", lang = "de-CH") {
 const list = method === "baseline" ? bench.baseline_cells : bench.primary_cells;
 const total = list.length;
@@ -230,7 +215,6 @@ const lMape = c200 ? fmtD(c200.L.mape_pct, 2) : "—";
 const cMed = c200 ? fmtD(c200.C.median_ae, 4) : "—";
 const cR2 = c200 ? fmtD(c200.C.r2, 3) : "—";
 const isPass = audibleCount === total && total > 0;
-
 if (lang === "de-CH") {
 if (isPass) {
 return {
@@ -266,7 +250,6 @@ headline: `Honest null finding for Kac C: reliably audible in ${audibleCount}/${
 body: `Area A (${aMape}% MAPE at N = 200) and perimeter L (${lMape}%) are strongly audible, but Kac's corner invariant C misses the R^2 >= 0.5 threshold (N = 200, sigma = 0: MedAE ${cMed}, R^2 = ${cR2}). Cause: narrow channels and fine teeth (spirals H31–H34, gears H22/H24) where short periodic orbits still interfere with mode 200.`,
 };
 }
-
 export function filterAndSortPolygons(bench, opts = {}) {
 const { subset = "all", family = "all", sortBy = "absErrC", nKey = "est_200" } = opts;
 const rows = (bench.per_polygon_clean || []).map((p) => {
@@ -287,7 +270,6 @@ if (subset === "held_out_families" && !r.is_held_out_family) return false;
 if (family && family !== "all" && r.family !== family) return false;
 return true;
 });
-
 rows.sort((a, b) => {
 if (sortBy === "absErrC") return b.absErrC - a.absErrC;
 if (sortBy === "relErrA") return b.relErrA - a.relErrA;

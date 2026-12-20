@@ -1,18 +1,10 @@
-/**
-* Trommelklang Phase 6d — Pure logic & I18N for the Robin Boundary & Isospectrality-Breaking Lab.
-* Zero DOM dependencies; tested directly under Node.js.
-* Uses Swiss German (de-CH, "ss" never "ss").
-*/
-
 export const ROBIN_PAIR_ORDER = Object.freeze(["7_1", "7_2", "13_1", "15_1"]);
-
 export const ROBIN_PAIR_META = Object.freeze({
 "7_1": { label: "7₁ (GWW)", color: "#2b59c3" },
 "7_2": { label: "7₂", color: "#0e8a6d" },
 "13_1": { label: "13₁", color: "#c96f16" },
 "15_1": { label: "15₁", color: "#b6344b" },
 });
-
 export const ROBIN_I18N = Object.freeze({
 en: {
 tabRobin: "Robin & Breaking",
@@ -139,24 +131,16 @@ loading: "Lade Phase-6c-Robin-Datensatz ...",
 loadError: "Robin-Datensatz konnte nicht geladen werden.",
 },
 });
-
 export function centsBetween(lamA, lamB) {
 if (!(lamA > 0) || !(lamB > 0)) return 0;
 return 1200 * Math.abs(Math.log2(Math.sqrt(lamA / lamB)));
 }
-
 export function formatAlphaLabel(row, lang = "en") {
 if (!row) return "—";
 if (row.alpha === null || row.label === "inf") return "∞";
 const raw = String(row.label ?? row.alpha);
 return lang === "de-CH" ? raw.replace(".", ",") : raw;
 }
-
-/**
-* Convert an array of FEM eigenvalues into a modal_synth.mjs-compatible drum object.
-* Uses the Dirichlet fundamental as physical anchor (default 110 Hz) so tightening alpha
-* from 0 (Neumann) to inf (Dirichlet) raises the perceived pitch realistically.
-*/
 export function eigsToModalDrum(id, eigs, dirichletLam1, anchorF1Hz = 110) {
 if (!Array.isArray(eigs) || eigs.length === 0) {
 throw new TypeError("eigs must be a non-empty array");
@@ -181,10 +165,6 @@ hit_points: [[0, 0]],
 modes,
 };
 }
-
-/**
-* Summarize one row of the uniform Robin homotopy for display & table rendering.
-*/
 export function compareRobinRow(row, dirichletLam1, anchorF1Hz = 110, maxTableModes = 10) {
 const refLam = dirichletLam1 > 0 ? dirichletLam1 : row.eigs_a[0];
 const scale = anchorF1Hz / Math.sqrt(refLam);
@@ -224,10 +204,6 @@ worstModeIdx,
 audibleJnd10: maxCents30 >= 10,
 };
 }
-
-/**
-* Find peak breaking point and endpoints for a pair's Robin homotopy curve.
-*/
 export function summarizeBellCurve(pairData) {
 const rows = pairData?.rows ?? [];
 if (rows.length === 0) return null;
@@ -249,10 +225,6 @@ peakCents,
 peakRelPct: rows[peakIdx].max_rel_diff * 100,
 };
 }
-
-/**
-* Summarize one row of either controlled-breaking experiment (non-uniform Robin or vertex perturbation).
-*/
 export function comparePerturbRow(mode, row, dirichletLam1, anchorF1Hz = 110) {
 const refLam = dirichletLam1 > 0 ? dirichletLam1 : row.eigs_b[0];
 const scale = anchorF1Hz / Math.sqrt(refLam);
