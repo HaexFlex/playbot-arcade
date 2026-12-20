@@ -52,6 +52,13 @@ compareRobinRow,
 summarizeBellCurve,
 comparePerturbRow,
 } from "./robin_lab.mjs";
+import {
+initBilliardView,
+renderBilliard,
+refreshBilliardLang,
+resizeBilliard,
+getBilliardState,
+} from "./billiard_view.mjs";
 const synth = createModalSynth({ maxVoices: 4, targetRms: 0.12 });
 const state = {
 lang: normalizeLang(localStorage.getItem("playbot-lang") || "de-CH"),
@@ -226,6 +233,7 @@ $("tab-abx").textContent = t("viewAbx");
 $("tab-inverse").textContent = ti("tabInverse");
 $("tab-draw").textContent = td("tabDraw");
 $("tab-robin").textContent = tr("tabRobin");
+refreshBilliardLang();
 $("t-audio-label").textContent = state.lang === "de-CH" ? "Klang" : "Sound";
 populatePairSelect();
 renderAll();
@@ -257,12 +265,13 @@ state.bench = await resp.json();
 return state.bench;
 }
 function setView(view) {
-state.view = view === "abx" ? "abx" : view === "inverse" ? "inverse" : view === "draw" ? "draw" : view === "robin" ? "robin" : "explorer";
+state.view = ["abx", "inverse", "draw", "robin", "billiard"].includes(view) ? view : "explorer";
 $("view-explorer").hidden = state.view !== "explorer";
 $("view-abx").hidden = state.view !== "abx";
 $("view-inverse").hidden = state.view !== "inverse";
 $("view-draw").hidden = state.view !== "draw";
 $("view-robin").hidden = state.view !== "robin";
+$("view-billiard").hidden = state.view !== "billiard";
 const controlsBar = document.querySelector(".controls-bar");
 if (controlsBar) controlsBar.hidden = state.view === "inverse" || state.view === "draw" || state.view === "robin";
 $("tab-explorer").classList.toggle("active", state.view === "explorer");
@@ -270,11 +279,13 @@ $("tab-abx").classList.toggle("active", state.view === "abx");
 $("tab-inverse").classList.toggle("active", state.view === "inverse");
 $("tab-draw").classList.toggle("active", state.view === "draw");
 $("tab-robin").classList.toggle("active", state.view === "robin");
+$("tab-billiard").classList.toggle("active", state.view === "billiard");
 $("tab-explorer").setAttribute("aria-selected", String(state.view === "explorer"));
 $("tab-abx").setAttribute("aria-selected", String(state.view === "abx"));
 $("tab-inverse").setAttribute("aria-selected", String(state.view === "inverse"));
 $("tab-draw").setAttribute("aria-selected", String(state.view === "draw"));
 $("tab-robin").setAttribute("aria-selected", String(state.view === "robin"));
+$("tab-billiard").setAttribute("aria-selected", String(state.view === "billiard"));
 document.querySelectorAll(".explorer-only").forEach((el) => { el.hidden = state.view !== "explorer"; });
 if (state.view === "abx") {
 ensureAbxSession();
@@ -288,6 +299,8 @@ $("inv-title").textContent = "Error: " + err.message;
 } else if (state.view === "draw") {
 if (!state.draw.solution && !state.draw.errorCode) solveDraw();
 renderDraw();
+} else if (state.view === "billiard") {
+renderBilliard();
 } else if (state.view === "robin") {
 $("robin-hero-title").textContent = tr("loading");
 ensureRobinData().then(() => renderRobin()).catch((err) => {
@@ -649,6 +662,7 @@ if (changed && state.abx) state.abx = null;
 if (state.view === "abx") ensureAbxSession();
 renderAll();
 if (state.view === "abx") renderAbx();
+if (state.view === "billiard") renderBilliard();
 }
 function makeTransform(bbox, width, height, pad = 28) {
 const [xMin, xMax, yMin, yMax] = bbox;
@@ -2394,6 +2408,7 @@ solveDraw,
 newAbxSession: (seed) => { newAbxSession(seed); renderAbx(); },
 getWave: () => wave,
 setWaveView,
+getBilliard: getBilliardState,
 };
 async function init() {
 $("btn-de").addEventListener("click", () => setLang("de-CH"));
@@ -2403,6 +2418,14 @@ $("tab-abx").addEventListener("click", () => setView("abx"));
 $("tab-inverse").addEventListener("click", () => setView("inverse"));
 $("tab-draw").addEventListener("click", () => setView("draw"));
 $("tab-robin").addEventListener("click", () => setView("robin"));
+$("tab-billiard").addEventListener("click", () => setView("billiard"));
+initBilliardView({
+getLang: () => state.lang,
+getPairId: () => (state.dirichletPair ? state.dirichletPair.pair_id : null),
+fetchDirichlet: async (id) => fetchPair(state.catalog.find((p) => p.pair_id === id)),
+fetchNeumann: (id) => fetchNeumannPair(id),
+isActive: () => state.view === "billiard",
+});
 document.querySelectorAll("[data-robin-pair]").forEach((b) => b.addEventListener("click", () => {
 state.robin.pairId = b.dataset.robinPair;
 renderRobin();
@@ -2539,7 +2562,7 @@ $("abx-new").addEventListener("click", () => { newAbxSession(); renderAbx(); });
 bindWaveControls();
 bindCanvasClicks($("canvas-a"), 0);
 bindCanvasClicks($("canvas-b"), 1);
-window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); });
+window.addEventListener("resize", () => { renderAll(); if (state.view === "draw") renderDrawCanvas(); resizeBilliard(); });
 const resp = await fetch("./data/index.json");
 if (!resp.ok) throw new Error("HTTP " + resp.status + " loading ./data/index.json");
 state.index = await resp.json();
