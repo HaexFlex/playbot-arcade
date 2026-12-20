@@ -25,6 +25,7 @@ import { createModalSynth } from "./modal_synth.mjs";
 import {
 buildWaveBasis,
 computeHitCoefficients,
+computeWaveExcitationProfile,
 evaluateWaveField,
 findDefaultHitPoint,
 gridToWorld,
@@ -926,6 +927,56 @@ $("stats-strip").innerHTML = items
 }
 
 function renderHitPanel() {
+if (wave.view === "wave" && ensureWaveBases()) {
+$("t-hit-hint").textContent = tw("hitHint");
+const prof = computeWaveExcitationProfile(
+wave.bases[0],
+wave.coeffs[0],
+wave.bases[1],
+wave.coeffs[1],
+waveModeCount(0),
+waveModeCount(1)
+);
+wave.excitation = prof;
+if (!prof) return;
+const focusIdx = wave.activeDrum === 1 ? 1 : 0;
+const focusName = focusIdx === 0 ? t("drumA") : t("drumB");
+const fh = wave.hits[focusIdx];
+const sep = state.lang === "de-CH" ? " %" : "%";
+const diffPct = Math.round(prof.meanAbsDiff * 100);
+$("hit-status").innerHTML =
+'<span class="badge wave-focus-badge">' + tw("hitFocus") + ": " + focusName + " (" + fmtNum(fh.nx, 2, state.lang) + " / " + fmtNum(fh.ny, 2, state.lang) + ")</span>" +
+'<span class="badge">' + tw("hitNodal") + ": A " + prof.nodalCountA + " · B " + prof.nodalCountB + "</span>" +
+'<span class="badge">' + tw("hitDiff") + ": " + diffPct + sep + "</span>";
+const leg =
+'<div class="wave-bar-legend">' +
+'<span class="wleg-item' + (focusIdx === 0 ? " is-focus" : "") + '"><i class="wleg-dot dot-a"></i>' + tw("hitLegendA") + "</span>" +
+'<span class="wleg-item' + (focusIdx === 1 ? " is-focus" : "") + '"><i class="wleg-dot dot-b"></i>' + tw("hitLegendB") + "</span>" +
+'<span class="wleg-item"><i class="wleg-dot dot-nodal"></i>' + tw("hitNodalTag") + "</span>" +
+"</div>";
+const rowsHtml = prof.rows
+.map((r) => {
+const activeNodal = focusIdx === 0 ? r.nodalA : r.nodalB;
+const rowCls = "bar-row wave-bar-row" + (activeNodal ? " is-nodal-active" : "") + (r.nodalA && r.nodalB ? " is-nodal-both" : "");
+const nodalMark = activeNodal ? '<span class="nodal-dot" title="' + tw("hitNodalTag") + '">○</span>' : "";
+return (
+'<div class="' + rowCls + '" data-wave-k="' + r.k + '" data-nodal-a="' + (r.nodalA ? "1" : "0") + '" data-nodal-b="' + (r.nodalB ? "1" : "0") + '">' +
+'<span class="wave-bar-k">k=' + r.k + nodalMark + "</span>" +
+'<div class="wave-dual-tracks">' +
+'<div class="wave-track track-a' + (focusIdx === 0 ? " is-focus" : "") + (r.nodalA ? " is-nodal" : "") + '"><div class="wave-fill fill-a" style="width:' + r.pctA + '%"></div></div>' +
+'<div class="wave-track track-b' + (focusIdx === 1 ? " is-focus" : "") + (r.nodalB ? " is-nodal" : "") + '"><div class="wave-fill fill-b" style="width:' + r.pctB + '%"></div></div>' +
+"</div>" +
+'<span class="wave-bar-nums"><span class="wn-a' + (r.nodalA ? " is-nodal" : "") + '">' + r.pctA + '</span>/<span class="wn-b' + (r.nodalB ? " is-nodal" : "") + '">' + r.pctB + "%</span></span>" +
+'<span class="wave-bar-hz">' + fmtNum(r.freqA, 0, state.lang) + " Hz</span>" +
+"</div>"
+);
+})
+.join("");
+$("hit-bars").innerHTML = leg + rowsHtml;
+return;
+}
+
+$("t-hit-hint").textContent = t("hitHint");
 const drum = state.pair.drums[state.selectedHit.drumIdx];
 const hp = drum.hit_points[state.selectedHit.hitIdx] || drum.hit_points[0];
 const drumName = state.selectedHit.drumIdx === 0 ? t("drumA") : t("drumB");
@@ -2161,6 +2212,13 @@ energy: "Restenergie",
 kLabel: "Moden",
 hint: "Tippe direkt auf Trommel A oder B, um sie genau dort anzuschlagen. Beide Zwillinge starten gleichzeitig bei t = 0.",
 hintNeumann: "Neumann (freier Rand): Es sind 8 dekodierte Modenfelder vorhanden, K ist entsprechend begrenzt.",
+hitHint: "Live aus dem freien Anschlagpunkt im Wellenmodus: Vergleich A vs. B. Moden unter 8 % liegen auf einer Knotenlinie (unterdrückt).",
+hitFocus: "Aktiv",
+hitNodal: "Knoten",
+hitNodalTag: "Knotenlinie (< 8 %)",
+hitLegendA: "A",
+hitLegendB: "B",
+hitDiff: "Ø |A−B|",
 },
 en: {
 viewLabel: "View",
@@ -2179,6 +2237,13 @@ energy: "Remaining energy",
 kLabel: "Modes",
 hint: "Tap directly on drum A or B to strike it exactly there. Both twins start together at t = 0.",
 hintNeumann: "Neumann (free edge): 8 decoded mode fields are available, so K is limited accordingly.",
+hitHint: "Live from the free wave-mode strike point: A vs. B comparison. Modes below 8% sit on a nodal line (suppressed).",
+hitFocus: "Active",
+hitNodal: "Nodal",
+hitNodalTag: "Nodal line (< 8%)",
+hitLegendA: "A",
+hitLegendB: "B",
+hitDiff: "Mean |A−B|",
 },
 };
 
@@ -2203,6 +2268,8 @@ last: [null, null],
 raf: 0,
 lastTs: 0,
 strikes: 0,
+activeDrum: 0,
+excitation: null,
 };
 
 function waveActive() {
@@ -2284,6 +2351,7 @@ if (drumIdx !== null && hitNorm) {
 const c = computeHitCoefficients(wave.bases[drumIdx], hitNorm.nx, hitNorm.ny);
 wave.coeffs[drumIdx] = c;
 wave.hits[drumIdx] = { nx: c.nx, ny: c.ny };
+wave.activeDrum = drumIdx;
 }
 wave.t = 0;
 wave.playing = true;
@@ -2295,6 +2363,7 @@ for (const d of targets) strikeWaveDrum(d, ev);
 }
 startWaveLoop();
 renderWaveControls();
+renderHitPanel();
 drawWaveFrame();
 }
 
@@ -2563,6 +2632,7 @@ if (b.disabled) return;
 wave.modeSel = b.dataset.waveModes;
 computeWaveInitialEnergy();
 renderWaveControls();
+renderHitPanel();
 drawWaveFrame();
 });
 });

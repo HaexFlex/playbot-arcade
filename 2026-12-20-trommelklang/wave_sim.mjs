@@ -278,3 +278,72 @@ export function gridToWorld(basis, col, row) {
 const [xMin, xMax, yMin, yMax] = basis.bbox;
 return [xMin + (col / (basis.nx - 1)) * (xMax - xMin), yMin + (row / (basis.ny - 1)) * (yMax - yMin)];
 }
+
+export const WAVE_NODAL_THRESHOLD = 0.08;
+
+/**
+* Vergleicht die modale Anregung |c_k| = |phi_k(x_hit)| beider Zwillinge fuer K Moden.
+* Da phi_k peak-normiert ist (max |phi_k| = 1), entspricht |c_k| < nodalThreshold
+* einem Anschlag nahe einer Knotenlinie (unterdrueckte Mode).
+*/
+export function computeWaveExcitationProfile(
+basisA,
+coeffsA,
+basisB,
+coeffsB,
+modeCountA,
+modeCountB,
+nodalThreshold = WAVE_NODAL_THRESHOLD
+) {
+if (!basisA || !coeffsA || !basisB || !coeffsB) return null;
+const arrA = coeffsA.coeffs || coeffsA;
+const arrB = coeffsB.coeffs || coeffsB;
+const ka = Math.max(1, Math.min(basisA.count, arrA.length, Math.floor(modeCountA || basisA.count)));
+const kb = Math.max(1, Math.min(basisB.count, arrB.length, Math.floor(modeCountB || basisB.count)));
+const K = Math.min(ka, kb);
+const thr = Number.isFinite(nodalThreshold) && nodalThreshold > 0 ? nodalThreshold : WAVE_NODAL_THRESHOLD;
+const rows = [];
+let nodalCountA = 0;
+let nodalCountB = 0;
+let sumDiff = 0;
+let strongestA = null;
+let strongestB = null;
+for (let i = 0; i < K; i++) {
+const absA = Math.min(1, Math.max(0, Math.abs(arrA[i] || 0)));
+const absB = Math.min(1, Math.max(0, Math.abs(arrB[i] || 0)));
+const pctA = Math.round(absA * 100);
+const pctB = Math.round(absB * 100);
+const nodalA = absA < thr;
+const nodalB = absB < thr;
+if (nodalA) nodalCountA++;
+if (nodalB) nodalCountB++;
+const diff = absA - absB;
+sumDiff += Math.abs(diff);
+const row = {
+idx: i,
+k: basisA.modeK[i],
+freqA: basisA.freq[i],
+freqB: basisB.freq[i],
+absA,
+absB,
+pctA,
+pctB,
+nodalA,
+nodalB,
+diff,
+};
+rows.push(row);
+if (!strongestA || absA > strongestA.abs) strongestA = { k: row.k, abs: absA, pct: pctA, freq: row.freqA };
+if (!strongestB || absB > strongestB.abs) strongestB = { k: row.k, abs: absB, pct: pctB, freq: row.freqB };
+}
+return {
+rows,
+count: K,
+nodalThreshold: thr,
+nodalCountA,
+nodalCountB,
+strongestA,
+strongestB,
+meanAbsDiff: K ? sumDiff / K : 0,
+};
+}
