@@ -533,6 +533,34 @@ td.ok { background:#d8eed8; } td.near { background:#eeeacd; } td.bad { backgroun
 .ablFindings li b { display:block; margin-bottom:.1rem; }
 @media (max-width:420px) { #realAblBox { padding:.45rem .45rem .55rem; } #ablTable, #ablGateTable { font-size:.72rem; } }
 
+
+/* M1: accessible touch targets (>= 36px) on mobile viewports without overflow */
+@media (max-width: 760px) {
+  button, select, input[type="number"], input[type="text"], a#back, .node,
+  .uralTabs button, #deriv .play, #secPuzzle .play, #pzWave button,
+  #realPolyToggle, #realBlwToggle, #realSemiticToggle, #realAblToggle {
+    min-height: 36px;
+    box-sizing: border-box;
+  }
+  a#back {
+    display: inline-flex;
+    align-items: center;
+    padding: .25rem .45rem;
+  }
+  select {
+    padding: .3rem .5rem;
+    font-size: .9rem;
+  }
+  .node {
+    align-items: center;
+  }
+  .uralTabs button {
+    padding: .35rem .62rem;
+  }
+  #deriv .play, #secPuzzle .play {
+    padding: .35rem .65rem;
+  }
+}
 </style>
 </head>
 <body>
@@ -53717,8 +53745,22 @@ globalThis.SprachbaumAblation23b={
     return f;
   }
 
+  const MIN_COGNATES = 3;
+
+  function makeErr(code, params, message) {
+    const e = new Error(message);
+    e.code = code;
+    e.params = params || {};
+    return e;
+  }
+
+  function pushWarn(warnings, warningDetails, code, params, message) {
+    warnings.push(message);
+    if (warningDetails) warningDetails.push({ code, params: params || {}, message });
+  }
+
   // Feature lookup with cache + unknown-symbol bookkeeping
-  function makeFeatLookup(warnings) {
+  function makeFeatLookup(warnings, warningDetails) {
     const cache = new Map();
     const unknown = new Set();
     function feat(s) {
@@ -53733,8 +53775,15 @@ globalThis.SprachbaumAblation23b={
         }
         if (!unknown.has(s)) {
           unknown.add(s);
-          warnings.push('unknown IPA symbol ' + JSON.stringify(s) + ' (U+' + [...s].map((ch) => ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join(' U+') + '): '
-            + (f.unknown ? 'treated as generic voiceless consonant' : 'features guessed heuristically'));
+          const codepoints = 'U+' + [...s].map((ch) => ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join(' U+');
+          pushWarn(
+            warnings,
+            warningDetails,
+            'UNKNOWN_IPA',
+            { symbol: s, codepoints, heuristic: !f.unknown },
+            'unknown IPA symbol ' + JSON.stringify(s) + ' (' + codepoints + '): '
+              + (f.unknown ? 'treated as generic voiceless consonant' : 'features guessed heuristically')
+          );
         }
       }
       cache.set(s, f);
@@ -53800,15 +53849,46 @@ globalThis.SprachbaumAblation23b={
   }
 
   // ================================================================ parseWordlist
-  function splitLine(line, delim) {
+  function splitLine(line, delim, lineNum) {
     const out = [];
-    let cur = '', q = false;
+    let cur = '', q = false, closed = false;
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
       if (ch === '"') {
-        if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q;
-      } else if (ch === delim && !q) { out.push(cur); cur = ''; }
-      else cur += ch;
+        if (q) {
+          if (line[i + 1] === '"') { cur += '"'; i++; }
+          else { q = false; closed = true; }
+        } else if (closed || cur.trim().length > 0) {
+          throw makeErr(
+            'BROKEN_QUOTES',
+            { line: lineNum || 1, reason: 'unexpected', preview: line.slice(0, 60) },
+            'parseWordlist: line ' + (lineNum || 1) + ': unexpected quote inside unquoted cell'
+          );
+        } else {
+          cur = '';
+          q = true;
+        }
+      } else if (ch === delim && !q) {
+        out.push(cur);
+        cur = '';
+        closed = false;
+      } else {
+        if (closed && !/\s/.test(ch)) {
+          throw makeErr(
+            'BROKEN_QUOTES',
+            { line: lineNum || 1, reason: 'trailing', preview: line.slice(0, 60) },
+            'parseWordlist: line ' + (lineNum || 1) + ': unexpected characters after closing quote'
+          );
+        }
+        if (!closed) cur += ch;
+      }
+    }
+    if (q) {
+      throw makeErr(
+        'BROKEN_QUOTES',
+        { line: lineNum || 1, reason: 'unclosed', preview: line.slice(0, 60) },
+        'parseWordlist: line ' + (lineNum || 1) + ': unclosed quote in row'
+      );
     }
     out.push(cur);
     return out.map((x) => x.trim());
@@ -53826,11 +53906,22 @@ globalThis.SprachbaumAblation23b={
   const isGoldName = (h) => /^(proto|gold)\b|^(proto|gold)[-_ ]|^\*/i.test(h.trim()) || /^(proto|gold)$/i.test(h.trim());
 
   function parseWordlist(text) {
-    if (typeof text !== 'string') throw new Error('parseWordlist: expected a string (CSV, TSV or pipe-delimited table)');
+    if (typeof text !== 'string') {
+      throw makeErr('EXPECTED_STRING', {}, 'parseWordlist: expected a string (CSV, TSV or pipe-delimited table)');
+    }
     const warnings = [];
-    const lines = text.replace(/^\ufeff/, '').split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => l.length && !l.startsWith('#'));
-    if (!lines.length) throw new Error('parseWordlist: empty wordlist (no header row)');
-    let delim = detectDelim(lines[0]);
+    const warningDetails = [];
+    const rawLines = text.replace(/^\ufeff/, '').split(/\r\n|\r|\n/);
+    const entries = [];
+    for (let idx = 0; idx < rawLines.length; idx++) {
+      const trimmed = rawLines[idx].trim();
+      if (trimmed.length && !trimmed.startsWith('#')) entries.push({ lineNum: idx + 1, text: trimmed });
+    }
+    if (!entries.length) {
+      throw makeErr('EMPTY_WORDLIST', {}, 'parseWordlist: empty wordlist (no header row)');
+    }
+    const hdrEntry = entries[0];
+    let delim = detectDelim(hdrEntry.text);
     const stripOuterPipes = (cells) => {
       if (delim !== '|') return cells;
       const c = cells.slice();
@@ -53838,9 +53929,13 @@ globalThis.SprachbaumAblation23b={
       if (c.length && c[c.length - 1] === '') c.pop();
       return c;
     };
-    let header = delim ? stripOuterPipes(splitLine(lines[0], delim)) : lines[0].trim().split(/\s{2,}/);
-    if (!delim && header.length < 2) throw new Error('parseWordlist: cannot detect a delimiter (use comma, tab or pipe) in header: ' + lines[0]);
-    if (header.length < 2) throw new Error('parseWordlist: header needs a gloss column and language columns');
+    let header = delim ? stripOuterPipes(splitLine(hdrEntry.text, delim, hdrEntry.lineNum)) : hdrEntry.text.split(/\s{2,}/);
+    if (!delim && header.length < 2) {
+      throw makeErr('NO_DELIMITER', { header: hdrEntry.text.slice(0, 60) }, 'parseWordlist: cannot detect a delimiter (use comma, tab or pipe) in header: ' + hdrEntry.text);
+    }
+    if (header.length < 2) {
+      throw makeErr('HEADER_TOO_SHORT', {}, 'parseWordlist: header needs a gloss column and language columns');
+    }
 
     const langCols = [], goldCols = [];
     for (let c = 1; c < header.length; c++) {
@@ -53849,23 +53944,37 @@ globalThis.SprachbaumAblation23b={
       if (isGoldName(h)) goldCols.push(c); else langCols.push(c);
     }
     if (langCols.length < 3 || langCols.length > 8) {
-      throw new Error('parseWordlist: need 3..8 language columns, found ' + langCols.length + ' (' + langCols.map((c) => header[c]).join(', ') + ')');
+      const found = langCols.map((c) => header[c]).join(', ');
+      throw makeErr(
+        'LANG_COUNT',
+        { count: langCols.length, min: 3, max: 8, found },
+        'parseWordlist: need 3..8 language columns, found ' + langCols.length + ' (' + found + ')'
+      );
     }
     const langs = langCols.map((c) => header[c]);
-    if (new Set(langs).size !== langs.length) throw new Error('parseWordlist: duplicate language column names');
+    if (new Set(langs).size !== langs.length) {
+      throw makeErr('DUPLICATE_LANG', {}, 'parseWordlist: duplicate language column names');
+    }
     const goldNames = goldCols.map((c) => header[c]);
 
     const words = [];
     const hiddenGold = {};
     const seen = new Set();
-    for (let li = 1; li < lines.length; li++) {
-      const cells = delim ? stripOuterPipes(splitLine(lines[li], delim)) : lines[li].trim().split(/\s{2,}/);
+    for (let li = 1; li < entries.length; li++) {
+      const entry = entries[li];
+      const lineNum = entry.lineNum;
+      const cells = delim ? stripOuterPipes(splitLine(entry.text, delim, lineNum)) : entry.text.split(/\s{2,}/);
       let gloss = (cells[0] || '').trim();
-      if (!gloss.length) { warnings.push('row ' + (li + 1) + ': empty gloss, skipped'); continue; }
+      if (!gloss.length) {
+        pushWarn(warnings, warningDetails, 'EMPTY_GLOSS', { line: lineNum }, 'line ' + lineNum + ': empty gloss, skipped');
+        continue;
+      }
       if (seen.has(gloss)) {
+        const orig = gloss;
         let k = 2; while (seen.has(gloss + '#' + k)) k++;
-        warnings.push('duplicate gloss ' + JSON.stringify(gloss) + ' renamed to ' + JSON.stringify(gloss + '#' + k));
-        gloss = gloss + '#' + k;
+        const renamed = gloss + '#' + k;
+        pushWarn(warnings, warningDetails, 'DUPLICATE_GLOSS', { line: lineNum, gloss: orig, renamed }, 'line ' + lineNum + ': duplicate gloss ' + JSON.stringify(orig) + ' renamed to ' + JSON.stringify(renamed));
+        gloss = renamed;
       }
       const forms = {};
       let present = 0;
@@ -53881,29 +53990,42 @@ globalThis.SprachbaumAblation23b={
         const g = (cells[goldCols[0]] === undefined ? '' : cells[goldCols[0]]).trim();
         if (!MISSING.has(g)) hiddenGold[gloss] = tokenizeForm(g);
       }
-      if (present < 2) { warnings.push('row ' + JSON.stringify(gloss) + ': fewer than 2 daughter forms, skipped'); continue; }
+      if (present < 2) {
+        pushWarn(warnings, warningDetails, 'FEW_DAUGHTERS', { line: lineNum, gloss, present }, 'line ' + lineNum + ' (' + JSON.stringify(gloss) + '): fewer than 2 daughter forms (' + present + '), skipped');
+        continue;
+      }
       seen.add(gloss);
       words.push({ gloss, forms });
     }
-    if (!words.length) throw new Error('parseWordlist: no usable cognate rows (each needs >= 2 daughter forms)');
+    if (!words.length) {
+      throw makeErr('NO_USABLE_ROWS', { min: MIN_COGNATES }, 'parseWordlist: no usable cognate rows (each needs >= 2 daughter forms)');
+    }
+    if (words.length < MIN_COGNATES) {
+      throw makeErr('TOO_FEW_COGNATES', { count: words.length, min: MIN_COGNATES }, 'parseWordlist: need at least ' + MIN_COGNATES + ' usable cognate rows, found ' + words.length);
+    }
     return {
-      langs, words, hiddenGold, goldColumns: goldNames, warnings,
+      langs, words, hiddenGold, goldColumns: goldNames, warnings, warningDetails,
       format: delim === '\t' ? 'tsv' : delim === '|' ? 'pipe' : delim === ';' ? 'semicolon' : delim === ',' ? 'csv' : 'spaces',
     };
   }
 
-  // Normalize any accepted input into { langs, words, hiddenGold, warnings }
+  // Normalize any accepted input into { langs, words, hiddenGold, warnings, warningDetails }
   function normalizeInput(input) {
     if (typeof input === 'string') return parseWordlist(input);
-    if (!input || typeof input !== 'object') throw new Error('analyzeFamily: input must be a CSV/TSV string or { langs, words }');
+    if (!input || typeof input !== 'object') {
+      throw makeErr('INVALID_INPUT', {}, 'analyzeFamily: input must be a CSV/TSV string or { langs, words }');
+    }
     const warnings = (input.warnings || []).slice();
+    const warningDetails = Array.isArray(input.warningDetails) ? input.warningDetails.slice() : [];
     let langs = Array.isArray(input.langs) ? input.langs.slice() : null;
     const hiddenGold = {};
     if (input.hiddenGold && typeof input.hiddenGold === 'object') {
       for (const [g, v] of Object.entries(input.hiddenGold)) hiddenGold[g] = tokenizeForm(v);
     }
     const srcWords = Array.isArray(input.words) ? input.words : null;
-    if (!srcWords) throw new Error('analyzeFamily: input.words must be an array');
+    if (!srcWords) {
+      throw makeErr('WORDS_NOT_ARRAY', {}, 'analyzeFamily: input.words must be an array');
+    }
     if (!langs) {
       const set = [];
       for (const w of srcWords) for (const k of Object.keys(w.forms || {})) if (!set.includes(k)) set.push(k);
@@ -53911,7 +54033,9 @@ globalThis.SprachbaumAblation23b={
     }
     const goldLangs = langs.filter((k) => isGoldName(k));
     langs = langs.filter((k) => !isGoldName(k));
-    if (langs.length < 3 || langs.length > 8) throw new Error('analyzeFamily: need 3..8 languages, found ' + langs.length);
+    if (langs.length < 3 || langs.length > 8) {
+      throw makeErr('LANG_COUNT', { count: langs.length, min: 3, max: 8, found: langs.join(', ') }, 'analyzeFamily: need 3..8 languages, found ' + langs.length);
+    }
     const words = [];
     const seen = new Set();
     srcWords.forEach((w, wi) => {
@@ -53931,12 +54055,20 @@ globalThis.SprachbaumAblation23b={
         const v = w.forms ? w.forms[g] : undefined;
         if (v !== undefined && v !== null && hiddenGold[gloss] === undefined) hiddenGold[gloss] = tokenizeForm(v);
       }
-      if (present < 2) { warnings.push('cognate ' + JSON.stringify(gloss) + ': fewer than 2 daughter forms, skipped'); return; }
+      if (present < 2) {
+        pushWarn(warnings, warningDetails, 'FEW_DAUGHTERS', { line: wi + 1, gloss, present }, 'cognate ' + JSON.stringify(gloss) + ': fewer than 2 daughter forms, skipped');
+        return;
+      }
       seen.add(gloss);
       words.push({ gloss, forms });
     });
-    if (!words.length) throw new Error('analyzeFamily: no usable cognates (each needs >= 2 daughter forms)');
-    return { langs, words, hiddenGold, warnings };
+    if (!words.length) {
+      throw makeErr('NO_USABLE_ROWS', { min: MIN_COGNATES }, 'analyzeFamily: no usable cognates (each needs >= 2 daughter forms)');
+    }
+    if (words.length < MIN_COGNATES) {
+      throw makeErr('TOO_FEW_COGNATES', { count: words.length, min: MIN_COGNATES }, 'analyzeFamily: need at least ' + MIN_COGNATES + ' usable cognates, found ' + words.length);
+    }
+    return { langs, words, hiddenGold, warnings, warningDetails };
   }
 
   // ================================================================ segment distance & alignment
@@ -54738,9 +54870,10 @@ globalThis.SprachbaumAblation23b={
     const norm = normalizeInput(input);
     const langs = norm.langs, words = norm.words;
     const warnings = norm.warnings.slice();
+    const warningDetails = (norm.warningDetails || []).slice();
     const N = langs.length;
     const langRank = Object.fromEntries(langs.map((k, i) => [k, i]));
-    const { feat } = makeFeatLookup(warnings);
+    const { feat } = makeFeatLookup(warnings, warningDetails);
     const segDist = makeSegDist(feat);
     const isV = (s) => { const f = feat(s); return !!(s && s !== GAP && f && f.type === 'V'); };
     const isC = (s) => { const f = feat(s); return !!(s && s !== GAP && f && f.type === 'C'); };
@@ -54976,6 +55109,7 @@ globalThis.SprachbaumAblation23b={
         hiddenGoldColumnsSeen: false,
       },
       warnings,
+      warningDetails,
       tree: {
         rooted: tree,
         newick: newickOf(tree, support, njLens),
@@ -55237,7 +55371,7 @@ globalThis.SprachbaumAblation23b={
 
   const api = {
     VERSION, GAP, DEFAULTS, AXES, SUB_AXES, SEG, PRESETS,
-    tokenizeForm, parseWordlist, analyzeFamily, evaluateAgainstGold, compareWithTextbook,
+    MIN_COGNATES, tokenizeForm, parseWordlist, analyzeFamily, evaluateAgainstGold, compareWithTextbook,
   };
 
   if (typeof module === 'object' && module !== null && module.exports) module.exports = api;
@@ -55262,7 +55396,7 @@ globalThis.SprachbaumAblation23b={
   const LC = globalThis.SprachbaumLiveComparative;
   if (!LC) return;
   const GAP = LC.GAP;
-  const isDe = () => { try { return localStorage.getItem('playbot-lang') === 'de' || document.documentElement.lang === 'de-CH'; } catch (e) { return document.documentElement.lang === 'de-CH'; } };
+  const isDe = () => { try { const v = localStorage.getItem('playbot-lang') || ''; return /^de\b/i.test(v) || /^de\b/i.test(document.documentElement.lang || ''); } catch (e) { return /^de\b/i.test(document.documentElement.lang || ''); } };
   const S = {
     en: {
       title: 'Bring Your Own Wordlist: your own language family',
@@ -55293,8 +55427,27 @@ globalThis.SprachbaumAblation23b={
         'Proto-forms cannot recover sounds lost in every daughter (e.g. Latin final -m).',
       ],
       timing: (t) => 'Timing: total ' + t.total + ' ms (alignment ' + t.align + ', tree ' + t.cladistics + ', reconstruction ' + t.reconstruction + ', sound changes ' + t.branchChanges + ').',
-      warn: 'Warnings:', none: '(no changes)', src: 'Engine: real/live-comparative.js (Step 24b), running locally in your browser.',
-      fmtErr: { empty: 'empty input' },
+      warn: 'Problems / skipped rows:', none: '(no changes)', src: 'Engine: real/live-comparative.js (Step 24b), running locally in your browser.',
+      err: {
+        EXPECTED_STRING: () => 'Input must be text (CSV, TSV or pipe-delimited table).',
+        EMPTY_WORDLIST: () => 'The wordlist is empty (no header row found).',
+        NO_DELIMITER: (p) => 'Could not detect a column delimiter (use comma, tab, semicolon or pipe) in header: ' + (p.header || ''),
+        HEADER_TOO_SHORT: () => 'Header row needs a gloss column plus 3-8 language columns.',
+        LANG_COUNT: (p) => 'Need 3-8 language columns, found ' + p.count + (p.found ? ' (' + p.found + ')' : '') + '.',
+        DUPLICATE_LANG: () => 'Duplicate language column names in header.',
+        BROKEN_QUOTES: (p) => 'Line ' + p.line + ': ' + (p.reason === 'unclosed' ? 'unclosed quotation mark' : p.reason === 'trailing' ? 'unexpected characters after closing quotation mark' : 'unexpected quotation mark inside cell') + (p.preview ? ' (' + p.preview + ')' : '') + '.',
+        NO_USABLE_ROWS: () => 'No usable cognate rows found (each row needs at least 2 daughter forms).',
+        TOO_FEW_COGNATES: (p) => 'At least ' + (p.min || 3) + ' usable cognate rows are required to infer a tree (found ' + p.count + ').',
+        INVALID_INPUT: () => 'Invalid wordlist input.',
+        WORDS_NOT_ARRAY: () => 'Wordlist rows must be a list.',
+        UNKNOWN: () => 'Could not parse the wordlist. Please check delimiter, quotes and rows.',
+      },
+      warnFmt: {
+        EMPTY_GLOSS: (p) => 'Line ' + p.line + ': empty gloss, row skipped.',
+        DUPLICATE_GLOSS: (p) => 'Line ' + p.line + ': duplicate gloss "' + p.gloss + '" renamed to "' + p.renamed + '".',
+        FEW_DAUGHTERS: (p) => 'Line ' + p.line + ' ("' + p.gloss + '"): fewer than 2 daughter forms (' + p.present + ' found), row skipped.',
+        UNKNOWN_IPA: (p) => 'Unknown IPA symbol "' + p.symbol + '" (' + p.codepoints + '): ' + (p.heuristic ? 'features guessed heuristically' : 'treated as generic voiceless consonant') + '.',
+      },
     },
     de: {
       title: 'Eigene Sprachfamilie: eigene Wortliste einbringen',
@@ -55313,7 +55466,7 @@ globalThis.SprachbaumAblation23b={
       protoH: 'Rekonstruierte Proto-Formen (Dollo + Empirical Bayes) und Tochterformen',
       gloss: 'Glosse', proto: 'Proto', flat: 'sym. flach', corr: 'Alignment (Spalten)',
       axesH: 'Empirisch-bayessche Richtungsachsen (Pass 1 = indel_asym, Pass 2 = Dollo + EB)',
-      axesNote: 'Positiv = der Wandel in der genannten Richtung ist günstiger (häufiger) als seine Umkehrung; indel ist auf den universellen Dollo-Prior fixiert (Tilgung 0.6 < Einschub 1.0).',
+      axesNote: 'Positiv = der Wandel in der genannten Richtung ist günstiger (häufiger) als seine Umkehrung; indel ist auf den universellen Dollo-Prior fixiert (Tilgung 0,6 < Einschub 1,0).',
       axisDesc: { indel: 'Tilgung günstiger als Einschub', voice: 'Sonorisierung (Stimmton)', lenit: 'Lenisierung (Verschluss > Reibelaut)', sonor: 'Sonorantisierung', palat: 'Palatalisierung', vlen: 'Vokalkürzung', vfront: 'Vokalvorverlagerung', schwa: 'Reduktion zu Schwa' },
       chH: 'Astkartierte Lautwandel (Top 3 pro Ast)',
       notesH: 'Methode & ehrliche Hinweise',
@@ -55325,8 +55478,27 @@ globalThis.SprachbaumAblation23b={
         'Proto-Formen können Laute nicht zurückgewinnen, die in allen Töchtern verloren gingen (z. B. lateinisches Auslaut--m).',
       ],
       timing: (t) => 'Rechenzeit: total ' + t.total + ' ms (Alignment ' + t.align + ', Baum ' + t.cladistics + ', Rekonstruktion ' + t.reconstruction + ', Lautwandel ' + t.branchChanges + ').',
-      warn: 'Warnungen:', none: '(keine Wandel)', src: 'Engine: real/live-comparative.js (Schritt 24b), läuft lokal in deinem Browser.',
-      fmtErr: { empty: 'leere Eingabe' },
+      warn: 'Probleme / übersprungene Zeilen:', none: '(keine Wandel)', src: 'Engine: real/live-comparative.js (Schritt 24b), läuft lokal in deinem Browser.',
+      err: {
+        EXPECTED_STRING: () => 'Die Eingabe muss Text sein (CSV-, TSV- oder Pipe-Tabelle).',
+        EMPTY_WORDLIST: () => 'Die Wortliste ist leer (keine Kopfzeile gefunden).',
+        NO_DELIMITER: (p) => 'Kein Spaltentrennzeichen erkannt (Komma, Tab, Semikolon oder Pipe verwenden) in Kopfzeile: ' + (p.header || ''),
+        HEADER_TOO_SHORT: () => 'Die Kopfzeile braucht eine Glossen-Spalte sowie 3-8 Sprachspalten.',
+        LANG_COUNT: (p) => 'Es werden 3-8 Sprachspalten benötigt, gefunden: ' + p.count + (p.found ? ' (' + p.found + ')' : '') + '.',
+        DUPLICATE_LANG: () => 'Doppelte Sprachnamen in der Kopfzeile.',
+        BROKEN_QUOTES: (p) => 'Zeile ' + p.line + ': ' + (p.reason === 'unclosed' ? 'nicht geschlossenes Anführungszeichen' : p.reason === 'trailing' ? 'unerwartete Zeichen nach schliessendem Anführungszeichen' : 'unerwartetes Anführungszeichen innerhalb einer Zelle') + (p.preview ? ' (' + p.preview + ')' : '') + '.',
+        NO_USABLE_ROWS: () => 'Keine brauchbaren Kognatenzeilen gefunden (jede Zeile braucht mindestens 2 Tochterformen).',
+        TOO_FEW_COGNATES: (p) => 'Für einen Stammbaum werden mindestens ' + (p.min || 3) + ' brauchbare Kognatenzeilen benötigt (gefunden: ' + p.count + ').',
+        INVALID_INPUT: () => 'Ungültige Wortlisten-Eingabe.',
+        WORDS_NOT_ARRAY: () => 'Die Kognatenzeilen müssen eine Liste sein.',
+        UNKNOWN: () => 'Die Wortliste konnte nicht gelesen werden. Bitte Trennzeichen, Anführungszeichen und Zeilen prüfen.',
+      },
+      warnFmt: {
+        EMPTY_GLOSS: (p) => 'Zeile ' + p.line + ': leere Glosse, Zeile übersprungen.',
+        DUPLICATE_GLOSS: (p) => 'Zeile ' + p.line + ': doppelte Glosse «' + p.gloss + '» umbenannt in «' + p.renamed + '».',
+        FEW_DAUGHTERS: (p) => 'Zeile ' + p.line + ' («' + p.gloss + '»): weniger als 2 Tochterformen (' + p.present + ' gefunden), Zeile übersprungen.',
+        UNKNOWN_IPA: (p) => 'Unbekanntes IPA-Zeichen «' + p.symbol + '» (' + p.codepoints + '): ' + (p.heuristic ? 'Merkmale heuristisch geschätzt' : 'als allgemeiner stimmloser Konsonant behandelt') + '.',
+      },
     },
   };
   const L = () => (isDe() ? S.de : S.en);
@@ -55347,7 +55519,12 @@ globalThis.SprachbaumAblation23b={
     '#byowStatus { font-size:.84rem; margin:.3rem 0; }',
     '#byowStatus.err { color:#8a2b18; background:#fbeae4; border:1px solid #e2b3a4; border-radius:6px; padding:.3rem .5rem; }',
     '#byowStatus.ok { color:#1f5244; }',
-    '#byowWarn { font-size:.8rem; color:#8a3b18; }',
+    '#byowWarn { font-size:.82rem; color:#7a3110; background:#fdf3e3; border:1px solid #e2b87a; border-left:4px solid #b56b1d; border-radius:6px; padding:.45rem .6rem; margin:.4rem 0; }',
+    '#byowWarn strong { display:block; margin-bottom:.2rem; }',
+    '#byowWarn ul { margin:0; padding-left:1.15rem; }',
+    '#byowWarn li { margin:.12rem 0; overflow-wrap:anywhere; }',
+    '#byowBoot { min-height:36px; padding:.25rem .5rem; font-size:.88rem; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); box-sizing:border-box; }',
+    '#secByow button { min-height:36px; box-sizing:border-box; }',
     '#secByow .scroll { overflow-x:auto; max-width:100%; width:100%; min-width:0; box-sizing:border-box; }',
     '#secByow { overflow-x:clip; }',
     '#byowPresets button { white-space:normal; text-align:left; max-width:100%; }',
@@ -55432,7 +55609,11 @@ globalThis.SprachbaumAblation23b={
       const analysis = LC.analyzeFamily(parsed, { bootstrap: bootB });
       lastResult = { parsed, analysis, wall: performance.now() - t0 };
     } catch (e) {
-      lastResult = { error: e && e.message ? e.message : String(e) };
+      lastResult = {
+        error: e && e.message ? e.message : String(e),
+        errorCode: e && e.code ? e.code : null,
+        errorParams: e && e.params ? e.params : {},
+      };
     }
   }
 
@@ -55444,7 +55625,8 @@ globalThis.SprachbaumAblation23b={
     out.textContent = '';
     if (!lastResult) { st.textContent = ''; return; }
     if (lastResult.error) {
-      st.className = 'err'; st.textContent = t.errPrefix + lastResult.error;
+      const fn = (lastResult.errorCode && t.err[lastResult.errorCode]) ? t.err[lastResult.errorCode] : t.err.UNKNOWN;
+      st.className = 'err'; st.textContent = t.errPrefix + fn(lastResult.errorParams || {});
       out.dataset.state = 'error';
       return;
     }
@@ -55453,7 +55635,17 @@ globalThis.SprachbaumAblation23b={
     st.textContent = t.okRun(a.meta.nLangs, a.meta.nWords, num(lastResult.wall, 1));
     out.dataset.state = 'ok';
     out.dataset.method = a.tree.method;
-    if (a.warnings.length) out.appendChild(el('div', { id: 'byowWarn' }, t.warn + ' ' + a.warnings.join(' | ')));
+    const wList = (Array.isArray(a.warningDetails) && a.warningDetails.length)
+      ? a.warningDetails.map((w) => (t.warnFmt[w.code] ? t.warnFmt[w.code](w.params || {}) : w.message))
+      : a.warnings;
+    if (wList.length) {
+      const wb = el('div', { id: 'byowWarn', role: 'alert' });
+      wb.appendChild(el('strong', {}, t.warn));
+      const wul = el('ul');
+      wList.forEach((msg) => wul.appendChild(el('li', {}, msg)));
+      wb.appendChild(wul);
+      out.appendChild(wb);
+    }
 
     // tree
     out.appendChild(el('h3', {}, t.treeH));
@@ -57155,7 +57347,7 @@ globalThis.SprachbaumAblation23b={
     ablTableH: (r) => 'a) 12-Model Cost Ablation: ' + r,
     ablColModel: 'Model', ablColRom: 'Rom ED', ablColPoly: 'Poly ED', ablColUraR: 'UraRaw ED', ablColUraS: 'UraStr ED', ablColSem: 'Sem ED',
     ablColMean5: 'Mean5', ablColSemVow: 'SemVow%', ablColSemCon: 'SemCon%', ablColPolyH: 'P*h%', ablColPolyG: 'P*\u0294%', ablColG2: 'G2',
-    ablBaseline: 'baseline',
+    ablBaseline: 'baseline', ablGatePass: 'PASS', ablGateFail: 'FAIL',
     ablTagBest: 'best Dollo+EB', ablTagWin: 'G2 winner', ablTagBase: 'baseline',
     ablTableLegend: (best, w) => 'ED = mean edit distance to the hidden proto-form (lower is better; green = better than full_asym, orange = worse). Red archaism percentages fall below the G2 floors. Shaded rows = the 4 preregistered G2 winners (' + w + '); darkest row = best Dollo+EB model (' + best + ', lowest Mean5 among the Dollo+EB winners). The G2 column always shows the preregistered primary-regime gate.',
     ablGateH: 'b) Preregistered G2 Cross-Family Gate vs full_asym (primary regime)',
@@ -57461,11 +57653,11 @@ globalThis.SprachbaumAblation23b={
     ablRegimeLbl: 'Regime:',
     ablRegPrimary: (a, rm) => 'split_indel_cap (alpha = ' + a + ', R_max = ' + rm + ')',
     ablRegPlain: (a) => 'Ungewichteter Baum (alpha = ' + a + ')',
-    ablSelState: (r, m) => 'Angezeigt: ' + r + '; Heatmap: ' + m + '.',
+    ablSelState: (r, m) => 'Angezeigt: ' + r + '; W\u00e4rmekarte: ' + m + '.',
     ablTableH: (r) => 'a) Kosten-Ablation mit 12 Modellen: ' + r,
     ablColModel: 'Modell', ablColRom: 'Rom ED', ablColPoly: 'Poly ED', ablColUraR: 'UraRoh ED', ablColUraS: 'UraBer ED', ablColSem: 'Sem ED',
     ablColMean5: 'Mean5', ablColSemVow: 'SemVok%', ablColSemCon: 'SemKon%', ablColPolyH: 'P*h%', ablColPolyG: 'P*\u0294%', ablColG2: 'G2',
-    ablBaseline: 'Basis',
+    ablBaseline: 'Basis', ablGatePass: 'bestanden', ablGateFail: 'nicht bestanden',
     ablTagBest: 'bestes Dollo+EB', ablTagWin: 'G2-Gewinner', ablTagBase: 'Basis',
     ablTableLegend: (best, w) => 'ED = mittlere Editierdistanz zur verborgenen Urform (tiefer ist besser; gr\u00fcn = besser als full_asym, orange = schlechter). Rote Archaismus-Prozente liegen unter den G2-Grenzen. Eingef\u00e4rbte Zeilen = die 4 vorregistrierten G2-Gewinner (' + w + '); dunkelste Zeile = bestes Dollo+EB-Modell (' + best + ', tiefste Mean5 unter den Dollo+EB-Gewinnern). Die G2-Spalte zeigt immer das vorregistrierte Gate des prim\u00e4ren Regimes.',
     ablGateH: 'b) Vorregistriertes G2-Gate \u00fcber alle Familien vs. full_asym (prim\u00e4res Regime)',
@@ -57477,7 +57669,7 @@ globalThis.SprachbaumAblation23b={
     ablEbMode_emp_sub_nonroot: 'emp_sub_nonroot (Dollo+EB)',
     ablEbMode_emp_nonroot: 'emp_nonroot (volles EB)',
     ablEbMode_emp_all: 'emp_all (volles EB, alle Kanten)',
-    ablEbState: (m, a, k) => 'Heatmap: ' + m + ' bei alpha = ' + a + ', kappa = ' + k + '.',
+    ablEbState: (m, a, k) => 'W\u00e4rmekarte: ' + m + ' bei alpha = ' + a + ', kappa = ' + k + '.',
     ablLegNeg: 'negativ (Gegenrichtung)', ablLegZero: 'nahe 0 (keine Richtung)', ablLegPos: 'positiv (Vorw\u00e4rtsrichtung)',
     ablHeatNoteFixed: 'Durchgezogener Rahmen: Indel ist auf das Dollo-Gewicht +1,00 fixiert, nicht gelernt.',
     ablHeatNoteLearned: 'Gestrichelter Rahmen: die Indel-Achse wird ebenfalls gelernt (volles EB).',
@@ -57526,7 +57718,7 @@ globalThis.SprachbaumAblation23b={
     // vertical guides: preregistered d=0.15 and 1/6 threshold d=0.1667
     const xPre = xOf(0.15), xThr = xOf(1 / 6);
     svg.append(mk('line', { x1: xPre, y1: padT, x2: xPre, y2: padT + ph, stroke: '#b56b1d', 'stroke-width': 1.2, 'stroke-dasharray': '3,3' }));
-    svg.append(mk('text', { x: xPre - 2, y: padT - 6, 'text-anchor': 'end', 'font-size': 9.5, fill: '#b56b1d', 'font-weight': 700 }, '0.15*'));
+    svg.append(mk('text', { x: xPre - 2, y: padT - 6, 'text-anchor': 'end', 'font-size': 9.5, fill: '#b56b1d', 'font-weight': 700 }, lang === 'de' ? '0,15*' : '0.15*'));
     svg.append(mk('line', { x1: xThr, y1: padT, x2: xThr, y2: padT + ph, stroke: '#486b8a', 'stroke-width': 1.2, 'stroke-dasharray': '2,2' }));
     svg.append(mk('text', { x: xThr + 3, y: padT - 6, 'text-anchor': 'start', 'font-size': 9.5, fill: '#486b8a', 'font-weight': 700 }, '1/6'));
     // highlight band for selected d
@@ -58991,7 +59183,7 @@ globalThis.SprachbaumAblation23b={
       addP('polyH', m.polyHPct, m.polyHPct < TH.polyMin); addP('polyG', m.polyGlotPct, m.polyGlotPct < TH.polyGlotMin);
       const g = P.gates.g2PerModel[m.id];
       const tdG = el('td', 'num'); tdG.dataset.k = 'g2';
-      if (g) tdG.append(el('span', 'uralBadge ' + (g.pass ? 'pass' : 'fail'), t(g.pass ? 'uralicGatePass' : 'uralicGateFail')));
+      if (g) tdG.append(el('span', 'uralBadge ' + (g.pass ? 'pass' : 'fail'), t(g.pass ? 'ablGatePass' : 'ablGateFail')));
       else tdG.textContent = m.id === 'full_asym' ? t('ablBaseline') : '\u2013';
       tr.append(tdG);
       tb0.append(tr);
@@ -59017,7 +59209,7 @@ globalThis.SprachbaumAblation23b={
       dcell('dSem', g.dSem, g.dSem <= -TH.semGainMin);
       const dm = el('td', 'num', uralicSigned(g.avgDelta, 3)); dm.dataset.k = 'dMean5'; tr.append(dm);
       const tdG = el('td', 'num'); tdG.dataset.k = 'g2';
-      tdG.append(el('span', 'uralBadge ' + (g.pass ? 'pass' : 'fail'), t(g.pass ? 'uralicGatePass' : 'uralicGateFail')));
+      tdG.append(el('span', 'uralBadge ' + (g.pass ? 'pass' : 'fail'), t(g.pass ? 'ablGatePass' : 'ablGateFail')));
       tr.append(tdG);
       gt.append(tr);
     });
@@ -59067,7 +59259,7 @@ globalThis.SprachbaumAblation23b={
   }
 
   let lang = 'en';
-  try { lang = localStorage.getItem('playbot-lang') === 'de' ? 'de' : 'en'; } catch (e) { /* storage blocked */ }
+  try { lang = /^de\b/i.test(localStorage.getItem('playbot-lang') || '') ? 'de' : 'en'; } catch (e) { /* storage blocked */ }
   let fam = null, selId = null, pinned = null;
   const $ = (id) => document.getElementById(id);
   const t = (k) => T[lang][k];
