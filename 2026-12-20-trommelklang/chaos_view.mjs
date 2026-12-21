@@ -117,7 +117,8 @@ ctx.stroke();
 ctx.strokeStyle="#18202c";ctx.setLineDash([5,3]);ctx.beginPath();
 pts.forEach((pt,i)=>(i?ctx.lineTo(X(pt.lambda),Y1(pt.weyl)):ctx.moveTo(X(pt.lambda),Y1(pt.weyl))));
 ctx.stroke();ctx.setLineDash([]);
-const fMax=Math.max(1.2,st.res.drumA.weyl.maxAbsFluctuation*1.18),Y2=(f)=>botT + botH*0.5 -(f / fMax)*(botH*0.45),y0=Y2(0);
+const fMax=Math.max(1.2,st.res.drumA.weyl.maxAbsFluctuation*1.18),head=19,fTop=botT + head,fBot=botT + botH - 3;
+const Y2=(f)=>(fTop + fBot) / 2 -(f / fMax)*((fBot - fTop) / 2),y0=Y2(0);
 hline(ctx,l,l + pw,y0,"#94a3b8",[3,3]);
 ctx.strokeStyle=COL[1];ctx.lineWidth=1.6;ctx.beginPath();
 pts.forEach((pt,i)=>(i?ctx.lineTo(X(pt.lambda),Y2(pt.fluctuation)):ctx.moveTo(X(pt.lambda),Y2(pt.fluctuation))));
@@ -127,7 +128,11 @@ ctx.fillText("+" + num(fMax,1),l - 6,botT + 8);ctx.fillText("0",l - 6,y0);ctx.fi
 ctx.textAlign="center";ctx.textBaseline="top";
 for(let i=0;i<=4;i++)ctx.fillText(num((lamMax*i) / 4,0),X((lamMax*i) / 4),botT + botH + 5);
 ctx.textAlign="left";ctx.fillStyle="#334155";
-ctx.fillText("N(λ)",l + 6,t + 5);ctx.fillText("δN(λ) · RMS = " + num(st.res.drumA.weyl.rmsFluctuation,2),l + 6,botT + 4);
+ctx.fillText("N(λ)",l + 6,t + 5);
+const rmsLbl="δN(λ) · RMS = " + num(st.res.drumA.weyl.rmsFluctuation,2),rmsW=ctx.measureText(rmsLbl).width;
+ctx.fillStyle="#fbf7ec";ctx.fillRect(l + 3,botT + 2,rmsW + 8,16);
+ctx.strokeStyle="#e2dac6";ctx.lineWidth=1;ctx.strokeRect(l + 3.5,botT + 2.5,rmsW + 7,15);
+ctx.fillStyle="#334155";ctx.fillText(rmsLbl,l + 7,botT + 4);
 }
 function drawSpacings(){
 const c=$("ch-spacing-chart");if(!c||!st.res)return;
@@ -136,7 +141,7 @@ let yMax=1.15;for(const bn of sp.histogram)if(bn.density>yMax)yMax=bn.density*1.
 const X=(s)=>l +(s / 3)*pw,Y=(d)=>t + ph -(d / yMax)*ph;
 box(ctx,l,t,pw,ph);
 ctx.fillStyle="#6b7280";ctx.font="11px ui-monospace, monospace";ctx.textAlign="right";ctx.textBaseline="middle";
-for(let i=0;i<=4;i++){const v=(yMax*i) / 4,y=Y(v);hline(ctx,l,l + pw,y,"#ede6d6");ctx.fillText(num(v,1),l - 6,y);}
+for(let i=0;i<=4;i++){const v=(yMax*i) / 4,y=Y(v);hline(ctx,l,l + pw,y,"#ede6d6");if(i>0)ctx.fillText(num(v,1),l - 6,y);}
 ctx.fillStyle="rgba(29,78,216,0.24)";ctx.strokeStyle="rgba(29,78,216,0.55)";ctx.lineWidth=1;
 for(const bn of sp.histogram){const x0=X(bn.x0),x1=X(bn.x1),y=Y(bn.density);ctx.fillRect(x0 + 1,y,Math.max(1,x1 - x0 - 2),t + ph - y);ctx.strokeRect(x0 + 1,y,Math.max(1,x1 - x0 - 2),t + ph - y);}
 const curve=(fn,col,d,lw)=>{

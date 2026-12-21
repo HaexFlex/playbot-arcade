@@ -18,8 +18,9 @@ mask[i]=(bytes[i>>3]>>(i&7))&1;
 return mask;
 }
 export function decodeChladniGrid(chladni,mask){
-const{grid_nx:nx,grid_ny:ny,dtype,scale,data_b64}=chladni;
-const n=nx*ny;
+const{grid_nx:nx,grid_ny:ny,scale,data_b64}=chladni;
+const dtype=chladni.dtype??"int8";
+const n=nx&&ny?nx*ny:mask.length;
 if(mask.length!==n)throw new Error(`mask length ${mask.length} != ${n}`);
 const bytes=b64ToBytes(data_b64);
 const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
