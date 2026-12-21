@@ -46,7 +46,7 @@ const MAP=[
 ["nd-tbl-title","tt"],
 ];
 let deps=null;
-const st={pairId:null,geo:null,neu:null,bc:"dirichlet",cmp:null,idx:0,pts:[]};
+const st={pairId:null,geo:null,neu:null,bc:"dirichlet",cmp:null,idx:0,pts:[],badges:[[],[]]};
 const lang=()=>(deps.getLang()==="en"?"en":"de-CH");
 const T=(k)=>I18N[lang()][k];
 const num=(v,d)=>(!Number.isFinite(v)?"—":lang()==="de-CH"?v.toFixed(d).replace(".",","):v.toFixed(d));
@@ -74,6 +74,78 @@ st.cmp=comparePairNodal(pj,{bc:st.bc,includeLabels:true,includeSegments:true});
 if(st.idx>=st.cmp.modeCount)st.idx=Math.max(0,st.cmp.modeCount - 1);
 const sl=$("nd-mode-slider");
 if(sl){sl.min="1";sl.max=String(Math.max(1,st.cmp.modeCount));sl.value=String(st.idx + 1);}
+}
+function computeBadges(m,dr,tf,w,h){
+if(!m||!m.domains||!m.domains.length)return[];
+const r=w<220?7:8.5,pad=r + 2,[x0,x1,y0,y1]=dr.bbox;
+const nx=dr.nx,ny=dr.ny,N=nx*ny,lbl=m.labels;
+const dx=nx>1?(x1 - x0) / (nx - 1):1,dy=ny>1?(y1 - y0) / (ny - 1):1;
+const anchors=new Map();
+if(lbl&&lbl.length===N){
+const dist=new Uint16Array(N),q=new Int32Array(N);
+let qh=0,qt=0;
+for(let y=0;y<ny;y++){
+const row=y*nx;
+for(let x=0;x<nx;x++){
+const i=row + x,id=lbl[i];
+if(!id)continue;
+if(x===0||x===nx - 1||y===0||y===ny - 1||
+lbl[i - 1]!==id||lbl[i + 1]!==id||lbl[i - nx]!==id||lbl[i + nx]!==id){
+dist[i]=1;q[qt++]=i;
+}
+}
+}
+while(qh<qt){
+const u=q[qh++],id=lbl[u],nd=dist[u]+ 1,ux=u%nx,uy=(u - ux) / nx;
+if(ux>0&&lbl[u - 1]===id&&!dist[u - 1]){dist[u - 1]=nd;q[qt++]=u - 1;}
+if(ux + 1<nx&&lbl[u + 1]===id&&!dist[u + 1]){dist[u + 1]=nd;q[qt++]=u + 1;}
+if(uy>0&&lbl[u - nx]===id&&!dist[u - nx]){dist[u - nx]=nd;q[qt++]=u - nx;}
+if(uy + 1<ny&&lbl[u + nx]===id&&!dist[u + nx]){dist[u + nx]=nd;q[qt++]=u + nx;}
+}
+const domById=new Map(m.domains.map((d)=>[d.id,d]));
+for(let y=0;y<ny;y++){
+const wy=y0 + y*dy,row=y*nx;
+for(let x=0;x<nx;x++){
+const i=row + x,id=lbl[i];
+if(!id)continue;
+const d=domById.get(id);
+if(!d||d.pixels<8)continue;
+const wx=x0 + x*dx,c2=(wx - d.centroidX)**2 +(wy - d.centroidY)**2;
+const prev=anchors.get(id);
+if(!prev||dist[i]>prev.d||(dist[i]===prev.d&&c2<prev.c2)){
+anchors.set(id,{d:dist[i],c2,wx,wy});
+}
+}
+}
+}
+const list=[];
+for(const d of m.domains){
+if(d.pixels<8)continue;
+const a=anchors.get(d.id);
+const[ax,ay]=tf.toS(a?a.wx:d.centroidX,a?a.wy:d.centroidY);
+list.push({id:d.id,ax,ay,x:Math.max(pad,Math.min(w - pad,ax)),y:Math.max(pad,Math.min(h - pad,ay)),r});
+}
+const minD=2*r + 2.5;
+for(let it=0;it<40;it++){
+let moved=false;
+for(let i=0;i<list.length;i++){
+for(let j=i + 1;j<list.length;j++){
+const a=list[i],b=list[j];
+let vx=b.x - a.x,vy=b.y - a.y,dd=Math.hypot(vx,vy);
+if(dd<minD){
+if(dd<1e-3){const ang=((a.id*1.618 + b.id)%6.2832);vx=Math.cos(ang);vy=Math.sin(ang);dd=1;}
+const push=(minD - dd)*0.52,px=(vx / dd)*push,py=(vy / dd)*push;
+a.x -=px;a.y -=py;b.x +=px;b.y +=py;moved=true;
+}
+}
+}
+for(const b of list){
+b.x=Math.max(pad,Math.min(w - pad,b.x));
+b.y=Math.max(pad,Math.min(h - pad,b.y));
+}
+if(!moved)break;
+}
+return list;
 }
 function drawDrum(di){
 const c=$(di?"nd-canvas-b":"nd-canvas-a");
@@ -112,20 +184,26 @@ ctx.moveTo(a,b);ctx.lineTo(e,f);
 }
 ctx.stroke();
 }
-if(m&&m.domains){
-ctx.font="700 11px system-ui, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-for(const d of m.domains){
-if(d.pixels<8)continue;
-const[sx,sy]=tf.toS(d.centroidX,d.centroidY);
-ctx.fillStyle="rgba(24,32,44,0.82)";ctx.beginPath();ctx.arc(sx,sy,8.5,0,6.2832);ctx.fill();
-ctx.fillStyle="#fff";ctx.fillText(String(d.id),sx,sy + 0.5);
-}
-}
 ctx.restore();
 tracePoly(ctx,poly,tf);
 ctx.lineWidth=st.bc==="neumann"?3:2;
 ctx.strokeStyle=st.bc==="neumann"?"#7c5cbf":"#18202c";
 ctx.setLineDash(st.bc==="neumann"?[6,3]:[]);ctx.stroke();ctx.setLineDash([]);
+const badges=computeBadges(m,dr,tf,w,h);
+st.badges[di]=badges;
+if(badges.length){
+const r=badges[0].r;
+ctx.font=(r<8?"700 9.5px":"700 11px")+ " system-ui, sans-serif";
+ctx.textAlign="center";ctx.textBaseline="middle";
+for(const b of badges){
+if(Math.hypot(b.x - b.ax,b.y - b.ay)>r*1.3){
+ctx.strokeStyle="rgba(24,32,44,0.65)";ctx.lineWidth=1.2;
+ctx.beginPath();ctx.moveTo(b.ax,b.ay);ctx.lineTo(b.x,b.y);ctx.stroke();
+}
+ctx.fillStyle="rgba(24,32,44,0.86)";ctx.beginPath();ctx.arc(b.x,b.y,r,0,6.2832);ctx.fill();
+ctx.fillStyle="#fff";ctx.fillText(String(b.id),b.x,b.y + 0.5);
+}
+}
 const el=$(di?"nd-stats-b":"nd-stats-a");
 if(el&&m){
 el.textContent="ν = " + m.count + " (+" + m.posCount + "/−" + m.negCount + ") · ν/n = " + num(m.courantRatio,2)+
@@ -256,6 +334,7 @@ modeCount:st.cmp?st.cmp.modeCount:0,resolved:st.cmp?st.cmp.resolved:false,
 firstDiffMode:st.cmp?st.cmp.firstDiffMode:null,diffCount:st.cmp?st.cmp.diffCount:0,
 l1NodalDist:st.cmp?st.cmp.l1NodalDist:0,courantViolations:st.cmp?st.cmp.courantViolations:0,
 currentMode:st.cmp&&st.cmp.modes[st.idx]?st.cmp.modes[st.idx]:null,
+badges:st.badges,
 };
 }
 export function initNodalView(d){
