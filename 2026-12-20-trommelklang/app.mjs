@@ -67,6 +67,13 @@ resizeHeat,
 leaveHeat,
 getHeatState,
 }from "./heat_view.mjs";
+import{
+initNodalView,
+renderNodal,
+refreshNodalLang,
+resizeNodal,
+getNodalState,
+}from "./nodal_view.mjs";
 const synth=createModalSynth({maxVoices:4,targetRms:0.12});
 const state={
 lang:normalizeLang(localStorage.getItem("playbot-lang")||"de-CH"),
@@ -243,6 +250,7 @@ $("tab-draw").textContent=td("tabDraw");
 $("tab-robin").textContent=tr("tabRobin");
 refreshBilliardLang();
 refreshHeatLang();
+refreshNodalLang();
 $("t-audio-label").textContent=state.lang==="de-CH"?"Klang":"Sound";
 populatePairSelect();
 renderAll();
@@ -274,7 +282,7 @@ state.bench=await resp.json();
 return state.bench;
 }
 function setView(view){
-state.view=["abx","inverse","draw","robin","billiard","heat"].includes(view)?view:"explorer";
+state.view=["abx","inverse","draw","robin","billiard","heat","nodal"].includes(view)?view:"explorer";
 $("view-explorer").hidden=state.view!=="explorer";
 $("view-abx").hidden=state.view!=="abx";
 $("view-inverse").hidden=state.view!=="inverse";
@@ -282,6 +290,7 @@ $("view-draw").hidden=state.view!=="draw";
 $("view-robin").hidden=state.view!=="robin";
 $("view-billiard").hidden=state.view!=="billiard";
 $("view-heat").hidden=state.view!=="heat";
+$("view-nodal").hidden=state.view!=="nodal";
 if(state.view!=="heat")leaveHeat();
 const controlsBar=document.querySelector(".controls-bar");
 if(controlsBar)controlsBar.hidden=state.view==="inverse"||state.view==="draw"||state.view==="robin";
@@ -292,6 +301,7 @@ $("tab-draw").classList.toggle("active",state.view==="draw");
 $("tab-robin").classList.toggle("active",state.view==="robin");
 $("tab-billiard").classList.toggle("active",state.view==="billiard");
 $("tab-heat").classList.toggle("active",state.view==="heat");
+$("tab-nodal").classList.toggle("active",state.view==="nodal");
 $("tab-explorer").setAttribute("aria-selected",String(state.view==="explorer"));
 $("tab-abx").setAttribute("aria-selected",String(state.view==="abx"));
 $("tab-inverse").setAttribute("aria-selected",String(state.view==="inverse"));
@@ -299,6 +309,7 @@ $("tab-draw").setAttribute("aria-selected",String(state.view==="draw"));
 $("tab-robin").setAttribute("aria-selected",String(state.view==="robin"));
 $("tab-billiard").setAttribute("aria-selected",String(state.view==="billiard"));
 $("tab-heat").setAttribute("aria-selected",String(state.view==="heat"));
+$("tab-nodal").setAttribute("aria-selected",String(state.view==="nodal"));
 document.querySelectorAll(".explorer-only").forEach((el)=>{el.hidden=state.view!=="explorer";});
 if(state.view==="abx"){
 ensureAbxSession();
@@ -316,6 +327,8 @@ renderDraw();
 renderBilliard();
 }else if(state.view==="heat"){
 renderHeat();
+}else if(state.view==="nodal"){
+renderNodal();
 }else if(state.view==="robin"){
 $("robin-hero-title").textContent=tr("loading");
 ensureRobinData().then(()=>renderRobin()).catch((err)=>{
@@ -670,6 +683,8 @@ renderAll();
 if(state.view==="abx")renderAbx();
 if(state.view==="billiard")renderBilliard();
 if(state.view==="heat")renderHeat();
+if(state.view==="nodal")renderNodal();
+if(state.view==="nodal")renderNodal();
 return;
 }
 const dirichletPair=await fetchPair(entry);
@@ -681,6 +696,7 @@ renderAll();
 if(state.view==="abx")renderAbx();
 if(state.view==="billiard")renderBilliard();
 if(state.view==="heat")renderHeat();
+if(state.view==="nodal")renderNodal();
 }
 function makeTransform(bbox,width,height,pad=28){
 const[xMin,xMax,yMin,yMax]=bbox;
@@ -2428,6 +2444,7 @@ getWave:()=>wave,
 setWaveView,
 getBilliard:getBilliardState,
 getHeat:getHeatState,
+getNodal:getNodalState,
 };
 async function init(){
 $("btn-de").addEventListener("click",()=>setLang("de-CH"));
@@ -2439,6 +2456,19 @@ $("tab-draw").addEventListener("click",()=>setView("draw"));
 $("tab-robin").addEventListener("click",()=>setView("robin"));
 $("tab-billiard").addEventListener("click",()=>setView("billiard"));
 $("tab-heat").addEventListener("click",()=>setView("heat"));
+$("tab-nodal").addEventListener("click",()=>setView("nodal"));
+initNodalView({
+getLang:()=>state.lang,
+getPairId:()=>(state.dirichletPair?state.dirichletPair.pair_id:null),
+fetchDirichlet:async(id)=>fetchPair(state.catalog.find((p)=>p.pair_id===id)),
+fetchNeumann:(id)=>fetchNeumannPair(id),
+isActive:()=>state.view==="nodal",
+isObstruction:()=>!!state.obstruction,
+getObstructionTexts:()=>({
+title:t("obstructionTitle"),badge:t("obstructionBadge"),
+body:t("obstructionBody"),algebra:t("obstructionAlgebra"),back:t("obstructionBack"),
+}),
+});
 initHeatView({
 getLang:()=>state.lang,
 getPairId:()=>(state.dirichletPair?state.dirichletPair.pair_id:null),
@@ -2599,7 +2629,7 @@ $("abx-new").addEventListener("click",()=>{newAbxSession();renderAbx();});
 bindWaveControls();
 bindCanvasClicks($("canvas-a"),0);
 bindCanvasClicks($("canvas-b"),1);
-window.addEventListener("resize",()=>{renderAll();if(state.view==="draw")renderDrawCanvas();resizeBilliard();resizeHeat();});
+window.addEventListener("resize",()=>{renderAll();if(state.view==="draw")renderDrawCanvas();resizeBilliard();resizeHeat();resizeNodal();});
 const resp=await fetch("./data/index.json");
 if(!resp.ok)throw new Error("HTTP " + resp.status + " loading ./data/index.json");
 state.index=await resp.json();
