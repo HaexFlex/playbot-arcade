@@ -625,3 +625,174 @@ export function divergenceIndexAt(canvas, clientX, n) {
   const f = (x - g.padL) / g.plotW;
   return Math.max(0, Math.min(n - 1, Math.round(f * (n - 1))));
 }
+
+function niceCeil(val, steps) {
+  const safe = Math.max(steps[0], val);
+  for (const s of steps) {
+    if (safe <= s * 4) return Math.ceil(safe / s) * s;
+  }
+  const last = steps[steps.length - 1];
+  return Math.ceil(safe / last) * last;
+}
+
+export function drawFlowsChart(canvas, flowTimeline, currentIdx, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const series = flowTimeline?.series;
+  const n = series?.years?.length || 0;
+  if (!n) {
+    canvas.__flowsGeom = { padL: 40, plotW: Math.max(100, w - 80), w, h };
+    return canvas.__flowsGeom;
+  }
+
+  let maxTrade = 0;
+  let maxMig = 0;
+  for (let k = 0; k < n; k++) {
+    if (series.landTrade[k] > maxTrade) maxTrade = series.landTrade[k];
+    if (series.seaTrade[k] > maxTrade) maxTrade = series.seaTrade[k];
+    if (series.migration[k] > maxMig) maxMig = series.migration[k];
+  }
+
+  const tradeMax = niceCeil(maxTrade * 1.12, [0.5, 1, 2, 5, 10, 20, 50]);
+  const migMax = niceCeil(maxMig * 1.15, [0.1, 0.2, 0.5, 1, 2, 5]);
+  const tradeDec = tradeMax < 4 ? 1 : 0;
+  const migDec = migMax < 2 ? 2 : 1;
+
+  const tradeTicks = [0, tradeMax * 0.5, tradeMax];
+  const migTicks = [0, migMax * 0.5, migMax];
+
+  ctx.font = "10.5px ui-monospace, monospace";
+  const maxLeftW = Math.max(...tradeTicks.map((v) => ctx.measureText(fmtNum(v, tradeDec)).width));
+  const maxRightW = Math.max(...migTicks.map((v) => ctx.measureText(fmtNum(v, migDec)).width));
+
+  const pad = {
+    l: Math.max(36, Math.ceil(maxLeftW) + 10),
+    r: Math.max(36, Math.ceil(maxRightW) + 10),
+    t: 20,
+    b: 24,
+  };
+  const pw = Math.max(80, w - pad.l - pad.r);
+  const ph = Math.max(60, h - pad.t - pad.b);
+  const geom = { padL: pad.l, plotW: pw, w, h };
+  canvas.__flowsGeom = geom;
+
+  const xOf = (k) => pad.l + (n > 1 ? k / (n - 1) : 0) * pw;
+  const yTrade = (v) => pad.t + (1 - Math.max(0, v) / tradeMax) * ph;
+  const yMig = (v) => pad.t + (1 - Math.max(0, v) / migMax) * ph;
+
+  // Anti-hegemon coalition shading bands
+  if (series.coalitions) {
+    const colW = Math.max(2, pw / Math.max(1, n - 1));
+    ctx.fillStyle = "rgba(56, 232, 198, 0.12)";
+    for (let k = 0; k < n; k++) {
+      if (series.coalitions[k] > 0) {
+        const x = xOf(k) - colW * 0.5;
+        ctx.fillRect(Math.max(pad.l, x), pad.t, Math.min(colW, pad.l + pw - Math.max(pad.l, x)), ph);
+      }
+    }
+  }
+
+  // Horizontal grid + Left/Right Y-axis labels
+  ctx.font = "10.5px ui-monospace, monospace";
+  for (let i = 0; i < 3; i++) {
+    const frac = i * 0.5;
+    const y = pad.t + (1 - frac) * ph;
+    ctx.strokeStyle = i === 0 ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.10)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(pad.l + pw, y);
+    ctx.stroke();
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#d9c89e";
+    ctx.fillText(fmtNum(tradeTicks[i], tradeDec), pad.l - 5, y + 3);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#e8a2ff";
+    ctx.fillText(fmtNum(migTicks[i], migDec), pad.l + pw + 5, y + 3);
+  }
+
+  // Axis top captions (never clipped on narrow 390px viewports)
+  ctx.font = "10px Inter, sans-serif";
+  if (opts.tradeAxisLabel) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#d9c89e";
+    ctx.fillText(opts.tradeAxisLabel, pad.l, 12);
+  }
+  if (opts.migAxisLabel) {
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#e8a2ff";
+    ctx.fillText(opts.migAxisLabel, pad.l + pw, 12);
+  }
+
+  // X-axis year ticks
+  ctx.font = "10.5px ui-monospace, monospace";
+  ctx.fillStyle = "#98abc0";
+  ctx.textAlign = "center";
+  const xStep = w < 420 ? 2500 : 1000;
+  for (let yr = 0; yr <= 5000; yr += xStep) {
+    const x = pad.l + (yr / 5000) * pw;
+    ctx.fillText(String(yr), x, h - 6);
+  }
+
+  // Series helper
+  const drawLine = (arr, yFn, color, lineW, dash) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineW;
+    ctx.lineJoin = "round";
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const x = xOf(k), y = yFn(arr[k]);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawLine(series.landTrade, yTrade, "#f6ca6e", 2.1, []);
+  drawLine(series.seaTrade, yTrade, "#5cd6ff", 2.0, [6, 3]);
+  drawLine(series.migration, yMig, "#e8a2ff", 1.9, []);
+
+  // Playhead
+  const ci = Math.max(0, Math.min(n - 1, currentIdx | 0));
+  const px = xOf(ci);
+  ctx.strokeStyle = "#fff8e7";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(px, pad.t);
+  ctx.lineTo(px, pad.t + ph);
+  ctx.stroke();
+
+  ctx.fillStyle = "#fff8e7";
+  ctx.beginPath();
+  ctx.arc(px, pad.t + 4, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  const pts = [
+    [yTrade(series.landTrade[ci]), "#f6ca6e"],
+    [yTrade(series.seaTrade[ci]), "#5cd6ff"],
+    [yMig(series.migration[ci]), "#e8a2ff"],
+  ];
+  for (const [py, col] of pts) {
+    ctx.beginPath();
+    ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = "#0b131d";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  return geom;
+}
+
+export function flowsIndexAt(canvas, clientX, n) {
+  const g = canvas.__flowsGeom;
+  const rect = canvas.getBoundingClientRect();
+  if (!g || !rect.width || n < 2) return 0;
+  const x = (clientX - rect.left) * (g.w / rect.width);
+  const f = (x - g.padL) / g.plotW;
+  return Math.max(0, Math.min(n - 1, Math.round(f * (n - 1))));
+}

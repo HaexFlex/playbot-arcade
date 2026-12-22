@@ -1,6 +1,7 @@
 // Inselkronik — Interactive Phase 4 Application + v1.1 Compare & Permalinks
 import { generateIsland } from "./sim/island_gen.mjs";
 import { runSimulation, AXIS_NAMES } from "./sim/insel_core.mjs";
+import { analyzeKeyframeFlows, analyzeTimelineFlows } from "./sim/flows_v2.mjs";
 import { STRINGS, LINEAGE_META, getInitialLang, setStoredLang, setNumberLang, fmtNum, fmtPct, fmtPctPoints, fmtSigned, fmtInt } from "./i18n.js";
 import { IslandMapRenderer } from "./map_renderer.js";
 import {
@@ -12,6 +13,8 @@ import {
   drawHeatmap4x4,
   drawDivergenceChart,
   divergenceIndexAt,
+  drawFlowsChart,
+  flowsIndexAt,
 } from "./charts.js";
 import { encodePermalink, decodePermalink, PERMALINK_CMODES } from "./permalink.js";
 import { InselAudio } from "./audio.js";
@@ -38,6 +41,11 @@ let animAcc = 0;
 let selectedProv = -1;
 let hoverProv = -1;
 let customOverride = null; // { slot: number, vector: number[] } | null
+let currentFactions = null;
+let currentFlowTimeline = null;
+let currentFlowFrames = [];
+const flowOverlays = { trade: true, migration: true, diplomacy: true };
+let flowsScrubbing = false;
 
 // Lab state
 const labVec = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
@@ -138,6 +146,21 @@ function lineageName(idx) {
   const meta = LINEAGE_META[idx];
   if (customOverride && customOverride.slot === idx) return T().ideologies.custom;
   return meta ? T().ideologies[meta.id] : "?";
+}
+
+function shortLineageName(idx) {
+  const meta = LINEAGE_META[idx];
+  if (customOverride && customOverride.slot === idx) return T().shortIdeologies.custom;
+  return meta ? T().shortIdeologies[meta.id] : "?";
+}
+
+function getFlowFrame(idx) {
+  if (!currentIsland || !currentSim || !currentFactions) return null;
+  const k = Math.max(0, Math.min(currentSim.keyframes.length - 1, idx | 0));
+  if (!currentFlowFrames[k]) {
+    currentFlowFrames[k] = analyzeKeyframeFlows(currentIsland, currentSim.keyframes[k], currentFactions);
+  }
+  return currentFlowFrames[k];
 }
 
 function applyI18n() {
@@ -300,11 +323,14 @@ function runLiveSim() {
   updateCustomBadge();
 
   const factions = buildFactions(currentIsland, rotation);
+  currentFactions = factions;
   currentSim = runSimulation(currentIsland, {
     seed,
     recordKeyframes: true,
     factions,
   });
+  currentFlowTimeline = analyzeTimelineFlows(currentIsland, currentSim.keyframes, factions);
+  currentFlowFrames = new Array(currentSim.keyframes.length).fill(null);
 
   currentKfIdx = currentSim.keyframes.length - 1;
   $("yearScrubber").max = String(currentSim.keyframes.length - 1);
@@ -393,11 +419,14 @@ function renderLiveFrame() {
   const kf = currentSim.keyframes[currentKfIdx];
   const t = T();
 
+  const flowFrame = getFlowFrame(currentKfIdx);
   mapRenderer.render(kf, {
     layer: $("layerSelect").value,
     selectedProv,
     hoverProv,
     showCapitals: true,
+    flows: flowFrame,
+    flowOverlays,
   });
 
   const m = computeKeyframeMetrics(kf);
@@ -425,9 +454,96 @@ function renderLiveFrame() {
   }
 
   drawTimelineChart($("timelineCanvas"), currentSim.keyframes, currentKfIdx);
+  renderFlowsPanel(flowFrame);
   renderInspector(kf);
   highlightChronicleYear(kf.year);
   syncAudioState(m);
+}
+
+function renderFlowsPanel(flowFrame) {
+  const tf = T().flows;
+  const kpiEl = $("flowsKpiStrip");
+  const dipEl = $("diplomacyGrid");
+  const hegEl = $("flowsHegemonBadge");
+  const fc = $("flowsTimelineCanvas");
+  if (!kpiEl || !dipEl || !fc) return;
+
+  if (currentFlowTimeline) {
+    drawFlowsChart(fc, currentFlowTimeline, currentKfIdx, {
+      tradeAxisLabel: tf.tradeAxis,
+      migAxisLabel: tf.migAxis,
+    });
+  }
+
+  if (!flowFrame) {
+    kpiEl.innerHTML = "";
+    dipEl.innerHTML = "";
+    if (hegEl) hegEl.hidden = true;
+    return;
+  }
+
+  const tot = flowFrame.totals;
+  kpiEl.innerHTML = `
+    <div class="kpi"><div class="k">${tf.kpiLand}</div><div class="v">${fmtNum(tot.totalLandTrade, 2)}</div></div>
+    <div class="kpi"><div class="k">${tf.kpiSea}</div><div class="v">${fmtNum(tot.totalSeaTrade, 2)}</div></div>
+    <div class="kpi"><div class="k">${tf.kpiMig}</div><div class="v">${fmtNum(tot.totalMigration, 2)}</div></div>
+    <div class="kpi"><div class="k">${tf.kpiDip}</div><div class="v">${tot.activePacts} / ${tot.activeCoalitions} / ${tot.activeRivalries}</div></div>
+  `;
+
+  if (hegEl) {
+    if (flowFrame.hegemonLineage >= 0) {
+      const hL = flowFrame.hegemonLineage;
+      hegEl.hidden = false;
+      hegEl.innerHTML = `<span class="dot" style="background:${LINEAGE_META[hL].color}"></span><span>${tf.hegemonActive.replace("{name}", lineageName(hL))}</span>`;
+    } else {
+      hegEl.hidden = true;
+      hegEl.textContent = "";
+    }
+  }
+
+  dipEl.innerHTML = "";
+  if (!flowFrame.diplomacy || !flowFrame.diplomacy.length) {
+    dipEl.innerHTML = `<div class="muted">${tf.noPairs}</div>`;
+    return;
+  }
+
+  const order = { coalition: 0, trade_pact: 1, rivalry: 2, neutral: 3 };
+  const pairs = [...flowFrame.diplomacy].sort((u, v) => {
+    const d = (order[u.stance] ?? 9) - (order[v.stance] ?? 9);
+    return d !== 0 ? d : v.tradeVolume - u.tradeVolume;
+  });
+
+  for (const d of pairs) {
+    const card = document.createElement("div");
+    card.className = "dip-card st-" + d.stance;
+    const nameA = shortLineageName(d.a);
+    const nameB = shortLineageName(d.b);
+    const stLabel = tf.stances[d.stance] || d.stance;
+    const extraTarget = d.stance === "coalition" && d.hegemonTarget >= 0
+      ? " · " + tf.vsHegemon.replace("{name}", shortLineageName(d.hegemonTarget))
+      : "";
+    let migText = tf.balanced;
+    if (Math.abs(d.netMigration) > 0.015) {
+      const arrow = d.netMigration > 0 ? "→" : "←";
+      migText = arrow + " " + fmtNum(Math.abs(d.netMigration), 2);
+    }
+    card.innerHTML = `
+      <div class="dip-top">
+        <div class="dip-pair">
+          <span class="dot" style="background:${LINEAGE_META[d.a].color}"></span>${nameA}
+          <span class="dip-sep">↔</span>
+          <span class="dot" style="background:${LINEAGE_META[d.b].color}"></span>${nameB}
+        </div>
+        <span class="stance-badge stance-${d.stance}">${stLabel}${extraTarget}</span>
+      </div>
+      <div class="dip-metrics">
+        <div class="dip-m"><div class="k">${tf.tradeVol}</div><div class="v">${fmtNum(d.tradeVolume, 2)}</div></div>
+        <div class="dip-m"><div class="k">${tf.migDir}</div><div class="v">${migText}</div></div>
+        <div class="dip-m"><div class="k">${tf.ruleDist}</div><div class="v">${fmtNum(d.ideoDistance, 2)}</div></div>
+      </div>
+    `;
+    dipEl.appendChild(card);
+  }
 }
 
 function renderInspector(kf) {
@@ -1358,6 +1474,42 @@ function bindEvents() {
       renderLiveFrame();
     }
   });
+
+  // v2.0 Flow overlay toggles
+  for (const [btnId, key] of [["ovTradeBtn", "trade"], ["ovMigBtn", "migration"], ["ovDipBtn", "diplomacy"]]) {
+    const b = $(btnId);
+    if (!b) continue;
+    b.addEventListener("click", () => {
+      flowOverlays[key] = !flowOverlays[key];
+      b.classList.toggle("active", flowOverlays[key]);
+      b.setAttribute("aria-pressed", flowOverlays[key] ? "true" : "false");
+      renderLiveFrame();
+    });
+  }
+
+  // v2.0 Flow timeline chart click/drag scrubbing
+  const fc = $("flowsTimelineCanvas");
+  if (fc) {
+    const scrubFlow = (clientX) => {
+      if (!currentSim) return;
+      currentKfIdx = flowsIndexAt(fc, clientX, currentSim.keyframes.length);
+      renderLiveFrame();
+      resetAudioCursor();
+      syncAudioState();
+    };
+    fc.addEventListener("pointerdown", (e) => {
+      flowsScrubbing = true;
+      playing = false;
+      $("playPauseBtn").textContent = T().controls.play;
+      try { fc.setPointerCapture(e.pointerId); } catch (_e) { /* optional */ }
+      scrubFlow(e.clientX);
+      e.preventDefault();
+    });
+    fc.addEventListener("pointermove", (e) => { if (flowsScrubbing) scrubFlow(e.clientX); });
+    const endFlowScrub = () => { flowsScrubbing = false; };
+    fc.addEventListener("pointerup", endFlowScrub);
+    fc.addEventListener("pointercancel", endFlowScrub);
+  }
 
   $("labBaseSelect").addEventListener("change", (e) => {
     const val = e.target.value;

@@ -8,6 +8,191 @@ function hexToRgb(hex) {
 
 const LINEAGE_RGB = LINEAGE_META.map(m => hexToRgb(m.color));
 
+
+function quadPoint(x1, y1, cx, cy, x2, y2, t) {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * x1 + 2 * mt * t * cx + t * t * x2,
+    y: mt * mt * y1 + 2 * mt * t * cy + t * t * y2,
+  };
+}
+
+function quadTangent(x1, y1, cx, cy, x2, y2, t) {
+  const mt = 1 - t;
+  return {
+    dx: 2 * mt * (cx - x1) + 2 * t * (x2 - cx),
+    dy: 2 * mt * (cy - y1) + 2 * t * (y2 - cy),
+  };
+}
+
+function curveCtrlNorm(x1, y1, x2, y2, bend) {
+  const mx = 0.5 * (x1 + x2);
+  const my = 0.5 * (y1 + y2);
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  return {
+    cx: Math.max(-0.96, Math.min(0.96, mx + (-dy / len) * bend)),
+    cy: Math.max(-0.96, Math.min(0.96, my + (dx / len) * bend)),
+  };
+}
+
+function drawFlowOverlays(ctx, W, flows, ov) {
+  if (!flows || !ov) return;
+  const toPx = (v) => ((v + 1) * 0.5) * W;
+
+  // 1) Diplomatic arcs (anti-hegemon coalition, trade pact, rivalry)
+  if (ov.diplomacy && flows.diplomacy && flows.lineageStats) {
+    for (const d of flows.diplomacy) {
+      if (d.stance === "neutral") continue;
+      const stA = flows.lineageStats[d.a];
+      const stB = flows.lineageStats[d.b];
+      if (!stA || !stB || !stA.alive || !stB.alive) continue;
+      const bend = d.stance === "coalition" ? 0.16 : d.stance === "rivalry" ? -0.17 : 0.13;
+      const ctrl = curveCtrlNorm(stA.cx, stA.cy, stB.cx, stB.cy, bend);
+      const x1 = toPx(stA.cx), y1 = toPx(stA.cy);
+      const x2 = toPx(stB.cx), y2 = toPx(stB.cy);
+      const cx = toPx(ctrl.cx), cy = toPx(ctrl.cy);
+
+      const isCoal = d.stance === "coalition";
+      const isPact = d.stance === "trade_pact";
+      const lineW = isCoal ? 2.8 : isPact ? 2.1 : 2.0 + Math.min(1.2, (d.tension || 0) * 1.1);
+      const dash = isCoal ? [] : isPact ? [7, 4] : [4, 4];
+      const color = isCoal ? "rgba(56, 232, 198, 0.94)" : isPact ? "rgba(100, 224, 155, 0.88)" : "rgba(242, 95, 92, 0.88)";
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = "rgba(7, 13, 22, 0.76)";
+      ctx.lineWidth = lineW + 2.8;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      if (isCoal) {
+        ctx.setLineDash([]);
+        const mid = quadPoint(x1, y1, cx, cy, x2, y2, 0.5);
+        ctx.beginPath();
+        ctx.moveTo(mid.x, mid.y - 5);
+        ctx.lineTo(mid.x + 5, mid.y);
+        ctx.lineTo(mid.x, mid.y + 5);
+        ctx.lineTo(mid.x - 5, mid.y);
+        ctx.closePath();
+        ctx.fillStyle = "#38e8c6";
+        ctx.fill();
+        ctx.strokeStyle = "#070d16";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 2) Land & Sea trade corridors
+  if (ov.trade && flows.tradeFlows) {
+    for (const f of flows.tradeFlows) {
+      const x1 = toPx(f.x1), y1 = toPx(f.y1);
+      const x2 = toPx(f.x2), y2 = toPx(f.y2);
+      const cx = toPx(f.cx), cy = toPx(f.cy);
+      const isSea = f.kind === "sea";
+      const lineW = Math.max(1.6, Math.min(6.0, 1.35 + Math.sqrt(Math.max(0, f.volume)) * 1.15));
+      const dash = isSea ? [7, 5] : [];
+      const color = isSea ? "rgba(92, 214, 255, 0.94)" : "rgba(246, 202, 110, 0.93)";
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = "rgba(7, 13, 22, 0.74)";
+      ctx.lineWidth = lineW + 2.8;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      // Anchor dots
+      ctx.setLineDash([]);
+      const r = 2.3 + Math.min(1.5, lineW * 0.24);
+      for (const [ax, ay] of [[x1, y1], [x2, y2]]) {
+        ctx.beginPath();
+        ctx.arc(ax, ay, r, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(7, 13, 22, 0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 3) Directed net migration arrows
+  if (ov.migration && flows.migrationFlows) {
+    for (const f of flows.migrationFlows) {
+      const x1 = toPx(f.x1), y1 = toPx(f.y1);
+      const x2 = toPx(f.x2), y2 = toPx(f.y2);
+      const cx = toPx(f.cx), cy = toPx(f.cy);
+      const lineW = Math.max(1.6, Math.min(5.0, 1.45 + Math.sqrt(Math.max(0, f.volume)) * 2.8));
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(7, 13, 22, 0.78)";
+      ctx.lineWidth = lineW + 2.6;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(232, 162, 255, 0.95)";
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      // Arrowhead near target (t = 0.88 so it does not cover capital pins)
+      const tip = quadPoint(x1, y1, cx, cy, x2, y2, 0.88);
+      const tan = quadTangent(x1, y1, cx, cy, x2, y2, 0.88);
+      const ang = Math.atan2(tan.dy, tan.dx);
+      const headLen = 7.5 + lineW * 0.9;
+      const headHalf = headLen * 0.56;
+
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(
+        tip.x - headLen * Math.cos(ang) + headHalf * Math.sin(ang),
+        tip.y - headLen * Math.sin(ang) - headHalf * Math.cos(ang)
+      );
+      ctx.lineTo(
+        tip.x - headLen * Math.cos(ang) - headHalf * Math.sin(ang),
+        tip.y - headLen * Math.sin(ang) + headHalf * Math.cos(ang)
+      );
+      ctx.closePath();
+      ctx.strokeStyle = "rgba(7, 13, 22, 0.88)";
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.fillStyle = "#f3c8ff";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
 export class IslandMapRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -122,7 +307,7 @@ export class IslandMapRenderer {
 
   render(kf, options = {}) {
     if (!this.island || !kf) return;
-    const { layer = "ideology", selectedProv = -1, hoverProv = -1, showCapitals = true } = options;
+    const { layer = "ideology", selectedProv = -1, hoverProv = -1, showCapitals = true, flows = null, flowOverlays = null } = options;
     const S = 256;
     const data = this.imgData.data;
     const island = this.island;
@@ -243,6 +428,11 @@ export class IslandMapRenderer {
       const g = (W * i) / 4;
       ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, W); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(W, g); ctx.stroke();
+    }
+
+    // v2.0 Flow & diplomacy overlays
+    if (flows && flowOverlays) {
+      drawFlowOverlays(ctx, W, flows, flowOverlays);
     }
 
     // Founding capital pins
