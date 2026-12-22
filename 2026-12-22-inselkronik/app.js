@@ -23,6 +23,7 @@ import { createSculptor } from "./sculptor.js";
 import { createCounterfactual } from "./counterfactual.js";
 import { createEvolution } from "./evolution.js";
 import { createPhases } from "./phases.js";
+import { createPareto } from "./pareto.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -251,6 +252,7 @@ function applyI18n() {
   if (counterfactual) counterfactual.onLangChange();
   if (evolution) evolution.onLangChange();
   if (phases) phases.onLangChange();
+  if (pareto) pareto.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -259,6 +261,7 @@ let sculptor = null;
 let counterfactual = null;
 let evolution = null;
 let phases = null;
+let pareto = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -680,7 +683,7 @@ function buildLabSliders() {
     row.className = "slider-row";
     row.innerHTML = `
       <label for="sl_${ax}">${t[ax].name}</label>
-      <input id="sl_${ax}" type="range" min="0" max="1" step="0.05" value="${labVec[i].toFixed(2)}" />
+      <input id="sl_${ax}" type="range" min="0" max="1" step="0.01" value="${labVec[i].toFixed(2)}" />
       <span class="val" id="slv_${ax}">${fmtNum(labVec[i], 2)}</span>
       <div class="slider-ends"><span>${t[ax].lo}</span><span>${t[ax].hi}</span></div>
     `;
@@ -1135,6 +1138,22 @@ function cmpMarkDirty() {
   renderCompareTab(true);
 }
 
+// v2.4: 7 Achsen aus Tab 11 (Turnier / Pareto) in die Werkstatt laden
+function loadVectorIntoLab(vec) {
+  if (!Array.isArray(vec) || vec.length !== 7) return;
+  for (let i = 0; i < 7; i++) labVec[i] = Math.max(0, Math.min(1, Number(vec[i]) || 0));
+  const base = $("labBaseSelect");
+  if (base) base.value = "neutral";
+  buildLabSliders();
+  AXIS_NAMES.forEach((ax, i) => {
+    const inp = $("sl_" + ax);
+    if (inp) inp.value = String(labVec[i]);
+    const v = $("slv_" + ax);
+    if (v) v.textContent = fmtNum(labVec[i], 2);
+  });
+  switchTab("lab");
+}
+
 function switchTab(tab) {
   const btn = document.querySelector('.tab-btn[data-tab="' + tab + '"]');
   if (!btn) return;
@@ -1152,6 +1171,7 @@ function switchTab(tab) {
   if (tab === "counterfactual" && counterfactual) counterfactual.onShow();
   if (tab === "evolution" && evolution) evolution.onShow();
   if (tab === "phases" && phases) phases.onShow();
+  if (tab === "pareto" && pareto) pareto.onShow();
 }
 
 function bindCompareEvents() {
@@ -1576,6 +1596,7 @@ function bindEvents() {
     else if (active === "counterfactual" && counterfactual) counterfactual.onResize();
     else if (active === "evolution" && evolution) evolution.onResize();
     else if (active === "phases" && phases) phases.onResize();
+    else if (active === "pareto" && pareto) pareto.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1654,6 +1675,20 @@ async function init() {
   });
   phases.init();
 
+  pareto = createPareto({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    getIslandByTopo: (topo) => getIsland(topo === "custom" && !customLive ? "continent" : topo),
+    getAppTopo: () => $("topoSelect").value,
+    getAppSeed: () => Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+    loadInLab: loadVectorIntoLab,
+  });
+  pareto.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1663,9 +1698,11 @@ async function init() {
   if ((permalink.tab || "live") === "counterfactual" && counterfactual) counterfactual.onShow();
   if ((permalink.tab || "live") === "evolution" && evolution) evolution.onShow();
   if ((permalink.tab || "live") === "phases" && phases) phases.onShow();
+  if ((permalink.tab || "live") === "pareto" && pareto) pareto.onShow();
   requestAnimationFrame(tickLoop);
 }
 
 init().catch((err) => {
   console.error("Inselkronik init failed:", err);
 });
+
