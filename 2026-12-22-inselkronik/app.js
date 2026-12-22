@@ -24,6 +24,7 @@ import { createCounterfactual } from "./counterfactual.js";
 import { createEvolution } from "./evolution.js";
 import { createPhases } from "./phases.js";
 import { createPareto } from "./pareto.js";
+import { createResilience } from "./resilience.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -253,6 +254,7 @@ function applyI18n() {
   if (evolution) evolution.onLangChange();
   if (phases) phases.onLangChange();
   if (pareto) pareto.onLangChange();
+  if (resilience) resilience.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -262,6 +264,7 @@ let counterfactual = null;
 let evolution = null;
 let phases = null;
 let pareto = null;
+let resilience = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -1138,7 +1141,7 @@ function cmpMarkDirty() {
   renderCompareTab(true);
 }
 
-// v2.4: 7 Achsen aus Tab 11 (Turnier / Pareto) in die Werkstatt laden
+// v2.4/v2.5: 7 Achsen aus Tab 11 (Turnier / Pareto) bzw. Tab 12 (Hebel & Resilienz) in die Werkstatt laden
 function loadVectorIntoLab(vec) {
   if (!Array.isArray(vec) || vec.length !== 7) return;
   for (let i = 0; i < 7; i++) labVec[i] = Math.max(0, Math.min(1, Number(vec[i]) || 0));
@@ -1154,6 +1157,15 @@ function loadVectorIntoLab(vec) {
   switchTab("lab");
 }
 
+// v2.5: aktiven Tab in der (desktop horizontal scrollbaren) Tableiste sichtbar halten
+function revealActiveTab(btn) {
+  const bar = btn && btn.closest(".tabbar");
+  if (!bar || bar.scrollWidth <= bar.clientWidth) return;
+  const br = bar.getBoundingClientRect(), r = btn.getBoundingClientRect();
+  if (r.left < br.left) bar.scrollLeft -= br.left - r.left + 4;
+  else if (r.right > br.right) bar.scrollLeft += r.right - br.right + 4;
+}
+
 function switchTab(tab) {
   const btn = document.querySelector('.tab-btn[data-tab="' + tab + '"]');
   if (!btn) return;
@@ -1161,6 +1173,8 @@ function switchTab(tab) {
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
   btn.classList.add("active");
   $("tab-" + tab).classList.add("active");
+  // v2.5: aktiven Tab in der (desktop horizontal scrollbaren) Tableiste sichtbar halten, z. B. bei Permalink #tab=resilience
+  revealActiveTab(btn);
   if (tab !== "compare") cmp.playing = false;
   if (tab === "live") renderLiveFrame();
   else if (tab === "compare") renderCompareTab(true);
@@ -1172,6 +1186,7 @@ function switchTab(tab) {
   if (tab === "evolution" && evolution) evolution.onShow();
   if (tab === "phases" && phases) phases.onShow();
   if (tab === "pareto" && pareto) pareto.onShow();
+  if (tab === "resilience" && resilience) resilience.onShow();
 }
 
 function bindCompareEvents() {
@@ -1597,6 +1612,7 @@ function bindEvents() {
     else if (active === "evolution" && evolution) evolution.onResize();
     else if (active === "phases" && phases) phases.onResize();
     else if (active === "pareto" && pareto) pareto.onResize();
+    else if (active === "resilience" && resilience) resilience.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1689,16 +1705,34 @@ async function init() {
   });
   pareto.init();
 
+  resilience = createResilience({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    fmtSigned,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    getIslandByTopo: (topo) => getIsland(topo === "custom" && !customLive ? "continent" : topo),
+    getAppTopo: () => $("topoSelect").value,
+    getAppSeed: () => Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+    getLabVec: () => labVec.slice(),
+    loadInLab: loadVectorIntoLab,
+  });
+  resilience.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
   applyI18n();
+  revealActiveTab(document.querySelector(".tab-btn.active"));
   runLiveSim();
   if ((permalink.tab || "live") === "compare") renderCompareTab(true);
   if ((permalink.tab || "live") === "counterfactual" && counterfactual) counterfactual.onShow();
   if ((permalink.tab || "live") === "evolution" && evolution) evolution.onShow();
   if ((permalink.tab || "live") === "phases" && phases) phases.onShow();
   if ((permalink.tab || "live") === "pareto" && pareto) pareto.onShow();
+  if ((permalink.tab || "live") === "resilience" && resilience) resilience.onShow();
   requestAnimationFrame(tickLoop);
 }
 
