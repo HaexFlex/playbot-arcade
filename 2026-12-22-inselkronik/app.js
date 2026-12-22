@@ -22,6 +22,7 @@ import { buildCustomIsland, decodeCustomIsland } from "./sim/custom_island.mjs";
 import { createSculptor } from "./sculptor.js";
 import { createCounterfactual } from "./counterfactual.js";
 import { createEvolution } from "./evolution.js";
+import { createPhases } from "./phases.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -249,6 +250,7 @@ function applyI18n() {
   if (sculptor) sculptor.onLangChange();
   if (counterfactual) counterfactual.onLangChange();
   if (evolution) evolution.onLangChange();
+  if (phases) phases.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -256,6 +258,7 @@ let customLive = null;
 let sculptor = null;
 let counterfactual = null;
 let evolution = null;
+let phases = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -329,6 +332,7 @@ function runLiveSim() {
   updateCustomBadge();
   if (counterfactual) counterfactual.onCustomIslandUpdated();
   if (evolution) evolution.onCustomIslandUpdated();
+  if (phases) phases.onCustomIslandUpdated();
 
   const factions = buildFactions(currentIsland, rotation);
   currentFactions = factions;
@@ -1147,6 +1151,7 @@ function switchTab(tab) {
   if (tab === "sculptor" && sculptor) sculptor.onShow();
   if (tab === "counterfactual" && counterfactual) counterfactual.onShow();
   if (tab === "evolution" && evolution) evolution.onShow();
+  if (tab === "phases" && phases) phases.onShow();
 }
 
 function bindCompareEvents() {
@@ -1570,6 +1575,7 @@ function bindEvents() {
     else if (active === "compare") renderCompareFrame();
     else if (active === "counterfactual" && counterfactual) counterfactual.onResize();
     else if (active === "evolution" && evolution) evolution.onResize();
+    else if (active === "phases" && phases) phases.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1632,6 +1638,22 @@ async function init() {
   });
   evolution.init();
 
+  phases = createPhases({
+    T,
+    getLang: () => lang,
+    fmtNum,
+    fmtPct,
+    fmtSigned,
+    fmtInt,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    getIslandByTopo: (topo) => getIsland(topo === "custom" && !customLive ? "continent" : topo),
+    hasCustomIsland: () => !!customLive,
+    getAppTopo: () => $("topoSelect").value,
+    getAppSeed: () => Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+  });
+  phases.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1640,6 +1662,7 @@ async function init() {
   if ((permalink.tab || "live") === "compare") renderCompareTab(true);
   if ((permalink.tab || "live") === "counterfactual" && counterfactual) counterfactual.onShow();
   if ((permalink.tab || "live") === "evolution" && evolution) evolution.onShow();
+  if ((permalink.tab || "live") === "phases" && phases) phases.onShow();
   requestAnimationFrame(tickLoop);
 }
 

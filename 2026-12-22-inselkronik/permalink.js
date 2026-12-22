@@ -2,7 +2,7 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases"];
 export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
