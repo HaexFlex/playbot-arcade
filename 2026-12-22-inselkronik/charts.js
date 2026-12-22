@@ -1,5 +1,5 @@
 // Canvas 2D Scientific Charts for Inselkronik
-import { LINEAGE_META, fmtNum, fmtPct } from "./i18n.js";
+import { LINEAGE_META, fmtNum, fmtPct, fmtSigned, getNumberLang } from "./i18n.js";
 
 function prepCanvas(canvas) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -795,4 +795,324 @@ export function flowsIndexAt(canvas, clientX, n) {
   const x = (clientX - rect.left) * (g.w / rect.width);
   const f = (x - g.padL) / g.plotW;
   return Math.max(0, Math.min(n - 1, Math.round(f * (n - 1))));
+}
+
+// ---------------------------------------------------------------------------
+// Phase 9 (v2.1): Counterfactual Divergence Timeline & Causal Ensemble CI Plot
+// ---------------------------------------------------------------------------
+
+export function drawCounterfactualDivergenceChart(canvas, years, terrDivergence, targetAreaDelta, milestones, currentIdx, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0d1520";
+  ctx.fillRect(0, 0, w, h);
+
+  const n = years ? years.length : 0;
+  if (n < 2) return null;
+
+  const pad = { l: 44, r: 44, t: 22, b: 24 };
+  const pw = Math.max(80, w - pad.l - pad.r);
+  const ph = Math.max(60, h - pad.t - pad.b);
+  const geom = { padL: pad.l, plotW: pw, w, h };
+  canvas.__cfDivGeom = geom;
+
+  const xOf = (k) => pad.l + (k / (n - 1)) * pw;
+  const yDiv = (v) => pad.t + (1 - Math.max(0, Math.min(1, v))) * ph;
+
+  // Symmetric right axis for target area delta (-maxD .. +maxD)
+  let maxD = 0.15;
+  if (targetAreaDelta) {
+    for (let k = 0; k < n; k++) {
+      const a = Math.abs(targetAreaDelta[k] || 0);
+      if (a > maxD) maxD = a;
+    }
+  }
+  maxD = Math.min(1, Math.ceil(maxD * 20) / 20);
+  const yDel = (v) => pad.t + (0.5 - Math.max(-maxD, Math.min(maxD, v)) / (2 * maxD)) * ph;
+
+  // Grid & axes
+  ctx.font = "10.5px ui-monospace, monospace";
+  for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = yDiv(frac);
+    ctx.strokeStyle = frac === 0.5 ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(pad.l + pw, y);
+    ctx.stroke();
+
+    if (frac === 0 || frac === 0.5 || frac === 1) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#e8b959";
+      ctx.fillText(fmtPct(frac, 0), pad.l - 5, y + 3);
+    }
+  }
+
+  // Right axis ticks for target delta
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#74d8a3";
+  ctx.fillText("+" + fmtPct(maxD, 0), pad.l + pw + 5, pad.t + 4);
+  ctx.fillStyle = "#98abc0";
+  ctx.fillText("0", pad.l + pw + 5, pad.t + ph * 0.5 + 3);
+  ctx.fillStyle = "#f28b82";
+  ctx.fillText(fmtSigned(-maxD * 100, 0) + (getNumberLang() === "de" ? " %" : "%"), pad.l + pw + 5, pad.t + ph + 3);
+
+  // Top axis captions
+  ctx.font = "10px Inter, sans-serif";
+  if (opts.divLabel) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#e8b959";
+    ctx.fillText(opts.divLabel, pad.l, 13);
+  }
+  if (opts.deltaLabel) {
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#74d8a3";
+    ctx.fillText(opts.deltaLabel, pad.l + pw, 13);
+  }
+
+  // X-axis year ticks
+  ctx.font = "10.5px ui-monospace, monospace";
+  ctx.fillStyle = "#98abc0";
+  ctx.textAlign = "center";
+  const xStep = w < 420 ? 2500 : 1000;
+  for (let yr = 0; yr <= 5000; yr += xStep) {
+    const x = pad.l + (yr / 5000) * pw;
+    ctx.fillText(String(yr), x, h - 6);
+  }
+
+  // Milestone vertical markers (10%, 25%, 50%)
+  if (milestones) {
+    const ms = [
+      [milestones.t10Year, "10%"],
+      [milestones.t25Year, "25%"],
+      [milestones.t50Year, "50%"],
+    ];
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "rgba(232, 185, 89, 0.35)";
+    ctx.lineWidth = 1;
+    for (const [yr] of ms) {
+      if (yr >= 0) {
+        const x = pad.l + (yr / 5000) * pw;
+        ctx.beginPath();
+        ctx.moveTo(x, pad.t);
+        ctx.lineTo(x, pad.t + ph);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Divergence filled area + line
+  ctx.beginPath();
+  ctx.moveTo(xOf(0), yDiv(0));
+  for (let k = 0; k < n; k++) ctx.lineTo(xOf(k), yDiv(terrDivergence[k]));
+  ctx.lineTo(xOf(n - 1), yDiv(0));
+  ctx.closePath();
+  ctx.fillStyle = "rgba(232, 185, 89, 0.16)";
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) {
+    const x = xOf(k), y = yDiv(terrDivergence[k]);
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = "#e8b959";
+  ctx.lineWidth = 2.1;
+  ctx.stroke();
+
+  // Target area delta dashed curve
+  if (targetAreaDelta) {
+    ctx.save();
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const x = xOf(k), y = yDel(targetAreaDelta[k]);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#74d8a3";
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Playhead
+  const ci = Math.max(0, Math.min(n - 1, currentIdx | 0));
+  const px = xOf(ci);
+  ctx.strokeStyle = "#fff8e7";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(px, pad.t);
+  ctx.lineTo(px, pad.t + ph);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(px, yDiv(terrDivergence[ci]), 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = "#e8b959";
+  ctx.fill();
+  ctx.strokeStyle = "#0b131d";
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  return geom;
+}
+
+export function counterfactualIndexAt(canvas, clientX, n) {
+  const g = canvas.__cfDivGeom;
+  const rect = canvas.getBoundingClientRect();
+  if (!g || !rect.width || n < 2) return 0;
+  const x = (clientX - rect.left) * (g.w / rect.width);
+  const t = Math.max(0, Math.min(1, (x - g.padL) / g.plotW));
+  return Math.round(t * (n - 1));
+}
+
+export function drawCausalEnsembleChart(canvas, ensemble, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0d1520";
+  ctx.fillRect(0, 0, w, h);
+
+  if (!ensemble || !ensemble.lineages) return;
+  const rows = [];
+  for (let L = 0; L < 4; L++) {
+    const lr = ensemble.lineages[L];
+    rows.push({
+      label: opts.lineageNames ? opts.lineageNames[L] : "L" + L,
+      stat: lr.meanAreaDelta,
+      isTarget: L === ensemble.targetLineage,
+      isChaos: false,
+      color: LINEAGE_META[L]?.light || "#cbd5e1",
+    });
+  }
+  if (ensemble.chaosControl) {
+    rows.push({
+      label: opts.chaosLabel || "Butterfly",
+      stat: ensemble.chaosControl.targetMeanAreaDelta,
+      isTarget: false,
+      isChaos: true,
+      color: "#a7b7ca",
+    });
+  }
+
+  let maxAbs = 0.05;
+  for (const r of rows) {
+    const a = Math.max(Math.abs(r.stat.lo95), Math.abs(r.stat.hi95), Math.abs(r.stat.mean));
+    if (a > maxAbs) maxAbs = a;
+  }
+  maxAbs = Math.min(0.6, Math.ceil(maxAbs * 25) / 25);
+
+  ctx.font = w < 420 ? "10.5px Inter, sans-serif" : "11.5px Inter, sans-serif";
+  let maxLabW = 0;
+  for (const r of rows) maxLabW = Math.max(maxLabW, ctx.measureText(r.label).width);
+  const padL = Math.min(Math.round(w * 0.44), Math.max(82, Math.ceil(maxLabW) + 14));
+  const pad = { l: padL, r: 28, t: 22, b: 26 };
+  const pw = Math.max(80, w - pad.l - pad.r);
+  const ph = Math.max(80, h - pad.t - pad.b);
+
+  const xOf = (v) => pad.l + ((v + maxAbs) / (2 * maxAbs)) * pw;
+  const zeroX = xOf(0);
+
+  // Title / axis caption
+  ctx.font = "10.5px Inter, sans-serif";
+  ctx.fillStyle = "#98abc0";
+  ctx.textAlign = "left";
+  if (opts.title) ctx.fillText(opts.title, pad.l, 14);
+
+  // Vertical grid & zero line
+  const ticks = [-maxAbs, -maxAbs * 0.5, 0, maxAbs * 0.5, maxAbs];
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  for (let i = 0; i < ticks.length; i++) {
+    const tv = ticks[i];
+    const x = xOf(tv);
+    ctx.strokeStyle = tv === 0 ? "rgba(255,248,231,0.42)" : "rgba(255,255,255,0.08)";
+    ctx.lineWidth = tv === 0 ? 1.4 : 1;
+    ctx.save();
+    if (tv === 0) ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, pad.t + ph);
+    ctx.stroke();
+    ctx.restore();
+
+    if (w >= 420 || i === 0 || i === 2 || i === 4) {
+      ctx.fillStyle = tv === 0 ? "#e8dec8" : "#98abc0";
+      const lbl = tv === 0 ? "0" : fmtSigned(tv * 100, 1) + (getNumberLang() === "de" ? " %" : "%");
+      ctx.textAlign = i === 0 ? "left" : i === ticks.length - 1 ? "right" : "center";
+      ctx.fillText(lbl, x, h - 7);
+      ctx.textAlign = "center";
+    }
+  }
+
+  const rowH = ph / rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const cy = pad.t + rowH * (i + 0.5);
+
+    // Subtle separator before butterfly control
+    if (r.isChaos) {
+      ctx.strokeStyle = "rgba(255,255,255,0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad.l - 6, pad.t + rowH * i);
+      ctx.lineTo(pad.l + pw, pad.t + rowH * i);
+      ctx.stroke();
+    }
+
+    // Highlight target row
+    if (r.isTarget) {
+      ctx.fillStyle = "rgba(217, 169, 78, 0.08)";
+      ctx.fillRect(4, pad.t + rowH * i + 2, w - 8, rowH - 4);
+    }
+
+    // Label (truncate safely if needed)
+    ctx.font = (r.isTarget ? "600 " : "") + (w < 420 ? "10.5px" : "11.5px") + " Inter, sans-serif";
+    ctx.fillStyle = r.isChaos ? "#b0c0d4" : (r.isTarget ? "#f8ecd2" : "#d5e0ec");
+    ctx.textAlign = "right";
+    let lbl = r.label;
+    const avail = pad.l - 12;
+    while (lbl.length > 4 && ctx.measureText(lbl).width > avail) lbl = lbl.slice(0, -2) + "…";
+    ctx.fillText(lbl, pad.l - 8, cy + 4);
+
+    // Bar from 0 to mean
+    const xMean = xOf(Math.max(-maxAbs, Math.min(maxAbs, r.stat.mean)));
+    const xLo = xOf(Math.max(-maxAbs, Math.min(maxAbs, r.stat.lo95)));
+    const xHi = xOf(Math.max(-maxAbs, Math.min(maxAbs, r.stat.hi95)));
+    const barCol = r.isChaos
+      ? "rgba(152, 171, 192, 0.45)"
+      : r.stat.significant
+        ? (r.stat.mean >= 0 ? "rgba(62, 196, 130, 0.65)" : "rgba(226, 88, 88, 0.65)")
+        : "rgba(130, 148, 170, 0.36)";
+    const strokeCol = r.isChaos
+      ? "#9fb2c8"
+      : r.stat.significant
+        ? (r.stat.mean >= 0 ? "#5ce09e" : "#f28b82")
+        : "#98abc0";
+
+    const bx = Math.min(zeroX, xMean);
+    const bw = Math.max(1.5, Math.abs(xMean - zeroX));
+    ctx.fillStyle = barCol;
+    ctx.fillRect(bx, cy - 6, bw, 12);
+
+    // 95% CI whisker
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(xLo, cy);
+    ctx.lineTo(xHi, cy);
+    ctx.moveTo(xLo, cy - 5);
+    ctx.lineTo(xLo, cy + 5);
+    ctx.moveTo(xHi, cy - 5);
+    ctx.lineTo(xHi, cy + 5);
+    ctx.stroke();
+
+    // Mean dot
+    ctx.beginPath();
+    ctx.arc(xMean, cy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = strokeCol;
+    ctx.fill();
+    ctx.strokeStyle = "#0b131d";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
 }

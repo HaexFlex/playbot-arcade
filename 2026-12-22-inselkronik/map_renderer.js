@@ -472,4 +472,145 @@ export class IslandMapRenderer {
       ctx.restore();
     }
   }
+
+  /**
+   * 2.5D shaded Voronoi province diff map for Phase 9 Counterfactual tab.
+   * diffStates[p]: 0 = same, 1 = gained by target in B, 2 = lost by target in B, 3 = swapped between other lineages
+   */
+  renderDiff(diffStates, kfA, kfB, options = {}) {
+    if (!this.island || !diffStates || !kfA || !kfB) return;
+    const { selectedProv = -1, hoverProv = -1, showCapitals = true } = options;
+    const S = 256;
+    const data = this.imgData.data;
+    const island = this.island;
+    const N = island.nProvinces;
+    const pr = new Uint8Array(N);
+    const pg = new Uint8Array(N);
+    const pb = new Uint8Array(N);
+    const lift = new Float32Array(N);
+
+    for (let p = 0; p < N; p++) {
+      const st = diffStates[p];
+      if (st === 1) {
+        // Gained by target in B: emerald
+        pr[p] = 48; pg[p] = 186; pb[p] = 114; lift[p] = 1.09;
+      } else if (st === 2) {
+        // Lost by target in B: crimson
+        pr[p] = 222; pg[p] = 76; pb[p] = 76; lift[p] = 1.04;
+      } else if (st === 3) {
+        // Other lineage swap: warm amber
+        pr[p] = 228; pg[p] = 162; pb[p] = 58; lift[p] = 1.05;
+      } else {
+        // Same owner: subtle desaturated tint of baseline lineage A so geography stays readable
+        const facA = kfA.owner[p];
+        const linA = facA >= 0 ? kfA.lineage[facA] : -1;
+        const base = LINEAGE_RGB[linA] || [104, 118, 134];
+        pr[p] = Math.round(74 * 0.72 + base[0] * 0.28);
+        pg[p] = Math.round(86 * 0.72 + base[1] * 0.28);
+        pb[p] = Math.round(102 * 0.72 + base[2] * 0.28);
+        lift[p] = 0.92;
+      }
+    }
+
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const idx = y * S + x;
+        const p = this.provAt[idx];
+        const o4 = idx * 4;
+        if (p < 0) {
+          data[o4] = this.oceanRgb[idx * 3];
+          data[o4 + 1] = this.oceanRgb[idx * 3 + 1];
+          data[o4 + 2] = this.oceanRgb[idx * 3 + 2];
+          data[o4 + 3] = 255;
+        } else {
+          const sh = this.hillshade[idx] * lift[p];
+          let r = pr[p] * sh;
+          let g = pg[p] * sh;
+          let b = pb[p] * sh;
+
+          // Subtle diagonal hatch on "otherSwap" provinces for colorblind legibility
+          if (diffStates[p] === 3 && ((x + y) & 3) === 0) {
+            r *= 0.84; g *= 0.84; b *= 0.84;
+          }
+
+          if (this.coastMask[idx]) {
+            r = r * 0.35 + 14;
+            g = g * 0.35 + 20;
+            b = b * 0.35 + 28;
+          } else if (this.borderMask[idx]) {
+            const pR = this.provAt[idx + 1];
+            const pD = this.provAt[idx + S];
+            const st = diffStates[p];
+            const diffEdge = (pR >= 0 && diffStates[pR] !== st) || (pD >= 0 && diffStates[pD] !== st);
+            const k = diffEdge ? 0.34 : 0.82;
+            r *= k; g *= k; b *= k;
+          }
+
+          if (p === selectedProv || p === hoverProv) {
+            const mix = p === selectedProv ? 0.44 : 0.24;
+            r = r * (1 - mix) + 255 * mix;
+            g = g * (1 - mix) + 248 * mix;
+            b = b * (1 - mix) + 220 * mix;
+          }
+
+          data[o4] = r > 255 ? 255 : r;
+          data[o4 + 1] = g > 255 ? 255 : g;
+          data[o4 + 2] = b > 255 ? 255 : b;
+          data[o4 + 3] = 255;
+        }
+      }
+    }
+
+    this.octx.putImageData(this.imgData, 0, 0);
+
+    const ctx = this.ctx;
+    const W = this.size;
+    ctx.imageSmoothingEnabled = true;
+    ctx.clearRect(0, 0, W, W);
+    ctx.drawImage(this.off, 0, 0, W, W);
+
+    // Subtle cartographic graticule
+    ctx.strokeStyle = "rgba(180, 210, 240, 0.06)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const g = (W * i) / 4;
+      ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, W); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(W, g); ctx.stroke();
+    }
+
+    if (showCapitals) {
+      for (let q = 0; q < 4; q++) {
+        const cap = island.startCapitals[q];
+        const cx = ((island.x[cap] + 1) * 0.5) * W;
+        const cy = ((island.y[cap] + 1) * 0.5) * W;
+        const facB = kfB.owner[cap];
+        const linB = facB >= 0 ? kfB.lineage[facB] : -1;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5.0, 0, Math.PI * 2);
+        ctx.fillStyle = "#0b131d";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = linB >= 0 ? LINEAGE_META[linB].light : "#cbd5e1";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.0, 0, Math.PI * 2);
+        ctx.fillStyle = "#fff8e7";
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (selectedProv >= 0 && selectedProv < N) {
+      const cx = ((island.x[selectedProv] + 1) * 0.5) * W;
+      const cy = ((island.y[selectedProv] + 1) * 0.5) * W;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+      ctx.strokeStyle = "#fff8e7";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
 }
