@@ -2,8 +2,8 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare"];
-export const PERMALINK_TOPOS = ["continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor"];
+export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
 export const SEED_MIN = 1;
@@ -43,6 +43,10 @@ function parseAxes(v) {
   }
   return out;
 }
+
+// v1.2 Insel-Formerei: ci=<Base64URL> (v2: 778 Bytes -> 1038 Zeichen inkl. CRC-8; v1: 524 Zeichen rueckwaertskompatibel).
+// Nur Zeichensatz/Laenge werden hier geprueft; Version, Laenge & Pruefsumme prueft decodeCustomIsland. Ungueltig -> ciInvalid.
+export const CI_PATTERN = /^[A-Za-z0-9_-]{500,1100}$/;
 
 function pick(v, list) {
   return list.includes(v) ? v : null;
@@ -84,6 +88,11 @@ export function decodePermalink(raw) {
   const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
   const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
   if (g("custom") === "1") out.custom = true;
+  if (params.has("ci")) {
+    const ci = g("ci");
+    if (typeof ci === "string" && CI_PATTERN.test(ci)) out.ci = ci;
+    else out.ciInvalid = true;
+  }
   return out;
 }
 
@@ -112,5 +121,7 @@ export function encodePermalink(state) {
     add("ax", ax.map((x) => Math.max(0, Math.min(1, Number(x) || 0)).toFixed(2)).join(","));
     if (st.custom) add("custom", "1");
   }
+  // v1.2: eigene Insel als ci=...; topo=custom nur, wenn eine eigene Insel mitgeliefert wird
+  if (typeof st.ci === "string" && CI_PATTERN.test(st.ci)) add("ci", st.ci);
   return "#" + parts.join("&");
 }

@@ -15,6 +15,8 @@ import {
 } from "./charts.js";
 import { encodePermalink, decodePermalink, PERMALINK_CMODES } from "./permalink.js";
 import { InselAudio } from "./audio.js";
+import { buildCustomIsland, decodeCustomIsland } from "./sim/custom_island.mjs";
+import { createSculptor } from "./sculptor.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -217,9 +219,55 @@ function applyI18n() {
   renderChronicle();
   renderActiveSciTab();
   if (cmp.A && cmp.B && document.querySelector(".tab-btn.active")?.dataset.tab === "compare") renderCompareFrame();
+  const cOpt = $("topoSelect").querySelector('option[value="custom"]');
+  if (cOpt) cOpt.textContent = t.topologies.custom;
+  if (sculptor) sculptor.onLangChange();
+}
+
+// v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
+let customLive = null;
+let sculptor = null;
+
+function ensureCustomTopoOption(on) {
+  const sel = $("topoSelect");
+  let opt = sel.querySelector('option[value="custom"]');
+  if (on && !opt) {
+    opt = document.createElement("option");
+    opt.value = "custom";
+    sel.insertBefore(opt, sel.firstChild);
+  }
+  if (opt) {
+    opt.textContent = T().topologies.custom;
+    if (!on) {
+      if (sel.value === "custom") sel.value = "continent";
+      opt.remove();
+    }
+  }
+}
+
+function updateCustomBadge() {
+  const badge = $("customIslandBadge");
+  if (!badge) return;
+  const active = !!customLive && $("topoSelect").value === "custom";
+  badge.hidden = !active;
+}
+
+function setCustomLiveIsland(spec, encoded) {
+  const island = buildCustomIsland(spec, 2026);
+  customLive = { spec, encoded, island };
+  ensureCustomTopoOption(true);
+  $("topoSelect").value = "custom";
+  runLiveSim();
+  currentKfIdx = 0;
+  $("yearScrubber").value = "0";
+  playing = true;
+  $("playPauseBtn").textContent = T().controls.pause;
+  resetAudioCursor();
+  renderLiveFrame();
 }
 
 function getIsland(topology) {
+  if (topology === "custom" && customLive) return customLive.island;
   const islandSeed = topology === "sym_continent" ? 1 : 101;
   const key = topology + ":" + islandSeed;
   if (!islandCache.has(key)) {
@@ -247,8 +295,9 @@ function runLiveSim() {
   const seed = Math.max(1, parseInt($("seedInput").value, 10) || 2026);
   const rotation = parseInt($("rotSelect").value, 10) || 0;
 
-  currentIsland = getIsland(topology);
+  currentIsland = getIsland(topology === "custom" && !customLive ? "continent" : topology);
   mapRenderer.setIsland(currentIsland);
+  updateCustomBadge();
 
   const factions = buildFactions(currentIsland, rotation);
   currentSim = runSimulation(currentIsland, {
@@ -967,6 +1016,7 @@ function switchTab(tab) {
   if (tab === "live") renderLiveFrame();
   else if (tab === "compare") renderCompareTab(true);
   else renderActiveSciTab();
+  if (tab === "sculptor" && sculptor) sculptor.onShow();
 }
 
 function bindCompareEvents() {
@@ -1095,6 +1145,10 @@ function currentPermalinkState() {
     }
     st.custom = !!customOverride;
   }
+  // v1.2: eigene Insel mitschicken, wenn sie in der Live-Sim aktiv ist oder die Formerei offen ist
+  if (customLive && (st.topo === "custom" || tab === "sculptor")) st.ci = customLive.encoded;
+  else if (tab === "sculptor" && sculptor) st.ci = sculptor.getEncoded();
+  if (st.topo === "custom" && !st.ci) st.topo = "continent";
   return st;
 }
 
@@ -1112,7 +1166,35 @@ function readLocationPermalink() {
 
 function applyPermalink(p) {
   if (!p || !Object.keys(p).length) return;
-  if (p.topo) $("topoSelect").value = p.topo;
+  // v1.2 eigene Insel aus ci=...
+  let ciLoaded = false;
+  if (p.ci && sculptor) {
+    const spec = decodeCustomIsland(p.ci);
+    if (spec && sculptor.loadEncoded(p.ci)) {
+      ciLoaded = true;
+      const wantLive = p.tab === "live" || p.topo === "custom";
+      if (wantLive) {
+        customLive = { spec, encoded: p.ci, island: buildCustomIsland(spec, 2026) };
+        ensureCustomTopoOption(true);
+      }
+    } else {
+      customLive = null;
+      ensureCustomTopoOption(false);
+      sculptor.warnCorrupt();
+    }
+  } else if (p.ciInvalid && sculptor) {
+    customLive = null;
+    ensureCustomTopoOption(false);
+    sculptor.warnCorrupt();
+  }
+  if (p.topo === "custom") {
+    if (customLive) { ensureCustomTopoOption(true); $("topoSelect").value = "custom"; }
+  } else if (p.topo) {
+    $("topoSelect").value = p.topo;
+  } else if (ciLoaded && p.tab === "live" && customLive) {
+    $("topoSelect").value = "custom";
+  }
+  if ($("topoSelect").value === "custom" && !customLive) $("topoSelect").value = "continent";
   if (p.seed !== undefined) $("seedInput").value = String(p.seed);
   if (p.rot !== undefined) $("rotSelect").value = String(p.rot);
   if (p.layer) $("layerSelect").value = p.layer;
@@ -1132,6 +1214,18 @@ function applyPermalink(p) {
   cmp.layer = p.layer || "ideology";
   cmp.dirty = true;
   switchTab(p.tab || "live");
+}
+
+async function copyTextToClipboard(text) {
+  let ok = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (_e) { ok = false; }
+  if (!ok) ok = fallbackCopy(text);
+  return ok;
 }
 
 let shareResetTimer = 0;
@@ -1202,6 +1296,8 @@ function bindEvents() {
   });
 
   $("topoSelect").addEventListener("change", runLiveSim);
+  const editBtn = $("customIslandEditBtn");
+  if (editBtn) editBtn.addEventListener("click", () => switchTab("sculptor"));
   $("seedInput").addEventListener("change", runLiveSim);
   $("rotSelect").addEventListener("change", runLiveSim);
   $("layerSelect").addEventListener("change", renderLiveFrame);
@@ -1323,6 +1419,20 @@ async function init() {
     sRes.json(),
     rRes.json(),
   ]);
+
+  sculptor = createSculptor({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    switchTab,
+    onLoadLive: (spec, encoded) => setCustomLiveIsland(spec, encoded),
+    copyText: copyTextToClipboard,
+  });
+  sculptor.init();
+  sculptor.setReady();
 
   bindEvents();
   const permalink = readLocationPermalink();
