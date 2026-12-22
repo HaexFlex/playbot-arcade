@@ -1,4 +1,4 @@
-// Inselkronik — Interactive Phase 4 Application
+// Inselkronik — Interactive Phase 4 Application + v1.1 Compare & Permalinks
 import { generateIsland } from "./sim/island_gen.mjs";
 import { runSimulation, AXIS_NAMES } from "./sim/insel_core.mjs";
 import { STRINGS, LINEAGE_META, getInitialLang, setStoredLang, setNumberLang, fmtNum, fmtPct, fmtPctPoints, fmtSigned, fmtInt } from "./i18n.js";
@@ -10,7 +10,10 @@ import {
   drawMorrisScatter,
   drawOatCurve,
   drawHeatmap4x4,
+  drawDivergenceChart,
+  divergenceIndexAt,
 } from "./charts.js";
+import { encodePermalink, decodePermalink, PERMALINK_CMODES } from "./permalink.js";
 import { InselAudio } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
@@ -190,6 +193,21 @@ function applyI18n() {
   odeSel.options[0].textContent = t.replicator.kappaFast;
   odeSel.options[1].textContent = t.replicator.kappa5000;
 
+  // v1.1 Compare selects + share button
+  setOpts("cmpATopoSelect", t.topologies);
+  setOpts("cmpBTopoSelect", t.topologies);
+  setOpts("cmpLayerSelect", t.layers);
+  const modeSel = $("cmpModeSelect");
+  for (const opt of modeSel.options) opt.textContent = t.compare.modes[opt.value] || opt.value;
+  const cmpSlotSel = $("cmpSlotSelect");
+  for (let i = 0; i < 4; i++) cmpSlotSel.options[i].textContent = t.ideologies[LINEAGE_META[i].id];
+  const shareBtn = $("shareLinkBtn");
+  if (shareBtn) {
+    shareBtn.title = t.share.title;
+    shareBtn.setAttribute("aria-label", t.share.title);
+    if (!shareBtn.classList.contains("copied")) $("shareLinkLabel").textContent = t.share.copy;
+  }
+
   // Play/Pause button
   $("playPauseBtn").textContent = playing ? t.controls.pause : t.controls.play;
   updateAudioToggleUi();
@@ -198,6 +216,7 @@ function applyI18n() {
   renderLiveFrame();
   renderChronicle();
   renderActiveSciTab();
+  if (cmp.A && cmp.B && document.querySelector(".tab-btn.active")?.dataset.tab === "compare") renderCompareFrame();
 }
 
 function getIsland(topology) {
@@ -468,6 +487,7 @@ function tickLoop(ts) {
   } else {
     lastFrameTs = 0;
   }
+  tickCompare(ts);
   requestAnimationFrame(tickLoop);
 }
 
@@ -657,9 +677,504 @@ function renderReplicatorTab() {
 
 function renderActiveSciTab() {
   const active = document.querySelector(".tab-btn.active")?.dataset.tab;
+  if (active === "compare") { renderCompareTab(true); return; }
   if (active === "atlas") renderAtlasTab();
   else if (active === "sensitivity") renderSensitivityTab();
   else if (active === "replicator") renderReplicatorTab();
+}
+
+
+// ---------------------------------------------------------------------------
+// v1.1 Tab 6: Vergleich / Compare (kontrafaktisches Vergleichs-Labor)
+// Beide Laeufe nutzen die eingefrorene v1.0-Engine; nur Topologie, Rotation oder
+// die Ideologie eines Platzes unterscheidet Szenario A von Szenario B.
+// ---------------------------------------------------------------------------
+const cmp = {
+  mode: "topology",
+  seed: 2026,
+  topoA: "continent",
+  topoB: "twin_islands",
+  rotA: 0,
+  rotB: 2,
+  layer: "ideology",
+  idx: 100,
+  playing: false,
+  speed: 1,
+  acc: 0,
+  lastTs: 0,
+  A: null, // { island, sim, topo, rot, shares, metrics }
+  B: null,
+  dirty: true,
+  slot: 0,
+  vec: null, // Snapshot der Werkstatt-Achsen fuer B im Kontrafaktik-Modus
+};
+let cmpRendererA = null;
+let cmpRendererB = null;
+let cmpScrubbing = false;
+
+function cmpRotLabel(r) { return (r * 90) + "\u00b0"; }
+
+function areaSharesOf(kf) {
+  const N = kf.owner.length;
+  const c = [0, 0, 0, 0];
+  for (let p = 0; p < N; p++) {
+    const f = kf.owner[p];
+    if (f >= 0) {
+      const L = kf.lineage[f];
+      if (L >= 0 && L <= 3) c[L]++;
+    }
+  }
+  return c.map((v) => v / N);
+}
+
+// Metriken eines Laufs am Keyframe k (analog Live-Scoreboard: Endzustand exakt aus der Engine).
+function cmpMetricsAt(run, k) {
+  const sim = run.sim;
+  const kf = sim.keyframes[k];
+  const N = kf.owner.length;
+  const last = k === sim.keyframes.length - 1;
+  const cnt = [0, 0, 0, 0];
+  const wArr = [[], [], [], []];
+  const popSum = [0, 0, 0, 0];
+  const unrSum = [0, 0, 0, 0];
+  const maxTech = [0, 0, 0, 0];
+  for (let p = 0; p < N; p++) {
+    const f = kf.owner[p];
+    if (f < 0) continue;
+    const L = kf.lineage[f];
+    if (L < 0 || L > 3) continue;
+    cnt[L]++;
+    wArr[L].push(kf.wealth[p]);
+    popSum[L] += kf.pop[p];
+    unrSum[L] += kf.unrest[p] * kf.pop[p];
+    if (kf.tech[f] > maxTech[L]) maxTech[L] = kf.tech[f];
+  }
+  let best = -1, leader = 0;
+  for (let L = 0; L < 4; L++) if (cnt[L] > best) { best = cnt[L]; leader = L; }
+  const rows = [0, 1, 2, 3].map((L) => {
+    if (last && sim.lineages[L]) {
+      const s = sim.lineages[L];
+      return { alive: s.survived, area: s.finalAreaShare, happy: s.finalMedianHappy, gini: s.finalGini };
+    }
+    const c = cnt[L];
+    const meanUnrest = popSum[L] > 0 ? unrSum[L] / popSum[L] : 1;
+    return {
+      alive: c > 0,
+      area: c / N,
+      happy: c ? Math.max(0, Math.min(1, 1 - meanUnrest)) : 0,
+      gini: computeGini(wArr[L]),
+    };
+  });
+  return {
+    rows,
+    leader,
+    maxEpoch: Math.max(...maxTech.map((t) => Math.min(4, 1 + Math.floor(t * 4)))),
+  };
+}
+
+function cmpRun(topo, rot, custom) {
+  const island = getIsland(topo);
+  const factions = presetsData.presets.map((p, idx) => ({
+    id: idx,
+    lineageId: idx,
+    startProvince: island.startCapitals[(idx + rot) % 4],
+    vector: custom && custom.slot === idx ? [...custom.vector] : p.vector,
+  }));
+  const sim = runSimulation(island, { seed: cmp.seed, recordKeyframes: true, factions });
+  return {
+    island, sim, topo, rot,
+    shares: sim.keyframes.map(areaSharesOf),
+    metrics: sim.keyframes.map(() => null),
+  };
+}
+
+function cmpMetrics(run, k) {
+  if (!run.metrics[k]) run.metrics[k] = cmpMetricsAt(run, k);
+  return run.metrics[k];
+}
+
+function cmpLineageName(L, side) {
+  if (side === "B" && cmp.mode === "counterfactual" && cmp.slot === L) return T().ideologies.custom;
+  return T().ideologies[LINEAGE_META[L].id];
+}
+
+function cmpScenarioTitle(side) {
+  const t = T();
+  const run = side === "A" ? cmp.A : cmp.B;
+  if (!run) return "";
+  const tag = side === "A" ? t.compare.scenarioA : t.compare.scenarioB;
+  let what;
+  if (cmp.mode === "counterfactual") {
+    const slotName = T().ideologies[LINEAGE_META[cmp.slot].id];
+    what = t.topologies[run.topo] + " · " + cmpRotLabel(run.rot) + " · " +
+      (side === "A" ? t.compare.classics : t.compare.customOn + " " + (cmp.slot + 1) + " (" + slotName + ")");
+  } else {
+    what = t.topologies[run.topo] + " · " + cmpRotLabel(run.rot);
+  }
+  return tag + ": " + what + " · " + t.compare.seedShort + " " + cmp.seed;
+}
+
+function syncCmpControlsFromState() {
+  $("cmpModeSelect").value = cmp.mode;
+  $("cmpSeedInput").value = String(cmp.seed);
+  $("cmpATopoSelect").value = cmp.topoA;
+  $("cmpBTopoSelect").value = cmp.topoB;
+  $("cmpARotSelect").value = String(cmp.rotA);
+  $("cmpBRotSelect").value = String(cmp.rotB);
+  $("cmpSlotSelect").value = String(cmp.slot);
+  $("cmpLayerSelect").value = cmp.layer;
+  updateCmpModeVisibility();
+}
+
+function updateCmpModeVisibility() {
+  const m = cmp.mode;
+  const show = (id, on) => { const el = $(id); if (el) el.hidden = !on; };
+  // Topologie-Duell: Topologien A/B. Rotation: Rotationen A/B. Kontrafaktik: nichts davon, dafuer Platz.
+  show("cmpATopoWrap", m === "topology");
+  show("cmpBTopoWrap", m === "topology");
+  show("cmpARotWrap", m === "rotation");
+  show("cmpBRotWrap", m === "rotation");
+  show("cmpSlotWrap", m === "counterfactual");
+  $("cmpCfBanner").hidden = m !== "counterfactual";
+}
+
+function renderCmpBanner() {
+  if (cmp.mode !== "counterfactual") return;
+  const t = T().compare;
+  const slotName = T().ideologies[LINEAGE_META[cmp.slot].id];
+  const vec = cmp.vec || labVec;
+  const axes = AXIS_NAMES.map((ax, i) => T().axes[ax].name + " " + fmtNum(vec[i], 2)).join(" · ");
+  const box = $("cmpCfText");
+  box.innerHTML = "";
+  const s1 = document.createElement("span");
+  s1.textContent = t.cfBanner.replace("{slot}", String(cmp.slot + 1)).replace("{name}", slotName) + " ";
+  const s2 = document.createElement("span");
+  s2.className = "cmp-axes";
+  s2.textContent = t.axesLabel + ": " + axes;
+  box.appendChild(s1);
+  box.appendChild(s2);
+}
+
+function runCompareSims() {
+  if (!presetsData) return;
+  if (cmp.mode === "topology") {
+    cmp.A = cmpRun(cmp.topoA, cmp.rotA, null);
+    cmp.B = cmpRun(cmp.topoB, cmp.rotA, null);
+  } else if (cmp.mode === "rotation") {
+    cmp.A = cmpRun(cmp.topoA, cmp.rotA, null);
+    cmp.B = cmpRun(cmp.topoA, cmp.rotB, null);
+  } else {
+    cmp.vec = [...labVec];
+    const custom = { slot: cmp.slot, vector: cmp.vec };
+    cmp.A = cmpRun(cmp.topoA, cmp.rotA, null);
+    cmp.B = cmpRun(cmp.topoA, cmp.rotA, custom);
+  }
+  if (!cmpRendererA) cmpRendererA = new IslandMapRenderer($("cmpCanvasA"));
+  if (!cmpRendererB) cmpRendererB = new IslandMapRenderer($("cmpCanvasB"));
+  cmpRendererA.setIsland(cmp.A.island);
+  cmpRendererB.setIsland(cmp.B.island);
+  const n = cmp.A.sim.keyframes.length;
+  $("cmpYearScrubber").max = String(n - 1);
+  cmp.idx = Math.max(0, Math.min(n - 1, cmp.idx));
+  cmp.dirty = false;
+}
+
+function renderCompareFrame() {
+  if (!cmp.A || !cmp.B || !cmpRendererA || !cmpRendererB) return;
+  const t = T();
+  const k = cmp.idx;
+  const kfA = cmp.A.sim.keyframes[k];
+  const kfB = cmp.B.sim.keyframes[k];
+  cmpRendererA.render(kfA, { layer: cmp.layer, showCapitals: true });
+  cmpRendererB.render(kfB, { layer: cmp.layer, showCapitals: true });
+  const mA = cmpMetrics(cmp.A, k);
+  const mB = cmpMetrics(cmp.B, k);
+  $("cmpTitleA").textContent = cmpScenarioTitle("A");
+  $("cmpTitleB").textContent = cmpScenarioTitle("B");
+  $("cmpHudYearA").textContent = t.controls.year + " " + kfA.year;
+  $("cmpHudYearB").textContent = t.controls.year + " " + kfB.year;
+  $("cmpHudEpochA").textContent = t.epochs[mA.maxEpoch] || t.epochs[1];
+  $("cmpHudEpochB").textContent = t.epochs[mB.maxEpoch] || t.epochs[1];
+  $("cmpYearScrubber").value = String(k);
+  $("cmpYearLabel").textContent = t.controls.year + " " + fmtInt(kfA.year);
+  $("cmpPlayPauseBtn").textContent = cmp.playing ? t.controls.pause : t.controls.play;
+  $("cmpSpeedBtn").textContent = cmp.speed + "\u00d7";
+
+  // Divergenz-Zeitleiste
+  const years = cmp.A.sim.keyframes.map((kf) => kf.year);
+  drawDivergenceChart($("cmpDiffCanvas"), years, cmp.A.shares, cmp.B.shares, k);
+  $("cmpDiffLegend").innerHTML = LINEAGE_META.map((m, L) =>
+    '<span><span class="dot" style="background:' + m.color + '"></span>' + cmpLineageName(L, "B") + "</span>").join("");
+
+  // Scoreboard aktueller Zeitpunkt
+  const tbody = $("cmpScoreBody");
+  tbody.innerHTML = "";
+  for (let L = 0; L < 4; L++) {
+    const a = mA.rows[L], b = mB.rows[L];
+    const d = b.area - a.area;
+    const cls = Math.abs(d * 100) < 0.05 ? "" : (d > 0 ? "cmp-delta-pos" : "cmp-delta-neg");
+    const nameA = cmpLineageName(L, "A"), nameB = cmpLineageName(L, "B");
+    const nm = nameA === nameB ? nameA : nameA + " \u2192 " + nameB;
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td><span class="dot" style="background:' + LINEAGE_META[L].color + '"></span>' + nm + "</td>" +
+      "<td>" + fmtPct(a.area, 1) + "</td>" +
+      "<td>" + fmtPct(b.area, 1) + "</td>" +
+      '<td class="' + cls + '">' + fmtSigned(d * 100, 1) + "</td>" +
+      "<td>" + (a.alive ? fmtNum(a.happy, 2) : "\u2014") + " / " + (b.alive ? fmtNum(b.happy, 2) : "\u2014") + "</td>" +
+      "<td>" + (a.alive ? fmtNum(a.gini, 3) : "\u2014") + " / " + (b.alive ? fmtNum(b.gini, 3) : "\u2014") + "</td>";
+    tbody.appendChild(tr);
+  }
+
+  // Kurzbilanz Jahr 5'000
+  const winA = cmp.A.sim.areaWinnerLineage, winB = cmp.B.sim.areaWinnerLineage;
+  const ext = (sim) => sim.lineages.filter((l) => !l.survived).length;
+  const sch = (sim) => sim.totalSchisms ?? sim.chronicle.filter((e) => e.type === "schism").length;
+  const identical = cmp.A.shares.every((row, i) => row.every((v, L) => Math.abs(v - cmp.B.shares[i][L]) < 1e-12));
+  const dot = (L) => '<span class="dot" style="background:' + LINEAGE_META[L].color + '"></span>';
+  $("cmpSummary").innerHTML =
+    '<div class="cmp-summary-title">' + t.compare.finalTitle + (identical ? " · " + t.compare.identical : "") + "</div>" +
+    '<div class="kpi"><div class="k">' + t.compare.winnerAB + '</div><div class="v">' + dot(winA) + cmpLineageName(winA, "A") + " / " + dot(winB) + cmpLineageName(winB, "B") + "</div></div>" +
+    '<div class="kpi"><div class="k">' + t.compare.schismsAB + '</div><div class="v">' + fmtInt(sch(cmp.A.sim)) + " / " + fmtInt(sch(cmp.B.sim)) + "</div></div>" +
+    '<div class="kpi"><div class="k">' + t.compare.extinctionsAB + '</div><div class="v">' + fmtInt(ext(cmp.A.sim)) + " / " + fmtInt(ext(cmp.B.sim)) + "</div></div>";
+  renderCmpBanner();
+}
+
+function renderCompareTab(force) {
+  const active = document.querySelector(".tab-btn.active")?.dataset.tab;
+  if (active !== "compare" && !force) return;
+  syncCmpControlsFromState();
+  // Kontrafaktik: Werkstatt-Achsen koennen sich seit dem letzten Lauf geaendert haben
+  if (cmp.mode === "counterfactual" && cmp.vec && cmp.vec.some((v, i) => Math.abs(v - labVec[i]) > 1e-9)) cmp.dirty = true;
+  if (cmp.dirty || !cmp.A || !cmp.B) runCompareSims();
+  renderCompareFrame();
+}
+
+function cmpMarkDirty() {
+  cmp.dirty = true;
+  cmp.playing = false;
+  renderCompareTab(true);
+}
+
+function switchTab(tab) {
+  const btn = document.querySelector('.tab-btn[data-tab="' + tab + '"]');
+  if (!btn) return;
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  btn.classList.add("active");
+  $("tab-" + tab).classList.add("active");
+  if (tab !== "compare") cmp.playing = false;
+  if (tab === "live") renderLiveFrame();
+  else if (tab === "compare") renderCompareTab(true);
+  else renderActiveSciTab();
+}
+
+function bindCompareEvents() {
+  $("cmpModeSelect").addEventListener("change", (e) => {
+    cmp.mode = PERMALINK_CMODES.includes(e.target.value) ? e.target.value : "topology";
+    if (cmp.mode === "counterfactual") cmp.slot = parseInt($("labSlotSelect").value, 10) || 0;
+    cmpMarkDirty();
+  });
+  $("cmpSeedInput").addEventListener("change", (e) => {
+    cmp.seed = Math.max(1, Math.min(999999, parseInt(e.target.value, 10) || 2026));
+    cmpMarkDirty();
+  });
+  $("cmpNewSeedBtn").addEventListener("click", () => {
+    cmp.seed = 1 + Math.floor(Math.random() * 99999);
+    cmpMarkDirty();
+  });
+  $("cmpATopoSelect").addEventListener("change", (e) => { cmp.topoA = e.target.value; cmpMarkDirty(); });
+  $("cmpBTopoSelect").addEventListener("change", (e) => { cmp.topoB = e.target.value; cmpMarkDirty(); });
+  $("cmpARotSelect").addEventListener("change", (e) => { cmp.rotA = parseInt(e.target.value, 10) || 0; cmpMarkDirty(); });
+  $("cmpBRotSelect").addEventListener("change", (e) => { cmp.rotB = parseInt(e.target.value, 10) || 0; cmpMarkDirty(); });
+  $("cmpSlotSelect").addEventListener("change", (e) => {
+    cmp.slot = parseInt(e.target.value, 10) || 0;
+    $("labSlotSelect").value = String(cmp.slot);
+    cmpMarkDirty();
+  });
+  $("labSlotSelect").addEventListener("change", (e) => {
+    cmp.slot = parseInt(e.target.value, 10) || 0;
+    if (cmp.mode === "counterfactual") cmp.dirty = true;
+  });
+  $("cmpLayerSelect").addEventListener("change", (e) => { cmp.layer = e.target.value; renderCompareFrame(); });
+
+  $("cmpPlayPauseBtn").addEventListener("click", () => {
+    if (!cmp.A) return;
+    const n = cmp.A.sim.keyframes.length;
+    if (!cmp.playing && cmp.idx >= n - 1) cmp.idx = 0;
+    cmp.playing = !cmp.playing;
+    cmp.acc = 0;
+    renderCompareFrame();
+  });
+  $("cmpSpeedBtn").addEventListener("click", () => {
+    const speeds = [1, 2, 4];
+    cmp.speed = speeds[(speeds.indexOf(cmp.speed) + 1) % speeds.length];
+    renderCompareFrame();
+  });
+  $("cmpResetBtn").addEventListener("click", () => {
+    cmp.playing = false;
+    cmp.idx = 0;
+    renderCompareFrame();
+  });
+  $("cmpYearScrubber").addEventListener("input", (e) => {
+    if (!cmp.A) return;
+    cmp.idx = Math.max(0, Math.min(cmp.A.sim.keyframes.length - 1, parseInt(e.target.value, 10) || 0));
+    renderCompareFrame();
+  });
+  $("cmpToLabBtn").addEventListener("click", () => {
+    cmp.playing = false;
+    switchTab("lab");
+  });
+
+  const dc = $("cmpDiffCanvas");
+  const scrubTo = (clientX) => {
+    if (!cmp.A) return;
+    cmp.idx = divergenceIndexAt(dc, clientX, cmp.A.sim.keyframes.length);
+    renderCompareFrame();
+  };
+  dc.addEventListener("pointerdown", (e) => {
+    cmpScrubbing = true;
+    cmp.playing = false;
+    try { dc.setPointerCapture(e.pointerId); } catch (_e) { /* optional */ }
+    scrubTo(e.clientX);
+    e.preventDefault();
+  });
+  dc.addEventListener("pointermove", (e) => { if (cmpScrubbing) scrubTo(e.clientX); });
+  const endScrub = () => { cmpScrubbing = false; };
+  dc.addEventListener("pointerup", endScrub);
+  dc.addEventListener("pointercancel", endScrub);
+}
+
+function tickCompare(ts) {
+  if (!cmp.playing || !cmp.A) { cmp.lastTs = 0; return; }
+  if (document.querySelector(".tab-btn.active")?.dataset.tab !== "compare") { cmp.playing = false; cmp.lastTs = 0; return; }
+  if (!cmp.lastTs) cmp.lastTs = ts;
+  const dt = Math.min(120, ts - cmp.lastTs);
+  cmp.lastTs = ts;
+  cmp.acc += dt * cmp.speed;
+  const stepMs = 140;
+  const n = cmp.A.sim.keyframes.length;
+  let changed = false;
+  while (cmp.acc >= stepMs) {
+    cmp.acc -= stepMs;
+    if (cmp.idx < n - 1) { cmp.idx++; changed = true; } else { cmp.playing = false; changed = true; break; }
+  }
+  if (changed) renderCompareFrame();
+}
+
+// ---------------------------------------------------------------------------
+// v1.1 Teilbare URL-Permalinks
+// ---------------------------------------------------------------------------
+function currentPermalinkState() {
+  const tab = document.querySelector(".tab-btn.active")?.dataset.tab || "live";
+  const st = {
+    tab,
+    topo: $("topoSelect").value,
+    seed: Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+    rot: parseInt($("rotSelect").value, 10) || 0,
+    layer: $("layerSelect").value,
+  };
+  if (tab === "compare") {
+    st.cmode = cmp.mode;
+    st.topoA = cmp.topoA;
+    st.topoB = cmp.topoB;
+    st.rotA = cmp.rotA;
+    st.rotB = cmp.rotB;
+    st.cseed = cmp.seed;
+  }
+  // Werkstatt-Achsen: bei aktiver Eigenideologie, im Kontrafaktik-Vergleich oder bei abweichenden Achsen
+  const cf = tab === "compare" && cmp.mode === "counterfactual";
+  const labChanged = labVec.some((v) => Math.abs(v - 0.5) > 1e-9);
+  if (customOverride || labChanged || cf || tab === "lab") {
+    if (customOverride && !cf) {
+      st.ax = [...customOverride.vector];
+      st.slot = customOverride.slot;
+    } else {
+      st.ax = [...labVec];
+      st.slot = cf ? cmp.slot : (parseInt($("labSlotSelect").value, 10) || 0);
+    }
+    st.custom = !!customOverride;
+  }
+  return st;
+}
+
+function currentPermalinkHash() {
+  return encodePermalink(currentPermalinkState());
+}
+
+function readLocationPermalink() {
+  const h = window.location.hash || "";
+  if (h.length > 1 && h.includes("=")) return decodePermalink(h);
+  const q = window.location.search || "";
+  if (q.length > 1) return decodePermalink(q);
+  return {};
+}
+
+function applyPermalink(p) {
+  if (!p || !Object.keys(p).length) return;
+  if (p.topo) $("topoSelect").value = p.topo;
+  if (p.seed !== undefined) $("seedInput").value = String(p.seed);
+  if (p.rot !== undefined) $("rotSelect").value = String(p.rot);
+  if (p.layer) $("layerSelect").value = p.layer;
+  if (p.ax) for (let i = 0; i < 7; i++) labVec[i] = p.ax[i];
+  if (p.slot !== undefined) {
+    $("labSlotSelect").value = String(p.slot);
+    cmp.slot = p.slot;
+  }
+  if (p.ax && p.custom) customOverride = { slot: p.slot ?? 0, vector: [...p.ax] };
+
+  cmp.mode = p.cmode || "topology";
+  cmp.seed = p.cseed !== undefined ? p.cseed : (p.seed !== undefined ? p.seed : 2026);
+  cmp.topoA = p.topoA || p.topo || "continent";
+  cmp.topoB = p.topoB || "twin_islands";
+  cmp.rotA = p.rotA !== undefined ? p.rotA : (p.rot !== undefined ? p.rot : 0);
+  cmp.rotB = p.rotB !== undefined ? p.rotB : 2;
+  cmp.layer = p.layer || "ideology";
+  cmp.dirty = true;
+  switchTab(p.tab || "live");
+}
+
+let shareResetTimer = 0;
+function setShareLabel(key) {
+  const t = T().share;
+  $("shareLinkLabel").textContent = t[key];
+  $("shareLinkBtn").classList.toggle("copied", key === "copied");
+}
+
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_e) { return false; }
+}
+
+async function onShareLink() {
+  const hash = currentPermalinkHash();
+  try {
+    history.replaceState(null, "", window.location.pathname + window.location.search + hash);
+  } catch (_e) {
+    try { window.location.hash = hash; } catch (_e2) { /* ignore */ }
+  }
+  const url = window.location.href;
+  let ok = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    }
+  } catch (_e) { ok = false; }
+  if (!ok) ok = fallbackCopy(url);
+  setShareLabel(ok ? "copied" : "failed");
+  clearTimeout(shareResetTimer);
+  shareResetTimer = setTimeout(() => setShareLabel("copy"), 1800);
 }
 
 // Wire events
@@ -672,14 +1187,18 @@ function bindEvents() {
   $("langEn").addEventListener("click", () => { lang = "en"; setStoredLang("en"); applyI18n(); });
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
-      $("tab-" + btn.dataset.tab).classList.add("active");
-      if (btn.dataset.tab === "live") renderLiveFrame();
-      else renderActiveSciTab();
-    });
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  bindCompareEvents();
+  const shareBtnEl = $("shareLinkBtn");
+  if (shareBtnEl) shareBtnEl.addEventListener("click", () => { onShareLink(); });
+  window.addEventListener("hashchange", () => {
+    const p = readLocationPermalink();
+    if (!Object.keys(p).length) return;
+    applyPermalink(p);
+    buildLabSliders();
+    runLiveSim();
+    applyI18n();
   });
 
   $("topoSelect").addEventListener("change", runLiveSim);
@@ -786,6 +1305,7 @@ function bindEvents() {
   window.addEventListener("resize", () => {
     const active = document.querySelector(".tab-btn.active")?.dataset.tab;
     if (active === "live") renderLiveFrame();
+    else if (active === "compare") renderCompareFrame();
     else renderActiveSciTab();
   });
 }
@@ -805,8 +1325,11 @@ async function init() {
   ]);
 
   bindEvents();
+  const permalink = readLocationPermalink();
+  applyPermalink(permalink);
   applyI18n();
   runLiveSim();
+  if ((permalink.tab || "live") === "compare") renderCompareTab(true);
   requestAnimationFrame(tickLoop);
 }
 

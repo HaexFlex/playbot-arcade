@@ -1,0 +1,116 @@
+// Inselkronik v1.1 - teilbare URL-Permalinks (#tab=...&topo=...&seed=...&rot=...&layer=...)
+// Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
+// Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
+
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare"];
+export const PERMALINK_TOPOS = ["continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
+export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
+export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
+export const SEED_MIN = 1;
+export const SEED_MAX = 999999;
+
+function parseSeed(v) {
+  if (v === undefined || v === null || !/^\d{1,7}$/.test(String(v))) return null;
+  const n = parseInt(v, 10);
+  return n >= SEED_MIN && n <= SEED_MAX ? n : null;
+}
+
+function parseRot(v) {
+  if (v === undefined || v === null) return null;
+  const s = String(v).replace(/\u00b0/g, "").trim();
+  if (/^[0-3]$/.test(s)) return parseInt(s, 10);
+  if (s === "90") return 1;
+  if (s === "180") return 2;
+  if (s === "270") return 3;
+  return null;
+}
+
+function parseSlot(v) {
+  if (v === undefined || v === null || !/^[0-3]$/.test(String(v))) return null;
+  return parseInt(v, 10);
+}
+
+function parseAxes(v) {
+  if (typeof v !== "string") return null;
+  const parts = v.split(",");
+  if (parts.length !== 7) return null;
+  const out = [];
+  for (const p of parts) {
+    if (!/^\d(\.\d+)?$/.test(p.trim())) return null;
+    const x = Number(p.trim());
+    if (!(x >= 0 && x <= 1)) return null;
+    out.push(Math.round(x * 100) / 100);
+  }
+  return out;
+}
+
+function pick(v, list) {
+  return list.includes(v) ? v : null;
+}
+
+/**
+ * Liest einen Hash ("#a=1&b=2"), einen Query-String ("?a=1") oder location-artige Strings.
+ * Liefert ein Objekt nur mit den gueltig erkannten Feldern.
+ */
+export function decodePermalink(raw) {
+  const out = {};
+  if (typeof raw !== "string") return out;
+  let s = raw.trim();
+  const hi = s.indexOf("#");
+  if (hi >= 0) s = s.slice(hi + 1);
+  else {
+    const qi = s.indexOf("?");
+    if (qi >= 0) s = s.slice(qi + 1);
+    else if (/^https?:/i.test(s)) s = "";
+  }
+  if (!s) return out;
+  let params;
+  try { params = new URLSearchParams(s); } catch (_e) { return out; }
+  const g = (k) => (params.has(k) ? params.get(k) : undefined);
+
+  const tab = pick(g("tab"), PERMALINK_TABS); if (tab) out.tab = tab;
+  const topo = pick(g("topo"), PERMALINK_TOPOS); if (topo) out.topo = topo;
+  const seed = parseSeed(g("seed")); if (seed !== null) out.seed = seed;
+  const rot = parseRot(g("rot")); if (rot !== null) out.rot = rot;
+  const layer = pick(g("layer"), PERMALINK_LAYERS); if (layer) out.layer = layer;
+
+  const cmode = pick(g("cmode"), PERMALINK_CMODES); if (cmode) out.cmode = cmode;
+  const topoA = pick(g("topoA"), PERMALINK_TOPOS); if (topoA) out.topoA = topoA;
+  const topoB = pick(g("topoB"), PERMALINK_TOPOS); if (topoB) out.topoB = topoB;
+  const rotA = parseRot(g("rotA")); if (rotA !== null) out.rotA = rotA;
+  const rotB = parseRot(g("rotB")); if (rotB !== null) out.rotB = rotB;
+  const cseed = parseSeed(g("cseed")); if (cseed !== null) out.cseed = cseed;
+
+  const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
+  const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
+  if (g("custom") === "1") out.custom = true;
+  return out;
+}
+
+/** Baut den Hash inklusive fuehrendem "#". */
+export function encodePermalink(state) {
+  const st = state || {};
+  const parts = [];
+  const add = (k, v) => { if (v !== undefined && v !== null && v !== "") parts.push(k + "=" + v); };
+  const tab = pick(st.tab, PERMALINK_TABS) || "live";
+  add("tab", tab);
+  add("topo", pick(st.topo, PERMALINK_TOPOS) || "continent");
+  add("seed", parseSeed(st.seed) ?? 2026);
+  add("rot", parseRot(st.rot) ?? 0);
+  add("layer", pick(st.layer, PERMALINK_LAYERS) || "ideology");
+  if (tab === "compare") {
+    add("cmode", pick(st.cmode, PERMALINK_CMODES) || "topology");
+    if (st.topoA !== undefined) add("topoA", pick(st.topoA, PERMALINK_TOPOS));
+    add("topoB", pick(st.topoB, PERMALINK_TOPOS) || "twin_islands");
+    if (st.rotA !== undefined) add("rotA", parseRot(st.rotA));
+    add("rotB", parseRot(st.rotB) ?? 2);
+    add("cseed", parseSeed(st.cseed) ?? 2026);
+  }
+  const ax = Array.isArray(st.ax) && st.ax.length === 7 ? st.ax : null;
+  if (ax) {
+    add("slot", parseSlot(st.slot) ?? 0);
+    add("ax", ax.map((x) => Math.max(0, Math.min(1, Number(x) || 0)).toFixed(2)).join(","));
+    if (st.custom) add("custom", "1");
+  }
+  return "#" + parts.join("&");
+}

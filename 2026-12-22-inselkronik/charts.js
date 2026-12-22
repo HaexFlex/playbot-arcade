@@ -531,3 +531,97 @@ export function drawHeatmap4x4(canvas, grid, rowLabels, colLabels, opts = {}) {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// v1.1 Vergleich: Divergenz-Zeitleiste  dA_i(t) = A_{B,i}(t) - A_{A,i}(t) in Prozentpunkten
+// diffA/diffB: Arrays [nKeyframes][4] mit Flaechenanteilen 0..1. Liefert die Plot-Geometrie
+// (fuer Klick-/Zieh-Scrubbing) zurueck.
+// ---------------------------------------------------------------------------
+export function drawDivergenceChart(canvas, years, diffA, diffB, currentIdx, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const pad = { l: w < 420 ? 46 : 54, r: 12, t: 12, b: 24 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+  const geom = { padL: pad.l, plotW: pw, w, h };
+  canvas.__diffGeom = geom;
+  const n = years && years.length ? years.length : 0;
+  if (!n || !diffA || !diffB) return geom;
+
+  const deltas = [];
+  let maxAbs = 0;
+  for (let L = 0; L < 4; L++) {
+    const arr = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      arr[k] = ((diffB[k]?.[L] || 0) - (diffA[k]?.[L] || 0)) * 100;
+      if (Math.abs(arr[k]) > maxAbs) maxAbs = Math.abs(arr[k]);
+    }
+    deltas.push(arr);
+  }
+  // Symmetrische Y-Achse, Schrittweite 5 / 10 / 20 / 25 Pp.
+  const steps = [5, 10, 20, 25, 50];
+  let step = steps[steps.length - 1];
+  for (const s of steps) { if (maxAbs <= 2 * s) { step = s; break; } }
+  const yMax = Math.max(step, Math.ceil(maxAbs / step) * step);
+  const yOf = (v) => pad.t + (1 - (v + yMax) / (2 * yMax)) * ph;
+  const xOf = (k) => pad.l + (n > 1 ? k / (n - 1) : 0) * pw;
+
+  // Grid + Y-Achse (Prozentpunkte, de-CH mit Dezimalkomma und U+2212)
+  ctx.font = "10.5px ui-monospace, monospace";
+  ctx.textAlign = "right";
+  for (let v = -yMax; v <= yMax + 1e-9; v += step) {
+    const y = yOf(v);
+    const zero = Math.abs(v) < 1e-9;
+    ctx.strokeStyle = zero ? "rgba(255, 248, 231, 0.55)" : "rgba(255,255,255,0.10)";
+    ctx.lineWidth = zero ? 1.4 : 1;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke();
+    ctx.fillStyle = zero ? "#f8ecd2" : "#98abc0";
+    const label = zero ? "0" : (v > 0 ? "+" : "") + fmtNum(v, 0);
+    ctx.fillText(label + (opts.ppUnit ? " " + opts.ppUnit : ""), pad.l - 5, y + 3);
+  }
+  ctx.fillStyle = "#98abc0";
+  ctx.textAlign = "center";
+  const xStep = w < 420 ? 2500 : 1000;
+  for (let yr = 0; yr <= 5000; yr += xStep) {
+    const x = pad.l + (yr / 5000) * pw;
+    ctx.fillText(String(yr), x, h - 6);
+  }
+
+  // Linien
+  for (let L = 0; L < 4; L++) {
+    ctx.save();
+    ctx.strokeStyle = LINEAGE_META[L].color;
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const x = xOf(k), y = yOf(deltas[L][k]);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Jahres-Cursor
+  const ci = Math.max(0, Math.min(n - 1, currentIdx | 0));
+  const px = xOf(ci);
+  ctx.strokeStyle = "#fff8e7";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, pad.t + ph); ctx.stroke();
+  ctx.fillStyle = "#fff8e7";
+  ctx.beginPath(); ctx.arc(px, pad.t + 5, 4.5, 0, Math.PI * 2); ctx.fill();
+  for (let L = 0; L < 4; L++) {
+    ctx.beginPath(); ctx.arc(px, yOf(deltas[L][ci]), 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = LINEAGE_META[L].light; ctx.fill();
+  }
+  return geom;
+}
+
+/** Keyframe-Index aus einer Client-X-Position auf der Divergenz-Zeitleiste. */
+export function divergenceIndexAt(canvas, clientX, n) {
+  const g = canvas.__diffGeom;
+  const rect = canvas.getBoundingClientRect();
+  if (!g || !rect.width || n < 2) return 0;
+  const x = (clientX - rect.left) * (g.w / rect.width);
+  const f = (x - g.padL) / g.plotW;
+  return Math.max(0, Math.min(n - 1, Math.round(f * (n - 1))));
+}
