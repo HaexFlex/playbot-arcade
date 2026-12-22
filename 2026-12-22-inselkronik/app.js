@@ -25,6 +25,7 @@ import { createEvolution } from "./evolution.js";
 import { createPhases } from "./phases.js";
 import { createPareto } from "./pareto.js";
 import { createResilience } from "./resilience.js";
+import { createInvasion } from "./invasion.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -255,6 +256,7 @@ function applyI18n() {
   if (phases) phases.onLangChange();
   if (pareto) pareto.onLangChange();
   if (resilience) resilience.onLangChange();
+  if (invasion) invasion.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -265,6 +267,7 @@ let evolution = null;
 let phases = null;
 let pareto = null;
 let resilience = null;
+let invasion = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -1187,6 +1190,7 @@ function switchTab(tab) {
   if (tab === "phases" && phases) phases.onShow();
   if (tab === "pareto" && pareto) pareto.onShow();
   if (tab === "resilience" && resilience) resilience.onShow();
+  if (tab === "invasion" && invasion) invasion.onShow();
 }
 
 function bindCompareEvents() {
@@ -1315,6 +1319,12 @@ function currentPermalinkState() {
     }
     st.custom = !!customOverride;
   }
+  // v2.6 Tab 13: PIP-Achse, Tempo und Audit-Ziel mitschicken
+  if (tab === "invasion" && invasion && invasion._state) {
+    st.ivaxis = invasion._state.pipAxis;
+    st.ivmode = invasion._state.preset;
+    st.ivtarget = invasion._state.auditTarget;
+  }
   // v1.2: eigene Insel mitschicken, wenn sie in der Live-Sim aktiv ist oder die Formerei offen ist
   if (customLive && (st.topo === "custom" || tab === "sculptor")) st.ci = customLive.encoded;
   else if (tab === "sculptor" && sculptor) st.ci = sculptor.getEncoded();
@@ -1383,6 +1393,8 @@ function applyPermalink(p) {
   cmp.rotB = p.rotB !== undefined ? p.rotB : 2;
   cmp.layer = p.layer || "ideology";
   cmp.dirty = true;
+  // v2.6 Tab 13: ivaxis / ivmode / ivtarget vor dem Tab-Wechsel uebernehmen
+  if (invasion && invasion.applyPermalink && (p.ivaxis || p.ivmode || p.ivtarget)) invasion.applyPermalink(p);
   switchTab(p.tab || "live");
 }
 
@@ -1613,6 +1625,7 @@ function bindEvents() {
     else if (active === "phases" && phases) phases.onResize();
     else if (active === "pareto" && pareto) pareto.onResize();
     else if (active === "resilience" && resilience) resilience.onResize();
+    else if (active === "invasion" && invasion) invasion.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1721,6 +1734,22 @@ async function init() {
   });
   resilience.init();
 
+  invasion = createInvasion({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    fmtSigned,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    getIslandByTopo: (topo) => getIsland(topo === "custom" && !customLive ? "continent" : topo),
+    getAppTopo: () => $("topoSelect").value,
+    getAppSeed: () => Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+    getLabVec: () => labVec.slice(),
+    loadInLab: loadVectorIntoLab,
+  });
+  invasion.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1733,6 +1762,7 @@ async function init() {
   if ((permalink.tab || "live") === "phases" && phases) phases.onShow();
   if ((permalink.tab || "live") === "pareto" && pareto) pareto.onShow();
   if ((permalink.tab || "live") === "resilience" && resilience) resilience.onShow();
+  if ((permalink.tab || "live") === "invasion" && invasion) invasion.onShow();
   requestAnimationFrame(tickLoop);
 }
 

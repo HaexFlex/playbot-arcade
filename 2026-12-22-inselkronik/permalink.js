@@ -2,10 +2,13 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion"];
 export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
+export const PERMALINK_IV_AXES = ["tax", "coll", "cent", "open", "mil", "trad", "exp"];
+export const PERMALINK_IV_MODES = ["fast", "deep"];
+export const PERMALINK_IV_TARGETS = ["market_republic", "feudal_monarchy", "planned_collective", "free_communes", "workshop"];
 export const SEED_MIN = 1;
 export const SEED_MAX = 999999;
 
@@ -85,6 +88,11 @@ export function decodePermalink(raw) {
   const rotB = parseRot(g("rotB")); if (rotB !== null) out.rotB = rotB;
   const cseed = parseSeed(g("cseed")); if (cseed !== null) out.cseed = cseed;
 
+  // v2.6 Tab 13 Invasion & ESS: ivaxis (PIP-Achse), ivmode (fast|deep), ivtarget (Audit-Ziel)
+  const ivaxis = pick(g("ivaxis"), PERMALINK_IV_AXES); if (ivaxis) out.ivaxis = ivaxis;
+  const ivmode = pick(g("ivmode"), PERMALINK_IV_MODES); if (ivmode) out.ivmode = ivmode;
+  const ivtarget = pick(g("ivtarget"), PERMALINK_IV_TARGETS); if (ivtarget) out.ivtarget = ivtarget;
+
   const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
   const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
   if (g("custom") === "1") out.custom = true;
@@ -107,6 +115,11 @@ export function encodePermalink(state) {
   add("seed", parseSeed(st.seed) ?? 2026);
   add("rot", parseRot(st.rot) ?? 0);
   add("layer", pick(st.layer, PERMALINK_LAYERS) || "ideology");
+  if (tab === "invasion") {
+    if (st.ivaxis !== undefined && pick(st.ivaxis, PERMALINK_IV_AXES) && st.ivaxis !== "tax") add("ivaxis", st.ivaxis);
+    if (st.ivmode === "deep") add("ivmode", "deep");
+    if (st.ivtarget !== undefined && pick(st.ivtarget, PERMALINK_IV_TARGETS) && st.ivtarget !== "market_republic") add("ivtarget", st.ivtarget);
+  }
   if (tab === "compare") {
     add("cmode", pick(st.cmode, PERMALINK_CMODES) || "topology");
     if (st.topoA !== undefined) add("topoA", pick(st.topoA, PERMALINK_TOPOS));
