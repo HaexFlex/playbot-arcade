@@ -21,6 +21,7 @@ import { InselAudio } from "./audio.js";
 import { buildCustomIsland, decodeCustomIsland } from "./sim/custom_island.mjs";
 import { createSculptor } from "./sculptor.js";
 import { createCounterfactual } from "./counterfactual.js";
+import { createEvolution } from "./evolution.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -247,12 +248,14 @@ function applyI18n() {
   if (cOpt) cOpt.textContent = t.topologies.custom;
   if (sculptor) sculptor.onLangChange();
   if (counterfactual) counterfactual.onLangChange();
+  if (evolution) evolution.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
 let customLive = null;
 let sculptor = null;
 let counterfactual = null;
+let evolution = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -325,6 +328,7 @@ function runLiveSim() {
   mapRenderer.setIsland(currentIsland);
   updateCustomBadge();
   if (counterfactual) counterfactual.onCustomIslandUpdated();
+  if (evolution) evolution.onCustomIslandUpdated();
 
   const factions = buildFactions(currentIsland, rotation);
   currentFactions = factions;
@@ -657,6 +661,7 @@ function tickLoop(ts) {
     lastFrameTs = 0;
   }
   tickCompare(ts);
+  if (evolution) evolution.tick(Math.min(0.12, lastFrameTs ? (ts - lastFrameTs) / 1000 : 0.016));
   if (counterfactual) counterfactual.tick(Math.min(0.12, lastFrameTs ? (ts - lastFrameTs) / 1000 : 0.016));
   requestAnimationFrame(tickLoop);
 }
@@ -1138,8 +1143,10 @@ function switchTab(tab) {
   else if (tab === "compare") renderCompareTab(true);
   else renderActiveSciTab();
   if (tab !== "counterfactual" && counterfactual) counterfactual.stopPlayback();
+  if (tab !== "evolution" && evolution) evolution.stopPlayback();
   if (tab === "sculptor" && sculptor) sculptor.onShow();
   if (tab === "counterfactual" && counterfactual) counterfactual.onShow();
+  if (tab === "evolution" && evolution) evolution.onShow();
 }
 
 function bindCompareEvents() {
@@ -1562,6 +1569,7 @@ function bindEvents() {
     if (active === "live") renderLiveFrame();
     else if (active === "compare") renderCompareFrame();
     else if (active === "counterfactual" && counterfactual) counterfactual.onResize();
+    else if (active === "evolution" && evolution) evolution.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1608,6 +1616,22 @@ async function init() {
   });
   counterfactual.init();
 
+  evolution = createEvolution({
+    T,
+    getLang: () => lang,
+    fmtNum,
+    fmtPct,
+    fmtSigned,
+    fmtInt,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+    getIslandByTopo: (topo) => getIsland(topo === "custom" && !customLive ? "continent" : topo),
+    hasCustomIsland: () => !!customLive,
+    getAppTopo: () => $("topoSelect").value,
+    getAppSeed: () => Math.max(1, parseInt($("seedInput").value, 10) || 2026),
+  });
+  evolution.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1615,6 +1639,7 @@ async function init() {
   runLiveSim();
   if ((permalink.tab || "live") === "compare") renderCompareTab(true);
   if ((permalink.tab || "live") === "counterfactual" && counterfactual) counterfactual.onShow();
+  if ((permalink.tab || "live") === "evolution" && evolution) evolution.onShow();
   requestAnimationFrame(tickLoop);
 }
 
