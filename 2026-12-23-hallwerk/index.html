@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hallwerk — 2D-FDTD Raumakustik-Labor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="back-link" href="../index.html" data-i18n="backArcade">← Arcade</a>
+      <div class="brand">
+        <h1 data-i18n="title">Hallwerk</h1>
+        <p data-i18n="subtitle">2D-FDTD-Raumakustik- &amp; Impulsantwort-Labor</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="langDe" data-lang="de">DE</button>
+        <button type="button" id="langEn" data-lang="en">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="honesty-banner" role="note">
+    <span class="honesty-badge" data-i18n="honestyBadge">2D-Querschnittsmodell</span>
+    <span data-i18n="honestyText">Reale 2D-Wellengleichung (Zylinderwellen 1/√r, 2D-Modendichte, lokal reagierende Impedanz). Keine 3D-Normmessung.</span>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Column: Floorplan Editor & Wavefield Canvas -->
+    <section class="card" aria-label="2D FDTD Simulator">
+      <div class="controls-row">
+        <div class="field" style="flex: 1 1 200px;">
+          <label for="presetSelect" data-i18n="presetLabel">Raum-Preset</label>
+          <select id="presetSelect"></select>
+        </div>
+        <div class="field" style="flex: 1 1 170px;">
+          <label for="listenerSelect" data-i18n="listenerLabel">Hörposition</label>
+          <select id="listenerSelect"></select>
+        </div>
+        <div class="field" style="flex: 0 1 110px;">
+          <label for="durSelect" data-i18n="durLabel">RIR-Dauer</label>
+          <select id="durSelect">
+            <option value="0.06">0,06 s</option>
+            <option value="0.4">0,40 s</option>
+            <option value="0.8">0,80 s</option>
+            <option value="1.2" selected>1,20 s</option>
+            <option value="1.4">1,40 s</option>
+          </select>
+        </div>
+      </div>
+
+      <p class="preset-sub" id="presetSub"></p>
+
+      <div class="mode-pills" role="group" aria-label="Visualization mode">
+        <button type="button" class="pill active" data-mode="wave" data-i18n="modeWave">Wellenfeld</button>
+        <button type="button" class="pill" data-mode="energy" data-i18n="modeEnergy">Schallenergie</button>
+        <button type="button" class="pill" data-mode="rays" data-i18n="modeRays">Strahlen vs. Welle</button>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="simCanvas" width="800" height="500"></canvas>
+      </div>
+
+      <div class="canvas-footer">
+        <div class="legend-chips">
+          <span><i class="dot dot-s"></i><span data-i18n="sourceLegend">S = Quelle</span></span>
+          <span><i class="dot dot-r"></i><span data-i18n="receiverLegend">R = Hörer</span></span>
+          <span id="gridMeta"></span>
+        </div>
+        <span data-i18n="canvasHint">Tipp: S oder R ziehen, oder Material wählen und direkt in den Grundriss malen.</span>
+      </div>
+
+      <div class="tool-pills" style="margin-top: 10px;" role="group" aria-label="Editor tools">
+        <button type="button" class="pill active" data-tool="move" data-i18n="toolMove">S / R ziehen</button>
+        <button type="button" class="pill" data-tool="stone"><i class="swatch" style="background:#7c8ba1"></i><span data-i18n="toolStone">Stein (α=0,08)</span></button>
+        <button type="button" class="pill" data-tool="wood"><i class="swatch" style="background:#9a6b3e"></i><span data-i18n="toolWood">Holz (α=0,18)</span></button>
+        <button type="button" class="pill" data-tool="velvet"><i class="swatch" style="background:#7e3f6b"></i><span data-i18n="toolVelvet">Samt (α=0,55)</span></button>
+        <button type="button" class="pill" data-tool="pillar"><i class="swatch" style="background:#cbd5e1"></i><span data-i18n="toolPillar">Säule (starr)</span></button>
+        <button type="button" class="pill" data-tool="air"><i class="swatch" style="background:#060910"></i><span data-i18n="toolAir">Luft (radieren)</span></button>
+      </div>
+
+      <div class="action-bar">
+        <button type="button" class="btn btn-amber" id="btnPulse" data-i18n="btnPulse">Welle starten</button>
+        <button type="button" class="btn" id="btnReset" data-i18n="btnReset">Neu starten</button>
+        <button type="button" class="btn" id="btnUndo" data-i18n="btnUndo" disabled>Rückgängig</button>
+        <button type="button" class="btn btn-primary" id="btnComputeRir" data-i18n="btnComputeRir">RIR &amp; ISO 3382 berechnen</button>
+        <button type="button" class="btn btn-danger" id="btnCancel" data-i18n="btnCancel" style="display:none;">Abbrechen</button>
+      </div>
+
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
+      <div class="status-line" id="statusLine"></div>
+    </section>
+
+    <!-- Right Column: Schroeder/ISO 3382, Spectrum/Rays, Audio -->
+    <section class="card" aria-label="Analysis and Audio">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" role="tab" data-tab="metrics" data-i18n="tabMetrics">Schroeder &amp; ISO 3382</button>
+        <button type="button" class="tab-btn" role="tab" data-tab="spectrum" data-i18n="tabSpectrum">Spektrum &amp; Strahlen</button>
+        <button type="button" class="tab-btn" role="tab" data-tab="audio" data-i18n="tabAudio">Hörprobe (Faltung)</button>
+        <button type="button" class="tab-btn" role="tab" data-tab="modes" data-i18n="tabModes">Moden-Atlas</button>
+        <button type="button" class="tab-btn" role="tab" data-tab="inverse" data-i18n="tabInverse">Inverses Design</button>
+      </div>
+
+      <!-- Tab 1: Schroeder & ISO 3382 -->
+      <div class="tab-panel active" id="tab-metrics">
+        <h2 class="section-title" data-i18n="schroederTitle">Schroeder-Abfallkurve &amp; 2D-ISO-3382</h2>
+        <p class="section-note" data-i18n="schroederNote">2D-Querschnittswerte (Zylinderwellen). Vergleich mit 2D-Sabine/Eyring aus aktiver Raumfläche &amp; Umfang.</p>
+
+        <div class="ab-bar" id="abBar">
+          <button type="button" class="btn btn-sm" id="btnSaveRefA" data-i18n="abSaveRefA" disabled>Als Referenz A merken</button>
+          <span class="ab-badge" id="abRefBadge" style="display:none;"></span>
+          <button type="button" class="btn btn-sm" id="btnClearRefA" data-i18n="abClearRefA" style="display:none;">A löschen</button>
+        </div>
+
+        <div class="plot-box">
+          <canvas id="schroederCanvas" width="520" height="200"></canvas>
+        </div>
+
+        <div class="metrics-grid" id="metricsGrid"></div>
+
+        <h3 class="section-title" style="font-size:0.84rem;" data-i18n="rirWaveTitle">Impulsantwort p(t) am Hörer R</h3>
+        <div class="plot-box">
+          <canvas id="rirCanvas" width="520" height="110"></canvas>
+        </div>
+      </div>
+
+      <!-- Tab 2: Spectrum & Ray vs Wave -->
+      <div class="tab-panel" id="tab-spectrum">
+        <h2 class="section-title" data-i18n="fftTitle">Frequenzgang |P(f)| am Hörer R</h2>
+        <div class="plot-box">
+          <canvas id="fftCanvas" width="520" height="200"></canvas>
+        </div>
+
+        <h2 class="section-title" style="margin-top:12px;" data-i18n="rayVsWaveTitle">2D-Strahlen vs. 2D-Welle (verifizierte Referenzdaten)</h2>
+        <div class="ref-list" id="rayRefList"></div>
+      </div>
+
+      <!-- Tab 3: Convolution Audio -->
+      <div class="tab-panel" id="tab-audio">
+        <h2 class="section-title" data-i18n="audioTitle">Echtzeit-Faltungshall (Web Audio)</h2>
+        <p class="section-note" data-i18n="audioHint">Standardmässig stumm. Ton erst nach Klick auf «Ton aktivieren».</p>
+
+        <div class="audio-gate-box">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between;">
+            <button type="button" class="btn btn-amber" id="btnAudioMute" data-i18n="audioMuted">Stumm — Ton aktivieren</button>
+            <button type="button" class="btn" id="btnAudioStop" data-i18n="audioStop">Stopp</button>
+          </div>
+          <div class="status-line" id="audioIrStatus" style="margin-top:8px;"></div>
+          <div class="ab-audio-row" id="abAudioRow" style="display:none;">
+            <span class="ab-audio-label" data-i18n="abAudioLabel">A/B-Hörvergleich:</span>
+            <button type="button" class="pill" id="btnAudioSlotA" data-i18n="abSlotA">A: Referenz</button>
+            <button type="button" class="pill active" id="btnAudioSlotB" data-i18n="abSlotB">B: Aktuell</button>
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <label for="wetSlider" data-i18n="audioMixLabel">Trocken / Hall</label>
+          <input type="range" id="wetSlider" min="0" max="100" value="75">
+          <span id="wetVal">75 %</span>
+        </div>
+        <div class="mode-pills" style="margin-bottom:8px;">
+          <button type="button" class="pill" id="btnMixDry" data-i18n="audioBtnDry">Trocken (0 %)</button>
+          <button type="button" class="pill active" id="btnMixBal" data-i18n="audioBtnBal">Mix (75 %)</button>
+          <button type="button" class="pill" id="btnMixWet" data-i18n="audioBtnWet">Nur Hall (100 %)</button>
+        </div>
+
+        <div class="slider-row">
+          <label for="volSlider" data-i18n="audioVolLabel">Lautstärke</label>
+          <input type="range" id="volSlider" min="0" max="100" value="80">
+          <span id="volVal">80 %</span>
+        </div>
+
+        <div class="audio-sources" id="audioSources"></div>
+      </div>
+
+      <!-- Tab 4: 2D Eigenmode Atlas -->
+      <div class="tab-panel" id="tab-modes">
+        <h2 class="section-title" data-i18n="modesTitle">2D-Eigenmoden-Atlas |P(x, y; f)|</h2>
+        <p class="section-note" data-i18n="modesNote">12 vorab berechnete 2D-Raummoden pro Preset (FDTD-Multi-Sonden-FFT). Dunkel = Knotenlinie, Gold = Druckbauch.</p>
+
+        <div class="plot-box">
+          <canvas id="modeCanvas" width="520" height="325"></canvas>
+        </div>
+
+        <div class="mode-info-bar" id="modeInfoBar"></div>
+        <div class="mode-chips" id="modeChips" role="group" aria-label="Room eigenmodes"></div>
+
+        <h3 class="section-title" style="font-size:0.84rem; margin-top:12px;" data-i18n="atlasSabineTitle">2D-Sabine / Eyring vs. 2D-FDTD (Median über Hörpositionen)</h3>
+        <div class="metrics-grid" id="atlasSabineBox"></div>
+
+        <h3 class="section-title" style="font-size:0.84rem; margin-top:12px;" data-i18n="atlasListenersTitle">2D-ISO-3382 nach Hörposition (Klick setzt Hörer R)</h3>
+        <div class="atlas-table-wrap">
+          <table class="atlas-table" id="atlasListenersTable"></table>
+        </div>
+      </div>
+      <!-- Tab 5: Inverse Acoustics Design (Phase 2) -->
+      <div class="tab-panel" id="tab-inverse">
+        <h2 class="section-title" data-i18n="invTitle">Inverses Akustik-Design (Phase 2)</h2>
+        <p class="section-note" data-i18n="invNote">Deterministische 2D-FDTD-Formoptimierung mit Anti-Artefakt-Prüfung auf doppelter Auflösung (dx/2 = 0,04 m) und doppeltem PML.</p>
+
+        <div class="mode-pills" id="invProblemToggle" role="group" aria-label="Inverse design problem">
+          <button type="button" class="pill active" id="btnInvProbSeat" data-inv-prob="seat_uniformity" data-i18n="invProbSeat">1 · Sitzplatz-Gleichmässigkeit</button>
+          <button type="button" class="pill" id="btnInvProbQuiet" data-inv-prob="quiet_zone" data-i18n="invProbQuiet">2 · Ruhezone-Schallschirm</button>
+        </div>
+
+        <div class="plot-box">
+          <canvas id="inverseGeoCanvas" width="520" height="300"></canvas>
+        </div>
+
+        <div class="inv-actions">
+          <button type="button" class="btn btn-sm" id="btnInvLoadBase" data-i18n="invLoadBase">Vorher ins Labor laden</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnInvLoadOpt" data-i18n="invLoadOpt">Nachher ins Labor laden</button>
+        </div>
+
+        <h3 class="section-title" style="font-size:0.84rem; margin-top:10px;" data-i18n="invKpiTitle">Kennzahlen &amp; Anti-Artefakt-Nachweis</h3>
+        <div class="metrics-grid inv-kpis" id="inverseKpis"></div>
+        <div class="inv-proof-box" id="inverseProof"></div>
+
+        <h3 class="section-title" style="font-size:0.84rem; margin-top:12px;" data-i18n="invTraceTitle">Optimierungsverlauf (deterministische Läufe)</h3>
+        <div class="plot-box">
+          <canvas id="inverseTraceCanvas" width="520" height="150"></canvas>
+        </div>
+
+        <h3 class="section-title" style="font-size:0.84rem; margin-top:12px;" id="inverseTableTitle"></h3>
+        <div class="atlas-table-wrap">
+          <table class="atlas-table inv-table" id="inverseTable"></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
