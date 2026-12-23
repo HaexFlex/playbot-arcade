@@ -13,6 +13,7 @@ import { loadModeAtlas, drawModeMap } from "./mode_atlas.mjs";
 import { createUndoStack, createAbSnapshot, computeMetricDeltas, formatDelta } from "./ab_compare.mjs";
 import { loadInverseDesign, buildInverseLabGrid, drawInverseGeometry, drawOptimizationTrace, fmtVal, fmtSigned } from "./inverse_design.mjs";
 import { parsePermalinkHash, buildPermalinkHash, buildRirWavExport, buildIso3382Report, buildExportFilename } from "./export_permalink.mjs";
+import { LAYER_META, sampleFieldCell, renderFieldMapCanvas, renderFieldColorbar, renderPolarDirectivityCanvas } from "./field_view.mjs";
 
 const C_SOUND = 343.0;
 
@@ -48,6 +49,17 @@ let refSnapshotA = null;
 let statusState = { kind: "key", key: "statusReady" };
 let activeAudioSlot = "B";
 let activeTab = "metrics";
+// Phase 5b: Tab 6 — Spatial Field Map & Phased-Array Beamforming
+let fieldSourceMode = "single"; // "single" | "array"
+let fieldLayer = "spl"; // "spl" | "c80" | "d50"
+let fieldArrElements = 7;
+let fieldArrAxis = 0;
+let fieldArrWindow = "uniform"; // "uniform" | "hann"
+let fieldSteerDeg = 0;
+let fieldResult = null;
+let fieldStale = false;
+let fieldBusy = false;
+let fieldHoverCell = null;
 let copyLinkFeedback = false;
 let copyLinkTimer = null;
 const undoStack = createUndoStack(20);
@@ -158,6 +170,7 @@ function applyLanguage() {
   renderPlots();
   renderModeAtlas();
   renderInverseDesign();
+  renderFieldTab();
   renderStatus();
   renderAbUi();
   if (btnCopyLink) btnCopyLink.textContent = t(copyLinkFeedback ? "btnCopyLinkDone" : "btnCopyLink");
@@ -223,6 +236,8 @@ function loadPreset(presetId) {
   currentPmlWidth = preset.pmlWidth || 0;
   currentF0 = preset.f0 || 300.0;
   currentCustomScene = null;
+  if (fieldResult) fieldStale = true;
+  fieldHoverCell = null;
   if (currentListeners.length > 0) {
     currentReceiver = { x: currentListeners[0].x, y: currentListeners[0].y };
   } else {
@@ -252,6 +267,7 @@ function loadPreset(presetId) {
   renderMetrics();
   renderPlots();
   renderModeAtlas();
+  renderFieldTab();
   renderAbUi();
   updateAudioIrStatus();
   setStatus({ kind: "key", key: "statusReady" });
@@ -302,6 +318,10 @@ function formatStatus(st) {
         fmtNum(st.durationS, 2, lang) + " s · " + fmtNum(st.sizeKb, 1, lang) + " KB";
     case "exportJson":
       return t("statusExportJson") + " · " + fmtNum(st.sizeKb, 1, lang) + " KB";
+    case "fieldProgress":
+      return t("fieldComputing") + " " + st.pct + " %";
+    case "fieldDone":
+      return t("fieldStatusDone") + " · " + fmtNum(st.elapsedMs / 1000, 2, lang) + " s · " + st.validAirCells + " " + t("fieldStatusCells");
     case "error":
       return t("statusError") + ": " + st.message;
     default:
@@ -698,6 +718,11 @@ function paintAt(gx, gy) {
     }
   }
   liveStepCount = 0;
+  if (fieldResult && !fieldStale) {
+    fieldStale = true;
+    fieldHoverCell = null;
+    renderFieldTab();
+  }
   drawFloorplan();
 }
 
@@ -729,6 +754,11 @@ simCanvas.addEventListener("pointermove", (ev) => {
     if (currentGrid.mat[pt.y * currentGrid.nx + pt.x] === MAT_AIR) {
       currentSource = pt;
       liveStepCount = 0;
+      if (fieldResult && !fieldStale) {
+        fieldStale = true;
+        fieldHoverCell = null;
+        renderFieldTab();
+      }
       drawFloorplan();
     }
   } else if (draggingTarget === "R") {
@@ -1129,6 +1159,7 @@ function selectTab(tab, opts = { syncHash: true }) {
   for (const p of document.querySelectorAll(".tab-panel")) p.classList.toggle("active", p.id === "tab-" + tab);
   if (tab === "metrics" || tab === "spectrum") renderPlots();
   if (tab === "modes") renderModeAtlas();
+  if (tab === "field") renderFieldTab();
   if (opts && opts.syncHash !== false) syncPermalinkHash();
 }
 
@@ -1186,6 +1217,11 @@ function undoEdit() {
     currentReceiver = { x: prev.receiver.x, y: prev.receiver.y };
     liveStepCount = 0;
     lastPressure = null;
+    if (fieldResult && !fieldStale) {
+      fieldStale = true;
+      fieldHoverCell = null;
+      renderFieldTab();
+    }
     drawFloorplan();
   }
   updateUndoBtn();
@@ -1908,8 +1944,11 @@ function loadInverseDesignIntoLab(problemKey, variant) {
   populateListenerSelect();
   updatePresetSub();
   updateGridMeta();
+  if (fieldResult) fieldStale = true;
+  fieldHoverCell = null;
   renderMetrics();
   renderPlots();
+  renderFieldTab();
   renderAbUi();
   updateAudioIrStatus();
   drawFloorplan();
@@ -1940,6 +1979,272 @@ loadInverseDesign("./data/inverse_design.json")
   .catch(() => {
     inverseData = null;
   });
+
+
+// ---- Phase 5b: Tab 6 — 2D Spatial Field Map & Phased-Array Beamforming ----
+const btnComputeField = $("btnComputeField");
+const fieldArrayPanel = $("fieldArrayPanel");
+const fieldArrElementsEl = $("fieldArrElements");
+const fieldArrAxisEl = $("fieldArrAxis");
+const fieldArrWindowEl = $("fieldArrWindow");
+const fieldSteerSlider = $("fieldSteerSlider");
+const fieldSteerVal = $("fieldSteerVal");
+const fieldCanvas = $("fieldCanvas");
+const fieldColorbar = $("fieldColorbar");
+const fieldCbMin = $("fieldCbMin");
+const fieldCbMax = $("fieldCbMax");
+const fieldHoverBar = $("fieldHoverBar");
+const fieldKpis = $("fieldKpis");
+const fieldPolarSection = $("fieldPolarSection");
+const polarCanvas = $("polarCanvas");
+const fieldPolarKpis = $("fieldPolarKpis");
+
+function formatDegSigned(deg) {
+  if (deg > 0) return "+" + deg + "\u00b0";
+  if (deg < 0) return "\u2212" + Math.abs(deg) + "\u00b0";
+  return "0\u00b0";
+}
+
+function updateFieldHoverBar() {
+  if (!fieldHoverBar) return;
+  if (!fieldResult) {
+    fieldHoverBar.textContent = t("fieldEmptyHint");
+    return;
+  }
+  if (fieldHoverCell) {
+    if (!fieldHoverCell.isAir) {
+      fieldHoverBar.textContent =
+        "x=" + fmtNum(fieldHoverCell.xMeters, 2, lang) + " m, y=" + fmtNum(fieldHoverCell.yMeters, 2, lang) + " m — " + t("fieldHoverWall");
+      return;
+    }
+    fieldHoverBar.textContent =
+      "x=" + fmtNum(fieldHoverCell.xMeters, 2, lang) + " m, y=" + fmtNum(fieldHoverCell.yMeters, 2, lang) + " m | " +
+      "Lp " + fmtNum(fieldHoverCell.splDb, 1, lang) + " dB | " +
+      "C80 " + fmtNum(fieldHoverCell.c80Db, 1, lang) + " dB | " +
+      "D50 " + fmtNum(fieldHoverCell.d50Pct, 0, lang) + " %";
+    return;
+  }
+  fieldHoverBar.textContent = fieldStale ? t("fieldStaleHint") : t("fieldHoverHint");
+}
+
+function renderFieldPolar() {
+  if (!polarCanvas) return;
+  const polarFreq = Math.max(300, Math.min(750, currentF0 || 400));
+  const matchesCurrent = Boolean(
+    fieldResult &&
+    fieldResult.polar &&
+    fieldResult.arrayCfg &&
+    fieldResult.arrayCfg.numElements === fieldArrElements &&
+    fieldResult.arrayCfg.steerDeg === fieldSteerDeg &&
+    fieldResult.arrayCfg.window === fieldArrWindow
+  );
+  const polarResult = matchesCurrent ? fieldResult.polar : null;
+  renderPolarDirectivityCanvas(polarCanvas, {
+    numElements: fieldArrElements,
+    spacingMeters: 0.24,
+    steerDeg: fieldSteerDeg,
+    window: fieldArrWindow,
+    freqHz: polarResult ? polarResult.freqHz : polarFreq,
+    polarResult,
+    labelAnalytical: t("fieldPolarAnalytical"),
+    labelFdtd: t("fieldPolarFdtd"),
+  });
+
+  if (fieldPolarKpis) {
+    if (polarResult) {
+      const sllVal = polarResult.maxSidelobeDb == null || !Number.isFinite(polarResult.maxSidelobeDb)
+        ? t("fieldPolarSllNone")
+        : fmtNum(polarResult.maxSidelobeDb, 1, lang) + " dB";
+      fieldPolarKpis.innerHTML =
+        '<div class="metric-card"><div class="metric-label">' + t("fieldPolarPeak") + '</div><div class="metric-value">' + fmtNum(polarResult.measuredPeakDeg, 1, lang) + '°</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldPolarBw") + '</div><div class="metric-value">' + fmtNum(polarResult.beamwidth3dBDeg, 1, lang) + '°</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldPolarSll") + '</div><div class="metric-value">' + sllVal + '</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldPolarCorr") + '</div><div class="metric-value">' + fmtNum(polarResult.correlationR, 3, lang) + '</div></div>';
+    } else {
+      fieldPolarKpis.innerHTML = "";
+    }
+  }
+}
+
+function renderFieldTab() {
+  if (!fieldCanvas) return;
+  const isArr = fieldSourceMode === "array";
+  if (fieldArrayPanel) fieldArrayPanel.style.display = isArr ? "block" : "none";
+  if (fieldPolarSection) fieldPolarSection.style.display = isArr ? "block" : "none";
+  if (fieldSteerVal) fieldSteerVal.textContent = formatDegSigned(fieldSteerDeg);
+  if (btnComputeField) {
+    btnComputeField.disabled = fieldBusy;
+    btnComputeField.textContent = fieldBusy ? t("fieldComputing") : t("fieldComputeBtn");
+  }
+
+  // Update toggle pills
+  for (const b of document.querySelectorAll("[data-field-src]")) {
+    b.classList.toggle("active", b.getAttribute("data-field-src") === fieldSourceMode);
+  }
+  for (const b of document.querySelectorAll("[data-field-layer]")) {
+    b.classList.toggle("active", b.getAttribute("data-field-layer") === fieldLayer);
+  }
+
+  // Colorbar
+  const meta = LAYER_META[fieldLayer] || LAYER_META.spl;
+  renderFieldColorbar(fieldColorbar, fieldLayer);
+  if (fieldCbMin) fieldCbMin.textContent = fmtNum(meta.min, 0, lang) + " " + meta.unit;
+  if (fieldCbMax) fieldCbMax.textContent = (meta.max > 0 && fieldLayer !== "d50" ? "+" : "") + fmtNum(meta.max, 0, lang) + " " + meta.unit;
+
+  // Map canvas
+  if (fieldResult) {
+    const mat = currentGrid && currentGrid.nx === fieldResult.nx && currentGrid.ny === fieldResult.ny ? currentGrid.mat : null;
+    renderFieldMapCanvas(fieldCanvas, fieldResult, {
+      layer: fieldLayer,
+      mat,
+      listener: currentReceiver,
+      arrayCfg: fieldResult.arrayCfg,
+      hoverCell: fieldHoverCell,
+      lang,
+    });
+    const u = fieldResult.uniformity;
+    if (fieldKpis && u) {
+      fieldKpis.innerHTML =
+        '<div class="metric-card"><div class="metric-label">' + t("fieldKpiSplRange") + '</div><div class="metric-value">' + fmtNum(u.spl.rangeP90P10, 1, lang) + ' dB</div><div class="metric-sub">σ = ' + fmtNum(u.spl.std, 1, lang) + ' dB</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldKpiC80Band") + '</div><div class="metric-value">' + fmtNum(u.c80OptimalSharePct, 0, lang) + ' %</div><div class="metric-sub">Med ' + fmtNum(u.c80.median, 1, lang) + ' dB</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldKpiD50Band") + '</div><div class="metric-value">' + fmtNum(u.d50SpeechSharePct, 0, lang) + ' %</div><div class="metric-sub">Med ' + fmtNum(u.d50.median, 0, lang) + ' %</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("fieldKpiGridTime") + '</div><div class="metric-value">' + fmtNum(fieldResult.elapsedMs / 1000, 2, lang) + ' s</div><div class="metric-sub">' + fieldResult.validAirCells + ' · dx=' + fmtNum(fieldResult.dx, 2, lang) + ' m</div></div>';
+    }
+  } else {
+    const ctx = fieldCanvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#0b1120";
+      ctx.fillRect(0, 0, fieldCanvas.width, fieldCanvas.height);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(t("fieldEmptyHint"), fieldCanvas.width * 0.5, fieldCanvas.height * 0.5);
+    }
+    if (fieldKpis) fieldKpis.innerHTML = "";
+  }
+
+  updateFieldHoverBar();
+  if (isArr) renderFieldPolar();
+}
+
+async function computeFieldMap() {
+  if (!currentGrid || fieldBusy) return;
+  stopLive();
+  fieldBusy = true;
+  fieldHoverCell = null;
+  setStatus({ kind: "fieldProgress", pct: 0 });
+  renderFieldTab();
+
+  // Keep field map responsive (0.35 s covers direct + early 80 ms + room decay in 2D)
+  const durationSec = 0.35;
+  const f0 = Math.max(250, Math.min(600, currentF0 || 320));
+  const arrayOpts = fieldSourceMode === "array" ? {
+    numElements: fieldArrElements,
+    spacingMeters: 0.24,
+    steerDeg: fieldSteerDeg,
+    axisAngleDeg: fieldArrAxis,
+    window: fieldArrWindow,
+  } : null;
+
+  try {
+    const job = workerClient.runFieldMap(
+      {
+        spec: serializeGridSpec(),
+        sourceMode: fieldSourceMode,
+        src: currentSource,
+        arrayOpts,
+        durationSec,
+        f0,
+        waveform: "ricker",
+        computePolar: fieldSourceMode === "array",
+      },
+      {
+        onProgress(p) {
+          const pct = Math.min(100, Math.round((p.progress || 0) * 100));
+          setStatus({ kind: "fieldProgress", pct });
+          if (btnComputeField) {
+            btnComputeField.textContent = t("fieldComputing") + " " + pct + " %";
+          }
+        },
+      }
+    );
+    const res = await job.promise;
+    fieldResult = res;
+    fieldStale = false;
+    setStatus({ kind: "fieldDone", elapsedMs: res.elapsedMs, validAirCells: res.validAirCells });
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    if (fieldHoverBar) fieldHoverBar.textContent = "Error: " + msg;
+    setStatus({ kind: "error", message: msg });
+  } finally {
+    fieldBusy = false;
+    renderFieldTab();
+  }
+}
+
+for (const b of document.querySelectorAll("[data-field-src]")) {
+  b.addEventListener("click", () => {
+    fieldSourceMode = b.getAttribute("data-field-src");
+    renderFieldTab();
+  });
+}
+for (const b of document.querySelectorAll("[data-field-layer]")) {
+  b.addEventListener("click", () => {
+    fieldLayer = b.getAttribute("data-field-layer");
+    renderFieldTab();
+  });
+}
+if (btnComputeField) {
+  btnComputeField.addEventListener("click", computeFieldMap);
+}
+if (fieldArrElementsEl) {
+  fieldArrElementsEl.addEventListener("change", () => {
+    fieldArrElements = parseInt(fieldArrElementsEl.value, 10) || 7;
+    renderFieldTab();
+  });
+}
+if (fieldArrAxisEl) {
+  fieldArrAxisEl.addEventListener("change", () => {
+    fieldArrAxis = parseInt(fieldArrAxisEl.value, 10) || 0;
+    renderFieldTab();
+  });
+}
+if (fieldArrWindowEl) {
+  fieldArrWindowEl.addEventListener("change", () => {
+    fieldArrWindow = fieldArrWindowEl.value === "hann" ? "hann" : "uniform";
+    renderFieldTab();
+  });
+}
+if (fieldSteerSlider) {
+  fieldSteerSlider.addEventListener("input", () => {
+    fieldSteerDeg = parseInt(fieldSteerSlider.value, 10) || 0;
+    renderFieldTab();
+  });
+}
+if (fieldCanvas) {
+  const handleFieldPointer = (ev) => {
+    if (!fieldResult || !fieldCanvas._fieldLayout) return;
+    const rect = fieldCanvas.getBoundingClientRect();
+    const cx = ((ev.clientX - rect.left) / rect.width) * fieldCanvas.width;
+    const cy = ((ev.clientY - rect.top) / rect.height) * fieldCanvas.height;
+    const { ox, oy, scale, nx, ny } = fieldCanvas._fieldLayout;
+    const i = Math.floor((cx - ox) / scale);
+    const j = Math.floor((cy - oy) / scale);
+    if (i >= 0 && i < nx && j >= 0 && j < ny) {
+      fieldHoverCell = sampleFieldCell(fieldResult, i, j);
+      renderFieldTab();
+    }
+  };
+  fieldCanvas.addEventListener("mousemove", handleFieldPointer);
+  fieldCanvas.addEventListener("click", handleFieldPointer);
+  fieldCanvas.addEventListener("mouseleave", () => {
+    if (fieldHoverCell) {
+      fieldHoverCell = null;
+      renderFieldTab();
+    }
+  });
+}
 
 window.__HALLWERK__ = {
   getState: () => ({
@@ -1974,6 +2279,16 @@ window.__HALLWERK__ = {
     listenerIndex: currentListenerIdx(),
     permalinkHash: window.location.hash,
     canExport: Boolean(lastRirResult && lastRirResult.rir && lastRirResult.rir.length),
+    hasFieldMap: Boolean(fieldResult),
+    fieldBusy,
+    fieldStale,
+    fieldLayer,
+    fieldSourceMode,
+    fieldSteerDeg,
+    fieldElements: fieldArrElements,
+    fieldWindow: fieldArrWindow,
+    fieldUniformity: fieldResult ? fieldResult.uniformity : null,
+    fieldPolar: fieldResult ? fieldResult.polar : null,
   }),
 };
 

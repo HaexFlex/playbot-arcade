@@ -16,6 +16,11 @@ import {
   sabineEyring2D,
 } from "./sim/iso3382.mjs";
 import { METAMATERIAL_PRESETS } from "./sim/presets_meta.mjs";
+import {
+  computeSpatialFieldMap,
+  buildPhasedArray,
+  measurePolarDirectivity,
+} from "./sim/field_map.mjs";
 
 // Phase 4b: Acoustic metamaterial presets (dx = 0.04 m) and their reference baselines.
 const META_BY_ID = Object.fromEntries(METAMATERIAL_PRESETS.map((p) => [p.id, p]));
@@ -345,6 +350,129 @@ export function createFdtdWorkerHandler(postMsg) {
     );
   }
 
+
+  function handleRunFieldMap(msg) {
+    const {
+      jobId,
+      spec,
+      sourceMode = "single",
+      src,
+      arrayOpts = null,
+      durationSec = 0.40,
+      f0 = 320.0,
+      waveform = "ricker",
+      cycles = 5,
+      computePolar = true,
+    } = msg;
+
+    const t0 = nowMs();
+    const grid = buildGridFromSpec(spec);
+    const { nx, ny, dx } = grid;
+
+    let sourceSpec = { x: Math.round(src.x), y: Math.round(src.y) };
+    let arrayCfg = null;
+
+    if (sourceMode === "array" && arrayOpts) {
+      const built = buildPhasedArray({
+        cx: src.x,
+        cy: src.y,
+        dx,
+        c: grid.c,
+        numElements: arrayOpts.numElements ?? 7,
+        spacingMeters: arrayOpts.spacingMeters ?? 0.24,
+        steerDeg: arrayOpts.steerDeg ?? 0.0,
+        axisAngleDeg: arrayOpts.axisAngleDeg ?? 0.0,
+        window: arrayOpts.window === "hann" ? "hann" : "uniform",
+      });
+      // Keep only elements inside valid interior air cells; fall back to center if all clipped
+      const validEls = built.elements.filter(
+        (el) => el.x >= 1 && el.x < nx - 1 && el.y >= 1 && el.y < ny - 1 && grid.mat[el.y * nx + el.x] === MAT_AIR
+      );
+      if (validEls.length > 0) {
+        const wSum = validEls.reduce((a, e) => a + e.weight, 0) || 1.0;
+        const normEls = validEls.map((e) => ({ ...e, weight: e.weight / wSum }));
+        arrayCfg = { ...built, elements: normEls };
+        sourceSpec = arrayCfg;
+      } else {
+        arrayCfg = built;
+      }
+    }
+
+    const map = computeSpatialFieldMap(grid, sourceSpec, {
+      durationSec,
+      f0,
+      waveform,
+      cycles,
+      onProgress(step, nSteps) {
+        postMsg({
+          type: "field_progress",
+          jobId,
+          step,
+          totalSteps: nSteps,
+          progress: nSteps > 0 ? step / nSteps : 1,
+        });
+      },
+    });
+
+    let polar = null;
+    if (sourceMode === "array" && computePolar && arrayCfg) {
+      const polarFreq = Math.max(300, Math.min(750, f0));
+      const pRes = measurePolarDirectivity({
+        dx: 0.05,
+        freqHz: polarFreq,
+        numElements: arrayCfg.numElements,
+        spacingMeters: arrayCfg.spacingMeters,
+        steerDeg: arrayCfg.steerDeg,
+        window: arrayCfg.window,
+        angleStepDeg: 2,
+      });
+      polar = {
+        freqHz: polarFreq,
+        anglesDeg: pRes.anglesDeg,
+        fdtdNorm: pRes.fdtdNorm,
+        analyticalAmp: pRes.analyticalAmp,
+        measuredPeakDeg: pRes.measuredPeakDeg,
+        beamwidth3dBDeg: pRes.beamwidth3dBDeg,
+        maxSidelobeDb: pRes.sidelobeDb,
+        correlationR: pRes.correlation,
+      };
+    }
+
+    const splDb = new Float32Array(map.splDb);
+    const c80Db = new Float32Array(map.c80Db);
+    const d50Pct = new Float32Array(map.d50Pct);
+    const peakDb = new Float32Array(map.peakDb);
+    const isAir = new Uint8Array(map.isAir);
+
+    postMsg(
+      {
+        type: "field_done",
+        jobId,
+        nx: map.nx,
+        ny: map.ny,
+        dx: map.dx,
+        dt: map.dt,
+        nSteps: map.nSteps,
+        durationSec: map.durationSec,
+        f0: map.f0,
+        waveform: map.waveform,
+        sourceMode,
+        sources: map.sources,
+        arrayCfg,
+        validAirCells: map.validAirCells,
+        uniformity: map.uniformity,
+        polar,
+        elapsedMs: nowMs() - t0,
+        splDb,
+        c80Db,
+        d50Pct,
+        peakDb,
+        isAir,
+      },
+      [splDb.buffer, c80Db.buffer, d50Pct.buffer, peakDb.buffer, isAir.buffer]
+    );
+  }
+
   return function onMessage(msg) {
     try {
       if (!msg || typeof msg.type !== "string") return;
@@ -362,6 +490,8 @@ export function createFdtdWorkerHandler(postMsg) {
         handleInitLive(msg);
       } else if (msg.type === "step_live") {
         handleStepLive(msg);
+      } else if (msg.type === "run_field_map") {
+        handleRunFieldMap(msg);
       } else if (msg.type === "ping") {
         postMsg({ type: "pong", jobId: msg.jobId ?? null });
       }
