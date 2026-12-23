@@ -2,13 +2,14 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion", "ews"];
 export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
 export const PERMALINK_IV_AXES = ["tax", "coll", "cent", "open", "mil", "trad", "exp"];
 export const PERMALINK_IV_MODES = ["fast", "deep"];
 export const PERMALINK_IV_TARGETS = ["market_republic", "feudal_monarchy", "planned_collective", "free_communes", "workshop"];
+export const PERMALINK_EWS_OVERLAYS = ["ar1", "variance", "skewness", "moran", "border", "composite"];
 export const SEED_MIN = 1;
 export const SEED_MAX = 999999;
 
@@ -93,6 +94,10 @@ export function decodePermalink(raw) {
   const ivmode = pick(g("ivmode"), PERMALINK_IV_MODES); if (ivmode) out.ivmode = ivmode;
   const ivtarget = pick(g("ivtarget"), PERMALINK_IV_TARGETS); if (ivtarget) out.ivtarget = ivtarget;
 
+  // v2.7 Tab 14 Kipppunkte & EWS: ewsmode (fast|deep), ewsoverlay
+  const ewsmode = pick(g("ewsmode"), PERMALINK_IV_MODES); if (ewsmode) out.ewsmode = ewsmode;
+  const ewsoverlay = pick(g("ewsoverlay"), PERMALINK_EWS_OVERLAYS); if (ewsoverlay) out.ewsoverlay = ewsoverlay;
+
   const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
   const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
   if (g("custom") === "1") out.custom = true;
@@ -119,6 +124,10 @@ export function encodePermalink(state) {
     if (st.ivaxis !== undefined && pick(st.ivaxis, PERMALINK_IV_AXES) && st.ivaxis !== "tax") add("ivaxis", st.ivaxis);
     if (st.ivmode === "deep") add("ivmode", "deep");
     if (st.ivtarget !== undefined && pick(st.ivtarget, PERMALINK_IV_TARGETS) && st.ivtarget !== "market_republic") add("ivtarget", st.ivtarget);
+  }
+  if (tab === "ews") {
+    if (st.ewsmode === "deep") add("ewsmode", "deep");
+    if (st.ewsoverlay !== undefined && pick(st.ewsoverlay, PERMALINK_EWS_OVERLAYS) && st.ewsoverlay !== "ar1") add("ewsoverlay", st.ewsoverlay);
   }
   if (tab === "compare") {
     add("cmode", pick(st.cmode, PERMALINK_CMODES) || "topology");
