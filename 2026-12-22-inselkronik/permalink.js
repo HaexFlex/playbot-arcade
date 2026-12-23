@@ -2,13 +2,14 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion", "ews"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion", "ews", "topology"];
 export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
 export const PERMALINK_IV_AXES = ["tax", "coll", "cent", "open", "mil", "trad", "exp"];
 export const PERMALINK_IV_MODES = ["fast", "deep"];
 export const PERMALINK_IV_TARGETS = ["market_republic", "feudal_monarchy", "planned_collective", "free_communes", "workshop"];
+export const PERMALINK_TOPO_LAYERS = ["flips", "betweenness"];
 export const PERMALINK_EWS_OVERLAYS = ["ar1", "variance", "skewness", "moran", "border", "composite"];
 export const SEED_MIN = 1;
 export const SEED_MAX = 999999;
@@ -98,6 +99,10 @@ export function decodePermalink(raw) {
   const ewsmode = pick(g("ewsmode"), PERMALINK_IV_MODES); if (ewsmode) out.ewsmode = ewsmode;
   const ewsoverlay = pick(g("ewsoverlay"), PERMALINK_EWS_OVERLAYS); if (ewsoverlay) out.ewsoverlay = ewsoverlay;
 
+  // v2.8 Tab 15 Netzwerk & Grenzen: topomode (fast|deep), topolayer (flips|betweenness)
+  const topomode = pick(g("topomode"), PERMALINK_IV_MODES); if (topomode) out.topomode = topomode;
+  const topolayer = pick(g("topolayer"), PERMALINK_TOPO_LAYERS); if (topolayer) out.topolayer = topolayer;
+
   const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
   const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
   if (g("custom") === "1") out.custom = true;
@@ -128,6 +133,10 @@ export function encodePermalink(state) {
   if (tab === "ews") {
     if (st.ewsmode === "deep") add("ewsmode", "deep");
     if (st.ewsoverlay !== undefined && pick(st.ewsoverlay, PERMALINK_EWS_OVERLAYS) && st.ewsoverlay !== "ar1") add("ewsoverlay", st.ewsoverlay);
+  }
+  if (tab === "topology") {
+    if (st.topomode === "deep") add("topomode", "deep");
+    if (st.topolayer !== undefined && pick(st.topolayer, PERMALINK_TOPO_LAYERS) && st.topolayer !== "flips") add("topolayer", st.topolayer);
   }
   if (tab === "compare") {
     add("cmode", pick(st.cmode, PERMALINK_CMODES) || "topology");

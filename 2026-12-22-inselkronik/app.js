@@ -27,6 +27,7 @@ import { createPareto } from "./pareto.js";
 import { createResilience } from "./resilience.js";
 import { createInvasion } from "./invasion.js";
 import { createEws } from "./ews.js";
+import { createTopology } from "./topology.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -259,6 +260,7 @@ function applyI18n() {
   if (resilience) resilience.onLangChange();
   if (invasion) invasion.onLangChange();
   if (ews) ews.onLangChange();
+  if (topology) topology.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -271,6 +273,7 @@ let pareto = null;
 let resilience = null;
 let invasion = null;
 let ews = null;
+let topology = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -1195,6 +1198,7 @@ function switchTab(tab) {
   if (tab === "resilience" && resilience) resilience.onShow();
   if (tab === "invasion" && invasion) invasion.onShow();
   if (tab === "ews" && ews) ews.onShow();
+  if (tab === "topology" && topology) topology.onShow();
 }
 
 function bindCompareEvents() {
@@ -1336,6 +1340,13 @@ function currentPermalinkState() {
     st.ewsmode = ews._state.mode;
     st.ewsoverlay = ews._state.overlay;
   }
+  // v2.8 Tab 15: Topologie, Seed, Umfang und Kartenebene des Netzwerk-Tabs mitschicken
+  if (tab === "topology" && topology && topology._state) {
+    st.topo = topology._state.topo;
+    st.seed = topology._state.seed;
+    st.topomode = topology._state.mode;
+    st.topolayer = topology._state.layer;
+  }
   // v1.2: eigene Insel mitschicken, wenn sie in der Live-Sim aktiv ist oder die Formerei offen ist
   if (customLive && (st.topo === "custom" || tab === "sculptor")) st.ci = customLive.encoded;
   else if (tab === "sculptor" && sculptor) st.ci = sculptor.getEncoded();
@@ -1408,6 +1419,8 @@ function applyPermalink(p) {
   if (invasion && invasion.applyPermalink && (p.ivaxis || p.ivmode || p.ivtarget)) invasion.applyPermalink(p);
   // v2.7 Tab 14: ews initialisieren, damit Topo/Seed aus dem Permalink uebernommen werden
   if (ews && ews.applyPermalink && p.tab === "ews") ews.applyPermalink(p);
+  // v2.8 Tab 15: topology initialisieren, damit Topo/Seed/Umfang/Ebene aus dem Permalink uebernommen werden
+  if (topology && topology.applyPermalink && p.tab === "topology") topology.applyPermalink(p);
   switchTab(p.tab || "live");
 }
 
@@ -1640,6 +1653,7 @@ function bindEvents() {
     else if (active === "resilience" && resilience) resilience.onResize();
     else if (active === "invasion" && invasion) invasion.onResize();
     else if (active === "ews" && ews) ews.onResize();
+    else if (active === "topology" && topology) topology.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1775,6 +1789,17 @@ async function init() {
   });
   ews.init();
 
+  topology = createTopology({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    fmtSigned,
+    lineageName: (i) => (LINEAGE_META[i] ? T().ideologies[LINEAGE_META[i].id] : "?"),
+    getPresets: () => presetsData,
+  });
+  topology.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1789,6 +1814,7 @@ async function init() {
   if ((permalink.tab || "live") === "resilience" && resilience) resilience.onShow();
   if ((permalink.tab || "live") === "invasion" && invasion) invasion.onShow();
   if ((permalink.tab || "live") === "ews" && ews) ews.onShow();
+  if ((permalink.tab || "live") === "topology" && topology) topology.onShow();
   requestAnimationFrame(tickLoop);
 }
 
