@@ -28,6 +28,7 @@ import { createResilience } from "./resilience.js";
 import { createInvasion } from "./invasion.js";
 import { createEws } from "./ews.js";
 import { createTopology } from "./topology.js";
+import { createCycles } from "./cycles.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -261,6 +262,7 @@ function applyI18n() {
   if (invasion) invasion.onLangChange();
   if (ews) ews.onLangChange();
   if (topology) topology.onLangChange();
+  if (cycles) cycles.onLangChange();
 }
 
 // v1.2 Eigene Insel (Formerei): { spec, encoded, island } | null
@@ -274,6 +276,7 @@ let resilience = null;
 let invasion = null;
 let ews = null;
 let topology = null;
+let cycles = null;
 
 function ensureCustomTopoOption(on) {
   const sel = $("topoSelect");
@@ -1199,6 +1202,7 @@ function switchTab(tab) {
   if (tab === "invasion" && invasion) invasion.onShow();
   if (tab === "ews" && ews) ews.onShow();
   if (tab === "topology" && topology) topology.onShow();
+  if (tab === "cycles" && cycles) cycles.onShow();
 }
 
 function bindCompareEvents() {
@@ -1347,6 +1351,15 @@ function currentPermalinkState() {
     st.topomode = topology._state.mode;
     st.topolayer = topology._state.layer;
   }
+  // v2.9 Tab 16: Topologie, Seed, Umfang, Reihe, Paar und Trendbereinigung des Zyklen-Tabs mitschicken
+  if (tab === "cycles" && cycles && cycles._state) {
+    st.seed = cycles._state.seed;
+    st.cyctopo = cycles._state.topo;
+    st.cycmode = cycles._state.mode;
+    st.cycseries = cycles._state.series;
+    st.cycpair = cycles._state.pair;
+    st.cycdet = cycles._state.detrend ? 1 : 0;
+  }
   // v1.2: eigene Insel mitschicken, wenn sie in der Live-Sim aktiv ist oder die Formerei offen ist
   if (customLive && (st.topo === "custom" || tab === "sculptor")) st.ci = customLive.encoded;
   else if (tab === "sculptor" && sculptor) st.ci = sculptor.getEncoded();
@@ -1421,6 +1434,8 @@ function applyPermalink(p) {
   if (ews && ews.applyPermalink && p.tab === "ews") ews.applyPermalink(p);
   // v2.8 Tab 15: topology initialisieren, damit Topo/Seed/Umfang/Ebene aus dem Permalink uebernommen werden
   if (topology && topology.applyPermalink && p.tab === "topology") topology.applyPermalink(p);
+  // v2.9 Tab 16: cycles initialisieren, damit Topologie/Seed/Umfang/Reihe/Paar/Trend aus dem Permalink uebernommen werden
+  if (cycles && cycles.applyPermalink && p.tab === "cycles") cycles.applyPermalink(p);
   switchTab(p.tab || "live");
 }
 
@@ -1654,6 +1669,7 @@ function bindEvents() {
     else if (active === "invasion" && invasion) invasion.onResize();
     else if (active === "ews" && ews) ews.onResize();
     else if (active === "topology" && topology) topology.onResize();
+    else if (active === "cycles" && cycles) cycles.onResize();
     else renderActiveSciTab();
   });
 }
@@ -1800,6 +1816,16 @@ async function init() {
   });
   topology.init();
 
+  cycles = createCycles({
+    T,
+    fmtNum,
+    fmtPct,
+    fmtInt,
+    fmtSigned,
+    getPresets: () => presetsData,
+  });
+  cycles.init();
+
   bindEvents();
   const permalink = readLocationPermalink();
   applyPermalink(permalink);
@@ -1815,6 +1841,7 @@ async function init() {
   if ((permalink.tab || "live") === "invasion" && invasion) invasion.onShow();
   if ((permalink.tab || "live") === "ews" && ews) ews.onShow();
   if ((permalink.tab || "live") === "topology" && topology) topology.onShow();
+  if ((permalink.tab || "live") === "cycles" && cycles) cycles.onShow();
   requestAnimationFrame(tickLoop);
 }
 

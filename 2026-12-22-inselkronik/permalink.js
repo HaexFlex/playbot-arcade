@@ -2,7 +2,7 @@
 // Reine Encode/Decode-Logik ohne DOM, damit sie auch in Node-Tests laeuft.
 // Ungueltige oder unbekannte Werte werden ignoriert (Default bleibt bestehen).
 
-export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion", "ews", "topology"];
+export const PERMALINK_TABS = ["live", "lab", "atlas", "sensitivity", "replicator", "compare", "sculptor", "counterfactual", "evolution", "phases", "pareto", "resilience", "invasion", "ews", "topology", "cycles"];
 export const PERMALINK_TOPOS = ["custom", "continent", "twin_islands", "ring_atoll", "resource_bottleneck", "sym_continent"];
 export const PERMALINK_LAYERS = ["ideology", "wealth", "unrest", "resources"];
 export const PERMALINK_CMODES = ["topology", "rotation", "counterfactual"];
@@ -11,6 +11,10 @@ export const PERMALINK_IV_MODES = ["fast", "deep"];
 export const PERMALINK_IV_TARGETS = ["market_republic", "feudal_monarchy", "planned_collective", "free_communes", "workshop"];
 export const PERMALINK_TOPO_LAYERS = ["flips", "betweenness"];
 export const PERMALINK_EWS_OVERLAYS = ["ar1", "variance", "skewness", "moran", "border", "composite"];
+// v2.9 Tab 16 Zyklen & Rhythmen: eigene Topologie-Liste (archipelago, mountain_spine sind keine globalen Topos)
+export const PERMALINK_CYC_TOPOS = ["continent", "archipelago", "ring_atoll", "mountain_spine"];
+export const PERMALINK_CYC_SERIES = ["dominantShare", "flipRate", "population", "meanWealth", "wealthGini", "unrest", "elitePressure", "lineageEntropy", "activeFactions"];
+export const PERMALINK_CYC_PAIRS = ["elitePressure->flipRate", "dominantShare->elitePressure", "dominantShare->unrest", "unrest->flipRate", "wealthGini->unrest", "elitePressure->dominantShare", "wealthGini->dominantShare", "unrest->dominantShare", "dominantShare->flipRate"];
 export const SEED_MIN = 1;
 export const SEED_MAX = 999999;
 
@@ -103,6 +107,14 @@ export function decodePermalink(raw) {
   const topomode = pick(g("topomode"), PERMALINK_IV_MODES); if (topomode) out.topomode = topomode;
   const topolayer = pick(g("topolayer"), PERMALINK_TOPO_LAYERS); if (topolayer) out.topolayer = topolayer;
 
+  // v2.9 Tab 16 Zyklen & Rhythmen: cyctopo, cycmode, cycseries, cycpair, cycdet
+  const cyctopo = pick(g("cyctopo"), PERMALINK_CYC_TOPOS); if (cyctopo) out.cyctopo = cyctopo;
+  const cycmode = pick(g("cycmode"), PERMALINK_IV_MODES); if (cycmode) out.cycmode = cycmode;
+  const cycseries = pick(g("cycseries"), PERMALINK_CYC_SERIES); if (cycseries) out.cycseries = cycseries;
+  const cycpair = pick(g("cycpair"), PERMALINK_CYC_PAIRS); if (cycpair) out.cycpair = cycpair;
+  if (g("cycdet") === "1") out.cycdet = 1;
+  else if (g("cycdet") === "0") out.cycdet = 0;
+
   const slot = parseSlot(g("slot")); if (slot !== null) out.slot = slot;
   const ax = parseAxes(g("ax")); if (ax) out.ax = ax;
   if (g("custom") === "1") out.custom = true;
@@ -137,6 +149,13 @@ export function encodePermalink(state) {
   if (tab === "topology") {
     if (st.topomode === "deep") add("topomode", "deep");
     if (st.topolayer !== undefined && pick(st.topolayer, PERMALINK_TOPO_LAYERS) && st.topolayer !== "flips") add("topolayer", st.topolayer);
+  }
+  if (tab === "cycles") {
+    if (st.cyctopo !== undefined && pick(st.cyctopo, PERMALINK_CYC_TOPOS) && st.cyctopo !== "continent") add("cyctopo", st.cyctopo);
+    if (st.cycmode === "deep") add("cycmode", "deep");
+    if (st.cycseries !== undefined && pick(st.cycseries, PERMALINK_CYC_SERIES) && st.cycseries !== "dominantShare") add("cycseries", st.cycseries);
+    if (st.cycpair !== undefined && pick(st.cycpair, PERMALINK_CYC_PAIRS) && st.cycpair !== "elitePressure->flipRate") add("cycpair", st.cycpair);
+    if (st.cycdet === 1) add("cycdet", "1");
   }
   if (tab === "compare") {
     add("cmode", pick(st.cmode, PERMALINK_CMODES) || "topology");
