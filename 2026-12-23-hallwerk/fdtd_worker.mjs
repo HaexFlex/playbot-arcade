@@ -15,6 +15,28 @@ import {
   estimateGridGeometry,
   sabineEyring2D,
 } from "./sim/iso3382.mjs";
+import { METAMATERIAL_PRESETS } from "./sim/presets_meta.mjs";
+
+// Phase 4b: Acoustic metamaterial presets (dx = 0.04 m) and their reference baselines.
+const META_BY_ID = Object.fromEntries(METAMATERIAL_PRESETS.map((p) => [p.id, p]));
+export const META_REFERENCE_OPTS = {
+  qrd_diffuser: { flatWall: true },
+  helmholtz_chamber: { sealCavity: true },
+  phononic_crystal: { emptyWaveguide: true },
+};
+
+/**
+ * Builds a metamaterial preset grid exactly as sim/presets_meta.mjs defines it
+ * (incl. left/right-only PML of the waveguide presets, which the generic
+ * 4-sided setupPml would destroy). reference=true builds the baseline variant.
+ */
+export function buildMetaPresetGrid(id, reference = false) {
+  const preset = META_BY_ID[id];
+  if (!preset) throw new Error("unknown_metamaterial_preset: " + id);
+  const buildOpts = reference ? { ...(META_REFERENCE_OPTS[id] || {}) } : {};
+  const built = preset.buildGrid(preset.dx, buildOpts);
+  return { preset, built, reference: Boolean(reference) };
+}
 
 function buildGridFromSpec(spec) {
   const {
@@ -24,6 +46,9 @@ function buildGridFromSpec(spec) {
     courant = 0.65,
     mat,
     zeta,
+    dampP = null,
+    dampU = null,
+    dampV = null,
     pmlWidth = 0,
     sigmaMax = 3500.0,
   } = spec;
@@ -35,7 +60,12 @@ function buildGridFromSpec(spec) {
   if (zeta && zeta.length === nx * ny) {
     grid.zeta.set(zeta);
   }
-  if (pmlWidth > 0) {
+  if (dampP && dampP.length === nx * ny) {
+    // Phase 4b: pre-baked damping (e.g. left/right PML of waveguide presets) copied verbatim
+    grid.dampP.set(dampP);
+    if (dampU && dampU.length === grid.dampU.length) grid.dampU.set(dampU);
+    if (dampV && dampV.length === grid.dampV.length) grid.dampV.set(dampV);
+  } else if (pmlWidth > 0) {
     grid.setupPml(pmlWidth, sigmaMax);
   }
   return grid;
@@ -82,16 +112,21 @@ export function createFdtdWorkerHandler(postMsg) {
     activeJobId = jobId;
     cancelledJobs.delete(jobId);
 
-    const grid = buildGridFromSpec(spec);
+    const metaBuild = msg.metaPreset ? buildMetaPresetGrid(
+      typeof msg.metaPreset === "string" ? msg.metaPreset : msg.metaPreset.id,
+      Boolean(msg.metaReference || (typeof msg.metaPreset === "object" && msg.metaPreset.reference))
+    ) : null;
+    const grid = metaBuild ? metaBuild.built.grid : buildGridFromSpec(spec);
     const fs = 1.0 / grid.dt;
     const totalSteps = explicitSteps != null
       ? Math.max(1, Math.floor(explicitSteps))
       : Math.max(1, Math.round(durationSec / grid.dt));
     const t0Eff = t0 != null ? t0 : 1.5 / f0;
 
+    const srcEff = src || (metaBuild ? metaBuild.built.source : src);
     const recList = Array.isArray(receivers) && receivers.length > 0
       ? receivers
-      : [receiver];
+      : [receiver || (metaBuild ? metaBuild.built.listeners[0] : receiver)];
     const rirArrays = recList.map(() => new Float64Array(totalSteps));
     const recIndices = recList.map((r) => r.y * grid.nx + r.x);
 
@@ -118,7 +153,7 @@ export function createFdtdWorkerHandler(postMsg) {
       for (; step < endStep; step++) {
         const t = step * grid.dt;
         const sVal = ricker(t, t0Eff, f0);
-        grid.step(src.x, src.y, sVal);
+        grid.step(srcEff.x, srcEff.y, sVal);
 
         for (let r = 0; r < recIndices.length; r++) {
           rirArrays[r][step] = grid.p[recIndices[r]];
@@ -200,6 +235,8 @@ export function createFdtdWorkerHandler(postMsg) {
           sabineEyring,
           energyMap,
           energyMax,
+          metaPreset: metaBuild ? metaBuild.preset.id : null,
+          metaReference: metaBuild ? metaBuild.reference : null,
         },
         transferables
       );
@@ -217,12 +254,17 @@ export function createFdtdWorkerHandler(postMsg) {
       f0 = 300.0,
       t0 = null,
     } = msg;
-    const grid = buildGridFromSpec(spec);
+    const metaBuild = msg.metaPreset ? buildMetaPresetGrid(
+      typeof msg.metaPreset === "string" ? msg.metaPreset : msg.metaPreset.id,
+      Boolean(msg.metaReference || (typeof msg.metaPreset === "object" && msg.metaPreset.reference))
+    ) : null;
+    const grid = metaBuild ? metaBuild.built.grid : buildGridFromSpec(spec);
+    const srcEff = src || (metaBuild ? metaBuild.built.source : src);
     const t0Eff = t0 != null ? t0 : 1.5 / f0;
     liveState = {
       jobId,
       grid,
-      src,
+      src: srcEff,
       receiver,
       f0,
       t0: t0Eff,

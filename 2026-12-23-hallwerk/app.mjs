@@ -5,12 +5,14 @@
 
 import { MAT_AIR, MAT_RIGID, MAT_ABS, MAT_PML, alphaToZeta } from "./sim/fdtd_core.mjs";
 import { MANDATORY_PRESETS, PRESETS_BY_ID } from "./sim/presets.mjs";
+import { METAMATERIAL_PRESETS } from "./sim/presets_meta.mjs";
 import { FdtdWorkerClient } from "./fdtd_client.mjs";
 import { DRY_SOURCES, createHallwerkAudioEngine } from "./audio.mjs";
 import { STRINGS, detectLang, saveLang, fmtNum } from "./i18n.mjs";
 import { loadModeAtlas, drawModeMap } from "./mode_atlas.mjs";
 import { createUndoStack, createAbSnapshot, computeMetricDeltas, formatDelta } from "./ab_compare.mjs";
 import { loadInverseDesign, buildInverseLabGrid, drawInverseGeometry, drawOptimizationTrace, fmtVal, fmtSigned } from "./inverse_design.mjs";
+import { parsePermalinkHash, buildPermalinkHash, buildRirWavExport, buildIso3382Report, buildExportFilename } from "./export_permalink.mjs";
 
 const C_SOUND = 343.0;
 
@@ -45,7 +47,17 @@ let refSnapshotA = null;
 // K2: structured status state so applyLanguage() can re-render the status line in the new language
 let statusState = { kind: "key", key: "statusReady" };
 let activeAudioSlot = "B";
+let activeTab = "metrics";
+let copyLinkFeedback = false;
+let copyLinkTimer = null;
 const undoStack = createUndoStack(20);
+
+// Phase 4b: metamaterial presets + their reference baselines (sim/presets_meta.mjs)
+const META_BY_ID = Object.fromEntries(METAMATERIAL_PRESETS.map((p) => [p.id, p]));
+const ALL_PRESETS_BY_ID = { ...PRESETS_BY_ID, ...META_BY_ID };
+const META_DUR_VALUE = { qrd_diffuser: "0.09", helmholtz_chamber: "0.30", phononic_crystal: "0.22" };
+let metaCompareBusy = false;
+let lastRirKey = null; // identifies which scene/listener/duration the current B result belongs to
 
 const workerClient = new FdtdWorkerClient(new URL("./fdtd_worker.mjs", import.meta.url));
 const audioEngine = createHallwerkAudioEngine({ wetMix: 0.75, volume: 0.8 });
@@ -66,8 +78,13 @@ const btnPulse = $("btnPulse");
 const btnReset = $("btnReset");
 const btnUndo = $("btnUndo");
 const btnSaveRefA = $("btnSaveRefA");
+const metaCompareRow = $("metaCompareRow");
+const btnMetaRefCompare = $("btnMetaRefCompare");
 const abRefBadge = $("abRefBadge");
 const btnClearRefA = $("btnClearRefA");
+const btnCopyLink = $("btnCopyLink");
+const btnExportWav = $("btnExportWav");
+const btnExportJson = $("btnExportJson");
 const abAudioRow = $("abAudioRow");
 const btnAudioSlotA = $("btnAudioSlotA");
 const btnAudioSlotB = $("btnAudioSlotB");
@@ -143,19 +160,31 @@ function applyLanguage() {
   renderInverseDesign();
   renderStatus();
   renderAbUi();
+  if (btnCopyLink) btnCopyLink.textContent = t(copyLinkFeedback ? "btnCopyLinkDone" : "btnCopyLink");
 }
 
 function populatePresetSelect() {
   const prev = currentPresetId;
   presetSelect.innerHTML = "";
-  for (const p of MANDATORY_PRESETS) {
+  const roomGroup = document.createElement("optgroup");
+  roomGroup.id = "roomOptgroup";
+  roomGroup.label = t("presetGroupRooms");
+  const metaGroup = document.createElement("optgroup");
+  metaGroup.id = "metaOptgroup";
+  metaGroup.label = t("presetGroupMeta");
+  const addOpt = (p, group) => {
     const opt = document.createElement("option");
     opt.value = p.id;
     const pStr = STRINGS[lang].presets[p.id];
     opt.textContent = pStr ? pStr.name : (p.name[lang] || p.name.en);
     if (p.id === prev) opt.selected = true;
-    presetSelect.appendChild(opt);
-  }
+    group.appendChild(opt);
+  };
+  for (const p of MANDATORY_PRESETS) addOpt(p, roomGroup);
+  for (const p of METAMATERIAL_PRESETS) addOpt(p, metaGroup);
+  presetSelect.appendChild(roomGroup);
+  presetSelect.appendChild(metaGroup);
+  presetSelect.value = prev;
 }
 
 function populateListenerSelect() {
@@ -184,7 +213,8 @@ function loadPreset(presetId) {
   stopLive();
   cancelRir();
   currentPresetId = presetId;
-  const preset = PRESETS_BY_ID[presetId] || MANDATORY_PRESETS[0];
+  const preset = ALL_PRESETS_BY_ID[presetId] || MANDATORY_PRESETS[0];
+  currentPresetId = preset.id;
   const built = preset.buildGrid(preset.dx);
   currentGrid = built.grid;
   currentSource = { x: built.source.x, y: built.source.y };
@@ -199,13 +229,16 @@ function loadPreset(presetId) {
     currentReceiver = { x: Math.floor(currentGrid.nx * 0.7), y: Math.floor(currentGrid.ny * 0.5) };
   }
 
-  const targetDur = preset.durationS <= 0.1 ? "0.06" : (preset.durationS >= 1.3 ? "1.2" : "0.8");
+  const targetDur = META_DUR_VALUE[preset.id]
+    ? META_DUR_VALUE[preset.id]
+    : (preset.durationS <= 0.1 ? "0.06" : (preset.durationS >= 1.3 ? "1.2" : "0.8"));
   durSelect.value = targetDur;
 
   lastPressure = null;
   lastEnergy = null;
   lastEnergyMax = 0;
   lastRirResult = null;
+  lastRirKey = null;
   liveStepCount = 0;
   selectedModeIdx = 0;
   activeAudioSlot = "B";
@@ -213,6 +246,7 @@ function loadPreset(presetId) {
   updateUndoBtn();
 
   populateListenerSelect();
+  listenerSelect.value = "0"; // Phase 4b: new preset starts at its first listener (receiver set above)
   updatePresetSub();
   updateGridMeta();
   renderMetrics();
@@ -222,6 +256,7 @@ function loadPreset(presetId) {
   updateAudioIrStatus();
   setStatus({ kind: "key", key: "statusReady" });
   drawFloorplan();
+  syncPermalinkHash();
 }
 
 function updateGridMeta() {
@@ -257,6 +292,16 @@ function formatStatus(st) {
     case "done":
       return t("statusDone") + " · " + st.steps + " " + t("statusSteps") + " · " + fmtNum(st.elapsedMs, 0, lang) +
         " ms · " + fmtNum(st.mcellsPerSec, 1, lang) + " Mcells/s · fs=" + Math.round(st.fs) + " Hz";
+    case "metaAb": {
+      const refs = STRINGS[lang].metaRefs || {};
+      return t("metaAbDone") + " · A: " + (refs[st.presetId] || st.presetId) +
+        " · " + st.stepsB + " + " + st.stepsA + " " + t("statusSteps");
+    }
+    case "exportWav":
+      return t("statusExportWav") + " · " + st.sampleRate + " Hz · " +
+        fmtNum(st.durationS, 2, lang) + " s · " + fmtNum(st.sizeKb, 1, lang) + " KB";
+    case "exportJson":
+      return t("statusExportJson") + " · " + fmtNum(st.sizeKb, 1, lang) + " KB";
     case "error":
       return t("statusError") + ": " + st.message;
     default:
@@ -273,7 +318,22 @@ function serializeGridSpec() {
     mat: new Uint8Array(currentGrid.mat),
     zeta: new Float64Array(currentGrid.zeta),
     pmlWidth: currentPmlWidth,
+    // Phase 4b: copy pre-baked damping so left/right-only PML (waveguide presets) survives the worker
+    dampP: new Float64Array(currentGrid.dampP),
+    dampU: new Float64Array(currentGrid.dampU),
+    dampV: new Float64Array(currentGrid.dampV),
   };
+}
+
+function currentRirKey() {
+  return [
+    currentPresetId,
+    currentCustomScene ? currentCustomScene.problemKey + ":" + currentCustomScene.variant : "",
+    currentSource.x, currentSource.y,
+    currentReceiver.x, currentReceiver.y,
+    parseFloat(durSelect.value) || 0.8,
+    undoStack.size(),
+  ].join("|");
 }
 
 // ---- Live Wavefield ----
@@ -385,6 +445,7 @@ async function computeFullRir() {
     }
 
     lastRirResult = res;
+    lastRirKey = currentRirKey();
     if (res.energyMap) {
       lastEnergy = res.energyMap;
       lastEnergyMax = res.energyMax;
@@ -1036,6 +1097,7 @@ listenerSelect.addEventListener("change", () => {
   if (currentListeners[idx]) {
     currentReceiver = { x: currentListeners[idx].x, y: currentListeners[idx].y };
     drawFloorplan();
+    syncPermalinkHash();
   }
 });
 
@@ -1059,13 +1121,20 @@ for (const btn of document.querySelectorAll("[data-tool]")) {
   });
 }
 
+function selectTab(tab, opts = { syncHash: true }) {
+  const target = document.querySelector('[data-tab="' + tab + '"]');
+  if (!target) return;
+  activeTab = tab;
+  for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("active", b === target);
+  for (const p of document.querySelectorAll(".tab-panel")) p.classList.toggle("active", p.id === "tab-" + tab);
+  if (tab === "metrics" || tab === "spectrum") renderPlots();
+  if (tab === "modes") renderModeAtlas();
+  if (opts && opts.syncHash !== false) syncPermalinkHash();
+}
+
 for (const btn of document.querySelectorAll("[data-tab]")) {
   btn.addEventListener("click", () => {
-    const tab = btn.getAttribute("data-tab");
-    for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("active", b === btn);
-    for (const p of document.querySelectorAll(".tab-panel")) p.classList.toggle("active", p.id === "tab-" + tab);
-    if (tab === "metrics" || tab === "spectrum") renderPlots();
-    if (tab === "modes") renderModeAtlas();
+    selectTab(btn.getAttribute("data-tab"));
   });
 }
 
@@ -1127,6 +1196,10 @@ function refALabel(snap) {
   if (!snap) return "";
   const meta = snap.labelMeta;
   if (meta) {
+    if (meta.metaRef) {
+      const refs = STRINGS[lang].metaRefs || {};
+      if (refs[meta.metaRef]) return refs[meta.metaRef];
+    }
     if (meta.custom && meta.custom.title) {
       const ti = meta.custom.title;
       return ti[lang] || ti.en || snap.label;
@@ -1143,6 +1216,8 @@ function refALabel(snap) {
 
 function renderAbUi() {
   if (btnSaveRefA) btnSaveRefA.disabled = !lastRirResult;
+  renderMetaCompareUi();
+  renderExportUi();
   const hasA = Boolean(refSnapshotA);
   if (abRefBadge) {
     abRefBadge.style.display = hasA ? "inline-flex" : "none";
@@ -1202,11 +1277,347 @@ function selectAudioSlot(slot) {
   }
 }
 
+// ---- Phase 4b: Metamaterial 1-Click Reference Comparison ----
+function isMetaPresetActive() {
+  return Boolean(META_BY_ID[currentPresetId]) && !currentCustomScene;
+}
+
+function renderMetaCompareUi() {
+  const active = isMetaPresetActive();
+  if (metaCompareRow) metaCompareRow.style.display = active ? "flex" : "none";
+  if (btnMetaRefCompare && active) {
+    const labels = STRINGS[lang].metaCompareBtn || {};
+    btnMetaRefCompare.textContent = labels[currentPresetId] || t("presetGroupMeta");
+    btnMetaRefCompare.disabled = metaCompareBusy || Boolean(activeRirJob);
+  }
+}
+
+function runWorkerJob(params, onProgress) {
+  const job = workerClient.runRir(params, { onProgress });
+  activeRirJob = job;
+  return job.promise;
+}
+
+/**
+ * 1-click: reference baseline (flat wall / sealed cavity / empty duct) -> Reference A,
+ * active metamaterial scene -> current B (reused if already computed for the same
+ * scene, listener and duration). Both runs use the preset's dx, source, f0 and the
+ * selected RIR duration, at the same listener position.
+ */
+async function runMetaReferenceCompare() {
+  if (!isMetaPresetActive() || !currentGrid || metaCompareBusy || activeRirJob) return;
+  const preset = META_BY_ID[currentPresetId];
+  stopLive();
+  metaCompareBusy = true;
+  const presetId = preset.id;
+  const durationSec = parseFloat(durSelect.value) || preset.durationS;
+  const keyNow = currentRirKey();
+
+  btnComputeRir.disabled = true;
+  btnCancel.style.display = "inline-block";
+  progressWrap.classList.add("visible");
+  progressFill.style.width = "0%";
+  setStatus({ kind: "key", key: "metaAbComputing" });
+  renderMetaCompareUi();
+
+  const progressFor = (offset) => (p) => {
+    const pct = Math.min(100, Math.round((offset + p.progress * 0.5) * 100));
+    progressFill.style.width = pct + "%";
+    setStatus({ kind: "progress", pct, mcellsPerSec: p.mcellsPerSec });
+  };
+
+  try {
+    // B: active metamaterial (reuse if already computed for exactly this state)
+    let bRes = lastRirResult && lastRirKey === keyNow ? lastRirResult : null;
+    const reuseB = Boolean(bRes);
+    if (!bRes) {
+      const specB = serializeGridSpec();
+      bRes = await runWorkerJob({
+        spec: specB,
+        src: { x: currentSource.x, y: currentSource.y },
+        receiver: { x: currentReceiver.x, y: currentReceiver.y },
+        f0: currentF0,
+        durationSec,
+        progressInterval: 100,
+        computeEnergyMap: true,
+        computeMetrics: true,
+      }, progressFor(0));
+      activeRirJob = null;
+      if (bRes.cancelled) {
+        setStatus({ kind: "key", key: "statusCancelled" });
+        return;
+      }
+    }
+
+    // Listener index of the current receiver (falls back to nearest preset listener)
+    let li = currentListeners.findIndex((l) => l.x === currentReceiver.x && l.y === currentReceiver.y);
+
+    // A: reference baseline built inside the worker from sim/presets_meta.mjs
+    const refBuilt = preset.buildGrid(preset.dx, {});
+    let refReceiver;
+    if (li >= 0) {
+      const refListeners = preset.buildGrid(preset.dx,
+        presetId === "qrd_diffuser" ? { flatWall: true }
+          : presetId === "helmholtz_chamber" ? { sealCavity: true } : { emptyWaveguide: true }).listeners;
+      refReceiver = { x: refListeners[li].x, y: refListeners[li].y };
+    } else {
+      refReceiver = { x: currentReceiver.x, y: currentReceiver.y };
+    }
+    const aRes = await runWorkerJob({
+      metaPreset: presetId,
+      metaReference: true,
+      src: { x: currentSource.x === refBuilt.source.x ? refBuilt.source.x : currentSource.x, y: currentSource.y === refBuilt.source.y ? refBuilt.source.y : currentSource.y },
+      receiver: refReceiver,
+      f0: preset.f0,
+      durationSec: bRes.steps * bRes.dt,
+      steps: bRes.steps,
+      progressInterval: 100,
+      computeEnergyMap: false,
+      computeMetrics: true,
+    }, progressFor(0.5));
+    activeRirJob = null;
+    if (aRes.cancelled) {
+      setStatus({ kind: "key", key: "statusCancelled" });
+      return;
+    }
+
+    if (!reuseB || lastRirResult !== bRes) {
+      lastRirResult = bRes;
+      lastRirKey = keyNow;
+      if (bRes.energyMap) {
+        lastEnergy = bRes.energyMap;
+        lastEnergyMax = bRes.energyMax;
+      }
+    }
+    lastRirResult = bRes;
+    lastRirKey = keyNow;
+
+    const refs = STRINGS[lang].metaRefs || {};
+    refSnapshotA = createAbSnapshot(aRes, { label: refs[presetId] || presetId, presetId });
+    if (refSnapshotA) {
+      refSnapshotA.presetId = presetId;
+      refSnapshotA.labelMeta = { metaRef: presetId };
+      refSnapshotA.metaReference = true;
+    }
+    activeAudioSlot = "B";
+    const irInfo = audioEngine.loadRir(bRes.rir, bRes.fs);
+    updateAudioIrStatus(irInfo);
+    setStatus({ kind: "metaAb", presetId, stepsB: bRes.steps, stepsA: aRes.steps });
+    renderMetrics();
+    renderPlots();
+    drawFloorplan();
+  } catch (err) {
+    activeRirJob = null;
+    setStatus({ kind: "error", message: (err && err.message ? err.message : String(err)) });
+  } finally {
+    metaCompareBusy = false;
+    activeRirJob = null;
+    btnComputeRir.disabled = false;
+    btnCancel.style.display = "none";
+    progressWrap.classList.remove("visible");
+    renderAbUi();
+  }
+}
+
+if (btnMetaRefCompare) btnMetaRefCompare.addEventListener("click", runMetaReferenceCompare);
+
 if (btnUndo) btnUndo.addEventListener("click", undoEdit);
 if (btnSaveRefA) btnSaveRefA.addEventListener("click", saveRefA);
 if (btnClearRefA) btnClearRefA.addEventListener("click", clearRefA);
 if (btnAudioSlotA) btnAudioSlotA.addEventListener("click", () => selectAudioSlot("A"));
 if (btnAudioSlotB) btnAudioSlotB.addEventListener("click", () => selectAudioSlot("B"));
+
+// ---- Phase 4c: Permalinks & WAV/JSON Export ----
+function currentListenerIdx() {
+  const idx = parseInt(listenerSelect.value, 10);
+  return Number.isInteger(idx) && idx >= 0 && idx < currentListeners.length ? idx : 0;
+}
+
+function syncPermalinkHash() {
+  const hash = buildPermalinkHash({
+    preset: currentPresetId,
+    listener: currentListenerIdx(),
+    tab: activeTab,
+  });
+  if (!hash) return;
+  try {
+    if (window.location.hash !== hash) {
+      window.history.replaceState(null, "", hash);
+    }
+  } catch (_) {}
+}
+
+function applyPermalinkFromLocation() {
+  const parsed = parsePermalinkHash(window.location.hash, {
+    validPresetIds: Object.keys(ALL_PRESETS_BY_ID),
+    listenersForPreset: (pid) => {
+      const p = ALL_PRESETS_BY_ID[pid];
+      return p ? (p.buildGrid(p.dx).listeners || []) : [];
+    },
+  });
+  const targetPreset = parsed.preset || "concert_shoebox";
+  loadPreset(targetPreset);
+  if (presetSelect) presetSelect.value = currentPresetId;
+  if (parsed.listener != null && currentListeners[parsed.listener]) {
+    listenerSelect.value = String(parsed.listener);
+    currentReceiver = { x: currentListeners[parsed.listener].x, y: currentListeners[parsed.listener].y };
+    drawFloorplan();
+  }
+  if (parsed.tab) {
+    selectTab(parsed.tab, { syncHash: false });
+  }
+  syncPermalinkHash();
+}
+
+function renderExportUi() {
+  const ready = Boolean(lastRirResult && lastRirResult.rir && lastRirResult.rir.length);
+  if (btnExportWav) btnExportWav.disabled = !ready;
+  if (btnExportJson) btnExportJson.disabled = !ready;
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+    a.remove();
+  }, 500);
+}
+
+async function copyPermalink() {
+  syncPermalinkHash();
+  const href = window.location.href;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(href);
+    } else {
+      throw new Error("no clipboard API");
+    }
+  } catch (_) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = href;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    } catch (__) {}
+  }
+  copyLinkFeedback = true;
+  if (btnCopyLink) {
+    btnCopyLink.classList.add("copied");
+    btnCopyLink.textContent = t("btnCopyLinkDone");
+  }
+  setStatus({ kind: "key", key: "statusLinkCopied" });
+  if (copyLinkTimer) clearTimeout(copyLinkTimer);
+  copyLinkTimer = setTimeout(() => {
+    copyLinkFeedback = false;
+    if (btnCopyLink) {
+      btnCopyLink.classList.remove("copied");
+      btnCopyLink.textContent = t("btnCopyLink");
+    }
+  }, 1800);
+}
+
+function exportRirWav() {
+  if (!lastRirResult || !lastRirResult.rir || !lastRirResult.rir.length) return;
+  const wav = buildRirWavExport(lastRirResult.rir, lastRirResult.fs, { targetSampleRate: 48000 });
+  const lIdx = currentListenerIdx();
+  const filename = buildExportFilename("hallwerk", currentPresetId, lIdx, "48kHz.wav");
+  triggerBlobDownload(new Blob([wav.bytes], { type: "audio/wav" }), filename);
+  setStatus({
+    kind: "exportWav",
+    sampleRate: wav.sampleRate,
+    durationS: wav.durationS,
+    sizeKb: wav.bytes.length / 1024,
+  });
+}
+
+function exportIso3382Json() {
+  if (!lastRirResult) return;
+  const lIdx = currentListenerIdx();
+  const listenerObj = currentListeners[lIdx] || null;
+  const pStr = STRINGS[lang].presets[currentPresetId];
+  const presetName = currentCustomScene && currentCustomScene.title
+    ? (currentCustomScene.title[lang] || currentCustomScene.title.en)
+    : (pStr ? pStr.name : currentPresetId);
+
+  const refA = refSnapshotA
+    ? {
+        label: refALabel(refSnapshotA),
+        presetId: refSnapshotA.presetId,
+        iso3382: refSnapshotA.iso3382,
+        deltas: lastRirResult.iso3382 ? computeMetricDeltas(refSnapshotA, lastRirResult) : null,
+      }
+    : null;
+
+  const report = buildIso3382Report({
+    preset: {
+      id: currentPresetId,
+      name: presetName,
+      isMetamaterial: isMetaPresetActive(),
+      customScene: currentCustomScene ? (currentCustomScene.problemKey + ":" + currentCustomScene.variant) : null,
+    },
+    grid: {
+      nx: currentGrid ? currentGrid.nx : lastRirResult.nx,
+      ny: currentGrid ? currentGrid.ny : lastRirResult.ny,
+      dx: currentGrid ? currentGrid.dx : lastRirResult.dx,
+      pmlWidth: currentPmlWidth,
+    },
+    source: currentSource,
+    receiver: currentReceiver,
+    listenerIndex: lIdx,
+    listenerId: listenerObj ? listenerObj.id : null,
+    simulation: {
+      durationS: parseFloat(durSelect.value) || null,
+      steps: lastRirResult.steps,
+      dt: lastRirResult.dt,
+      fs: lastRirResult.fs,
+      f0: currentF0,
+      elapsedMs: lastRirResult.elapsedMs,
+      mcellsPerSec: lastRirResult.mcellsPerSec,
+    },
+    iso3382: lastRirResult.iso3382,
+    geometry: lastRirResult.geometry,
+    sabineEyring: lastRirResult.sabineEyring,
+    referenceA: refA,
+  });
+
+  const jsonStr = JSON.stringify(report, null, 2) + "\n";
+  const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+  const filename = buildExportFilename("hallwerk", currentPresetId, lIdx, "iso3382.json");
+  triggerBlobDownload(blob, filename);
+  setStatus({ kind: "exportJson", sizeKb: blob.size / 1024 });
+}
+
+if (btnCopyLink) btnCopyLink.addEventListener("click", copyPermalink);
+if (btnExportWav) btnExportWav.addEventListener("click", exportRirWav);
+if (btnExportJson) btnExportJson.addEventListener("click", exportIso3382Json);
+window.addEventListener("hashchange", () => {
+  const parsed = parsePermalinkHash(window.location.hash, {
+    validPresetIds: Object.keys(ALL_PRESETS_BY_ID),
+  });
+  if (parsed.preset && parsed.preset !== currentPresetId) {
+    loadPreset(parsed.preset);
+    if (presetSelect) presetSelect.value = currentPresetId;
+  }
+  if (parsed.listener != null && currentListeners[parsed.listener] && parsed.listener !== currentListenerIdx()) {
+    listenerSelect.value = String(parsed.listener);
+    currentReceiver = { x: currentListeners[parsed.listener].x, y: currentListeners[parsed.listener].y };
+    drawFloorplan();
+  }
+  if (parsed.tab && parsed.tab !== activeTab) {
+    selectTab(parsed.tab, { syncHash: false });
+  }
+});
 
 // ---- 2D Eigenmode Atlas (Phase 3c) ----
 function getActiveListenerId() {
@@ -1548,13 +1959,24 @@ window.__HALLWERK__ = {
     refALabel: refSnapshotA ? refALabel(refSnapshotA) : null,
     statusKind: statusState ? statusState.kind : null,
     activeAudioSlot,
+    isMetaPreset: isMetaPresetActive(),
+    metaCompareBusy,
+    refAMetaRef: refSnapshotA && refSnapshotA.labelMeta ? (refSnapshotA.labelMeta.metaRef || null) : null,
+    rirSteps: lastRirResult ? lastRirResult.steps : null,
+    rirDx: lastRirResult ? lastRirResult.dx : null,
+    refASteps: refSnapshotA ? refSnapshotA.steps : null,
+    gridDx: currentGrid ? currentGrid.dx : null,
     undoDepth: undoStack.size(),
     inverseLoaded: Boolean(inverseData),
     selectedInverseProblem,
     activeCustomScene: currentCustomScene ? (currentCustomScene.problemKey + ":" + currentCustomScene.variant) : null,
+    activeTab,
+    listenerIndex: currentListenerIdx(),
+    permalinkHash: window.location.hash,
+    canExport: Boolean(lastRirResult && lastRirResult.rir && lastRirResult.rir.length),
   }),
 };
 
 // Boot
 applyLanguage();
-loadPreset("concert_shoebox");
+applyPermalinkFromLocation();
