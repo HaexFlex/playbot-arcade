@@ -26,12 +26,12 @@ export class FdtdWorkerClient {
     if (!msg || typeof msg.type !== "string") return;
     const jobId = msg.jobId;
 
-    if (msg.type === "progress" || msg.type === "field_progress") {
+    if (msg.type === "progress" || msg.type === "field_progress" || msg.type === "tr_progress") {
       const p = this._pendingRir.get(jobId);
       if (p && p.onProgress) p.onProgress(msg);
       return;
     }
-    if (msg.type === "done" || msg.type === "field_done") {
+    if (msg.type === "done" || msg.type === "field_done" || msg.type === "tr_done") {
       const p = this._pendingRir.get(jobId);
       if (p) {
         this._pendingRir.delete(jobId);
@@ -89,6 +89,15 @@ export class FdtdWorkerClient {
       this._pendingRir.set(jobId, { resolve, reject, onProgress });
     });
     this.worker.postMessage({ type: "run_field_map", jobId, ...params });
+    return { jobId, promise };
+  }
+
+  runTimeReversal(params, { onProgress = null } = {}) {
+    const jobId = this._nextJobId++;
+    const promise = new Promise((resolve, reject) => {
+      this._pendingRir.set(jobId, { resolve, reject, onProgress });
+    });
+    this.worker.postMessage({ type: "run_time_reversal", jobId, ...params });
     return { jobId, promise };
   }
 

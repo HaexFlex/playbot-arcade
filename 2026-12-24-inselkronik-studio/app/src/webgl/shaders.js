@@ -1,0 +1,764 @@
+// shaders.js — GLSL ES 3.00 Shader für Inselkronik Studio WebGL2 (11 Layer + Visual Polishes, Phase 2: Jahreszeiten, Auswahl-/Nationen-Umriss, Krisen-Aura, Handelspulse, Qualitätsstufen)
+export const COMMON = /* glsl */ `
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = r * p * 2.03; a *= 0.5; }
+  return s;
+}
+float fbm3(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = p * 2.07 + 3.1; a *= 0.5; }
+  return s;
+}
+`;
+
+// ---------------------------------------------------------------- Terrain
+export const TERRAIN_VS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+layout(location=0) in vec2 aGrid; // Zellkoordinate 0..255
+uniform mat4 uViewProj;
+uniform sampler2D uHeight;
+uniform float uVScale;
+uniform float uSkirtDepth;
+out vec3 vWorld;
+out vec2 vUV;
+void main() {
+  float h = texelFetch(uHeight, ivec2(aGrid), 0).r;
+  // Polish (a): weiche Randschürze, damit der 256x256-Plattenrand nahtlos im Tiefsee-Boden verschwindet
+  float edgeCell = min(min(aGrid.x, 255.0 - aGrid.x), min(aGrid.y, 255.0 - aGrid.y));
+  if (h < 0.0) {
+    float edgeSink = 1.0 - smoothstep(0.0, 10.0, edgeCell);
+    h = mix(h, min(h, uSkirtDepth * 0.65), edgeSink);
+  }
+  if (aGrid.x < 0.5 || aGrid.y < 0.5 || aGrid.x > 254.5 || aGrid.y > 254.5) {
+    h = min(h, uSkirtDepth);
+  }
+  vec3 p = vec3(aGrid.x - 127.5, h * uVScale, aGrid.y - 127.5);
+  vWorld = p;
+  vUV = (aGrid + 0.5) / 256.0;
+  gl_Position = uViewProj * vec4(p, 1.0);
+}
+`;
+
+export const TERRAIN_FS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+in vec3 vWorld;
+in vec2 vUV;
+out vec4 fragColor;
+
+uniform sampler2D uHeight;
+uniform sampler2D uMoist;
+uniform sampler2D uRiver;
+uniform usampler2D uProv;
+uniform sampler2D uProvData;   // 512x4 RGBA32F:
+// Row 0: realmR, realmG, realmB, realmId
+// Row 1: gdpNorm, popNorm, unrestNorm, tradeNorm
+// Row 2: priceNorm, fertilityNorm, militaryNorm, supplyNorm
+// Row 3: cultureId, ideologyId, crisisFlags, prosperityNorm
+uniform float uVScale;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform int uOverlay;
+uniform int uHoverProv;
+uniform int uSelProv;
+uniform float uCloudAmount;
+uniform float uCloudScale;
+uniform vec2 uCloudWind;
+uniform vec3 uTint;
+uniform float uBorderStrength;
+uniform float uSeaLevel;
+uniform float uSkirtDepth;
+uniform vec3 uDeepColor;
+// ---- Phase 2
+uniform float uSeason;             // 0 = Frühling, 1 = Sommer, 2 = Herbst, 3 = Winter (stetig, Übergang gemischt)
+uniform float uCloudShadowStrength; // 0 = aus (low) .. 1 = voll (high/ultra)
+uniform float uAOStrength;          // Skalierung der Kavitäts-AO
+uniform int uSelRealm;              // Reich der gewählten Provinz (-1 = keine)
+uniform int uNationHighlight;       // 1 = Reichs-Umriss der gewählten Provinz zeichnen
+uniform int uCrisisEnabled;         // 1 = Krisen-Aura anzeigen
+
+${COMMON}
+
+// Mischt vier Saisonwerte stetig entlang uSeason (zyklisch Winter -> Frühling).
+vec3 seasonMix3(vec3 a, vec3 b, vec3 c, vec3 d) {
+  float s = mod(uSeason, 4.0);
+  if (s < 1.0) return mix(a, b, smoothstep(0.0, 1.0, s));
+  if (s < 2.0) return mix(b, c, smoothstep(0.0, 1.0, s - 1.0));
+  if (s < 3.0) return mix(c, d, smoothstep(0.0, 1.0, s - 2.0));
+  return mix(d, a, smoothstep(0.0, 1.0, s - 3.0));
+}
+float seasonMix1(float a, float b, float c, float d) { return seasonMix3(vec3(a), vec3(b), vec3(c), vec3(d)).x; }
+
+float H(ivec2 c) { c = clamp(c, ivec2(0), ivec2(255)); return texelFetch(uHeight, c, 0).r * uVScale; }
+float HB(vec2 c) {
+  vec2 i = floor(c), f = fract(c);
+  ivec2 k = ivec2(i);
+  return mix(mix(H(k), H(k + ivec2(1, 0)), f.x), mix(H(k + ivec2(0, 1)), H(k + ivec2(1, 1)), f.x), f.y);
+}
+uint P(ivec2 c) { c = clamp(c, ivec2(0), ivec2(255)); return texelFetch(uProv, c, 0).r; }
+vec4 provRow(uint id, int row) { return texelFetch(uProvData, ivec2(int(min(id, 511u)), row), 0); }
+int realmOf(uint id) { return int(provRow(id, 0).a + 0.5); }
+
+vec3 borders(vec2 cell, uint id, int mark) {
+  vec2 f = fract(cell);
+  ivec2 c = ivec2(floor(cell));
+  int myRealm = realmOf(id);
+  float pw = 1e3, rw = 1e3, mw = 1e3;
+  vec2 fw = max(fwidth(cell), vec2(1e-5));
+  ivec2 offs[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+  for (int k = 0; k < 4; k++) {
+    ivec2 nc = c + offs[k];
+    if (nc.x < 0 || nc.y < 0 || nc.x > 255 || nc.y > 255) continue;
+    uint q = P(nc);
+    if (q == id) continue;
+    float de = k == 0 ? 1.0 - f.x : k == 1 ? f.x : k == 2 ? 1.0 - f.y : f.y;
+    float fwE = k < 2 ? fw.x : fw.y;
+    float dpx = de / fwE;
+    if (mark >= 0 && int(id) == mark) mw = min(mw, dpx);
+    if (q == 65535u) continue;
+    if (realmOf(q) != myRealm) rw = min(rw, dpx); else pw = min(pw, dpx);
+  }
+  for (int k = 0; k < 4; k++) {
+    ivec2 o = ivec2((k & 1) == 0 ? 1 : -1, (k & 2) == 0 ? 1 : -1);
+    ivec2 nc = c + o;
+    if (nc.x < 0 || nc.y < 0 || nc.x > 255 || nc.y > 255) continue;
+    uint q = P(nc);
+    if (q == id) continue;
+    uint qx = P(c + ivec2(o.x, 0)), qy = P(c + ivec2(0, o.y));
+    if (qx == id && qy == id) {
+      vec2 corner = vec2(o.x > 0 ? 1.0 - f.x : f.x, o.y > 0 ? 1.0 - f.y : f.y) / fw;
+      float dpx = length(corner);
+      if (mark >= 0 && int(id) == mark) mw = min(mw, dpx);
+      if (q == 65535u) continue;
+      if (realmOf(q) != myRealm) rw = min(rw, dpx); else pw = min(pw, dpx);
+    }
+  }
+  float provLine = (1.0 - smoothstep(0.35, 1.05, pw)) * 0.85;
+  float realmLine = 1.0 - smoothstep(0.9, 1.9, rw);
+  float markLine = 1.0 - smoothstep(1.4, 3.4, mw);
+  return vec3(provLine, realmLine, markLine);
+}
+
+vec3 ramp3(vec3 a, vec3 b, vec3 c, float t) {
+  t = clamp(t, 0.0, 1.0);
+  return t < 0.5 ? mix(a, b, t * 2.0) : mix(b, c, t * 2.0 - 1.0);
+}
+
+vec3 cultureColor(int cid) {
+  int k = cid % 8;
+  if (k == 0) return vec3(0.306, 0.475, 0.655); // #4E79A7
+  if (k == 1) return vec3(0.949, 0.557, 0.169); // #F28E2B
+  if (k == 2) return vec3(0.882, 0.341, 0.349); // #E15759
+  if (k == 3) return vec3(0.463, 0.718, 0.698); // #76B7B2
+  if (k == 4) return vec3(0.349, 0.631, 0.310); // #59A14F
+  if (k == 5) return vec3(0.929, 0.788, 0.282); // #EDC948
+  if (k == 6) return vec3(0.690, 0.478, 0.631); // #B07AA1
+  return vec3(0.612, 0.459, 0.373);             // #9C755F
+}
+
+vec3 ideologyColor(int iid) {
+  int k = iid % 5;
+  if (k == 0) return vec3(0.24, 0.50, 0.78); // Maritime Republic / Liberal
+  if (k == 1) return vec3(0.76, 0.30, 0.28); // Imperial Autocracy
+  if (k == 2) return vec3(0.86, 0.66, 0.22); // Merchant Guilds
+  if (k == 3) return vec3(0.28, 0.64, 0.44); // Agrarian Commonwealth
+  return vec3(0.56, 0.36, 0.72);             // Technocratic / Reformist
+}
+
+// Phase 2: Abstand (in Bildschirm-Pixeln) zur Grenze der gewählten Provinz (selProv >= 0)
+// bzw. des gewählten Reichs (selRealm >= 0). Innerhalb wie ausserhalb, inkl. Küste.
+bool inTarget(uint q, int selProv, int selRealm) {
+  if (q == 65535u) return false;
+  if (selProv >= 0) return int(q) == selProv;
+  return realmOf(q) == selRealm;
+}
+
+float edgeDist(vec2 cell, uint pid, int selProv, int selRealm) {
+  bool here = pid != 65535u && inTarget(pid, selProv, selRealm);
+  vec2 fw = max(fwidth(cell), vec2(1e-4));
+  float best = 1e4;
+  for (int j = -3; j <= 3; j++) {
+    for (int i = -3; i <= 3; i++) {
+      if (i == 0 && j == 0) continue;
+      ivec2 nc = clamp(ivec2(floor(cell)) + ivec2(i, j), ivec2(0), ivec2(255));
+      uint q = texelFetch(uProv, nc, 0).r;
+      bool there = inTarget(q, selProv, selRealm);
+      if (there == here) continue;
+      vec2 mid = (cell + vec2(nc)) * 0.5;
+      best = min(best, length((mid - cell) / fw));
+    }
+  }
+  return best;
+}
+
+void main() {
+  vec2 cell = vUV * 256.0 - 0.5;
+  float h = vWorld.y / uVScale;
+  ivec2 ci = ivec2(floor(cell + 0.5));
+
+  float hl = HB(cell + vec2(-1.0, 0.0)), hr = HB(cell + vec2(1.0, 0.0));
+  float hd = HB(cell + vec2(0.0, -1.0)), hu = HB(cell + vec2(0.0, 1.0));
+  vec3 n = normalize(vec3(hl - hr, 2.0, hd - hu));
+  float sl = HB(cell + vec2(-2.0, 0.0)), sr = HB(cell + vec2(2.0, 0.0));
+  float sd = HB(cell + vec2(0.0, -2.0)), su = HB(cell + vec2(0.0, 2.0));
+  vec3 ns = normalize(vec3(sl - sr, 4.0, sd - su));
+  n = normalize(mix(n, ns, 0.45));
+  float slope = 1.0 - n.y;
+  float nvar = fbm(vWorld.xz * 0.35);
+  float detFade = 1.0 - smoothstep(60.0, 260.0, length(uCamPos - vWorld));
+  vec3 nd = normalize(n + vec3(fbm(vWorld.xz * 1.3) - 0.5, 0.0, fbm(vWorld.xz * 1.3 + 17.0) - 0.5) * 0.35 * smoothstep(0.0, 0.8, h) * mix(0.3, 1.0, detFade));
+
+  float moist = texture(uMoist, vUV).r;
+  float river = texture(uRiver, vUV).r;
+
+  vec3 deepSea = uDeepColor * 0.85;
+  vec3 shelf = vec3(0.11, 0.28, 0.35);
+  vec3 shallow = vec3(0.28, 0.52, 0.50);
+  vec3 sand = vec3(0.84, 0.76, 0.55);
+  vec3 grass = vec3(0.50, 0.64, 0.29);
+  vec3 grassDry = vec3(0.64, 0.63, 0.35);
+  vec3 forest = vec3(0.20, 0.36, 0.19);
+  vec3 hill = vec3(0.52, 0.51, 0.33);
+  vec3 rock = vec3(0.47, 0.44, 0.40);
+  vec3 mountain = vec3(0.47, 0.44, 0.40);
+  vec3 snow = vec3(0.94, 0.95, 0.97);
+
+  vec3 col;
+  if (h < uSeaLevel) {
+    float depth = -h;
+    col = mix(shallow, shelf, smoothstep(0.0, 1.8, depth));
+    col = mix(col, deepSea, smoothstep(1.6, 8.5, depth));
+    col *= 0.92 + 0.16 * nvar;
+  } else {
+    vec3 lowland = mix(grass, forest, smoothstep(0.46, 0.66, moist + (nvar - 0.5) * 0.25));
+    lowland = mix(lowland, grassDry, smoothstep(0.42, 0.2, moist) * 0.7);
+    col = mix(sand, lowland, smoothstep(0.15, 0.7, h + (nvar - 0.5) * 0.25));
+    col = mix(col, mix(hill, forest, smoothstep(0.5, 0.7, moist) * 0.6), smoothstep(3.2, 6.0, h));
+    col = mix(col, mountain, smoothstep(7.0, 10.5, h + (nvar - 0.5) * 1.5));
+    float rockiness = smoothstep(0.36, 0.66, slope) * smoothstep(1.2, 3.5, h);
+    col = mix(col, rock * (0.85 + 0.3 * nvar), rockiness);
+    // Phase 2: saisonale Gelände-Tönung (sanft) und saisonale Schneegrenze
+    float forestM = smoothstep(0.46, 0.66, moist) * (1.0 - smoothstep(6.0, 8.5, h));
+    vec3 sTint = seasonMix3(vec3(0.95, 1.07, 0.90), vec3(1.05, 1.03, 0.90), vec3(1.10, 0.98, 0.78), vec3(0.94, 0.97, 1.02));
+    col *= sTint;
+    float autumn = seasonMix1(0.0, 0.0, 1.0, 0.0);
+    vec3 autumnLeaf = mix(vec3(0.80, 0.50, 0.17), vec3(0.70, 0.33, 0.12), nvar);
+    col = mix(col, autumnLeaf, autumn * 0.52 * (0.40 + 0.60 * forestM) * (1.0 - smoothstep(8.0, 11.0, h)));
+    float winter = seasonMix1(0.0, 0.0, 0.0, 1.0);
+    col = mix(col, vec3(0.64, 0.66, 0.64), winter * 0.26 * (1.0 - smoothstep(5.0, 9.0, h)));
+    float snowBase = seasonMix1(11.6, 14.2, 10.6, 8.8);
+    float snowLine = snowBase + (nvar - 0.5) * 2.0 - slope * 1.8;
+    float snowAmt = smoothstep(snowLine, snowLine + 1.5, h);
+    // Winter: zusätzlich Raureif/Schneestaub auf Hügeln und in Waldlichtungen, Täler bleiben lesbar
+    float dust = winter * smoothstep(snowLine - 2.6, snowLine + 0.2, h + (nvar - 0.5) * 1.6) * 0.30 * (1.0 - slope * 0.8);
+    snowAmt = max(snowAmt, clamp(dust, 0.0, 0.5));
+    col = mix(col, snow, snowAmt);
+    col *= 0.92 + 0.16 * fbm(vWorld.xz * 1.7);
+    float forestMask = smoothstep(0.46, 0.66, moist) * (1.0 - smoothstep(6.0, 8.5, h)) * smoothstep(0.4, 1.0, h);
+    col *= 1.0 - forestMask * 0.18 * smoothstep(0.45, 0.7, fbm(vWorld.xz * 2.6 + 5.0));
+  }
+
+  // Kavitäts-AO
+  float avg = 0.0;
+  for (int k = 1; k <= 2; k++) {
+    float r = float(k) * 2.5;
+    avg += HB(cell + vec2(r, 0.0)) + HB(cell - vec2(r, 0.0)) + HB(cell + vec2(0.0, r)) + HB(cell - vec2(0.0, r));
+  }
+  avg /= 8.0;
+  float ao = clamp(1.0 - (avg - HB(cell)) * 0.10 * uAOStrength, 0.62, 1.06);
+
+  float ndl = dot(nd, uSunDir);
+  float diffuse = max(ndl, 0.0);
+  float wrap = clamp((ndl + 0.35) / 1.35, 0.0, 1.0);
+  vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+  vec3 lit = col * (hemi * 0.78 + uSunColor * mix(diffuse, wrap, 0.45) * 0.92 + 0.06) * ao;
+  vec3 V = normalize(uCamPos - vWorld);
+  vec3 Hv = normalize(V + uSunDir);
+  lit += uSunColor * pow(max(dot(nd, Hv), 0.0), 40.0) * 0.12 * smoothstep(10.5, 13.5, h);
+
+  // Flüsse
+  if (h > uSeaLevel - 0.1 && river > 0.01) {
+    float flow = fbm3(vec2(vWorld.x * 0.7 + vWorld.z * 0.3, vWorld.z * 0.7 - uTime * 0.9));
+    vec3 water = vec3(0.15, 0.38, 0.56) * (0.85 + 0.3 * flow);
+    float rm = smoothstep(0.12, 0.55, river);
+    lit = mix(lit, water * (hemi + uSunColor * 0.6), rm * 0.92);
+    lit += vec3(0.5, 0.7, 0.8) * pow(max(dot(n, Hv), 0.0), 60.0) * rm * 0.4;
+  }
+
+  // ---- Provinzen, alle 11 Layer, Grenzen
+  uint pid = P(ci);
+  bool land = pid != 65535u && h > uSeaLevel - 0.05;
+  if (land) {
+    vec4 rd = provRow(pid, 0);
+    vec4 met1 = provRow(pid, 1); // gdp, pop, unrest, trade
+    vec4 met2 = provRow(pid, 2); // price, fertility, military, supply
+    vec4 met3 = provRow(pid, 3); // cultureId, ideologyId, crisisFlags, prosperity
+    vec3 realmCol = rd.rgb;
+    float shade = clamp(dot(lit / max(col, vec3(0.05)), vec3(0.33)), 0.35, 1.4);
+
+    if (uOverlay == 1) {
+      // 1: Politik
+      lit = mix(lit, realmCol * (0.36 + 0.74 * shade), 0.64);
+    } else if (uOverlay == 2) {
+      // 2: Wirtschaft / BIP
+      vec3 heat = ramp3(vec3(0.12, 0.10, 0.36), vec3(0.10, 0.58, 0.60), vec3(0.96, 0.80, 0.36), met1.x);
+      lit = mix(lit * 0.4, heat * (0.5 + 0.55 * shade), 0.84);
+    } else if (uOverlay == 3) {
+      // 3: Handel (dunkle Karte für leuchtende Routen)
+      float l = dot(lit, vec3(0.33));
+      lit = vec3(0.09, 0.12, 0.16) + vec3(0.20, 0.23, 0.26) * l;
+      lit = mix(lit, realmCol * 0.42, 0.12 + met1.w * 0.18);
+    } else if (uOverlay == 4) {
+      // 4: Preis-Heatmap (#3B4CC0 -> #DDDDDD -> #B40426)
+      vec3 heat = ramp3(vec3(0.231, 0.298, 0.753), vec3(0.867, 0.867, 0.867), vec3(0.706, 0.016, 0.149), met2.x);
+      lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.84);
+    } else if (uOverlay == 5) {
+      // 5: Bevölkerung
+      vec3 heat = ramp3(vec3(0.98, 0.93, 0.78), vec3(0.93, 0.52, 0.24), vec3(0.55, 0.10, 0.16), met1.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.84);
+    } else if (uOverlay == 6) {
+      // 6: Kultur & Religion
+      vec3 ccol = cultureColor(int(met3.x + 0.5));
+      float hatch = smoothstep(0.45, 0.55, fract((vWorld.x + vWorld.z) * 0.25)) * 0.10;
+      lit = mix(lit * 0.45, (ccol + hatch) * (0.48 + 0.58 * shade), 0.74);
+    } else if (uOverlay == 7) {
+      // 7: Unruhe & Krisen
+      vec3 heat = ramp3(vec3(0.16, 0.62, 0.40), vec3(0.93, 0.70, 0.25), vec3(0.78, 0.16, 0.20), met1.z);
+      if (met3.z > 0.5) {
+        float warn = 0.5 + 0.5 * sin(uTime * 4.0 + vWorld.x * 0.4);
+        heat = mix(heat, vec3(0.96, 0.15, 0.25), warn * 0.35);
+      }
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.84);
+    } else if (uOverlay == 8) {
+      // 8: Militär & Versorgung (#F2F0E6 -> #7A8FB5 -> #2B3A67)
+      vec3 heat = ramp3(vec3(0.949, 0.941, 0.902), vec3(0.478, 0.561, 0.710), vec3(0.169, 0.227, 0.404), met2.z);
+      float stripe = smoothstep(0.4, 0.6, sin((vWorld.x - vWorld.z) * 1.4)) * (1.0 - met2.w) * 0.24;
+      heat = mix(heat, vec3(0.85, 0.30, 0.22), stripe);
+      lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.80);
+    } else if (uOverlay == 9) {
+      // 9: Ideologie
+      vec3 icol = ideologyColor(int(met3.y + 0.5));
+      float weave = smoothstep(0.42, 0.58, fract((vWorld.x - vWorld.z) * 0.22)) * 0.08;
+      lit = mix(lit * 0.45, (icol + weave) * (0.48 + 0.58 * shade), 0.72);
+    } else if (uOverlay == 10) {
+      // 10: Klima & Fruchtbarkeit (#A6611A -> #F5F5F5 -> #018571)
+      vec3 heat = ramp3(vec3(0.651, 0.380, 0.102), vec3(0.961, 0.961, 0.961), vec3(0.004, 0.522, 0.443), met2.y);
+      lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.80);
+    }
+
+    int mark = int(pid) == uSelProv ? uSelProv : (int(pid) == uHoverProv ? uHoverProv : -1);
+    vec3 b = borders(cell, pid, mark);
+    float provA = b.x * (uOverlay == 0 ? 0.32 : 0.48);
+    vec3 borderCol = uOverlay == 3 ? vec3(0.70, 0.66, 0.55) : vec3(0.10, 0.08, 0.06);
+    lit = mix(lit, borderCol, provA * uBorderStrength);
+    vec3 realmBorderCol = uOverlay == 3 ? vec3(0.95, 0.85, 0.6) : (uOverlay == 1 ? vec3(0.97, 0.93, 0.82) : vec3(0.07, 0.05, 0.04));
+    lit = mix(lit, realmBorderCol, b.y * 0.92 * uBorderStrength);
+
+    // Phase 2: pulsierende Krisen-Aura (1 = Hungersnot, 2 = Seuche)
+    float crisis = met3.z;
+    if (uCrisisEnabled == 1 && crisis > 0.5) {
+      bool plague = crisis > 1.5;
+      float pulse = 0.5 + 0.5 * sin(uTime * 3.4 + float(pid) * 1.7);
+      vec3 cMain = plague ? vec3(0.62, 0.86, 0.20) : vec3(0.96, 0.40, 0.12);
+      vec3 cAlt = plague ? vec3(0.56, 0.30, 0.80) : vec3(0.80, 0.16, 0.10);
+      vec3 cc = mix(cMain, cAlt, plague ? pulse * 0.55 : pulse * 0.35);
+      float edgeNear = max(b.x, b.y);
+      float stripes = 0.5 + 0.5 * sin((vWorld.x + vWorld.z) * 1.6 - uTime * 2.2);
+      lit = mix(lit, cc * (0.75 + 0.35 * shade), 0.24 + 0.16 * pulse + 0.06 * stripes);
+      lit = mix(lit, mix(cc, vec3(1.0, 0.95, 0.8), 0.25) * (0.9 + 0.5 * pulse), edgeNear * (0.65 + 0.35 * pulse));
+    }
+
+    bool sel = int(pid) == uSelProv;
+    bool hov = int(pid) == uHoverProv;
+    if (sel || hov) {
+      float pulse = 0.82 + 0.18 * sin(uTime * 3.0);
+      if (sel) {
+        lit = mix(lit, vec3(1.0, 0.86, 0.5), 0.18);
+        lit = mix(lit, vec3(1.0, 0.82, 0.38) * pulse + 0.12, b.z);
+      } else {
+        lit = mix(lit, vec3(1.0, 0.95, 0.75), 0.09);
+        lit = mix(lit, vec3(1.0, 0.92, 0.66), b.z * 0.7);
+      }
+    }
+  }
+  if (!land) {
+    // Polish (a): Rand-Meeresboden glatt in Tiefsee-Farbe überblenden
+    float boxEdge = max(abs(vWorld.x), abs(vWorld.z));
+    float edgeBlend = smoothstep(106.0, 126.0, boxEdge);
+    lit = mix(lit, uDeepColor * 0.85, edgeBlend);
+    if (uOverlay == 3) {
+      lit = mix(lit, vec3(0.04, 0.07, 0.11), 0.55);
+    }
+  }
+
+  // Wolkenschatten
+  vec2 cuv = vWorld.xz * uCloudScale + uCloudWind * uTime;
+  float cl = fbm(cuv) * 0.7 + fbm(cuv * 2.3 + 11.0) * 0.3;
+  lit *= 1.0 - smoothstep(0.50, 0.68, cl) * uCloudAmount * 0.40 * uCloudShadowStrength;
+
+  // Dunst
+  float dist = length(uCamPos - vWorld);
+  float fog = 1.0 - exp(-dist * uFogDensity);
+  lit = mix(lit, uFogColor, fog * 0.85);
+  // Phase 2: leuchtender Auswahl-Umriss (nach Wolkenschatten/Dunst, damit er immer klar leuchtet) mit Glow-Saum (beidseitig der Grenze) + optionaler Reichs-Umriss
+  if (uSelProv >= 0) {
+    float pulseS = 0.85 + 0.15 * sin(uTime * 3.0);
+    float dSel = edgeDist(cell, pid, uSelProv, -1);
+    float core = 1.0 - smoothstep(1.6, 3.4, dSel);
+    float glow = exp(-dSel / 7.5) * (0.6 + 0.25 * pulseS);
+    lit *= 1.0 - 0.35 * exp(-dSel / 9.0) * (1.0 - core);
+    lit += vec3(1.0, 0.74, 0.22) * glow * 1.35;
+    lit = mix(lit, vec3(1.0, 0.98, 0.86) * (1.0 + 0.2 * pulseS), core);
+    if (uNationHighlight == 1 && uSelRealm >= 0) {
+      float dN = edgeDist(cell, pid, -1, uSelRealm);
+      float pulseN = 0.85 + 0.15 * sin(uTime * 2.2);
+      float coreN = 1.0 - smoothstep(2.2, 4.4, dN);
+      float glowN = exp(-dN / 9.0) * 0.75 * pulseN;
+      lit *= 1.0 - 0.30 * exp(-dN / 10.0) * (1.0 - coreN);
+      lit += vec3(0.12, 0.78, 1.0) * glowN * 1.4;
+      lit = mix(lit, vec3(0.78, 0.97, 1.0) * pulseN, coreN);
+    }
+  }
+  lit *= uTint;
+  fragColor = vec4(lit, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- Meer
+export const OCEAN_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aPos;
+uniform mat4 uViewProj;
+uniform float uPlaneY;
+out vec3 vWorld;
+void main() {
+  vWorld = vec3(aPos.x, uPlaneY, aPos.y);
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}
+`;
+
+export const OCEAN_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform sampler2D uHeight;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform int uOverlay;
+uniform float uCloudAmount;
+uniform float uCloudScale;
+uniform vec2 uCloudWind;
+uniform vec3 uTint;
+uniform vec3 uDeepColor;
+uniform vec3 uShallowColor;
+uniform float uWaterDetail; // Phase 2: 0 = einfache Wellen (low) .. 1 = volle Details (ultra)
+uniform float uCloudShadowStrength;
+uniform float uSeason;
+${COMMON}
+
+float heightB(vec2 xz) {
+  vec2 p = clamp(xz + 127.5, vec2(0.0), vec2(255.0));
+  vec2 i = floor(p), f = fract(p);
+  ivec2 c = ivec2(i);
+  ivec2 c1 = min(c + 1, ivec2(255));
+  float a = texelFetch(uHeight, c, 0).r, b = texelFetch(uHeight, ivec2(c1.x, c.y), 0).r;
+  float d = texelFetch(uHeight, ivec2(c.x, c1.y), 0).r, e = texelFetch(uHeight, c1, 0).r;
+  float hh = mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+  // Polish (a): nahtloser radialer Übergang vom 256x256-Plattenrand in offene Tiefsee ohne jede rechteckige Kante
+  float boxDist = max(abs(xz.x), abs(xz.y));
+  float radDist = length(xz);
+  float edgeFade = max(smoothstep(96.0, 124.0, boxDist), smoothstep(108.0, 138.0, radDist));
+  float deepOut = -10.5 - max(0.0, radDist - 128.0) * 0.04;
+  return mix(hh, min(hh, deepOut), edgeFade);
+}
+
+float waveH(vec2 p, float t, float amp, float fineFade) {
+  float h = 0.0;
+  h += sin(dot(p, vec2(0.80, 0.60)) * 0.55 + t * 1.1) * 0.35;
+  h += sin(dot(p, vec2(-0.50, 0.86)) * 0.83 + t * 1.5) * 0.25;
+  h += sin(dot(p, vec2(0.95, -0.30)) * 1.37 + t * 1.9) * 0.16 * mix(0.4, 1.0, fineFade) * mix(0.3, 1.0, uWaterDetail);
+  h += sin(dot(p, vec2(-0.20, -0.98)) * 2.10 + t * 2.4) * 0.10 * fineFade * uWaterDetail;
+  h += (fbm3(p * 0.9 + vec2(t * 0.25, -t * 0.18)) - 0.5) * 0.9 * mix(0.35, 1.0, fineFade) * mix(0.25, 1.0, uWaterDetail);
+  h += (vnoise(p * 3.1 + vec2(-t * 0.6, t * 0.4)) - 0.5) * 0.25 * fineFade * uWaterDetail;
+  h += (vnoise(p * 6.3 + vec2(t * 0.9, t * 0.7)) - 0.5) * 0.10 * fineFade * smoothstep(0.75, 1.0, uWaterDetail);
+  return h * amp;
+}
+
+void main() {
+  vec2 p = vWorld.xz;
+  float terrainH = heightB(p);
+  float depth = max(0.0, -terrainH);
+  float camDist = length(uCamPos - vWorld);
+  float detail = clamp(1.0 - camDist / 900.0, 0.2, 1.0);
+  float amp = mix(0.35, 1.0, smoothstep(0.2, 3.0, depth)) * detail;
+
+  float footprint = camDist * 0.0022;
+  float eps = 0.22 + footprint * 1.5;
+  float fineFade = 1.0 - smoothstep(0.12, 0.7, footprint);
+  float w0 = waveH(p, uTime, amp, fineFade);
+  float wx = waveH(p + vec2(eps, 0.0), uTime, amp, fineFade);
+  float wz = waveH(p + vec2(0.0, eps), uTime, amp, fineFade);
+  float strength = 0.34;
+  vec3 n = normalize(vec3(-(wx - w0) / eps * strength, 1.0, -(wz - w0) / eps * strength));
+
+  vec3 shallow = uShallowColor;
+  vec3 mid = vec3(0.07, 0.34, 0.46);
+  vec3 deep = uDeepColor;
+  vec3 water = mix(shallow, mid, smoothstep(0.10, 1.35, depth));
+  water = mix(water, deep, smoothstep(1.15, 4.2, depth));
+  float sandBank = smoothstep(1.2, 0.1, depth) * (0.5 + 0.5 * fbm(p * 0.2));
+  water = mix(water, vec3(0.42, 0.60, 0.52), sandBank * 0.22);
+
+  vec3 V = normalize(uCamPos - vWorld);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
+  vec3 R = reflect(-V, n);
+  vec3 refl = mix(uFogColor * 0.9, uSkyColor * 1.10, clamp(R.y, 0.0, 1.0));
+  vec3 col = mix(water, refl, clamp(fres * 0.68, 0.0, 0.48));
+
+  // Polish (b): weicher, natürlicher Sonnenglanz auf dem Meer ohne breiten harten Streifen
+  vec3 nSpec = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.52));
+  vec3 Hv = normalize(V + uSunDir);
+  float ndh = max(dot(nSpec, Hv), 0.0);
+  float distAtten = 1.0 - smoothstep(150.0, 520.0, camDist) * 0.45;
+  float spec = (pow(ndh, 190.0) * 0.38 + pow(ndh, 52.0) * 0.055) * distAtten;
+  float sparkle = smoothstep(0.90, 1.0, vnoise(p * 2.0 + vec2(uTime * 1.0, -uTime * 0.8))) * pow(ndh, 160.0) * distAtten;
+  float sparkleAmt = uWaterDetail * mix(1.0, 1.35, smoothstep(0.85, 1.0, uWaterDetail));
+  col += uSunColor * (spec * mix(0.7, 1.0, uWaterDetail) + sparkle * 0.24 * sparkleAmt);
+  // Phase 2: Winter lässt das Meer etwas kühler wirken
+  float winterSea = clamp(1.0 - abs(mod(uSeason, 4.0) - 3.0), 0.0, 1.0);
+  col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.90, 0.97, 1.08), winterSea * 0.22);
+  col *= 0.88 + 0.18 * max(dot(n, uSunDir), 0.0);
+
+  // Küstenschaum (unterdrückt am äusseren Kartenrand)
+  float boxEdge = max(abs(p.x), abs(p.y));
+  float innerMask = 1.0 - smoothstep(110.0, 124.0, boxEdge);
+  float shore = (1.0 - smoothstep(0.0, 1.3, depth)) * innerMask;
+  float bands = sin(depth * 8.5 - uTime * 2.2 + fbm(p * 0.35) * 6.0);
+  float bandMask = smoothstep(0.2, 0.85, bands);
+  float foamNoise = mix(0.5, fbm(p * 1.3 + vec2(uTime * 0.15, -uTime * 0.1)), mix(0.35, 1.0, uWaterDetail));
+  float foam = shore * (0.3 + 0.7 * bandMask) * smoothstep(0.22, 0.68, foamNoise + shore * 0.35);
+  foam += (1.0 - smoothstep(0.0, 0.22, depth)) * (0.45 + 0.35 * foamNoise) * innerMask;
+  foam += smoothstep(0.82, 0.98, w0 / max(amp, 0.01) * 0.5 + 0.5) * 0.08 * smoothstep(2.0, 5.0, depth) * detail;
+  foam = clamp(foam, 0.0, 1.0);
+  col = mix(col, vec3(0.94, 0.97, 0.98), foam * 0.88);
+
+  // Polish (a): Alpha wird in tiefer See und am Rand glatt 1.0, damit der Plattenrand nie durchscheint
+  float alpha = mix(0.64, 1.0, smoothstep(0.0, 3.2, depth));
+  alpha = mix(alpha, 1.0, smoothstep(104.0, 122.0, boxEdge));
+  alpha = max(alpha, foam * 0.95);
+
+  if (uOverlay == 3) { col = mix(col, vec3(0.03, 0.06, 0.10), 0.60); }
+  else if (uOverlay >= 2) { col = mix(col, col * 0.58 + vec3(0.03, 0.05, 0.08), 0.42); }
+  else if (uOverlay == 1) { col *= 0.86; }
+
+  vec2 cuv = p * uCloudScale + uCloudWind * uTime;
+  float cl = fbm(cuv) * 0.7 + fbm(cuv * 2.3 + 11.0) * 0.3;
+  col *= 1.0 - smoothstep(0.50, 0.68, cl) * uCloudAmount * 0.38 * uCloudShadowStrength;
+
+  float fog = 1.0 - exp(-camDist * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.9);
+  float edge = length(p);
+  col = mix(col, uFogColor, smoothstep(420.0, 860.0, edge));
+  col *= uTint;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+// ---------------------------------------------------------------- Bänder (Strassen, Handelsrouten, Kielwasser)
+export const RIBBON_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aData; // x=seitlich (-1..1), y=Distanz entlang, z=Parameter
+uniform mat4 uViewProj;
+out vec3 vData;
+out vec3 vWorld;
+void main() {
+  vData = aData; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const RIBBON_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vData;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform int uMode; // 0=Strasse, 1=Handelsroute (See), 2=Kielwasser, 3=Handelsroute (Land)
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform vec3 uFogColor;
+uniform vec3 uCamPos;
+uniform float uFogDensity;
+uniform float uPulseDetail; // Phase 2: 0 = wenige, ruhige Pulse (low) .. 1 = dichte, helle Lichtpulse
+uniform float uPulseGain;   // Helligkeit der Handelspulse (Trade-Layer hell, sonst dezent)
+${COMMON}
+void main() {
+  float s = abs(vData.x);
+  float aa = fwidth(s) * 1.2;
+  float alpha = 1.0 - smoothstep(1.0 - aa - 0.3, 1.0, s);
+  vec3 col = uColor;
+  if (uMode == 0) {
+    col *= 0.9 + 0.2 * vnoise(vWorld.xz * 3.0);
+    col *= 1.0 - smoothstep(0.55, 1.0, s) * 0.4;
+  } else if (uMode == 1 || uMode == 3) {
+    // Polish (c): deutlich stärkerer Handelsrouten-Glow mit klarem Kern + animierten Lichtimpulsen
+    float core = 1.0 - smoothstep(0.0, 0.55, s);
+    float halo = pow(max(0.0, 1.0 - s), 1.6);
+    // Phase 2: klar abgegrenzte, laufende Lichtpulse (heller Kopf, auslaufender Schweif)
+    float freq = mix(0.045, 0.075, uPulseDetail);
+    float flow = fract(vData.y * freq - uTime * 0.42 + vData.z);
+    float head = smoothstep(0.0, 0.06, flow) * (1.0 - smoothstep(0.06, 0.34, flow));
+    float pulse = pow(head, 0.8) * mix(0.55, 1.0, uPulseDetail);
+    vec3 pulseCol = uMode == 1 ? mix(uColor, vec3(0.80, 1.0, 1.0), 0.45) : mix(uColor, vec3(1.0, 0.97, 0.78), 0.5);
+    col = mix(uColor * 1.15, mix(uColor, vec3(1.0, 0.96, 0.80), 0.55), core * 0.55);
+    col = mix(col, pulseCol * 1.6, pulse * (0.55 + 0.45 * core) * uPulseGain);
+    alpha = clamp((halo * 0.52 + core * 0.68 + pulse * 0.75 * uPulseGain), 0.0, 0.98);
+  } else if (uMode == 2) {
+    // Phase 2: Kielwasser mit V-Kanten, Heckschaum und wandernden Wellen
+    float fy = clamp(vData.y, 0.0, 1.0);
+    float arms = smoothstep(0.30, 0.78, s) * (1.0 - smoothstep(0.86, 1.0, s));
+    float stern = (1.0 - smoothstep(0.0, 0.45, s)) * (1.0 - smoothstep(0.0, 0.35, fy));
+    float ripple = 0.70 + 0.30 * sin(fy * 26.0 - uTime * 5.0 + vData.z);
+    float body = mix(0.18, 0.42, uPulseDetail) * (1.0 - s * 0.6);
+    alpha *= (1.0 - fy) * (1.0 - fy * 0.3);
+    alpha *= clamp(arms * 1.15 * ripple + stern * 0.9 + body, 0.0, 1.0) * mix(0.6, 1.0, uPulseDetail);
+    col = vec3(0.93, 0.97, 0.99);
+  } else if (uMode == 4) {
+    // Phase 2: Formationssockel unter Armee-Bannern (Fraktionsfarbe, heller Ring)
+    float ring = smoothstep(0.62, 0.78, s) * (1.0 - smoothstep(0.86, 1.0, s));
+    float pulseR = 0.8 + 0.2 * sin(uTime * 3.0 + vData.z);
+    col = mix(uColor * 0.55, vec3(1.0, 0.95, 0.80), ring * pulseR);
+    alpha = clamp((1.0 - smoothstep(0.86, 1.0, s)) * (0.42 + ring * 0.55), 0.0, 0.95);
+  }
+  alpha *= uOpacity;
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.75);
+  if (alpha < 0.01) discard;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+// ---------------------------------------------------------------- Instanzierte 3D-Objekte
+export const INST_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;
+layout(location=4) in vec4 aInst1;
+layout(location=5) in vec4 aInst2;
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out float vPart;
+out vec4 vColor;
+out vec4 vInst1;
+void main() {
+  float c = cos(aInst0.w), s = sin(aInst0.w);
+  vec3 lp = aPos * aInst1.xyz;
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 nn = aNormal / max(aInst1.xyz, vec3(1e-3));
+  vec3 rn = normalize(vec3(c * nn.x + s * nn.z, nn.y, -s * nn.x + c * nn.z));
+  vec3 wp = rp + aInst0.xyz;
+  if (aPart > 5.5) {
+    wp.z += sin(uTime * 7.0 + aInst0.x * 0.9 + aPos.x * 5.0) * 0.10 * clamp(aPos.x, 0.0, 1.0);
+  } else if (aPart > 3.5 && aPart < 4.5) {
+    wp += rn * sin(uTime * 2.0 + aInst0.z * 0.3) * 0.05;
+  }
+  vWorld = wp; vNormal = rn; vPart = aPart; vColor = aInst2; vInst1 = aInst1;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const INST_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in float vPart;
+in vec4 vColor;
+in vec4 vInst1;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform vec3 uWallColor;
+uniform vec3 uRoofColor;
+uniform vec3 uAccentColor;
+uniform int uOverlay;
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  int part = int(vPart + 0.5);
+  vec3 base;
+  if (part == 0) base = uWallColor * (0.88 + 0.22 * vColor.r);
+  else if (part == 1) base = mix(uRoofColor, vColor.rgb, 0.30) * (0.9 + 0.2 * vColor.g);
+  else if (part == 2) base = uAccentColor;
+  else if (part == 3) base = vColor.a > 0.5 ? vColor.rgb : vec3(0.42, 0.30, 0.19);
+  else if (part == 4) base = mix(vec3(0.93, 0.90, 0.82), vColor.rgb, 0.40);
+  else if (part == 5) base = vec3(0.56, 0.54, 0.50);
+  else base = vColor.rgb;
+
+  float ndl = dot(n, uSunDir);
+  float diff = max(ndl, 0.0);
+  float wrap = clamp((ndl + 0.4) / 1.4, 0.0, 1.0);
+  vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+  vec3 col = base * (hemi * 0.55 + uSunColor * mix(diff, wrap, 0.3) * 0.95 + 0.06);
+  vec3 V = normalize(uCamPos - vWorld);
+  if (part == 1) col += uSunColor * pow(max(dot(n, normalize(V + uSunDir)), 0.0), 24.0) * 0.10;
+  if (uOverlay == 3) col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.9, 0.95, 1.05), 0.45);
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.85);
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- Hohe Wolkenschicht am Horizont
+export const CLOUD_VS = OCEAN_VS;
+export const CLOUD_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform float uCloudAmount;
+uniform float uCloudScale;
+uniform vec2 uCloudWind;
+uniform vec3 uSunColor;
+${COMMON}
+void main() {
+  vec2 p = vWorld.xz;
+  float farMask = smoothstep(170.0, 360.0, length(p));
+  vec2 cuv = p * uCloudScale * 0.8 + uCloudWind * uTime * 0.7;
+  float cl = fbm(cuv) * 0.65 + fbm(cuv * 2.1 + 7.0) * 0.35;
+  float a = smoothstep(0.50, 0.70, cl) * farMask * uCloudAmount * 0.58;
+  a *= 1.0 - smoothstep(620.0, 900.0, length(p));
+  vec3 col = mix(vec3(0.96, 0.97, 0.99), uSunColor, 0.22);
+  fragColor = vec4(col, a);
+}
+`;

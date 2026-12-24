@@ -21,6 +21,17 @@ import {
   buildPhasedArray,
   measurePolarDirectivity,
 } from "./sim/field_map.mjs";
+import {
+  buildTimeReversalPresets,
+  buildTransducerMirror,
+  snapToAir,
+  runTimeReversalExperiment,
+  runDirectBaseline,
+} from "./sim/time_reversal.mjs";
+
+const TR_PRESETS_BY_ID = Object.fromEntries(
+  buildTimeReversalPresets().map((p) => [p.id, p])
+);
 
 // Phase 4b: Acoustic metamaterial presets (dx = 0.04 m) and their reference baselines.
 const META_BY_ID = Object.fromEntries(METAMATERIAL_PRESETS.map((p) => [p.id, p]));
@@ -473,6 +484,186 @@ export function createFdtdWorkerHandler(postMsg) {
     );
   }
 
+
+  function handleRunTimeReversal(msg) {
+    const {
+      jobId,
+      sceneId = "obstructed_chamber",
+      mode = "full",
+      dualFocus = false,
+      mirrorCount = 16,
+      freqHz = 900.0,
+      durationSec = 0.055,
+      spec = null,
+      metaPresetId = null,
+      target = null,
+    } = msg;
+
+    const t0 = nowMs();
+    const mCount = Math.max(4, Math.min(32, Math.round(Number(mirrorCount) || 16)));
+    let grid;
+    let primaryTarget;
+    let mirror;
+    let effFreqHz = Number(freqHz) || 900.0;
+    let effDurationSec = Number(durationSec) || 0.055;
+
+    if (sceneId === "current_room" && (spec || (metaPresetId && META_BY_ID[metaPresetId]))) {
+      grid = spec ? buildGridFromSpec(spec) : buildMetaPresetGrid(metaPresetId, false);
+      const margin = Math.max(4, Math.min(8, Math.round(grid.nx * 0.06)));
+      mirror = buildTransducerMirror(grid, {
+        layout: "left_wall",
+        count: mCount,
+        marginCells: margin,
+      });
+      const tx = target && Number.isFinite(target.x) ? Math.round(target.x) : Math.round(grid.nx * 0.72);
+      const ty = target && Number.isFinite(target.y) ? Math.round(target.y) : Math.round(grid.ny * 0.50);
+      primaryTarget = snapToAir(grid, tx, ty, 10);
+      // Respect 2D FDTD dispersion limit (~7.5 cells/wavelength) for coarser room grids
+      const maxFreq = Math.round(grid.c / (7.5 * grid.dx));
+      effFreqHz = Math.max(250, Math.min(effFreqHz, maxFreq));
+      const roomDiagSec = (Math.hypot(grid.nx * grid.dx, grid.ny * grid.dx) * 1.9) / grid.c;
+      effDurationSec = Math.max(effDurationSec, Math.min(0.11, roomDiagSec));
+    } else {
+      const preset = TR_PRESETS_BY_ID[sceneId] || TR_PRESETS_BY_ID.obstructed_chamber;
+      const built = preset.build();
+      grid = built.grid;
+      primaryTarget = snapToAir(grid, built.target.x, built.target.y, 6);
+      mirror = buildTransducerMirror(grid, { layout: "left_wall", count: mCount });
+    }
+
+    const useDual = Boolean(dualFocus) && mode !== "compare_das";
+    const targets = [primaryTarget];
+    if (useDual) {
+      let candY = grid.ny - 1 - primaryTarget.y;
+      if (Math.abs(candY - primaryTarget.y) < Math.max(8, Math.round(grid.ny * 0.22))) {
+        candY = primaryTarget.y > grid.ny * 0.5
+          ? Math.round(grid.ny * 0.25)
+          : Math.round(grid.ny * 0.75);
+      }
+      const t2 = snapToAir(grid, primaryTarget.x, candY, 10);
+      if (Math.hypot(t2.x - primaryTarget.x, t2.y - primaryTarget.y) >= 4) {
+        targets.push(t2);
+      }
+    }
+
+    postMsg({ type: "tr_progress", jobId, phase: "forward", pct: 10 });
+
+    const trMode = mode === "one_bit" ? "one_bit" : "full";
+    const exp = runTimeReversalExperiment(grid, targets, mirror, {
+      freqHz: effFreqHz,
+      durationSec: effDurationSec,
+      mode: trMode,
+      postSteps: 60,
+      captureSnapshots: 16,
+    });
+
+    postMsg({
+      type: "tr_progress",
+      jobId,
+      phase: mode === "compare_das" ? "baseline" : "backward",
+      pct: mode === "compare_das" ? 72 : 95,
+    });
+
+    // Subsample forward snapshots to ~12 frames (keeping first and last)
+    const fwdRaw = exp.forward.snapshots || [];
+    const fwdFrames = [];
+    const maxFwd = 12;
+    if (fwdRaw.length <= maxFwd) {
+      for (const s of fwdRaw) {
+        fwdFrames.push({ phase: "forward", step: s.step, timeSec: s.timeSec, field: new Float32Array(s.field) });
+      }
+    } else {
+      for (let k = 0; k < maxFwd; k++) {
+        const idx = Math.round((k / (maxFwd - 1)) * (fwdRaw.length - 1));
+        const s = fwdRaw[idx];
+        fwdFrames.push({ phase: "forward", step: s.step, timeSec: s.timeSec, field: new Float32Array(s.field) });
+      }
+    }
+
+    // Build backward frames (~16-18) and insert exact focalField frame at its chronological step
+    const bwdRaw = exp.backward.snapshots || [];
+    const bwdFrames = [];
+    let focusInserted = false;
+    const focalStep = exp.backward.focalStep;
+    const focalTimeSec = exp.backward.focalTimeSec;
+    const focusFrameObj = {
+      phase: "focus",
+      step: focalStep,
+      timeSec: focalTimeSec,
+      field: new Float32Array(exp.backward.focalField),
+    };
+
+    for (const s of bwdRaw) {
+      if (!focusInserted && s.step >= focalStep) {
+        bwdFrames.push(focusFrameObj);
+        focusInserted = true;
+        if (s.step === focalStep) continue;
+      }
+      bwdFrames.push({ phase: "backward", step: s.step, timeSec: s.timeSec, field: new Float32Array(s.field) });
+    }
+    if (!focusInserted) {
+      bwdFrames.push(focusFrameObj);
+    }
+
+    const frames = [...fwdFrames, ...bwdFrames];
+    const focusFrameIndex = frames.findIndex((f) => f.phase === "focus");
+
+    let baseline = null;
+    if (mode === "compare_das") {
+      const dasDur = Math.max(0.032, effDurationSec * 0.6);
+      const das = runDirectBaseline(grid, exp.targets[0], mirror, {
+        freqHz: effFreqHz,
+        durationSec: dasDur,
+      });
+      baseline = {
+        focalField: new Float32Array(das.focalField),
+        targetTrace: new Float32Array(das.targetTrace),
+        focalStep: das.focalStep,
+        focalTimeSec: das.focalTimeSec,
+        metrics: das.metrics,
+      };
+    }
+
+    const mat = new Uint8Array(grid.mat);
+    const focalField = new Float32Array(exp.backward.focalField);
+    const targetTrace = new Float32Array(exp.backward.targetTrace);
+
+    const transferables = [mat.buffer, focalField.buffer, targetTrace.buffer];
+    for (const f of frames) transferables.push(f.field.buffer);
+    if (baseline) {
+      transferables.push(baseline.focalField.buffer, baseline.targetTrace.buffer);
+    }
+
+    postMsg({ type: "tr_progress", jobId, phase: "done", pct: 100 });
+    postMsg(
+      {
+        type: "tr_done",
+        jobId,
+        nx: grid.nx,
+        ny: grid.ny,
+        dx: grid.dx,
+        dt: grid.dt,
+        mat,
+        mirror,
+        targets: exp.targets,
+        mode,
+        sceneId,
+        dualFocus: targets.length > 1,
+        freqHz: effFreqHz,
+        metrics: exp.metrics,
+        focalStep,
+        focalTimeSec,
+        focalField,
+        targetTrace,
+        frames,
+        focusFrameIndex,
+        baseline,
+        elapsedMs: nowMs() - t0,
+      },
+      transferables
+    );
+  }
+
   return function onMessage(msg) {
     try {
       if (!msg || typeof msg.type !== "string") return;
@@ -492,6 +683,8 @@ export function createFdtdWorkerHandler(postMsg) {
         handleStepLive(msg);
       } else if (msg.type === "run_field_map") {
         handleRunFieldMap(msg);
+      } else if (msg.type === "run_time_reversal") {
+        handleRunTimeReversal(msg);
       } else if (msg.type === "ping") {
         postMsg({ type: "pong", jobId: msg.jobId ?? null });
       }

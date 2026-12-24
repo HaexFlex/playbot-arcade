@@ -6,7 +6,7 @@
 
 import { resampleBandlimited, highpassBiquad, PEAK_CEILING } from "./audio.mjs";
 
-export const VALID_TABS = Object.freeze(["metrics", "spectrum", "audio", "modes", "inverse", "field"]);
+export const VALID_TABS = Object.freeze(["metrics", "spectrum", "audio", "modes", "inverse", "field", "timereversal"]);
 export const REPORT_SCHEMA = "hallwerk-iso3382-report/v1";
 export const DEFAULT_WAV_SAMPLE_RATE = 48000;
 

@@ -14,6 +14,7 @@ import { createUndoStack, createAbSnapshot, computeMetricDeltas, formatDelta } f
 import { loadInverseDesign, buildInverseLabGrid, drawInverseGeometry, drawOptimizationTrace, fmtVal, fmtSigned } from "./inverse_design.mjs";
 import { parsePermalinkHash, buildPermalinkHash, buildRirWavExport, buildIso3382Report, buildExportFilename } from "./export_permalink.mjs";
 import { LAYER_META, sampleFieldCell, renderFieldMapCanvas, renderFieldColorbar, renderPolarDirectivityCanvas } from "./field_view.mjs";
+import { renderTrWavefield, renderTrTrace } from "./time_reversal_view.mjs";
 
 const C_SOUND = 343.0;
 
@@ -60,6 +61,17 @@ let fieldResult = null;
 let fieldStale = false;
 let fieldBusy = false;
 let fieldHoverCell = null;
+// Phase 6b: Tab 7 — Acoustic Time-Reversal Mirror (TRM)
+let trSceneId = "obstructed_chamber";
+let trMode = "full"; // "full" | "one_bit" | "compare_das"
+let trMirrorCount = 16;
+let trDualFocus = false;
+let trResult = null;
+let trBusy = false;
+let trFrameIdx = 0;
+let trPlaying = false;
+let trPlayTimer = null;
+let trShowBaseline = false;
 let copyLinkFeedback = false;
 let copyLinkTimer = null;
 const undoStack = createUndoStack(20);
@@ -171,6 +183,7 @@ function applyLanguage() {
   renderModeAtlas();
   renderInverseDesign();
   renderFieldTab();
+  renderTrTab();
   renderStatus();
   renderAbUi();
   if (btnCopyLink) btnCopyLink.textContent = t(copyLinkFeedback ? "btnCopyLinkDone" : "btnCopyLink");
@@ -322,6 +335,10 @@ function formatStatus(st) {
       return t("fieldComputing") + " " + st.pct + " %";
     case "fieldDone":
       return t("fieldStatusDone") + " · " + fmtNum(st.elapsedMs / 1000, 2, lang) + " s · " + st.validAirCells + " " + t("fieldStatusCells");
+    case "trProgress":
+      return t("trRunning") + " " + st.pct + " %";
+    case "trDone":
+      return t("trStatusDone") + " · " + fmtNum(st.elapsedMs / 1000, 2, lang) + " s · " + t("trStatusGain") + " +" + fmtNum(st.gainDb, 1, lang) + " dB";
     case "error":
       return t("statusError") + ": " + st.message;
     default:
@@ -1160,6 +1177,7 @@ function selectTab(tab, opts = { syncHash: true }) {
   if (tab === "metrics" || tab === "spectrum") renderPlots();
   if (tab === "modes") renderModeAtlas();
   if (tab === "field") renderFieldTab();
+  if (tab === "timereversal") renderTrTab(); else stopTrPlayback();
   if (opts && opts.syncHash !== false) syncPermalinkHash();
 }
 
@@ -2246,6 +2264,286 @@ if (fieldCanvas) {
   });
 }
 
+
+// ---- Phase 6b: Tab 7 — Acoustic Time-Reversal Mirror (TRM) ----
+const trSceneSelect = $("trSceneSelect");
+const trMirrorSelect = $("trMirrorSelect");
+const trDualFocusEl = $("trDualFocus");
+const trDualLabel = $("trDualLabel");
+const btnRunTr = $("btnRunTr");
+const trCanvas = $("trCanvas");
+const trTraceCanvas = $("trTraceCanvas");
+const btnTrPlay = $("btnTrPlay");
+const btnTrFocus = $("btnTrFocus");
+const trPhaseBadge = $("trPhaseBadge");
+const trViewToggle = $("trViewToggle");
+const trScrubber = $("trScrubber");
+const trFrameLabel = $("trFrameLabel");
+const trKpis = $("trKpis");
+
+function fmtSignedDb(val, digits = 1) {
+  if (val == null || !Number.isFinite(val)) return "—";
+  const prefix = val > 0 ? "+" : "";
+  return prefix + fmtNum(val, digits, lang) + " dB";
+}
+
+function stopTrPlayback() {
+  if (trPlayTimer !== null) {
+    clearInterval(trPlayTimer);
+    trPlayTimer = null;
+  }
+  trPlaying = false;
+  if (btnTrPlay) btnTrPlay.textContent = t("trPlayBtn");
+}
+
+function startTrPlayback() {
+  if (!trResult || !trResult.frames || trResult.frames.length === 0) return;
+  trShowBaseline = false;
+  if (trFrameIdx >= trResult.frames.length - 1) trFrameIdx = 0;
+  trPlaying = true;
+  if (btnTrPlay) btnTrPlay.textContent = t("trPauseBtn");
+  if (trPlayTimer !== null) clearInterval(trPlayTimer);
+  trPlayTimer = setInterval(() => {
+    if (!trResult || !trResult.frames || trResult.frames.length === 0) {
+      stopTrPlayback();
+      return;
+    }
+    trFrameIdx++;
+    if (trFrameIdx >= trResult.frames.length) {
+      trFrameIdx = trResult.focusFrameIndex >= 0 ? trResult.focusFrameIndex : trResult.frames.length - 1;
+      stopTrPlayback();
+    }
+    renderTrTab();
+  }, 150);
+  renderTrTab();
+}
+
+function renderTrTab() {
+  if (!trCanvas) return;
+
+  // Update mode pills & controls
+  for (const b of document.querySelectorAll("[data-tr-mode]")) {
+    b.classList.toggle("active", b.getAttribute("data-tr-mode") === trMode);
+  }
+  const dualDisabled = trMode === "compare_das";
+  if (trDualFocusEl) {
+    trDualFocusEl.disabled = dualDisabled;
+    trDualFocusEl.checked = !dualDisabled && trDualFocus;
+  }
+  if (trDualLabel) trDualLabel.classList.toggle("disabled", dualDisabled);
+  if (btnRunTr) {
+    btnRunTr.disabled = trBusy;
+    btnRunTr.textContent = trBusy ? t("trRunning") : t("trRunBtn");
+  }
+
+  const hasRes = Boolean(trResult && trResult.frames && trResult.frames.length > 0);
+  const hasBase = Boolean(trResult && trResult.baseline);
+  if (btnTrPlay) {
+    btnTrPlay.disabled = !hasRes || trBusy;
+    btnTrPlay.textContent = trPlaying ? t("trPauseBtn") : t("trPlayBtn");
+  }
+  if (btnTrFocus) btnTrFocus.disabled = !hasRes || trBusy;
+  if (trViewToggle) {
+    trViewToggle.style.display = hasBase ? "inline-flex" : "none";
+    for (const b of trViewToggle.querySelectorAll("[data-tr-view]")) {
+      const wantDas = b.getAttribute("data-tr-view") === "das";
+      b.classList.toggle("active", wantDas === trShowBaseline);
+    }
+  }
+
+  if (hasRes) {
+    const nFrames = trResult.frames.length;
+    trFrameIdx = Math.max(0, Math.min(nFrames - 1, trFrameIdx));
+    if (trScrubber) {
+      trScrubber.disabled = false;
+      trScrubber.min = "0";
+      trScrubber.max = String(nFrames - 1);
+      trScrubber.value = String(trFrameIdx);
+    }
+    if (trFrameLabel) trFrameLabel.textContent = (trFrameIdx + 1) + " / " + nFrames;
+
+    const activeFrame = trResult.frames[trFrameIdx];
+    const showDas = trShowBaseline && hasBase;
+
+    if (trPhaseBadge) {
+      if (showDas) {
+        trPhaseBadge.textContent = t("trPhaseDas") + " · " + fmtNum(trResult.baseline.focalTimeSec * 1000, 1, lang) + " ms";
+      } else {
+        const phKey = activeFrame.phase === "forward" ? "trPhaseForward" : activeFrame.phase === "focus" ? "trPhaseFocus" : "trPhaseBackward";
+        trPhaseBadge.textContent = t(phKey) + " · " + fmtNum(activeFrame.timeSec * 1000, 1, lang) + " ms";
+      }
+    }
+
+    renderTrWavefield(trCanvas, trResult, {
+      frameIndex: trFrameIdx,
+      showBaseline: showDas,
+      lang,
+    });
+
+    const traceTimeSec = showDas
+      ? trResult.baseline.focalTimeSec
+      : (activeFrame.phase === "forward" ? null : activeFrame.timeSec);
+    renderTrTrace(trTraceCanvas, trResult, {
+      activeTimeSec: traceTimeSec,
+      showBaseline: showDas,
+      lang,
+    });
+
+    // KPIs
+    if (trKpis && trResult.metrics) {
+      const m = showDas ? trResult.baseline.metrics : trResult.metrics;
+      const trM = trResult.metrics;
+      let html =
+        '<div class="metric-card"><div class="metric-label">' + t("trKpiGain") + '</div><div class="metric-value">' + fmtSignedDb(m.focalGainVsMedianDb, 1) + '</div><div class="metric-sub">' + (showDas ? "Delay-and-Sum" : (trResult.mode === "one_bit" ? "1-Bit TRM" : "TRM")) + '</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("trKpiPsr") + '</div><div class="metric-value">' + fmtSignedDb(m.peakToSidelobeDb, 1) + '</div><div class="metric-sub">M = ' + trResult.mirror.length + ' · ' + Math.round(trResult.freqHz) + ' Hz</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("trKpiFwhm") + '</div><div class="metric-value">' + fmtNum(m.fwhmLambda, 2, lang) + ' λ</div><div class="metric-sub">' + fmtNum(m.fwhmMeanMeters, 2, lang) + ' m (λ=' + fmtNum(m.lambdaMeters, 2, lang) + ' m)</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("trKpiTempComp") + '</div><div class="metric-value">' + fmtSignedDb(m.temporalCompressionDb, 1) + '</div><div class="metric-sub">t_focus = ' + fmtNum((showDas ? trResult.baseline.focalTimeSec : trResult.focalTimeSec) * 1000, 1, lang) + ' ms</div></div>' +
+        '<div class="metric-card"><div class="metric-label">' + t("trKpiError") + '</div><div class="metric-value">' + fmtNum(m.maxCell.distMeters, 2, lang) + ' m</div><div class="metric-sub">' + fmtNum(m.maxCell.distCells, 1, lang) + ' ' + t("trUnitCells") + '</div></div>';
+
+      if (hasBase) {
+        const dGain = trM.focalGainVsMedianDb - trResult.baseline.metrics.focalGainVsMedianDb;
+        const dPsr = trM.peakToSidelobeDb - trResult.baseline.metrics.peakToSidelobeDb;
+        html +=
+          '<div class="metric-card"><div class="metric-label">' + t("trKpiDeltaDas") + '</div><div class="metric-value">' + fmtSignedDb(dGain, 1) + '</div><div class="metric-sub">ΔPSR ' + fmtSignedDb(dPsr, 1) + '</div></div>';
+      }
+      trKpis.innerHTML = html;
+    }
+  } else {
+    if (trScrubber) {
+      trScrubber.disabled = true;
+      trScrubber.max = "0";
+      trScrubber.value = "0";
+    }
+    if (trFrameLabel) trFrameLabel.textContent = "0 / 0";
+    if (trPhaseBadge) trPhaseBadge.textContent = "—";
+    const ctx = trCanvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#0b1120";
+      ctx.fillRect(0, 0, trCanvas.width, trCanvas.height);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(t("trEmptyHint"), trCanvas.width * 0.5, trCanvas.height * 0.5);
+    }
+    if (trTraceCanvas) {
+      const tctx = trTraceCanvas.getContext("2d");
+      if (tctx) {
+        tctx.fillStyle = "#0b1120";
+        tctx.fillRect(0, 0, trTraceCanvas.width, trTraceCanvas.height);
+      }
+    }
+    if (trKpis) trKpis.innerHTML = "";
+  }
+}
+
+async function runTimeReversal() {
+  if (trBusy) return;
+  stopLive();
+  stopTrPlayback();
+  trBusy = true;
+  trShowBaseline = false;
+  setStatus({ kind: "trProgress", pct: 0 });
+  renderTrTab();
+
+  const params = {
+    sceneId: trSceneId,
+    mode: trMode,
+    dualFocus: trDualFocus && trMode !== "compare_das",
+    mirrorCount: trMirrorCount,
+    freqHz: 900.0,
+    durationSec: 0.055,
+  };
+  if (trSceneId === "current_room" && currentGrid) {
+    params.spec = serializeGridSpec();
+    params.target = currentReceiver;
+  }
+
+  try {
+    const job = workerClient.runTimeReversal(params, {
+      onProgress(p) {
+        const pct = Math.min(100, Math.round(p.pct || 0));
+        setStatus({ kind: "trProgress", pct });
+        if (btnRunTr) btnRunTr.textContent = t("trRunning") + " " + pct + " %";
+      },
+    });
+    const res = await job.promise;
+    trResult = res;
+    trFrameIdx = res.focusFrameIndex >= 0 ? res.focusFrameIndex : Math.max(0, (res.frames ? res.frames.length : 1) - 1);
+    setStatus({
+      kind: "trDone",
+      elapsedMs: res.elapsedMs,
+      gainDb: res.metrics ? res.metrics.focalGainVsMedianDb : 0,
+    });
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    setStatus({ kind: "error", message: msg });
+  } finally {
+    trBusy = false;
+    renderTrTab();
+  }
+}
+
+if (trSceneSelect) {
+  trSceneSelect.addEventListener("change", () => {
+    trSceneId = trSceneSelect.value;
+    renderTrTab();
+  });
+}
+if (trMirrorSelect) {
+  trMirrorSelect.addEventListener("change", () => {
+    trMirrorCount = parseInt(trMirrorSelect.value, 10) || 16;
+    renderTrTab();
+  });
+}
+for (const b of document.querySelectorAll("[data-tr-mode]")) {
+  b.addEventListener("click", () => {
+    trMode = b.getAttribute("data-tr-mode");
+    renderTrTab();
+  });
+}
+if (trDualFocusEl) {
+  trDualFocusEl.addEventListener("change", () => {
+    trDualFocus = Boolean(trDualFocusEl.checked);
+    renderTrTab();
+  });
+}
+if (btnRunTr) {
+  btnRunTr.addEventListener("click", runTimeReversal);
+}
+if (btnTrPlay) {
+  btnTrPlay.addEventListener("click", () => {
+    if (trPlaying) stopTrPlayback();
+    else startTrPlayback();
+  });
+}
+if (btnTrFocus) {
+  btnTrFocus.addEventListener("click", () => {
+    if (!trResult) return;
+    stopTrPlayback();
+    trShowBaseline = false;
+    trFrameIdx = trResult.focusFrameIndex >= 0 ? trResult.focusFrameIndex : trResult.frames.length - 1;
+    renderTrTab();
+  });
+}
+if (trScrubber) {
+  trScrubber.addEventListener("input", () => {
+    stopTrPlayback();
+    trShowBaseline = false;
+    trFrameIdx = parseInt(trScrubber.value, 10) || 0;
+    renderTrTab();
+  });
+}
+if (trViewToggle) {
+  for (const b of trViewToggle.querySelectorAll("[data-tr-view]")) {
+    b.addEventListener("click", () => {
+      stopTrPlayback();
+      trShowBaseline = b.getAttribute("data-tr-view") === "das";
+      renderTrTab();
+    });
+  }
+}
+
 window.__HALLWERK__ = {
   getState: () => ({
     lang,
@@ -2289,6 +2587,18 @@ window.__HALLWERK__ = {
     fieldWindow: fieldArrWindow,
     fieldUniformity: fieldResult ? fieldResult.uniformity : null,
     fieldPolar: fieldResult ? fieldResult.polar : null,
+    hasTrResult: Boolean(trResult),
+    trBusy,
+    trSceneId,
+    trMode,
+    trMirrorCount,
+    trDualFocus,
+    trShowBaseline,
+    trFrameIdx,
+    trFrameCount: trResult && trResult.frames ? trResult.frames.length : 0,
+    trFocusFrameIdx: trResult ? trResult.focusFrameIndex : -1,
+    trMetrics: trResult ? trResult.metrics : null,
+    trBaselineMetrics: trResult && trResult.baseline ? trResult.baseline.metrics : null,
   }),
 };
 

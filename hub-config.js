@@ -5,6 +5,7 @@
 //  To archive a project: remove it from "current"/"top15". To promote one: add its folder name here.
 const HUB={
  current:[
+  "2026-12-24-inselkronik-studio",
   "2026-12-23-hallwerk",
   "2026-12-22-inselkronik",
   "2026-12-20-trommelklang",
