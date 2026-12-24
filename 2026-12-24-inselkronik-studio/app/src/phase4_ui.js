@@ -2,8 +2,14 @@
 // Live-Minimap, Welt- & Szenario-Editor mit Sandbox-Ereignissen, bilaterale Handelsfluesse & Fiskal-Inspektor).
 import { EDIT_PROVINCE_FIELDS, EDIT_PROVINCE_FIELD_KEYS, SANDBOX_EVENTS, SANDBOX_EVENT_KEYS, SANDBOX_EVENT_TARGET } from "./sim_adapter.js";
 
-export const P4_MOODS = ["day", "golden", "dusk", "atlas"];
-const MOOD_KEYS = { day: "p4MoodDay", golden: "p4MoodGolden", dusk: "p4MoodDusk", atlas: "p4MoodAtlas" };
+export const P4_MOODS = ["day", "golden", "dusk", "atlas", "presentation"];
+const MOOD_KEYS = { day: "p4MoodDay", golden: "p4MoodGolden", dusk: "p4MoodDusk", atlas: "p4MoodAtlas", presentation: "p5MoodPresentation" };
+// Chunk 85 (Phase 5): Strategie-Overlays (Standard: alle AUS)
+export const P5_OVERLAYS = Object.freeze([
+  { id: "blockades", chk: "p5BlockadesChk", cnt: "p5BlockadesCount", key: "p5OvBlockades", show: "setShowBlockades", get: "getShowBlockades", data: "getBlockades", list: "zones" },
+  { id: "frontlines", chk: "p5FrontlinesChk", cnt: "p5FrontlinesCount", key: "p5OvFrontlines", show: "setShowFrontlines", get: "getShowFrontlines", data: "getFrontlines", list: "segments" },
+  { id: "migration", chk: "p5MigrationChk", cnt: "p5MigrationCount", key: "p5OvMigration", show: "setShowMigrationFlows", get: "getShowMigrationFlows", data: "getMigrationFlows", list: "ribbons" },
+]);
 const FIELD_KEYS = { elevation: "p4Elevation", biome: "p4Biome", owner: "p4Owner", population: "p4Population", fertility: "p4Fertility", unrest: "p4Unrest" };
 const EVENT_LABEL_KEYS = { bumper_harvest: "p4EvHarvest", plague_outbreak: "p4EvPlague", trade_boom: "p4EvBoom", financial_panic: "p4EvPanic", tech_breakthrough: "p4EvTech" };
 const LS_MOOD = "inselkronik-studio-p4-mood";
@@ -25,6 +31,7 @@ export class Phase4UI {
     const storedMood = lsGet(LS_MOOD, "day");
     this.mood = P4_MOODS.includes(storedMood) ? storedMood : "day";
     this.flowsVisible = lsGet(LS_FLOWS, "1") !== "0";
+    this.p5Overlays = { blockades: false, frontlines: false, migration: false };
     this.highlightNation = null;
     this.bookmarks = this._loadBookmarks();
     let mm = null;
@@ -62,7 +69,10 @@ export class Phase4UI {
       '<div class="p4-dock-body" id="p4ToolsBody">' +
         '<div class="p4-row"><label class="p4-check" title=""><input type="checkbox" id="p4FlowsChk"><span data-p4-i18n="p4Flows"></span></label><span class="p4-badge" id="p4FlowsCount">0</span></div>' +
         '<div class="p4-row"><span class="p4-label" data-p4-i18n="p4Highlight"></span><select id="p4HighlightSel" class="p4-select"></select></div>' +
-        '<div class="p4-row p4-col"><span class="p4-label" data-p4-i18n="p4Mood"></span><div class="p4-seg" id="p4MoodSeg" role="group">' +
+        '<div class="p4-row p4-col p5-overlays" id="p5OverlayRows"><span class="p4-label" data-p4-i18n="p5OverlaysTitle"></span>' +
+          P5_OVERLAYS.map((o) => '<div class="p4-row p5-ov-row"><label class="p4-check"><input type="checkbox" id="' + o.chk + '" data-p5-overlay="' + o.id + '"><span data-p4-i18n="' + o.key + '"></span></label><span class="p4-badge" id="' + o.cnt + '">0</span></div>').join("") +
+        '</div>' +
+        '<div class="p4-row p4-col"><span class="p4-label" data-p4-i18n="p4Mood"></span><div class="p4-seg p4-wrap" id="p4MoodSeg" role="group">' +
           P4_MOODS.map((m) => '<button type="button" class="p4-btn" data-mood="' + m + '" data-p4-i18n="' + MOOD_KEYS[m] + '"></button>').join("") +
         '</div></div>' +
         '<div class="p4-row p4-bm-head"><span class="p4-label" data-p4-i18n="p4Bookmarks"></span><button type="button" class="p4-btn p4-accent" id="p4BookmarkSaveBtn" data-p4-i18n="p4BookmarkSave"></button></div>' +
@@ -102,7 +112,9 @@ export class Phase4UI {
     this._bindBrush();
     this.viewport.setLightingMood?.(this.mood);
     this.viewport.setShowTradeFlows?.(this.flowsVisible);
+    for (const o of P5_OVERLAYS) this.viewport[o.show]?.(false);
     this.renderStaticText();
+    this.syncPhase5Overlays();
     this.syncTradeFlows(true);
     this._startMinimapLoop();
   }
@@ -120,6 +132,7 @@ export class Phase4UI {
       this.setHighlightNation(v === "" ? null : Number(v));
     });
     document.querySelectorAll("#p4MoodSeg [data-mood]").forEach((b) => b.addEventListener("click", () => this.setMood(b.dataset.mood)));
+    document.querySelectorAll("#p5OverlayRows [data-p5-overlay]").forEach((c) => c.addEventListener("change", (e) => this.setPhase5Overlay(c.dataset.p5Overlay, e.target.checked)));
     document.getElementById("p4BookmarkSaveBtn")?.addEventListener("click", () => this.saveBookmark());
     document.getElementById("p4BookmarkList")?.addEventListener("click", (e) => {
       const fly = e.target.closest("[data-bm-fly]");
@@ -188,6 +201,30 @@ export class Phase4UI {
     this._syncTradeRows();
     this.renderMinimap();
     return nn;
+  }
+
+  // ------------------------------------------------------------------ Chunk 85: Phase-5 Strategie-Overlays
+  setPhase5Overlay(id, visible) {
+    const o = P5_OVERLAYS.find((x) => x.id === id);
+    if (!o) return null;
+    this.p5Overlays[id] = Boolean(visible);
+    this.viewport[o.show]?.(this.p5Overlays[id]);
+    this.syncPhase5Overlays();
+    return this.p5Overlays[id];
+  }
+
+  syncPhase5Overlays() {
+    for (const o of P5_OVERLAYS) {
+      const chk = document.getElementById(o.chk);
+      const on = Boolean(this.viewport[o.get]?.() ?? this.p5Overlays[o.id]);
+      if (chk) chk.checked = on;
+      const cnt = document.getElementById(o.cnt);
+      if (cnt) {
+        const d = this.viewport[o.data]?.();
+        const n = Array.isArray(d?.[o.list]) ? d[o.list].length : 0;
+        cnt.textContent = this.ui.fmtInt(n);
+      }
+    }
   }
 
   // ------------------------------------------------------------------ Lichtstimmung
@@ -418,7 +455,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v4.0 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v5.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,
@@ -686,6 +723,7 @@ export class Phase4UI {
   update() {
     if (!this._mounted) return;
     this.syncTradeFlows();
+    this.syncPhase5Overlays();
     this._syncToolsControls();
     this.renderEditor();
     this.renderMinimap();

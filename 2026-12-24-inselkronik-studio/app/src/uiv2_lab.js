@@ -1,4 +1,4 @@
-// uiv2_lab.js — Chunk 80: Inselkronik Studio v4.0 UI-v2 & Deterministisches A/B-Politik-Batch-Labor
+// uiv2_lab.js — Chunk 80: Inselkronik Studio v5.0 UI-v2 & Deterministisches A/B-Politik-Batch-Labor
 // Module:
 //   1) Benutzer-Workspace-Presets (localStorage: speichern, anwenden, umbenennen, löschen)
 //   2) UI-Dichte (compact / normal / spacious) & Schriftgrösse (90 / 100 / 110 / 115 %)

@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -364,16 +364,32 @@ function samplePolyline(pl, s) {
 
 // ------------------------------------------------------------------ MapEngine
 // ================================================================ Phase 4
-export const LIGHTING_MOODS = ["day", "golden", "dusk", "atlas"];
-const MOOD_ALIASES = { day: "day", tag: "day", golden: "golden", gold: "golden", dusk: "dusk", daemmerung: "dusk", atlas: "atlas" };
+export const LIGHTING_MOODS = ["day", "golden", "dusk", "atlas", "presentation"];
+const MOOD_ALIASES = { day: "day", tag: "day", golden: "golden", gold: "golden", dusk: "dusk", daemmerung: "dusk", atlas: "atlas", presentation: "presentation", praesentation: "presentation" };
 // Faktoren relativ zur Epochen-Beleuchtung; "day" = Identitaet (Phase-3-Bild unveraendert)
 const MOOD_CFG = {
   golden: { elMul: 0.42, elAdd: -4, azAdd: -14, sunMul: [1.16, 0.84, 0.52], skyMul: [1.04, 0.88, 0.70], groundMul: [1.10, 0.92, 0.72], fogMul: [1.08, 0.86, 0.66], fogDen: 1.25, tintMul: [1.06, 0.97, 0.84], deepMul: [1.05, 0.95, 0.80], shallowMul: [1.08, 0.92, 0.74], sat: 1.08, glow: 0.10 },
   dusk:   { elMul: 0.20, elAdd: -2, azAdd: -26, sunMul: [1.05, 0.52, 0.34], skyMul: [0.52, 0.46, 0.70], groundMul: [0.55, 0.46, 0.52], fogMul: [0.62, 0.42, 0.50], fogDen: 1.6, tintMul: [0.92, 0.80, 0.86], deepMul: [0.55, 0.52, 0.78], shallowMul: [0.62, 0.56, 0.80], sat: 0.92, glow: 1.0 },
+  // Phase 5: kontrastreiche, reflexionsarme Analyse-/Praesentations-Ausleuchtung (neutral-kuehl)
+  presentation: { elSet: 66, sunSet: [1.0, 1.0, 1.0], skySet: [0.92, 0.93, 0.95], groundSet: [0.60, 0.61, 0.63], fogSet: [0.80, 0.83, 0.87], fogDen: 0.22, tintSet: [1.0, 1.0, 1.0], sat: 1.22, glow: 0.0 },
   atlas:  { elSet: 72, sunSet: [1.0, 1.0, 1.0], skySet: [0.86, 0.88, 0.90], groundSet: [0.62, 0.62, 0.60], fogSet: [0.90, 0.91, 0.92], fogDen: 0.35, tintSet: [1.0, 1.0, 1.0], sat: 0.55, glow: 0.0 },
 };
 const mul3 = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 const FLOW_MAX = 400;
+
+// Phase 5: Migrationsstrom-Farben je Ursache (boom, war, famine, unrest)
+export const MIGRATION_CAUSES = ["boom", "war", "famine", "unrest"];
+export const MIGRATION_COLORS = {
+  boom:   [0.16, 0.86, 0.46], // Smaragd
+  war:    [0.66, 0.32, 0.98], // Violett
+  famine: [0.95, 0.16, 0.42], // Karmin
+  unrest: [1.00, 0.66, 0.12], // Bernstein
+};
+const MIGRATION_ALIASES = { boom: "boom", growth: "boom", prosperity: "boom", war: "war", krieg: "war", famine: "famine", hunger: "famine", hungersnot: "famine", unrest: "unrest", unruhe: "unrest" };
+function migrationCause(c) {
+  if (typeof c === "number") return MIGRATION_CAUSES[((c | 0) % 4 + 4) % 4];
+  return MIGRATION_ALIASES[String(c ?? "boom").toLowerCase()] || "unrest";
+}
 
 export class MapEngine {
   constructor(canvas, options = {}) {
@@ -422,6 +438,18 @@ export class MapEngine {
     this.flowRibbon = null;
     this.lightingMood = MOOD_ALIASES[String(options.lightingMood ?? "day").toLowerCase()] || "day";
     this._fly = null;
+    // Phase 5
+    this.blockades = [];
+    this.blockadeZones = [];
+    this.showBlockades = options.showBlockades !== false;
+    this.frontlines = [];
+    this.frontlineSegments = [];
+    this.showFrontlines = options.showFrontlines !== false;
+    this.migrationFlows = [];
+    this.migrationRibbons = [];
+    this.showMigrationFlows = !!options.showMigrationFlows; // Standard: aus
+    this.strat = {};
+    this._p5 = null;
     this._ovCache = null;
     this.sieges = [];
     this.navalBattles = [];
@@ -479,6 +507,7 @@ export class MapEngine {
       cloudLayer: program(gl, CLOUD_VS, CLOUD_LAYER_FS, "cloudLayer"),
       fx: program(gl, FX_VS, FX_FS, "fx"),
       flow: program(gl, FLOW_VS, FLOW_FS, "flow"),
+      strat: program(gl, STRAT_VS, STRAT_FS, "strat"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -527,6 +556,7 @@ export class MapEngine {
     };
     for (const [k, d] of Object.entries(defs)) this.meshes[k] = this._createInstancedMesh(d);
     this.ribbons = { roads: null, tradeSea: null, tradeLand: null, wakes: null };
+    this.strat = {};
     gl.polygonOffset(-1, -1);
   }
 
@@ -580,6 +610,7 @@ export class MapEngine {
     this.seaLines = (world.seaRoutes || []).map((r) => prepPolyline(r.points));
     this.landTradeLines = (world.landRoutes || world.roads || []).map((r) => prepPolyline(r.points));
     this._ovCache = null;
+    this._p5WorldDirty = true;
     if (geometryChanged || !this.tex || !this.tex.height) {
       this._epochBuilt = null;
       this._uploadWorld();
@@ -1190,6 +1221,13 @@ export class MapEngine {
     if (frame.tradeFlows !== undefined) this.setTradeFlows(frame.tradeFlows, frame.tradeFlowOptions ?? (frame.highlightNationId !== undefined ? { highlightNationId: frame.highlightNationId } : undefined));
     if (frame.showTradeFlows !== undefined) this.setShowTradeFlows(frame.showTradeFlows);
     if (frame.lightingMood !== undefined) this.setLightingMood(frame.lightingMood);
+    // Phase 5
+    if (frame.blockades !== undefined) this.setBlockades(frame.blockades);
+    if (frame.showBlockades !== undefined) this.setShowBlockades(frame.showBlockades);
+    if (frame.frontlines !== undefined) this.setFrontlines(frame.frontlines);
+    if (frame.showFrontlines !== undefined) this.setShowFrontlines(frame.showFrontlines);
+    if (frame.migrationFlows !== undefined) this.setMigrationFlows(frame.migrationFlows);
+    if (frame.showMigrationFlows !== undefined) this.setShowMigrationFlows(frame.showMigrationFlows);
     return this;
   }
 
@@ -1872,7 +1910,7 @@ export class MapEngine {
     gl.uniform1f(pr.u.uCloudScale, cloudScale);
     gl.uniform2fv(pr.u.uCloudWind, cloudWind);
     gl.uniform3fv(pr.u.uTint, L.tint);
-    gl.uniform1f(pr.u.uBorderStrength, 1.0);
+    gl.uniform1f(pr.u.uBorderStrength, this.lightingMood === "presentation" ? 1.5 : 1.0);
     gl.uniform1f(pr.u.uSeaLevel, SEA_Y);
     gl.uniform1f(pr.u.uSeason, this.seasonValue);
     gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
@@ -1992,7 +2030,7 @@ export class MapEngine {
     gl.uniform3fv(pr.u.uTint, L.tint);
     gl.uniform3fv(pr.u.uDeepColor, L.deep);
     gl.uniform3fv(pr.u.uShallowColor, L.shallow);
-    gl.uniform1f(pr.u.uWaterDetail, Q.waterDetail);
+    gl.uniform1f(pr.u.uWaterDetail, this.lightingMood === "presentation" ? Q.waterDetail * 0.3 : Q.waterDetail);
     gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
     gl.uniform1f(pr.u.uSeason, this.seasonValue);
     gl.uniform1f(pr.u.uMoodSat, L.sat ?? 1.0);
@@ -2101,6 +2139,13 @@ export class MapEngine {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
+
+    // 8. Phase 5: Blockade-Sperrzonen, Frontlinien/Nachschub, Migrationsstrom-Pfeile (ueber allem, damit klar lesbar)
+    if (this._p5WorldDirty) { this._p5WorldDirty = false; this._rebuildPhase5(); }
+    {
+      const sd = this._drawPhase5(L);
+      draws += sd[0]; tris += sd[1];
+    }
 
     const cpuMs = performance.now() - t0;
     this._frameTimes.push(dt * 1000);
@@ -2275,7 +2320,8 @@ export class MapEngine {
     if (c.azAdd && !this.sunOverride) L.sunAz = sunCfg.az + c.azAdd;
     if (c.sunSet) {
       L.sun = c.sunSet; L.sky = c.skySet; L.ground = c.groundSet; L.fog = c.fogSet; L.tint = c.tintSet;
-      L.deep = mul3(ep.deep, [1.3, 1.3, 1.3]); L.shallow = mul3(ep.shallow, [1.15, 1.15, 1.15]);
+      if (m === "presentation") { L.deep = [0.05, 0.12, 0.22]; L.shallow = [0.12, 0.40, 0.50]; L.clouds = ep.clouds * 0.35; }
+      else { L.deep = mul3(ep.deep, [1.3, 1.3, 1.3]); L.shallow = mul3(ep.shallow, [1.15, 1.15, 1.15]); }
     } else {
       L.sun = mul3(ep.sun, c.sunMul); L.sky = mul3(ep.sky, c.skyMul); L.ground = mul3(ep.ground, c.groundMul);
       L.fog = mul3(ep.fog, c.fogMul); L.tint = mul3(ep.tint, c.tintMul);
@@ -2523,12 +2569,317 @@ export class MapEngine {
     return { width: W, height: H, mode, scale: T.s, footprint };
   }
 
+  // ------------------------------------------------ Phase 5 API
+  /** Provinz-Zellen, Nachbarschaft und Kuestenrichtung einmal je Welt cachen. */
+  _p5Cache() {
+    const w = this.world;
+    if (!w) return null;
+    if (this._p5 && this._p5.world === w && this._p5.ids === w.provinceIds) return this._p5;
+    const ids = w.provinceIds, P = w.provinces.length;
+    const cells = Array.from({ length: P }, () => []);
+    for (let k = 0; k < N * N; k++) { const p = ids[k]; if (p !== 0xffff && p < P) cells[p].push(k); }
+    this._p5 = { world: w, ids, cells, coast: new Map(), border: new Map() };
+    return this._p5;
+  }
+
+  _p5Coast(id) {
+    const c = this._p5Cache();
+    if (!c || !c.cells[id]) return null;
+    if (c.coast.has(id)) return c.coast.get(id);
+    const ids = c.ids;
+    let sx = 0, sz = 0, nx = 0, nz = 0, n = 0, mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+    for (const k of c.cells[id]) {
+      const i = k % N, j = (k / N) | 0;
+      if (i < mnx) mnx = i; if (i > mxx) mxx = i; if (j < mnz) mnz = j; if (j > mxz) mxz = j;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + di, jj = j + dj;
+        const sea = ii < 0 || jj < 0 || ii >= N || jj >= N || ids[jj * N + ii] === 0xffff;
+        if (!sea) continue;
+        sx += i + 0.5 + di * 0.5; sz += j + 0.5 + dj * 0.5; nx += di; nz += dj; n++;
+      }
+    }
+    let res = null;
+    if (n > 0) {
+      const cx = sx / n - 128, cz = sz / n - 128;
+      let l = Math.hypot(nx, nz);
+      if (l < 1e-3) { const a = this._provAnchor(id); nx = a ? cx - a.x : 0; nz = a ? cz - a.z : -1; l = Math.hypot(nx, nz) || 1; }
+      nx /= l; nz /= l;
+      const ext = Math.max(mxx - mnx, mxz - mnz) + 1;
+      res = { coastal: true, coastX: cx, coastZ: cz, nx, nz, coastLen: n, radius: clamp(4.5 + ext * 0.28, 6.0, 13.0) };
+    } else {
+      const a = this._provAnchor(id);
+      res = a ? { coastal: false, coastX: a.x, coastZ: a.z, nx: 0, nz: 0, coastLen: 0, radius: 6 } : null;
+    }
+    c.coast.set(id, res);
+    return res;
+  }
+
+  /** Grenzkanten zwischen zwei Provinzen als Segmente [x0, z0, x1, z1] (Weltkoordinaten). */
+  _p5Border(a, b) {
+    const c = this._p5Cache();
+    if (!c || !c.cells[a]) return [];
+    const key = a + ":" + b;
+    if (c.border.has(key)) return c.border.get(key);
+    const ids = c.ids, segs = [];
+    for (const k of c.cells[a]) {
+      const i = k % N, j = (k / N) | 0;
+      if (i + 1 < N && ids[k + 1] === b) segs.push([i + 1 - 128, j - 128, i + 1 - 128, j + 1 - 128]);
+      if (i - 1 >= 0 && ids[k - 1] === b) segs.push([i - 128, j - 128, i - 128, j + 1 - 128]);
+      if (j + 1 < N && ids[k + N] === b) segs.push([i - 128, j + 1 - 128, i + 1 - 128, j + 1 - 128]);
+      if (j - 1 >= 0 && ids[k - N] === b) segs.push([i - 128, j - 128, i + 1 - 128, j - 128]);
+    }
+    c.border.set(key, segs);
+    return segs;
+  }
+
+  _p5Upload(key, verts) {
+    const gl = this.gl;
+    let rb = this.strat[key];
+    if (!rb) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 28);
+      gl.bindVertexArray(null);
+      rb = this.strat[key] = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 11;
+  }
+
+  _p5Quad(out, p, uv, info) {
+    // p: 4 Eckpunkte [x,y,z], uv: 4 x [u,v,c0,c1]
+    const idx = [0, 1, 2, 0, 2, 3];
+    for (const k of idx) out.push(p[k][0], p[k][1], p[k][2], uv[k][0], uv[k][1], uv[k][2], uv[k][3], info[0], info[1], info[2], info[3]);
+  }
+
+  _p5ValidProv(id) {
+    if (id === null || id === undefined || id === "") return -1;
+    id = +id;
+    return this.world && Number.isInteger(id) && id >= 0 && id < this.world.provinces.length ? id : -1;
+  }
+
+  /** Blockaden setzen: [{ targetProv, attackerNation, intensity }]. Leeres Array raeumt auf. */
+  setBlockades(blockades) {
+    const list = Array.isArray(blockades) ? blockades : [];
+    this.blockades = list.slice(0, 200).filter((b) => b && typeof b === "object").map((b) => ({ ...b }));
+    this._buildBlockades();
+    return this;
+  }
+  getBlockades() { return { blockades: this.blockades.map((b) => ({ ...b })), visible: this.showBlockades, zones: this.blockadeZones.map((z) => ({ ...z })) }; }
+  setShowBlockades(enabled) { this.showBlockades = !!enabled; return this; }
+  getShowBlockades() { return this.showBlockades; }
+
+  _buildBlockades() {
+    const out = [];
+    this.blockadeZones = [];
+    if (this.world) {
+      const perTarget = new Map();
+      for (const b of this.blockades) {
+        const tp = this._p5ValidProv(b.targetProv ?? b.province ?? b.prov ?? b.target);
+        if (tp < 0) continue;
+        const co = this._p5Coast(tp);
+        if (!co) continue;
+        const k = perTarget.get(tp) || 0; perTarget.set(tp, k + 1);
+        const inten = clamp(b.intensity === undefined || b.intensity === null || !isFinite(+b.intensity) ? 0.7 : +b.intensity, 0, 1);
+        const R = co.radius * (0.85 + 0.3 * inten) * (co.coastal ? 1 : 0.8);
+        const off = (co.coastal ? R * 0.62 + 1.5 : 0) + k * R * 1.2;
+        // seitlicher Versatz entlang der Kueste bei Mehrfach-Blockade derselben Provinz
+        const tx = -co.nz, tz = co.nx;
+        const cx = co.coastX + co.nx * off + tx * k * R * 0.9, cz = co.coastZ + co.nz * off + tz * k * R * 0.9;
+        const y = SEA_Y + 0.22;
+        const q = R * 1.02;
+        const p = [[cx - q, y, cz - q], [cx + q, y, cz - q], [cx + q, y, cz + q], [cx - q, y, cz + q]];
+        const uv = [[-q, -q, 0, 0], [q, -q, 0, 0], [q, q, 0, 0], [-q, q, 0, 0]];
+        this._p5Quad(out, p, uv, [0, R, inten, this.blockadeZones.length * 1.7]);
+        this.blockadeZones.push({ targetProv: tp, attackerNation: b.attackerNation ?? null, intensity: inten, coastal: co.coastal, x: cx, z: cz, radius: R });
+      }
+    }
+    this._p5Upload("blockades", new Float32Array(out));
+  }
+
+  /** Frontlinien setzen: [{ fromProv, toProv, nationA, nationB, intensity, supplyA?, supplyB? }]. */
+  setFrontlines(frontlines) {
+    const list = Array.isArray(frontlines) ? frontlines : [];
+    this.frontlines = list.slice(0, 400).filter((f) => f && typeof f === "object").map((f) => ({ ...f }));
+    this._buildFrontlines();
+    return this;
+  }
+  getFrontlines() { return { frontlines: this.frontlines.map((f) => ({ ...f })), visible: this.showFrontlines, segments: this.frontlineSegments.map((s) => ({ ...s })) }; }
+  setShowFrontlines(enabled) { this.showFrontlines = !!enabled; return this; }
+  getShowFrontlines() { return this.showFrontlines; }
+
+  _p5Supply(v) {
+    if (v === undefined || v === null || v === "" || !isFinite(+v)) return null;
+    let s = +v;
+    if (s > 1) s = s / 100; // Prozentangaben 0..100 tolerieren
+    return clamp(s, 0, 1);
+  }
+
+  _buildFrontlines() {
+    const out = [];
+    this.frontlineSegments = [];
+    if (this.world) {
+      for (const f of this.frontlines) {
+        const a = this._p5ValidProv(f.fromProv ?? f.provA ?? f.a), b = this._p5ValidProv(f.toProv ?? f.provB ?? f.b);
+        if (a < 0 || b < 0 || a === b) continue;
+        const inten = clamp(f.intensity === undefined || !isFinite(+f.intensity) ? 0.7 : +f.intensity, 0, 1);
+        const sA = this._p5Supply(f.supplyA), sB = this._p5Supply(f.supplyB);
+        const warnA = sA !== null && sA < 0.5, warnB = sB !== null && sB < 0.5;
+        const warn = warnA || warnB;
+        let segs = this._p5Border(a, b);
+        let fallback = false;
+        if (!segs.length) {
+          const pa = this._provAnchor(a), pb = this._provAnchor(b);
+          if (!pa || !pb) continue;
+          const mx = (pa.x + pb.x) / 2, mz = (pa.z + pb.z) / 2;
+          let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const half = clamp(l * 0.22, 3, 8);
+          segs = [[mx + dz * half, mz - dx * half, mx - dz * half, mz + dx * half]];
+          fallback = true;
+        }
+        const hw = (warn ? 3.3 : 2.8) + inten * 0.8;
+        const yFn = (x, z) => Math.max(this.heightAt(x, z), SEA_Y) + 1.3;
+        let vAcc = 0, len = 0;
+        for (const s of segs) {
+          let dx = s[2] - s[0], dz = s[3] - s[1];
+          const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const ex = dx * 0.55, ez = dz * 0.55; // Enden ueberlappen, damit Ecken geschlossen sind
+          const x0 = s[0] - ex, z0 = s[1] - ez, x1 = s[2] + ex, z1 = s[3] + ez;
+          const nx = -dz, nz = dx;
+          const L0 = [x0 + nx * hw, z0 + nz * hw], R0 = [x0 - nx * hw, z0 - nz * hw];
+          const L1 = [x1 + nx * hw, z1 + nz * hw], R1 = [x1 - nx * hw, z1 - nz * hw];
+          const e = l + 1.1;
+          const p = [[L0[0], yFn(L0[0], L0[1]), L0[1]], [R0[0], yFn(R0[0], R0[1]), R0[1]], [R1[0], yFn(R1[0], R1[1]), R1[1]], [L1[0], yFn(L1[0], L1[1]), L1[1]]];
+          const uv = [[hw, vAcc, 0, 0], [-hw, vAcc, 0, 0], [-hw, vAcc + e, 0, 0], [hw, vAcc + e, 0, 0]];
+          this._p5Quad(out, p, uv, [1, hw, inten, warn ? 1 : 0]);
+          vAcc += l; len += l;
+        }
+        this.frontlineSegments.push({ fromProv: a, toProv: b, nationA: f.nationA ?? null, nationB: f.nationB ?? null, intensity: inten, supplyA: sA, supplyB: sB, warnA, warnB, supplyWarning: warn, edges: segs.length, length: len, fallback });
+      }
+    }
+    this._p5Upload("frontlines", new Float32Array(out));
+  }
+
+  /** Migrationsstroeme setzen: [{ fromProv, toProv, migrants, cause }], cause: boom | war | famine | unrest. */
+  setMigrationFlows(flows) {
+    const list = Array.isArray(flows) ? flows : [];
+    this.migrationFlows = list.slice(0, 400).filter((f) => f && typeof f === "object").map((f) => ({ ...f }));
+    this._buildMigrationFlows();
+    return this;
+  }
+  getMigrationFlows() { return { flows: this.migrationFlows.map((f) => ({ ...f })), visible: this.showMigrationFlows, ribbons: this.migrationRibbons.map((r) => ({ ...r })) }; }
+  setShowMigrationFlows(enabled) { this.showMigrationFlows = !!enabled; return this; }
+  getShowMigrationFlows() { return this.showMigrationFlows; }
+
+  _buildMigrationFlows() {
+    const out = [];
+    this.migrationRibbons = [];
+    if (this.world && this.migrationFlows.length) {
+      const mvals = this.migrationFlows.map((f) => Math.max(0, +(f.migrants ?? f.count ?? f.value) || 0));
+      const mmax = Math.max(1e-6, ...mvals);
+      this.migrationFlows.forEach((f, fi) => {
+        const aId = this._p5ValidProv(f.fromProv ?? f.from), bId = this._p5ValidProv(f.toProv ?? f.to);
+        if (aId < 0 || bId < 0 || aId === bId) return;
+        const a = this._provAnchor(aId), b = this._provAnchor(bId);
+        if (!a || !b) return;
+        const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+        if (len < 1) return;
+        const cause = migrationCause(f.cause);
+        const col = MIGRATION_COLORS[cause];
+        const mn = Math.sqrt(Math.min(1, mvals[fi] / mmax));
+        const hw = 1.25 + mn * 1.55;
+        const nx = -dz / len, nz = dx / len;
+        const yAt = (x, z) => Math.max(this.heightAt(x, z), this.heightAt(x + 0.8, z), this.heightAt(x - 0.8, z), this.heightAt(x, z + 0.8), this.heightAt(x, z - 0.8), SEA_Y) + 0.75;
+        const headLen = Math.min(hw * 3.2, len * 0.35);
+        const shaftLen = len - headLen;
+        const n = Math.max(6, Math.min(64, Math.ceil(shaftLen / 1.6)));
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const s = (k / n) * shaftLen, t = s / len;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          rows.push({ x, z, y: yAt(x, z), s });
+        }
+        const info = [2, hw, col[2], 0];
+        const tri = (p0, u0, p1, u1, p2, u2) => out.push(...p0, ...u0, ...info, ...p1, ...u1, ...info, ...p2, ...u2, ...info);
+        const P3 = (x, y, z) => [x, y, z];
+        for (let k = 0; k < n; k++) {
+          const r0 = rows[k], r1 = rows[k + 1];
+          const L0 = P3(r0.x + nx * hw, r0.y, r0.z + nz * hw), R0 = P3(r0.x - nx * hw, r0.y, r0.z - nz * hw);
+          const L1 = P3(r1.x + nx * hw, r1.y, r1.z + nz * hw), R1 = P3(r1.x - nx * hw, r1.y, r1.z - nz * hw);
+          const uL0 = [hw, r0.s, col[0], col[1]], uR0 = [-hw, r0.s, col[0], col[1]];
+          const uL1 = [hw, r1.s, col[0], col[1]], uR1 = [-hw, r1.s, col[0], col[1]];
+          tri(L0, uL0, R0, uR0, L1, uL1);
+          tri(R0, uR0, R1, uR1, L1, uL1);
+        }
+        // Pfeilspitze
+        const hb = rows[n];
+        const tipX = b.x, tipZ = b.z, tipY = yAt(tipX, tipZ);
+        const hh = hw * 2.5;
+        const HL = P3(hb.x + nx * hh, hb.y, hb.z + nz * hh), HR = P3(hb.x - nx * hh, hb.y, hb.z - nz * hh), TP = P3(tipX, tipY, tipZ);
+        tri(HL, [hh, shaftLen, col[0], col[1]], HR, [-hh, shaftLen, col[0], col[1]], TP, [0, len, col[0], col[1]]);
+        this.migrationRibbons.push({ index: fi, fromProv: aId, toProv: bId, migrants: mvals[fi], cause, halfWidth: hw, from: [a.x, a.z], to: [b.x, b.z] });
+      });
+    }
+    this._p5Upload("migration", new Float32Array(out));
+  }
+
+  _rebuildPhase5() {
+    this._p5 = null;
+    if (!this.strat) return;
+    this._buildBlockades();
+    this._buildFrontlines();
+    this._buildMigrationFlows();
+  }
+
+  _drawPhase5(L) {
+    const gl = this.gl;
+    const list = [
+      [this.strat.blockades, this.showBlockades],
+      [this.strat.frontlines, this.showFrontlines],
+      [this.strat.migration, this.showMigrationFlows],
+    ];
+    let d = 0, t = 0;
+    if (!list.some(([rb, on]) => on && rb && rb.count)) return [0, 0];
+    const sp = this.prog.strat;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.disable(gl.DEPTH_TEST); // Strategie-Layer bleiben ueber Relief und Staedten lesbar
+    gl.useProgram(sp.p);
+    gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(sp.u.uTime, this.animTime);
+    gl.uniform1f(sp.u.uOpacity, 1.0);
+    gl.uniform1f(sp.u.uWarnBlink, QUALITY_PRESETS[this.quality].pulseDetail < 0.5 ? 0.5 : 1.0);
+    gl.uniform3fv(sp.u.uFogColor, L.fog);
+    gl.uniform3fv(sp.u.uCamPos, this.camera.eye);
+    gl.uniform1f(sp.u.uFogDensity, L.fogDensity);
+    for (const [rb, on] of list) {
+      if (!on || !rb || !rb.count) continue;
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      d++; t += rb.count / 3;
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    return [d, t];
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
     for (const r of this.resources) if (r.type === "buffer") gl.deleteBuffer(r.obj);
     if (this.tex) for (const t of Object.values(this.tex)) gl.deleteTexture(t);
     for (const p of Object.values(this.prog)) gl.deleteProgram(p.p);
+    // Phase 5: Strategie-Layer-VAOs freigeben (Puffer liegen in this.resources)
+    for (const rb of Object.values(this.strat || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
+    this.strat = {};
+    this._p5 = null;
   }
 }
 

@@ -781,6 +781,61 @@ export class SimAdapter {
     };
   }
 
+  // ------------------------------------------------------------- Chunk 85: Phase 5 Seeblockaden & deterministischer Replay-Zeitstrahl
+  hasPhase5() {
+    return this._hasPhase2Export("sim_set_blockade")
+      && this._hasPhase2Export("sim_get_history_json_ptr")
+      && this._hasPhase2Export("sim_get_history_json_len");
+  }
+
+  /**
+   * Verhaengt (active = true) oder hebt (active = false) eine Seeblockade der Nation attackerNation
+   * gegen die Kuestenprovinz targetProvince auf (Phase-5-ABI sim_set_blockade).
+   * Bei Erfolg (code === 0) werden Snapshot und Metriken neu gelesen.
+   * Rueckgabe: 0 = OK, -1 = ungueltiges Handle/Export, -2 = ungueltige Nation,
+   * -3 = ungueltige Provinz oder keine Kuestenprovinz, -4 = eigene/unbesessene Provinz.
+   */
+  setBlockade(attackerNation, targetProvince, active) {
+    const a = Number(attackerNation), p = Number(targetProvince);
+    const on = active === true || active === 1 || active === "1" || active === "true";
+    if (this.mode !== "wasm") return -1;
+    if (!this._hasPhase2Export("sim_set_blockade") || !this.handle) return -1;
+    if (!Number.isInteger(a) || a < 0) return -2;
+    if (!Number.isInteger(p) || p < 0) return -3;
+    let rc;
+    try { rc = this.wasm.sim_set_blockade(this.handle, a >>> 0, p >>> 0, on ? 1 : 0); } catch { return -1; }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "blockade", attackerNation: a, targetProvince: p, active: on });
+    }
+    return rc;
+  }
+
+  /** Aktive Seeblockaden (Kopie von metrics.blockades, max. 32). */
+  getBlockades() {
+    return (Array.isArray(this.metrics?.blockades) ? this.metrics.blockades : []).map((b) => ({ ...b }));
+  }
+
+  /**
+   * Deterministische WASM-Schluesselbilder (Phase-5-ABI sim_get_history_json_ptr/len, Ringpuffer bis 256).
+   * Rueckgabe: geparstes Array; leeres Array bei len === 0, ungueltigem Handle oder ohne Phase-5-Export.
+   */
+  getHistoryJson() {
+    if (this.mode !== "wasm" || !this.handle) return [];
+    if (!this._hasPhase2Export("sim_get_history_json_ptr") || !this._hasPhase2Export("sim_get_history_json_len")) return [];
+    try {
+      const len = this.wasm.sim_get_history_json_len(this.handle) >>> 0;
+      if (len === 0) return [];
+      const ptr = this.wasm.sim_get_history_json_ptr(this.handle) >>> 0;
+      if (ptr === 0) return [];
+      const bytes = new Uint8Array(this.wasm.memory.buffer, ptr, len).slice();
+      const parsed = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Bilaterale Handelsfluesse des letzten Takts (Kopie, max. 32). */
   getTradeFlows() {
     return (this.metrics?.trade_flows || []).map((f) => ({ ...f }));

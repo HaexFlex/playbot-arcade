@@ -527,6 +527,10 @@ export class ViewportAdapter {
         onBrushStroke: (stroke) => {
           this._handleBrushStroke(stroke);
         },
+        // Chunk 85 (Phase 5): Strategie-Layer standardmaessig AUS (Engine-Standard fuer Blockaden/Frontlinien waere AN)
+        showBlockades: false,
+        showFrontlines: false,
+        showMigrationFlows: false,
       });
       this.rendererMode = "webgl2";
       this.cameraPreset = "overview";
@@ -836,6 +840,7 @@ export class ViewportAdapter {
   // ------------------------------------------------------------------ Chunk 68: Phase-2 Grafik & Atmosphaere
   /** Nach jedem Snapshot/Tick: Simulations-Takt an die Engine (Auto-Jahreszeit = tick % 4). */
   _pushFrame(snap) {
+    this._applyPhase5Overlays();
     if (this.engine && typeof this.engine.updateFrame === "function" && snap && snap.tick !== undefined) {
       this.engine.updateFrame({ tick: snap.tick });
     }
@@ -1081,6 +1086,9 @@ export class ViewportAdapter {
    * in MapEngine-Weltkoordinaten (x, z) um und setzt die Schlachten/Belagerungen.
    */
   syncBattlesFromMetrics(metrics, snap = this.snapshot, windowTicks = 16) {
+    // Chunk 85 (Phase 5): Blockaden, Frontlinien & Migrationsstroeme bei jedem Sim-Update weiterreichen
+    this._phase5Metrics = metrics || null;
+    this.syncPhase5FromMetrics(metrics);
     if (!metrics || typeof metrics !== "object") return this.getBattles();
     const curTick = Number(snap?.tick ?? metrics.tick ?? 0);
     const recent = (arr) => (Array.isArray(arr) ? arr : []).filter((ev) => {
@@ -1192,6 +1200,133 @@ export class ViewportAdapter {
     return clamp(Number(this.cam?.zoom) || 2.35, 1.2, 12);
   }
 
+  // ------------------------------------------------------------------ Chunk 85: Kartenwerk Phase 5 (Blockaden, Frontlinien, Migration, Praesentation)
+  _p5Payload() {
+    const m = this._phase5Metrics || {};
+    const arr = (x) => (Array.isArray(x) ? x.filter((e) => e && typeof e === "object") : []);
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    return {
+      blockades: arr(m.blockades).map((b) => ({
+        targetProv: Math.trunc(num(b.target_province ?? b.targetProv, -1)),
+        attackerNation: Math.trunc(num(b.attacker_nation ?? b.attackerNation, -1)),
+        targetNation: Math.trunc(num(b.target_nation ?? b.targetNation, -1)),
+        intensity: num(b.intensity, 0.7),
+        activeTicks: num(b.active_ticks ?? b.activeTicks),
+        cutVolume: num(b.cut_volume ?? b.cutVolume),
+      })),
+      frontlines: arr(m.frontlines).map((f) => ({
+        fromProv: Math.trunc(num(f.from_prov ?? f.fromProv, -1)),
+        toProv: Math.trunc(num(f.to_prov ?? f.toProv, -1)),
+        nationA: Math.trunc(num(f.nation_a ?? f.nationA, -1)),
+        nationB: Math.trunc(num(f.nation_b ?? f.nationB, -1)),
+        intensity: num(f.intensity, 0.7),
+        supplyA: num(f.supply_a ?? f.supplyA, 1),
+        supplyB: num(f.supply_b ?? f.supplyB, 1),
+      })),
+      migrationFlows: arr(m.migration_flows ?? m.migrationFlows).map((f) => ({
+        fromProv: Math.trunc(num(f.from_prov ?? f.fromProv, -1)),
+        toProv: Math.trunc(num(f.to_prov ?? f.toProv, -1)),
+        fromNation: Math.trunc(num(f.from_nation ?? f.fromNation, -1)),
+        toNation: Math.trunc(num(f.to_nation ?? f.toNation, -1)),
+        migrants: num(f.migrants),
+        cause: typeof f.cause === "string" ? f.cause : "unrest",
+      })),
+    };
+  }
+
+  _applyPhase5Overlays() {
+    if (!this._phase5Metrics) return;
+    const p = this._p5Payload();
+    const e = this.engine;
+    if (!e) return;
+    if (typeof e.setBlockades === "function") e.setBlockades(p.blockades);
+    if (typeof e.setFrontlines === "function") e.setFrontlines(p.frontlines);
+    if (typeof e.setMigrationFlows === "function") e.setMigrationFlows(p.migrationFlows);
+    if (typeof e.setShowBlockades === "function") e.setShowBlockades(Boolean(this._showBlockades));
+    if (typeof e.setShowFrontlines === "function") e.setShowFrontlines(Boolean(this._showFrontlines));
+    if (typeof e.setShowMigrationFlows === "function") e.setShowMigrationFlows(Boolean(this._showMigrationFlows));
+  }
+
+  /** Reicht metrics.blockades / frontlines / migration_flows an die Map-Engine weiter. */
+  syncPhase5FromMetrics(metrics) {
+    if (metrics !== undefined) this._phase5Metrics = metrics || null;
+    this._applyPhase5Overlays();
+    return this._p5Payload();
+  }
+
+  _p5RenderNow() {
+    if (this.engine && typeof this.engine.renderFrame === "function") this.engine.renderFrame(0);
+  }
+
+  setBlockades(blockades) {
+    const e = this._p4("setBlockades");
+    if (e) e.setBlockades(blockades);
+    return this;
+  }
+
+  getBlockades() {
+    const e = this._p4("getBlockades");
+    return e ? e.getBlockades() : { blockades: [], visible: Boolean(this._showBlockades), zones: [] };
+  }
+
+  setShowBlockades(enabled) {
+    this._showBlockades = Boolean(enabled);
+    const e = this._p4("setShowBlockades");
+    if (e) { e.setShowBlockades(this._showBlockades); this._p5RenderNow(); }
+    return this;
+  }
+
+  getShowBlockades() {
+    const e = this._p4("getShowBlockades");
+    return e ? Boolean(e.getShowBlockades()) : Boolean(this._showBlockades);
+  }
+
+  setFrontlines(frontlines) {
+    const e = this._p4("setFrontlines");
+    if (e) e.setFrontlines(frontlines);
+    return this;
+  }
+
+  getFrontlines() {
+    const e = this._p4("getFrontlines");
+    return e ? e.getFrontlines() : { frontlines: [], visible: Boolean(this._showFrontlines), segments: [] };
+  }
+
+  setShowFrontlines(enabled) {
+    this._showFrontlines = Boolean(enabled);
+    const e = this._p4("setShowFrontlines");
+    if (e) { e.setShowFrontlines(this._showFrontlines); this._p5RenderNow(); }
+    return this;
+  }
+
+  getShowFrontlines() {
+    const e = this._p4("getShowFrontlines");
+    return e ? Boolean(e.getShowFrontlines()) : Boolean(this._showFrontlines);
+  }
+
+  setMigrationFlows(flows) {
+    const e = this._p4("setMigrationFlows");
+    if (e) e.setMigrationFlows(flows);
+    return this;
+  }
+
+  getMigrationFlows() {
+    const e = this._p4("getMigrationFlows");
+    return e ? e.getMigrationFlows() : { flows: [], visible: Boolean(this._showMigrationFlows), ribbons: [] };
+  }
+
+  setShowMigrationFlows(enabled) {
+    this._showMigrationFlows = Boolean(enabled);
+    const e = this._p4("setShowMigrationFlows");
+    if (e) { e.setShowMigrationFlows(this._showMigrationFlows); this._p5RenderNow(); }
+    return this;
+  }
+
+  getShowMigrationFlows() {
+    const e = this._p4("getShowMigrationFlows");
+    return e ? Boolean(e.getShowMigrationFlows()) : Boolean(this._showMigrationFlows);
+  }
+
   // ------------------------------------------------------------------ Chunk 79: Kartenwerk Phase 4 (Boegen, Lichtstimmung, Lesezeichen, Minimap)
   _p4(name) {
     return this.engine && typeof this.engine[name] === "function" ? this.engine : null;
@@ -1225,6 +1360,8 @@ export class ViewportAdapter {
 
   setLightingMood(mood) {
     const e = this._p4("setLightingMood");
+    // Chunk 85 (Phase 5): 5. Lichtstimmung "presentation" (Alias "praesentation")
+    if (mood === "praesentation") mood = "presentation";
     this._lightingMood = mood;
     if (e) {
       e.setLightingMood(mood);

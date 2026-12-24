@@ -992,3 +992,124 @@ void main() {
   fragColor = vec4(col, alpha);
 }
 `;
+
+
+// ---------------------------------------------------------------- Phase 5: Blockade-Sperrzonen, Frontlinien/Nachschub, Migrationsstrom-Pfeile
+// Ein gemeinsames Programm, drei Modi (aInfo.x): 0 = Blockade-Sperrzone, 1 = Frontlinie, 2 = Migrationspfeil
+export const STRAT_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;   // Modus 0: lokal x/z in Zoneneinheiten; 1/2: u seitlich (Welt-Einh.), v laengs (Welt-Einh.)
+layout(location=2) in vec4 aInfo; // x = Modus, y = Parameter (0: Radius, 1: Halbbreite, 2: Halbbreite), z = Wert (Intensitaet/Menge), w = Flag
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec4 vInfo;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vInfo = aInfo; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const STRAT_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec4 vInfo;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform float uOpacity;
+uniform float uWarnBlink;
+uniform vec3 uFogColor;
+uniform vec3 uCamPos;
+uniform float uFogDensity;
+
+void main() {
+  int mode = int(vInfo.x + 0.5);
+  vec3 col = vec3(1.0);
+  float alpha = 0.0;
+  if (mode == 0) {
+    // Blockade-Sperrzone: pulsierende Ringe, Diagonalschraffur, rotierender Radar-Sweep
+    float R = max(vInfo.y, 0.5);
+    vec2 q = vUV.xy / R;
+    float r = length(q);
+    if (r > 1.0) discard;
+    float inten = clamp(vInfo.z, 0.0, 1.0);
+    vec3 amber = vec3(1.0, 0.62, 0.14);
+    vec3 red = vec3(1.0, 0.13, 0.08);
+    col = mix(amber, red, inten);
+    float ringOuter = 1.0 - smoothstep(0.028, 0.075, abs(r - 0.94));
+    float ringInner = 1.0 - smoothstep(0.018, 0.05, abs(r - 0.62));
+    float ph = fract(r * 2.0 - uTime * 0.55);
+    float pulseRing = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.08, 0.34, ph)) * (1.0 - smoothstep(0.55, 0.95, r)) * smoothstep(0.05, 0.2, r);
+    float hs = fract((q.x + q.y) * 5.5 + uTime * 0.25);
+    float hatch = (1.0 - smoothstep(0.10, 0.20, abs(hs - 0.5))) * smoothstep(0.08, 0.25, r) * (1.0 - smoothstep(0.84, 0.94, r));
+    float ang = atan(q.y, q.x);
+    float sweepD = fract((ang / 6.2831853) - uTime * 0.18);
+    float sweep = (1.0 - smoothstep(0.0, 0.22, sweepD)) * (1.0 - smoothstep(0.6, 0.94, r));
+    float fill = 0.10 * (1.0 - smoothstep(0.7, 1.0, r));
+    float breathe = 0.82 + 0.18 * sin(uTime * 2.4 + vInfo.w);
+    float edgeFade = 1.0 - smoothstep(0.96, 1.0, r);
+    alpha = (fill + ringOuter * 0.95 + ringInner * 0.55 + hatch * 0.42 + pulseRing * 0.55 + sweep * 0.30) * breathe * edgeFade;
+    col = mix(col, vec3(1.0, 0.92, 0.75), ringOuter * 0.35);
+    // Sperr-Kreuz in der Zonenmitte
+    float cross = max((1.0 - smoothstep(0.02, 0.05, abs(abs(q.x) - abs(q.y)))) * (1.0 - smoothstep(0.10, 0.14, r)), 0.0);
+    alpha = max(alpha, cross * 0.9);
+  } else if (mode == 1) {
+    // Frontlinie: gezackte, pulsierende Kampflinie; Nachschub-Engpass = blinkend bernstein/rot
+    float hw = max(vInfo.y, 0.05);
+    float s = abs(vUV.x) / hw;
+    if (s > 1.0) discard;
+    float v = vUV.y;
+    bool warn = vInfo.w > 0.5;
+    float inten = clamp(vInfo.z, 0.0, 1.0);
+    float zig = abs(fract(v / 2.4) - 0.5) * 2.0;            // 0..1 Zickzack
+    float center = (zig - 0.5) * 0.55;                         // Versatz der Linie quer
+    float d = abs(vUV.x / hw - center);
+    float line = 1.0 - smoothstep(0.10, 0.26, d);
+    float halo = 1.0 - smoothstep(0.25, 1.0, s);
+    float pulse = 0.65 + 0.35 * sin(uTime * 3.2 - v * 0.35);
+    vec3 base = mix(vec3(1.0, 0.30, 0.18), vec3(1.0, 0.12, 0.10), inten);
+    col = mix(base, vec3(1.0, 0.85, 0.6), line * 0.45);
+    alpha = (halo * 0.38 + line * 0.95) * pulse;
+    if (warn) {
+      float blink = 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * 7.0));
+      blink = mix(1.0, blink, uWarnBlink);
+      // Warnstreifen quer zur Linie
+      float stripe = step(0.5, fract(v / 1.6 - uTime * 0.6));
+      vec3 wc = mix(vec3(1.0, 0.78, 0.10), vec3(1.0, 0.20, 0.05), stripe);
+      col = mix(wc, vec3(1.0), line * 0.3);
+      alpha = (halo * 0.55 + line * 1.0) * blink;
+    }
+    // Dunkle Kontur aussen, damit die Frontlinie auch auf orangerotem Terrain klar lesbar bleibt
+    float outline = smoothstep(0.62, 0.78, s) * (1.0 - smoothstep(0.86, 1.0, s));
+    col = mix(col, vec3(0.06, 0.02, 0.02), outline * 0.9);
+    alpha = max(alpha, outline * 0.85 * (warn ? mix(1.0, 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * 7.0)), uWarnBlink) : 1.0));
+    alpha = max(alpha, line * 0.9);
+    alpha *= 1.0 - smoothstep(0.9, 1.0, s);
+  } else {
+    // Migrationspfeil: flaches, bodennahes Band mit laufenden Winkel-Chevrons (klar anders als hohe Handelsboegen)
+    float hw = max(vInfo.y, 0.05);
+    float s = abs(vUV.x) / hw;
+    if (s > 1.0) discard;
+    float v = vUV.y;
+    col = vec3(vUV.z, vUV.w, vInfo.z);
+    float body = 1.0 - smoothstep(0.80, 1.0, s);
+    float rim = smoothstep(0.70, 0.86, s) * body;
+    float period = hw * 2.6;
+    float c = fract((v - abs(vUV.x) * 0.9) / period - uTime * 0.9);
+    float chev = smoothstep(0.0, 0.06, c) * (1.0 - smoothstep(0.30, 0.40, c)) * (1.0 - smoothstep(0.55, 0.8, s));
+    vec3 dark = col * 0.35;
+    vec3 outc = mix(dark, col, 0.55);
+    outc = mix(outc, mix(col, vec3(1.0), 0.55), chev);
+    outc = mix(outc, col * 0.15, rim);
+    col = outc;
+    alpha = body * (0.62 + 0.30 * chev);
+  }
+  alpha = clamp(alpha * uOpacity, 0.0, 0.97);
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.5);
+  if (alpha < 0.012) discard;
+  fragColor = vec4(col, alpha);
+}
+`;

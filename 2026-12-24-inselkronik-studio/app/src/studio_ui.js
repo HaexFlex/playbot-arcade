@@ -4,6 +4,7 @@ import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
 import { Phase4UI } from "./phase4_ui.js";
 import { UiV2Lab } from "./uiv2_lab.js";
+import { Phase5Timeline } from "./phase5_timeline.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -273,6 +274,8 @@ export class StudioUI {
     this.phase4.mount();
     this.uiv2 = new UiV2Lab(this);
     this.uiv2.mount();
+    this.phase5 = new Phase5Timeline(this);
+    this.phase5.mount();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -894,7 +897,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v4.0 Scenario",
+        description: "Inselkronik Studio v5.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1038,6 +1041,7 @@ export class StudioUI {
     this._syncGraphicsControls();
     this.phase4?.renderStaticText();
     this.uiv2?.renderStaticText();
+    this.phase5?.renderStaticText();
   }
 
   renderParamGroups() {
@@ -1158,6 +1162,7 @@ export class StudioUI {
     this.updateLiveViews();
     this.phase4?.onWorldReloaded();
     this.uiv2?.onWorldReloaded();
+    this.phase5?.onWorldReloaded();
   }
 
   updateLiveViews() {
@@ -1184,6 +1189,7 @@ export class StudioUI {
     this.syncAudioFromSim();
     this.phase4?.update();
     this.uiv2?.update();
+    this.phase5?.update();
   }
 
   selectInspectorTab(tab) {
@@ -1238,14 +1244,138 @@ export class StudioUI {
         <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, p.unrest * 100)}%;background:${p.unrest > 0.5 ? "#e05252" : "#e3b341"}"></div></div>
       </div>
       ${this._provinceDetailHtml(pid)}
+      ${this._p5BlockadeHtml(pid, p)}
       ${this._provinceTimeseriesHtml(pid)}
     `;
     host.dataset.provId = String(pid);
+    this._bindP5Blockade(host, pid);
     host.querySelectorAll("button.district-btn[data-build-district]").forEach((b) => {
       b.addEventListener("click", () => this.buildProvinceDistrict(pid, Number(b.dataset.buildDistrict)));
     });
     this._bindChartHover(host);
     this._drawCharts(host);
+  }
+
+  // ------------------------------------------------------------------ Chunk 85: Phase 5 Seeblockade im Provinz-Inspektor
+  /** Blockade-Aktion nur fuer fremde Kuestenprovinzen (besessen, Kuestenprovinz). */
+  _p5BlockadeHtml(pid, p) {
+    const owner = Number(p.owner);
+    const coastal = Boolean(p.isCoastal);
+    const all = Array.isArray(this.sim.metrics?.blockades) ? this.sim.metrics.blockades : [];
+    const here = all.filter((b) => Number(b.target_province) === pid);
+    const foreign = coastal && owner !== 65535 && owner >= 0;
+    if (!foreign && !here.length) return "";
+    const natLabel = (n) => this.t("nationCol") + " #" + (Number(n) + 1);
+    const rows = here.map((b) =>
+      '<div class="p5-blk-row" data-p5-blockade-row="' + Number(b.attacker_nation) + '">' +
+        '<span class="swatch" style="background:' + this._nationColor(Number(b.attacker_nation)) + '"></span>' +
+        '<span class="p5-blk-att">' + natLabel(b.attacker_nation) + '</span>' +
+        '<span>' + this.t("p5Intensity") + ': <b data-p5-blk-intensity>' + this.fmtDec(Number(b.intensity) * 100, 1) + ' %</b></span>' +
+        '<span>' + this.t("p5CutVolume") + ': <b data-p5-blk-cut>' + this.fmtDec(Number(b.cut_volume), 2) + '</b></span>' +
+        '<span>' + this.t("p5ActiveTicks") + ': <b data-p5-blk-ticks>' + this.fmtInt(Number(b.active_ticks)) + '</b></span>' +
+      '</div>').join("");
+    let action = "";
+    if (foreign) {
+      const nCount = (this.sim.snapshot?.nations || []).length || (this.sim.metrics?.nations_summary || []).length;
+      const cands = [];
+      for (let n = 0; n < nCount; n++) if (n !== owner) cands.push(n);
+      let att = this._p5BlockadeAttacker;
+      if (!cands.includes(att)) {
+        att = (this.selectedNation !== null && cands.includes(this.selectedNation)) ? this.selectedNation : cands[0];
+      }
+      const active = here.some((b) => Number(b.attacker_nation) === att);
+      action = '<div class="p5-blk-action">' +
+        '<label class="p5-blk-lbl">' + this.t("p5BlockadeAttacker") +
+          '<select id="p5BlockadeAttackerSel" class="p4-select">' +
+            cands.map((n) => '<option value="' + n + '"' + (n === att ? " selected" : "") + '>' + natLabel(n) + '</option>').join("") +
+          '</select></label>' +
+        '<button type="button" class="btn sm ' + (active ? "" : "primary") + '" id="p5BlockadeBtn" data-p5-blockade-active="' + (active ? "1" : "0") + '" data-p5-attacker="' + att + '">' +
+          (active ? this.t("p5BlockadeLift") : this.t("p5BlockadeImpose")) + '</button>' +
+      '</div>';
+    }
+    return '<div class="p5-blockade" id="p5BlockadeBox" data-p5-coastal="' + (coastal ? "1" : "0") + '">' +
+      '<div class="sec-head">' + this.t("p5BlockadeTitle") + ' <span class="p4-badge" id="p5BlockadeCount">' + here.length + '</span></div>' +
+      (here.length ? '<div class="p5-blk-list">' + rows + '</div>' : '<div class="p5-empty">' + this.t("p5NoBlockade") + '</div>') +
+      action +
+      '<div class="p5-blk-status" id="p5BlockadeStatus" role="status"></div>' +
+    '</div>';
+  }
+
+  _bindP5Blockade(host, pid) {
+    host.querySelector("#p5BlockadeAttackerSel")?.addEventListener("change", (e) => {
+      this._p5BlockadeAttacker = Number(e.target.value);
+      this.renderProvinceInspector();
+    });
+    host.querySelector("#p5BlockadeBtn")?.addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const att = Number(btn.dataset.p5Attacker);
+      const active = btn.dataset.p5BlockadeActive === "1";
+      this.setProvinceBlockade(att, pid, !active);
+    });
+  }
+
+  /** Verhaengt/hebt eine Seeblockade via sim_set_blockade und aktualisiert Karte & Inspektoren. */
+  setProvinceBlockade(attackerNation, provinceId, active) {
+    const rc = this.sim.setBlockade ? this.sim.setBlockade(attackerNation, provinceId, active) : -1;
+    this.lastBlockadeAction = { attackerNation, provinceId, active: Boolean(active), rc, tick: this.sim.snapshot?.tick };
+    if (rc === 0) {
+      this.viewport.loadSnapshot(this.sim.snapshot);
+      this.viewport.syncBattlesFromMetrics(this.sim.metrics, this.sim.snapshot);
+      this.updateLiveViews();
+      const msg = (active ? this.t("p5BlockadeImposed") : this.t("p5BlockadeLifted")) + ": " +
+        this.t("nationCol") + " #" + (Number(attackerNation) + 1) + " → " + this.t("provLabel") + " #" + provinceId;
+      this.showToast(msg);
+      this.addLog(msg, { provId: provinceId, kind: "world" });
+    } else {
+      this.renderProvinceInspector();
+      const st = document.getElementById("p5BlockadeStatus");
+      if (st) st.textContent = this.t("p5BlockadeErr") + " (" + rc + ")";
+    }
+    return rc;
+  }
+
+  // ------------------------------------------------------------------ Chunk 85: Phase 5 Nachschub, Kriegsmudigkeit, Demografie
+  _p5NationsHtml() {
+    const m = this.sim.metrics;
+    if (!m) return "";
+    const rows = [...(m.nations_summary || [])].sort((a, b) => a.id - b.id);
+    const pct = (v) => this.fmtDec(Number(v ?? 0) * 100, 1) + " %";
+    const signed = (v) => { const n = Number(v ?? 0); return (n > 0 ? "+" : "") + this.fmtDec(n, 2); };
+    const natLabel = (n) => "#" + (Number(n) + 1);
+    const blk = Array.isArray(m.blockades) ? m.blockades : [];
+    const fr = Array.isArray(m.frontlines) ? m.frontlines : [];
+    const mig = Array.isArray(m.migration_flows) ? m.migration_flows : [];
+    const causes = { famine: "p5CauseFamine", war: "p5CauseWar", unrest: "p5CauseUnrest", boom: "p5CauseBoom" };
+    const listOr = (items, emptyKey) => items.length ? '<div class="p5-mini-list">' + items.join("") + '</div>' : '<div class="p5-empty">' + this.t(emptyKey) + '</div>';
+    return '<div class="p5-nations" id="p5NationsPanel">' +
+      '<div class="sec-head">' + this.t("p5NationsTitle") + '</div>' +
+      '<table class="data-table p5-nat-table" id="p5NationTable"><thead><tr>' +
+        '<th>' + this.t("nationCol") + '</th><th title="' + this.t("p5SupplyHealth") + '">' + this.t("p5SupplyShort") + '</th>' +
+        '<th title="' + this.t("p5WarExhaustion") + '">' + this.t("p5WarExShort") + '</th>' +
+        '<th title="' + this.t("p5NetMigration") + '">' + this.t("p5NetMigShort") + '</th>' +
+        '<th title="' + this.t("p5SkilledShare") + '">' + this.t("p5SkilledShort") + '</th>' +
+      '</tr></thead><tbody>' +
+      rows.map((n) => '<tr data-p5-nation="' + n.id + '">' +
+        '<td><span class="swatch" style="background:' + this._nationColor(n.id) + '"></span>' + natLabel(n.id) + '</td>' +
+        '<td data-p5-supply>' + pct(n.supply_health) + '</td>' +
+        '<td data-p5-warex>' + pct(n.war_exhaustion) + '</td>' +
+        '<td data-p5-netmig>' + signed(n.net_migration) + '</td>' +
+        '<td data-p5-skilled>' + pct(n.skilled_share) + '</td>' +
+      '</tr>').join("") +
+      '</tbody></table>' +
+      '<div class="p5-overview" id="p5BlockadesOverview"><div class="p5-ov-head">' + this.t("p5BlockadesList") + ' <span class="p4-badge">' + blk.length + '</span></div>' +
+        listOr(blk.slice(0, 8).map((b) => '<div class="p5-mini-row" data-p5-blk="' + b.target_province + '">' + natLabel(b.attacker_nation) + ' → ' + this.t("provLabel") + ' #' + b.target_province + ' (' + natLabel(b.target_nation) + ') · ' +
+          this.fmtDec(Number(b.intensity) * 100, 0) + ' % · ' + this.t("p5CutVolume") + ' ' + this.fmtDec(Number(b.cut_volume), 1) + ' · ' + this.fmtInt(Number(b.active_ticks)) + ' T</div>'), "p5NoBlockades") +
+      '</div>' +
+      '<div class="p5-overview" id="p5FrontlinesOverview"><div class="p5-ov-head">' + this.t("p5FrontlinesList") + ' <span class="p4-badge">' + fr.length + '</span></div>' +
+        listOr(fr.slice(0, 8).map((f) => '<div class="p5-mini-row" data-p5-front="' + f.from_prov + '-' + f.to_prov + '">#' + f.from_prov + ' ↔ #' + f.to_prov + ' · ' + natLabel(f.nation_a) + ' / ' + natLabel(f.nation_b) + ' · ' +
+          this.fmtDec(Number(f.intensity) * 100, 0) + ' % · ' + this.t("p5SupplyShort") + ' ' + this.fmtDec(Number(f.supply_a) * 100, 0) + ' % / ' + this.fmtDec(Number(f.supply_b) * 100, 0) + ' %</div>'), "p5NoFrontlines") +
+      '</div>' +
+      '<div class="p5-overview" id="p5MigrationOverview"><div class="p5-ov-head">' + this.t("p5MigrationList") + ' <span class="p4-badge">' + mig.length + '</span></div>' +
+        listOr(mig.slice(0, 8).map((f) => '<div class="p5-mini-row" data-p5-mig="' + f.from_prov + '-' + f.to_prov + '">#' + f.from_prov + ' → #' + f.to_prov + ' · ' +
+          this.fmtDec(Number(f.migrants), 2) + ' · ' + this.t(causes[f.cause] || "p5CauseUnrest") + '</div>'), "p5NoMigration") +
+      '</div>' +
+    '</div>';
   }
 
   /** Baut/erweitert einen Stadtbezirk in der Provinz (Phase 3 WASM sim_build_district). */
@@ -1511,7 +1641,8 @@ export class StudioUI {
       this._chartCard("nGini", this.t("kpiGini"), legendFor("gini")) +
       this._chartCard("nUnrest", this.t("unrestLabel"), legendFor("unrest")) +
       this._activeNationPanelHtml() +
-      (this.phase4 ? this.phase4.nationsInspectorHtml() : "");
+      (this.phase4 ? this.phase4.nationsInspectorHtml() : "") +
+      this._p5NationsHtml();
     this.phase4?.bindTradeInspector(host);
     this._bindChartHover(host);
     this._drawCharts(host);
