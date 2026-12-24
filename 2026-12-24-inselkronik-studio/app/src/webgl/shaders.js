@@ -1,4 +1,4 @@
-// shaders.js — GLSL ES 3.00 Shader für Inselkronik Studio WebGL2 (11 Layer + Visual Polishes, Phase 2: Jahreszeiten, Auswahl-/Nationen-Umriss, Krisen-Aura, Handelspulse, Qualitätsstufen)
+// shaders.js — GLSL ES 3.00 Shader für Inselkronik Studio WebGL2 (11 Layer + Visual Polishes, Phase 2: Jahreszeiten, Auswahl-/Nationen-Umriss, Krisen-Aura, Handelspulse, Qualitätsstufen; Phase 3: weisse Winter-Schneedecke, Schneegrenze, Wolkenschicht, Belagerung/Seeschlacht, 3D-Pinselring)
 export const COMMON = /* glsl */ `
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -92,6 +92,18 @@ uniform float uAOStrength;          // Skalierung der Kavitäts-AO
 uniform int uSelRealm;              // Reich der gewählten Provinz (-1 = keine)
 uniform int uNationHighlight;       // 1 = Reichs-Umriss der gewählten Provinz zeichnen
 uniform int uCrisisEnabled;         // 1 = Krisen-Aura anzeigen
+// ---- Phase 3
+uniform float uSnowlineH;           // Schneegrenze in Hoeheneinheiten (Heightmap-Einheiten)
+uniform float uWinterSnow;          // 0..1 Winteranteil (deckende Schneedecke auf Hochland/Huegeln)
+uniform float uSnowCover;           // 1 = deckende Winterdecke, 0 = nur Gipfelschnee (Nicht-Terrain-Layer)
+uniform float uLayerCloud;          // Staerke der driftenden Wolkenschicht (Schatten), 0 = aus
+#define MAX_FX 12
+uniform int uFxCount;
+uniform vec4 uFx[MAX_FX];           // x, z, Typ (0 Belagerung, 1 Seeschlacht), Staerke
+uniform float uFxScale;
+uniform int uBrushActive;
+uniform vec3 uBrush;                // x, z, Radius (Welt)
+uniform vec3 uBrushColor;
 
 ${COMMON}
 
@@ -240,6 +252,7 @@ void main() {
   vec3 snow = vec3(0.94, 0.95, 0.97);
 
   vec3 col;
+  float snowCoverPost = 0.0;
   if (h < uSeaLevel) {
     float depth = -h;
     col = mix(shallow, shelf, smoothstep(0.0, 1.8, depth));
@@ -262,13 +275,22 @@ void main() {
     col = mix(col, autumnLeaf, autumn * 0.52 * (0.40 + 0.60 * forestM) * (1.0 - smoothstep(8.0, 11.0, h)));
     float winter = seasonMix1(0.0, 0.0, 0.0, 1.0);
     col = mix(col, vec3(0.64, 0.66, 0.64), winter * 0.26 * (1.0 - smoothstep(5.0, 9.0, h)));
-    float snowBase = seasonMix1(11.6, 14.2, 10.6, 8.8);
-    float snowLine = snowBase + (nvar - 0.5) * 2.0 - slope * 1.8;
-    float snowAmt = smoothstep(snowLine, snowLine + 1.5, h);
-    // Winter: zusätzlich Raureif/Schneestaub auf Hügeln und in Waldlichtungen, Täler bleiben lesbar
-    float dust = winter * smoothstep(snowLine - 2.6, snowLine + 0.2, h + (nvar - 0.5) * 1.6) * 0.30 * (1.0 - slope * 0.8);
-    snowAmt = max(snowAmt, clamp(dust, 0.0, 0.5));
-    col = mix(col, snow, snowAmt);
+    // Phase 3 (H1): Schneegrenze in Hoeheneinheiten, weiche Uebergaenge nach Hoehe, Breite (Norden = -z) und Jahreszeit
+    float snowLine = uSnowlineH + (nvar - 0.5) * 1.4 - slope * 1.6;
+    float latN = clamp(-vWorld.z / 128.0, -1.0, 1.0);
+    snowLine -= latN * (0.6 + 1.6 * uWinterSnow);
+    float snowAmt = smoothstep(snowLine, snowLine + 1.3, h);
+    // Winter: deckende, klar weisse Schneedecke auf Hochland, Huegeln und im Norden; steile Felswaende bleiben teilweise frei
+    float covLine = snowLine - 1.3 - 1.3 * uWinterSnow;
+    float cover = smoothstep(covLine, covLine + 1.9, h + (nvar - 0.5) * 1.2);
+    cover *= 1.0 - smoothstep(0.55, 0.92, slope) * 0.55;
+    cover *= uSnowCover;
+    snowAmt = max(snowAmt, cover * uWinterSnow);
+    float dust = uWinterSnow * smoothstep(covLine - 2.2, covLine + 0.2, h + (nvar - 0.5) * 1.4) * 0.22 * (1.0 - slope * 0.8) * uSnowCover;
+    snowAmt = max(snowAmt, clamp(dust, 0.0, 0.35));
+    vec3 snowWhite = vec3(0.97, 0.975, 0.985);
+    col = mix(col, snowWhite, clamp(snowAmt, 0.0, 1.0));
+    snowCoverPost = clamp(snowAmt, 0.0, 1.0);
     col *= 0.92 + 0.16 * fbm(vWorld.xz * 1.7);
     float forestMask = smoothstep(0.46, 0.66, moist) * (1.0 - smoothstep(6.0, 8.5, h)) * smoothstep(0.4, 1.0, h);
     col *= 1.0 - forestMask * 0.18 * smoothstep(0.45, 0.7, fbm(vWorld.xz * 2.6 + 5.0));
@@ -291,6 +313,13 @@ void main() {
   vec3 V = normalize(uCamPos - vWorld);
   vec3 Hv = normalize(V + uSunDir);
   lit += uSunColor * pow(max(dot(nd, Hv), 0.0), 40.0) * 0.12 * smoothstep(10.5, 13.5, h);
+
+  // Phase 3: Schneedecke nach der Beleuchtung nachziehen -> klar weiss statt grau/ocker, leichte Schattierung bleibt
+  if (h > uSeaLevel) {
+    float snowPost = snowCoverPost * (uOverlay == 0 ? 0.88 : 0.36);
+    float shadeS = 0.90 + 0.10 * clamp(dot(nd, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+    lit = mix(lit, vec3(0.965, 0.972, 0.99) * shadeS * (0.92 + 0.08 * ao), snowPost);
+  }
 
   // Flüsse
   if (h > uSeaLevel - 0.1 && river > 0.01) {
@@ -435,6 +464,62 @@ void main() {
       lit = mix(lit, vec3(0.78, 0.97, 1.0) * pulseN, coreN);
     }
   }
+  // Phase 3: driftende Wolkenschicht wirft weiche, ziehende Schatten
+  if (uLayerCloud > 0.001) {
+    vec2 lp = vWorld.xz * 0.0125 + vec2(uTime * 0.010, uTime * 0.004);
+    float lc = fbm(lp) * 0.62 + fbm(lp * 2.2 + 3.7) * 0.38;
+    float shade = smoothstep(0.50, 0.66, lc) * uLayerCloud;
+    lit *= 1.0 - shade * 0.30;
+  }
+
+  // Phase 3: Belagerung (0) und Seeschlacht (1)
+  for (int k = 0; k < MAX_FX; k++) {
+    if (k >= uFxCount) break;
+    vec4 fx = uFx[k];
+    vec2 dv = vWorld.xz - fx.xy;
+    float d = length(dv);
+    float R = (fx.z < 0.5 ? 5.2 : 6.2) * uFxScale;
+    if (d > R * 1.6) continue;
+    float inten = clamp(fx.w, 0.0, 1.5);
+    if (fx.z < 0.5) {
+      // Belagerung: pulsierender Feuerring, Glut, Brandfleck
+      float pulse = 0.5 + 0.5 * sin(uTime * 3.2 + fx.x * 0.7);
+      float ring = 1.0 - smoothstep(0.0, 0.55, abs(d - R * (0.92 + 0.08 * pulse)));
+      float inner = 1.0 - smoothstep(0.0, R, d);
+      float flick = 0.6 + 0.4 * fbm(vWorld.xz * 0.9 + vec2(uTime * 1.7, -uTime * 1.1));
+      lit = mix(lit, vec3(0.16, 0.09, 0.06), inner * 0.40 * inten);
+      lit += vec3(1.0, 0.42, 0.08) * inner * flick * (0.35 + 0.25 * pulse) * inten;
+      lit += vec3(1.0, 0.55, 0.15) * ring * (0.7 + 0.5 * pulse) * inten;
+      lit = mix(lit, vec3(1.0, 0.22, 0.08), ring * 0.45 * inten);
+    } else {
+      // Seeschlacht: expandierende Ringe, gekreuzte Marker, Muendungsblitze
+      float ph = fract(uTime * 0.55 + fx.x * 0.13);
+      float r1 = R * (0.35 + 0.75 * ph);
+      float ring = (1.0 - smoothstep(0.0, 0.45, abs(d - r1))) * (1.0 - ph);
+      float ring2 = 1.0 - smoothstep(0.0, 0.4, abs(d - R));
+      float ang = atan(dv.y, dv.x);
+      float cross = max(1.0 - smoothstep(0.0, 0.10, abs(sin(ang - 0.7854))), 1.0 - smoothstep(0.0, 0.10, abs(sin(ang + 0.7854))));
+      cross *= smoothstep(R * 0.35, R * 0.55, d) * (1.0 - smoothstep(R * 0.95, R * 1.15, d));
+      float flash = pow(0.5 + 0.5 * sin(uTime * 9.0 + fx.x), 6.0);
+      lit += vec3(0.85, 0.95, 1.0) * ring * 0.9 * inten;
+      lit = mix(lit, vec3(0.95, 0.25, 0.18), (ring2 * 0.55 + cross * 0.8) * inten);
+      lit += vec3(1.0, 0.85, 0.45) * flash * (1.0 - smoothstep(0.0, R * 0.5, d)) * 1.2 * inten;
+    }
+  }
+
+  // Phase 3: 3D-Pinselring (folgt dem Relief, da im Terrain-Shader gezeichnet)
+  if (uBrushActive == 1) {
+    float db = length(vWorld.xz - uBrush.xy);
+    float rB = uBrush.z;
+    float wpx = max(fwidth(db), 0.001);
+    float ringB = 1.0 - smoothstep(wpx * 1.2, wpx * 2.6, abs(db - rB));
+    float inside = (1.0 - smoothstep(rB - wpx, rB, db));
+    float crossB = (1.0 - smoothstep(wpx * 0.8, wpx * 1.8, min(abs(vWorld.x - uBrush.x), abs(vWorld.z - uBrush.y)))) * (1.0 - smoothstep(rB * 0.12, rB * 0.22, db));
+    lit = mix(lit, uBrushColor, inside * 0.16);
+    lit = mix(lit, vec3(0.02, 0.02, 0.03), (1.0 - smoothstep(wpx * 2.6, wpx * 4.5, abs(db - rB))) * 0.35);
+    lit = mix(lit, uBrushColor * 1.15 + 0.1, max(ringB, crossB * 0.9));
+  }
+
   lit *= uTint;
   fragColor = vec4(lit, 1.0);
 }
@@ -759,6 +844,93 @@ void main() {
   float a = smoothstep(0.50, 0.70, cl) * farMask * uCloudAmount * 0.58;
   a *= 1.0 - smoothstep(620.0, 900.0, length(p));
   vec3 col = mix(vec3(0.96, 0.97, 0.99), uSunColor, 0.22);
+  fragColor = vec4(col, a);
+}
+`;
+
+// ---------------------------------------------------------------- Phase 3: driftende Wolkenschicht ueber der Insel (Ebene ueber den Gipfeln)
+export const CLOUD_LAYER_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform float uStrength;
+uniform vec3 uSunColor;
+uniform vec3 uSunDir;
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+${COMMON}
+void main() {
+  vec2 p = vWorld.xz;
+  vec2 lp = p * 0.0125 + vec2(uTime * 0.010, uTime * 0.004);
+  float lc = fbm(lp) * 0.62 + fbm(lp * 2.2 + 3.7) * 0.38;
+  float det = fbm(p * 0.05 + vec2(uTime * 0.03, 0.0));
+  float dens = smoothstep(0.53, 0.70, lc);
+  vec2 toSun = normalize(uSunDir.xz + vec2(1e-4)) * 6.0;
+  vec2 lp2 = (p + toSun) * 0.0125 + vec2(uTime * 0.010, uTime * 0.004);
+  float lc2 = fbm(lp2) * 0.62 + fbm(lp2 * 2.2 + 3.7) * 0.38;
+  float litSide = clamp((lc - lc2) * 4.0 + 0.5, 0.0, 1.0);
+  vec3 col = mix(vec3(0.70, 0.73, 0.78), vec3(1.0, 0.99, 0.96) * mix(vec3(1.0), uSunColor, 0.25), litSide);
+  col *= 0.94 + 0.08 * det;
+  float edge = 1.0 - smoothstep(150.0, 330.0, length(p));
+  float a = dens * (0.34 + 0.10 * det) * uStrength * edge;
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * 0.0006);
+  col = mix(col, uFogColor, fog * 0.6);
+  fragColor = vec4(col, a);
+}
+`;
+
+// ---------------------------------------------------------------- Phase 3: Effekt-Sprites (Rauch, Feuer, Muendungsfeuer, Gischt)
+export const FX_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCorner;   // x -1..1, y 0..1
+layout(location=1) in vec4 aI0;       // Weltposition xyz, Groesse
+layout(location=2) in vec4 aI1;       // Typ, Alter 0..1, Seed, Deckkraft
+uniform mat4 uViewProj;
+uniform vec3 uCamRight;
+out vec2 vC;
+out vec4 vI;
+void main() {
+  int type = int(aI1.x + 0.5);
+  float size = aI0.w * (1.0 + aI1.y * 1.2);
+  vec3 wp = aI0.xyz + uCamRight * aCorner.x * size * 0.5 + vec3(0.0, aCorner.y * size, 0.0);
+  if (type == 2) wp.y -= size * 0.5;
+  vC = vec2(aCorner.x, aCorner.y * 2.0 - 1.0);
+  vI = aI1;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const FX_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vC;
+in vec4 vI;
+out vec4 fragColor;
+uniform float uTime;
+${COMMON}
+void main() {
+  float r = length(vC);
+  float n = fbm(vC * 2.2 + vI.z * 7.0 + vec2(0.0, -uTime * 0.6));
+  float disc = 1.0 - smoothstep(0.55 + 0.25 * n, 1.0, r);
+  int type = int(vI.x + 0.5);
+  vec3 col; float a;
+  if (type == 0) {
+    col = mix(vec3(0.20, 0.19, 0.18), vec3(0.55, 0.54, 0.52), n);
+    a = disc * (1.0 - vI.y) * 0.62;
+  } else if (type == 1) {
+    float core = 1.0 - smoothstep(0.0, 0.7, r);
+    col = mix(vec3(1.0, 0.30, 0.05), vec3(1.0, 0.88, 0.45), core * (1.0 - vI.y));
+    a = disc * (1.0 - vI.y) * 0.95;
+  } else if (type == 2) {
+    float star = max(1.0 - abs(vC.x) * 3.0, 1.0 - abs(vC.y) * 3.0) * (1.0 - smoothstep(0.2, 1.0, r));
+    col = vec3(1.0, 0.86, 0.45);
+    a = clamp(disc * 0.8 + star, 0.0, 1.0) * (1.0 - vI.y);
+  } else {
+    col = mix(vec3(0.80, 0.90, 0.96), vec3(1.0), n);
+    a = disc * (1.0 - vI.y) * 0.8;
+  }
+  a *= vI.w;
+  if (a < 0.01) discard;
   fragColor = vec4(col, a);
 }
 `;

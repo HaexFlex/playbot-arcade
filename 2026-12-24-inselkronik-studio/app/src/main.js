@@ -1,7 +1,8 @@
-// main.js — Inselkronik Studio v3.0 Entry Point
+// main.js — Inselkronik Studio v3.1 Entry Point (Phase 3: WASM + WebGL2 + StudioAudio)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
+import { StudioAudio } from "./studio_audio.js";
 import { StudioUI } from "./studio_ui.js";
 
 const consoleErrors = [];
@@ -10,16 +11,27 @@ window.addEventListener("error", (e) => consoleErrors.push("error: " + e.message
 window.addEventListener("unhandledrejection", (e) => consoleErrors.push("rejection: " + (e.reason?.message || e.reason)));
 
 async function boot() {
-  const schemaResp = await fetch("../schema/config_schema.json");
+  const [schemaResp, scenariosResp] = await Promise.all([
+    fetch("../schema/config_schema.json"),
+    fetch("../schema/starter_scenarios.json").catch(() => null),
+  ]);
   if (!schemaResp.ok) throw new Error("Could not load config_schema.json");
   const schema = await schemaResp.json();
+  let starterScenarios = [];
+  if (scenariosResp && scenariosResp.ok) {
+    try {
+      const scData = await scenariosResp.json();
+      if (Array.isArray(scData?.scenarios)) starterScenarios = scData.scenarios;
+    } catch (_) { /* optional */ }
+  }
 
   const sim = new SimAdapter(schema);
   await sim.init("../wasm/inselkronik_sim.wasm");
 
   const viewport = new ViewportAdapter();
+  const audio = new StudioAudio(); // Default-Mute = true, kein AudioContext vor Nutzerklick
   const canvas = document.getElementById("mapCanvas");
-  const ui = new StudioUI({ schema, sim, viewport, initialLang: getInitialLang() });
+  const ui = new StudioUI({ schema, sim, viewport, audio, starterScenarios, initialLang: getInitialLang() });
 
   viewport.mount(canvas, {
     onHoverProvince: (pid) => {
@@ -30,6 +42,7 @@ async function boot() {
     },
     onSelectProvince: (pid) => {
       if (pid !== null && pid !== undefined && pid >= 0) {
+        audio.playSfx("selectProvince");
         ui.selectInspectorTab("province");
       }
       ui.renderProvinceInspector();
@@ -40,7 +53,17 @@ async function boot() {
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
+  viewport.syncBattlesFromMetrics(sim.metrics, sim.snapshot);
   ui.init();
+
+  // Tab-Sichtbarkeit: bei verstecktem Tab temporär stummschalten, bei Rückkehr wiederherstellen
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (!audio.isMuted()) audio.setMuted(true);
+    } else if (ui.userAudioEnabled) {
+      audio.setMuted(false);
+    }
+  });
 
   let speed = 0; // 0 = paused, 1 = 1x, 4 = 4x, 16 = 16x
   let accumMs = 0;
@@ -50,6 +73,7 @@ async function boot() {
   ui.onStep = (ticks) => {
     sim.step(ticks);
     viewport.loadSnapshot(sim.snapshot);
+    viewport.syncBattlesFromMetrics(sim.metrics, sim.snapshot);
     ui.updateLiveViews();
   };
 
@@ -64,6 +88,7 @@ async function boot() {
         const stepCount = speed === 16 ? 2 : 1;
         sim.step(stepCount);
         viewport.loadSnapshot(sim.snapshot);
+        viewport.syncBattlesFromMetrics(sim.metrics, sim.snapshot);
         ui.updateLiveViews();
       }
     }
@@ -87,7 +112,7 @@ async function boot() {
     }
   });
 
-  window.__studio = { schema, sim, viewport, ui, getErrors: () => consoleErrors };
+  window.__studio = { schema, sim, viewport, ui, audio, getErrors: () => consoleErrors };
 }
 
 boot().catch((err) => {

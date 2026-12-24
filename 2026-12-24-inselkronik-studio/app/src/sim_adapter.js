@@ -38,6 +38,23 @@ export const UNREST_FACTOR_KEYS = ["food_shortage", "tax_burden", "war_exhaustio
 export const GOODS_KEYS_12 = ["food", "wood", "stone", "ore", "iron", "coal", "textiles", "tools", "ships", "luxury", "knowledge", "arms"];
 /** Reform-Abklingzeit nach einem manuellen Gesetzeswechsel (Takte). */
 export const LAW_REFORM_COOLDOWN = 16;
+/** Stadtbezirks-Typen (Phase 3, district_type 0..5, +35 % Kosten pro vorhandener Stufe, Maximalstufe 3). */
+export const DISTRICT_MAX_LEVEL = 3;
+export const DISTRICT_TYPES = [
+  { id: 0, key: "granary", baseCost: 60, maskBit: 1, coastalOnly: false, maxLevel: 3, costStep: 0.35 },
+  { id: 1, key: "harbor", baseCost: 85, maskBit: 4, coastalOnly: true, maxLevel: 3, costStep: 0.35 },
+  { id: 2, key: "manufactory", baseCost: 95, maskBit: 2, coastalOnly: false, maxLevel: 3, costStep: 0.35 },
+  { id: 3, key: "marketplace", baseCost: 80, maskBit: 8, coastalOnly: false, maxLevel: 3, costStep: 0.35 },
+  { id: 4, key: "fortress", baseCost: 100, maskBit: 32, coastalOnly: false, maxLevel: 3, costStep: 0.35 },
+  { id: 5, key: "academy", baseCost: 110, maskBit: 16, coastalOnly: false, maxLevel: 3, costStep: 0.35 },
+];
+export function districtBuildCost(districtType, currentLevel = 0) {
+  const spec = typeof districtType === "object" ? districtType : DISTRICT_TYPES[Number(districtType)];
+  if (!spec) return 0;
+  const lvl = Math.max(0, Math.floor(Number(currentLevel) || 0));
+  return Math.round(spec.baseCost * (1 + (spec.costStep ?? 0.35) * lvl));
+}
+
 
 // Chunk 68: Krisen-Kennzeichnung je Provinz fuer die 3D-Welt (Kartenwerk Phase 2).
 // hasFamine / hasPlague bleiben erhalten; crisis = 0 (keine), 1 (Hunger), 2 (Seuche; hat Vorrang, falls beides).
@@ -73,6 +90,21 @@ export class SimAdapter {
     this.recording = true;  // false während des Vorspulens ohne Aufzeichnung
     this.snapshot = null;
     this.metrics = null;
+    this.lastProvinceDetail = null;
+    this._listeners = new Set();
+  }
+
+  /** Registriert einen Listener für Zustandsänderungen (Rückgabe = Abmeldefunktion). */
+  onChange(cb) {
+    if (typeof cb !== "function") return () => {};
+    this._listeners.add(cb);
+    return () => this._listeners.delete(cb);
+  }
+
+  _notify(event) {
+    for (const cb of this._listeners) {
+      try { cb(event, this); } catch { /* Listener-Fehler isolieren */ }
+    }
   }
 
   async init(wasmUrl = "../wasm/inselkronik_sim.wasm") {
@@ -412,7 +444,7 @@ export class SimAdapter {
 
   /**
    * Setzt ein Staatsgesetz einer Nation. Rückgabe wie die WASM-ABI:
-   * 0 = OK, -1 = ungültiges Handle/Export, -2 = ungültige Nation, -3 = ungültige Kategorie, -4 = ungültiger Wert.
+   * 0 = OK, -1 = ungültiges Handle/Export, -2 = ungültige Nation, -3 = ungültige Kategorie, -4 = ungültiger Wert, -5 = Abklingzeit aktiv.
    */
   setNationLaw(nationId, lawCategory, lawValue) {
     const nid = Number(nationId), cat = Number(lawCategory), val = Number(lawValue);
@@ -420,7 +452,10 @@ export class SimAdapter {
       if (!this._hasPhase2Export("sim_set_nation_law") || !this.handle) return -1;
       let rc;
       try { rc = this.wasm.sim_set_nation_law(this.handle, nid >>> 0, cat >>> 0, val >>> 0); } catch { return -1; }
-      if (rc === 0) this._readState();
+      if (rc === 0) {
+        this._readState();
+        this._notify({ type: "law", nationId: nid, lawCategory: cat, lawValue: val });
+      }
       return rc;
     }
     if (this.mode !== "fallback") return -1;
@@ -429,9 +464,64 @@ export class SimAdapter {
     if (!Number.isInteger(cat) || cat < 0 || cat >= LAW_CATEGORIES.length) return -3;
     if (!Number.isInteger(val) || val < 0 || val > 2) return -4;
     const c = LAW_CATEGORIES[cat];
+    this._fbTickCooldowns();
+    if ((fb.laws[nid].law_cooldowns[c.key] || 0) > 0) return -5;
     fb.laws[nid].laws[c.key] = { value: val, code: c.values[val].key };
     fb.laws[nid].law_cooldowns[c.key] = LAW_REFORM_COOLDOWN;
     this._augmentFallbackMetrics();
+    this._notify({ type: "law", nationId: nid, lawCategory: cat, lawValue: val });
+    return 0;
+  }
+
+  /**
+   * Baut oder erweitert einen Stadtbezirk in einer Provinz (Phase 3 WASM-ABI sim_build_district).
+   * Rückgabe: 0 = OK, -1 = ungültiges Handle/Export, -2 = ungültige Provinz, -3 = ungültiger Typ,
+   * -4 = Schatzkammer zu niedrig, -5 = Maximalstufe/Slotlimit erreicht, -6 = Hafen erfordert Küstenprovinz.
+   */
+  buildDistrict(provinceId, districtType) {
+    const pid = Number(provinceId), dt = Number(districtType);
+    if (this.mode === "wasm") {
+      if (!this._hasPhase2Export("sim_build_district") || !this.handle) return -1;
+      let rc;
+      try { rc = this.wasm.sim_build_district(this.handle, pid >>> 0, dt >>> 0); } catch { return -1; }
+      if (rc === 0) {
+        this._readState();
+        const detail = this.getProvinceDetail(pid);
+        this.lastProvinceDetail = detail;
+        this._notify({ type: "district", provinceId: pid, districtType: dt, detail });
+      }
+      return rc;
+    }
+    if (this.mode !== "fallback") return -1;
+    const provs = this.snapshot?.provinces || [];
+    if (!Number.isInteger(pid) || pid < 0 || pid >= provs.length) return -2;
+    const spec = DISTRICT_TYPES[dt];
+    if (!Number.isInteger(dt) || !spec) return -3;
+    const p = provs[pid];
+    const owner = Number(p.owner);
+    const ns = (this.metrics?.nations_summary || []).find((n) => n.id === owner);
+    const snapNat = (this.snapshot?.nations || []).find((n) => n.id === owner);
+    if (!ns && !snapNat) return -2;
+    if (spec.coastalOnly && !p.isCoastal) return -6;
+    const fb = this._ensureFallbackPhase2();
+    if (!fb.districts) fb.districts = {};
+    if (!fb.districts[pid]) {
+      fb.districts[pid] = { granary: 0, harbor: 0, manufactory: 0, marketplace: 0, fortress: 0, academy: 0 };
+    }
+    const d = fb.districts[pid];
+    const curLvl = d[spec.key] || 0;
+    const total = DISTRICT_TYPES.reduce((a, t) => a + (d[t.key] || 0), 0);
+    const maxSlots = Math.min(12, 4 + (p.cityLevel || 0));
+    if (curLvl >= spec.maxLevel || total >= maxSlots) return -5;
+    const cost = districtBuildCost(spec, curLvl);
+    const treasury = Number(ns ? ns.treasury : snapNat.treasury) || 0;
+    if (treasury < cost) return -4;
+    if (ns) ns.treasury = treasury - cost;
+    if (snapNat) snapNat.treasury = treasury - cost;
+    d[spec.key] = curLvl + 1;
+    const detail = this.getProvinceDetail(pid);
+    this.lastProvinceDetail = detail;
+    this._notify({ type: "district", provinceId: pid, districtType: dt, detail });
     return 0;
   }
 
@@ -506,7 +596,7 @@ export class SimAdapter {
     const pop = Number(p.pop) || 0;
     const shares = [0.58, 0.15, 0.09, 0.05, 0.07, 0.06];
     const strata = {};
-    STRATA_KEYS.forEach((k, i) => { strata[k] = { pop: pop * shares[i], share: shares[i], income: 0.5 + i * 0.2, satisfaction: Math.max(0, 1 - (Number(p.unrest) || 0)) }; });
+    STRATA_KEYS.forEach((k, i) => { strata[k] = { pop: pop * shares[i], share: shares[i], income: 0.5 + i * 0.2, wealth: 0.4 + i * 0.35, satisfaction: Math.max(0, 1 - (Number(p.unrest) || 0)) }; });
     const unrest = Number(p.unrest) || 0;
     const uf = {};
     for (const k of UNREST_FACTOR_KEYS) uf[k] = 0;
@@ -515,7 +605,19 @@ export class SimAdapter {
     for (const g of GOODS_KEYS_12) goods[g] = { price: g === "food" ? Number(p.foodPrice) || 1 : Number(this.metrics?.avg_prices?.[g]) || 1, supply: 0, demand: 0, production: 0, consumption: 0, stockpile: 0 };
     return {
       id: pid, owner: p.owner, biome: p.biome, is_coastal: Boolean(p.isCoastal), is_city: Boolean(p.hasCity), city_level: p.cityLevel || 0,
-      districts_mask: 0, pop, gdp: Number(p.gdp) || 0, prosperity: Number(p.prosperity) || 0, unrest, famine: Boolean(p.hasFamine), plague: Boolean(p.hasPlague),
+      districts_mask: 0, pop, gdp: Number(p.gdp) || 0, real_gdp: Number(p.gdp) || 0, prosperity: Number(p.prosperity) || 0, unrest, famine: Boolean(p.hasFamine), plague: Boolean(p.hasPlague),
+      districts: (() => {
+        const d = this._fb2?.districts?.[pid] || { granary: 0, harbor: 0, manufactory: 0, marketplace: 0, fortress: 0, academy: 0 };
+        const total = DISTRICT_TYPES.reduce((a, t) => a + (d[t.key] || 0), 0);
+        const mask = DISTRICT_TYPES.reduce((a, t) => a | ((d[t.key] || 0) > 0 ? t.maskBit : 0), 0);
+        return {
+          ...d, total, max_slots: Math.min(12, 4 + (p.cityLevel || 0)), mask,
+          bonuses: {
+            food_prod: 1 + 0.14 * d.granary, ship_prod: 1 + 0.85 * d.harbor, industry_prod: 1 + 0.15 * d.manufactory,
+            trade_tax: 1 + 0.16 * d.marketplace, defense: 1 + 0.30 * d.fortress, research: 1 + 0.25 * d.academy,
+          },
+        };
+      })(),
       famine_ticks: 0, plague_ticks: 0, infrastructure: 0, strata,
       cultures: [{ id: Number(p.cultureId) || 0, share: 1 }], religions: [{ id: p.owner, share: 1 }], unrest_factors: uf, goods, synthetic: true,
     };

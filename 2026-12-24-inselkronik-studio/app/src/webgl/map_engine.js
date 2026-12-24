@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -16,6 +16,21 @@ export const QUALITY_PRESETS = {
   high:   { dprCap: 1.5,  waterDetail: 0.85, cloudShadow: 1.0, ao: 1.0,  pulseDetail: 1.0,  tradeBase: 0.85, cityDensity: 1.0,  armyDetail: 1.0,  wakeScale: 1.0 },
   ultra:  { dprCap: 2.0,  waterDetail: 1.0,  cloudShadow: 1.0, ao: 1.15, pulseDetail: 1.0,  tradeBase: 0.9,  cityDensity: 1.2,  armyDetail: 1.0,  wakeScale: 1.25 },
 };
+// Phase 3: Wolkenschicht, Monumente und Effekt-Partikel je Qualitaetsstufe
+export const QUALITY_PHASE3 = {
+  low:    { cloudLayer: 0.0,  monuments: 0.6, fxParticles: 0.4 },
+  medium: { cloudLayer: 0.7,  monuments: 0.85, fxParticles: 0.7 },
+  high:   { cloudLayer: 0.9,  monuments: 1.0, fxParticles: 1.0 },
+  ultra:  { cloudLayer: 1.0,  monuments: 1.0, fxParticles: 1.0 },
+};
+export const BRUSH_TOOLS = ["raise", "lower", "biome", "owner"];
+export const BRUSH_COLORS = { raise: [0.45, 0.95, 0.55], lower: [1.0, 0.55, 0.30], biome: [0.40, 0.85, 1.0], owner: [0.95, 0.45, 0.95] };
+// Phase 3: Schneegrenze. height01 0..1 bildet linear auf 0..SNOW_REF Hoeheneinheiten ab.
+const SNOW_REF = 20.0;
+const SNOWLINE_SEASON = [0.66, 0.76, 0.62, 0.55]; // Fruehling, Sommer, Herbst, Winter (Winter = Default 0.55)
+const FX_MAX = 12;
+const h_isSea = (w, k) => w.heightmap[k] <= 0.0;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const SEASONS = ["spring", "summer", "autumn", "winter"];
 const SEASON_ALIASES = { spring: 0, summer: 1, autumn: 2, fall: 2, winter: 3, fruehling: 0, sommer: 1, herbst: 2 };
 export function seasonIndex(v) {
@@ -183,6 +198,75 @@ function meshTemple() {
   m.gableRoof(-0.86, 0.86, -0.58, 0.58, 0.98, 0.42, 1);
   return m.data();
 }
+// Phase 3: epochenspezifische Monumente
+function meshAmphitheater() {
+  const m = new MeshBuilder();
+  const seg = 14;
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const tier = (r0, r1, y0, y1, part) => {
+      const p = (r, a, y) => [Math.cos(a) * r, y, Math.sin(a) * r * 0.82];
+      const n = [Math.cos((a0 + a1) / 2), 0.2, Math.sin((a0 + a1) / 2)];
+      m.quad(p(r1, a0, y0), p(r1, a1, y0), p(r1, a1, y1), p(r1, a0, y1), n, part);
+      m.quad(p(r0, a1, y1), p(r1, a1, y1), p(r1, a0, y1), p(r0, a0, y1), [0, 1, 0], part);
+      m.quad(p(r0, a0, y0), p(r0, a1, y0), p(r0, a1, y1), p(r0, a0, y1), [-n[0], 0.2, -n[2]], part);
+    };
+    tier(0.42, 0.62, 0, 0.22, 5);
+    tier(0.62, 0.84, 0, 0.44, 0);
+    tier(0.84, 1.05, 0, 0.66, 5);
+  }
+  // Heller Arenaboden (Faerbung wie Segeltuch), damit die Arena nicht als schwarzes Loch wirkt
+  m.cylinder(0, 0, 0.44, 0, 0.06, seg, 0, 4);
+  return m.data();
+}
+function meshColumn() {
+  const m = new MeshBuilder();
+  m.box(-0.2, 0, -0.2, 0.2, 0.1, 0.2, 5);
+  m.cylinder(0, 0, 0.11, 0.1, 1.45, 7, 0);
+  m.box(-0.2, 1.45, -0.2, 0.2, 1.58, 0.2, 5);
+  return m.data();
+}
+function meshCathedral() {
+  const m = new MeshBuilder();
+  m.box(-0.45, 0, -1.0, 0.45, 1.05, 0.55, 5);
+  m.gableRoof(-0.45, 0.45, -1.0, 0.55, 1.05, 0.5, 1, 5);
+  m.box(-1.0, 0, -0.2, 1.0, 0.85, 0.25, 5);
+  m.gableRoof(-1.0, 1.0, -0.2, 0.25, 0.85, 0.4, 1, 5);
+  for (const sx of [-0.3, 0.3]) {
+    m.box(sx - 0.2, 0, 0.55, sx + 0.2, 1.9, 0.95, 5);
+    m.pyramid(sx - 0.24, sx + 0.24, 0.51, 0.99, 1.9, 0.85, 1);
+  }
+  m.box(-0.08, 1.5, -0.3, 0.08, 2.1, -0.14, 2);
+  return m.data();
+}
+function meshWall() {
+  // Gerades Mauerstueck entlang x, Laenge 1, mit Zinnen
+  const m = new MeshBuilder();
+  m.box(-0.5, 0, -0.09, 0.5, 0.62, 0.09, 5);
+  for (let k = 0; k < 4; k++) { const x = -0.5 + k * 0.25 + 0.06; m.box(x, 0.62, -0.09, x + 0.12, 0.78, 0.09, 5); }
+  return m.data();
+}
+function meshFactory() {
+  const m = new MeshBuilder();
+  m.box(-0.9, 0, -0.5, 0.9, 0.75, 0.5, 0);
+  // Sheddach (Saegedach)
+  for (let k = 0; k < 3; k++) {
+    const z0 = -0.5 + k * 0.333, z1 = z0 + 0.333;
+    m.quad([-0.9, 0.75, z1], [0.9, 0.75, z1], [0.9, 1.05, z0 + 0.08], [-0.9, 1.05, z0 + 0.08], [0, 0.7, 0.7], 1);
+    m.quad([-0.9, 0.75, z0], [-0.9, 1.05, z0 + 0.08], [0.9, 1.05, z0 + 0.08], [0.9, 0.75, z0], [0, 0.3, -0.9], 2);
+  }
+  m.cylinder(-0.62, -0.28, 0.11, 0.7, 2.35, 7, 2);
+  m.cylinder(-0.36, -0.30, 0.09, 0.7, 1.95, 7, 2);
+  return m.data();
+}
+function meshSkyscraper() {
+  const m = new MeshBuilder();
+  m.box(-0.36, 0, -0.36, 0.36, 2.6, 0.36, 0);
+  m.box(-0.26, 2.6, -0.26, 0.26, 3.6, 0.26, 2);
+  m.box(-0.15, 3.6, -0.15, 0.15, 4.3, 0.15, 0);
+  m.box(-0.03, 4.3, -0.03, 0.03, 5.0, 0.03, 2);
+  return m.data();
+}
 function meshPier() {
   const m = new MeshBuilder();
   m.box(-0.32, 0.15, 0, 0.32, 0.28, 1.0, 3);
@@ -314,6 +398,21 @@ export class MapEngine {
     this.crisisEnabled = options.crises !== false;
     this.tradePulses = options.tradePulses ?? "subtle"; // 'off' | 'subtle' | 'full'
     this.crisisOverride = null;
+    // Phase 3
+    this.snowlineOverride = null;           // height01 oder null = saisonale Automatik
+    this.cloudsEnabled = options.clouds !== false;
+    this.sieges = [];
+    this.navalBattles = [];
+    this.battlesVisible = true;
+    this.monumentsEnabled = options.monuments !== false;
+    this.brush = { active: false, tool: "raise", radius: 6, applyEdits: false, strength: 0.35, biome: null, realm: null };
+    this.brushHit = null;
+    this._brushStroke = null;
+    this._brushStrokeId = 0;
+    this.brushStrokeCount = 0;
+    this.lastBrushStroke = null;
+    this._fxData = new Float32Array(8 * 600);
+    this._fxN = 0;
     this.hoverInfo = null;
     this.world = null;
     this.frame = null;
@@ -334,6 +433,8 @@ export class MapEngine {
     this.onStats = options.onStats || null;
     this.onFrame = options.onFrame || null;
     this.onOverlayChange = options.onOverlayChange || null;
+    this.onBrushStroke = options.onBrushStroke || null;
+    this._brushListeners = [];
     this.resources = [];
     this.contextLost = false;
     this._hoverPending = null;
@@ -353,7 +454,10 @@ export class MapEngine {
       ribbon: program(gl, RIBBON_VS, RIBBON_FS, "ribbon"),
       inst: program(gl, INST_VS, INST_FS, "inst"),
       cloud: program(gl, CLOUD_VS, CLOUD_FS, "cloud"),
+      cloudLayer: program(gl, CLOUD_VS, CLOUD_LAYER_FS, "cloudLayer"),
+      fx: program(gl, FX_VS, FX_FS, "fx"),
     };
+    this._initFxBuffers();
 
     // Terrain 256x256 Gitter
     const verts = new Float32Array(N * N * 2);
@@ -393,6 +497,8 @@ export class MapEngine {
       house: meshHouse(), townhouse: meshTownhouse(), tower: meshTower(), keep: meshKeep(),
       modern: meshModern(), industrial: meshIndustrial(), temple: meshTemple(),
       pier: meshPier(), warehouse: meshWarehouse(), ship: meshShip(),
+      amphitheater: meshAmphitheater(), column: meshColumn(), cathedral: meshCathedral(), wall: meshWall(),
+      factory: meshFactory(), skyscraper: meshSkyscraper(),
       cart: meshCart(), soldier: meshSoldier(), banner: meshBanner(),
     };
     for (const [k, d] of Object.entries(defs)) this.meshes[k] = this._createInstancedMesh(d);
@@ -718,7 +824,9 @@ export class MapEngine {
     if (!w) return;
     const epoch = this.epoch;
     const rng = this._rngFactory(4242);
-    const lists = { house: [], townhouse: [], tower: [], keep: [], modern: [], industrial: [], temple: [] };
+    const lists = { house: [], townhouse: [], tower: [], keep: [], modern: [], industrial: [], temple: [],
+      amphitheater: [], column: [], cathedral: [], wall: [], factory: [], skyscraper: [] };
+    this.monumentCounts = { antiquity: 0, medieval: 0, industrial: 0, modern: 0 };
     const epochScale = { antiquity: 0.85, medieval: 1.0, industrial: 1.12, modern: 1.25 }[epoch] || 1.0;
 
     for (const c of w.cities || []) {
@@ -768,11 +876,77 @@ export class MapEngine {
         const rot = baseRot + (rng() - 0.5) * 0.8 + (rng() < 0.5 ? 0 : Math.PI / 2);
         lists[kind].push([x, y - 0.05, z, rot, size, size * (0.9 + rng() * 0.3), size, 0, rng(), rng(), 0.5, 0]);
       }
+      if (this.monumentsEnabled) this._placeMonuments(c, epoch, lists, placed, radius, baseRot, rng, cs, realmCol);
     }
 
     for (const k of Object.keys(lists)) this._uploadInstances(this.meshes[k], new Float32Array(lists[k].flat()));
     this._epochBuilt = epoch;
     this._cityCountBuilt = (w.cities || []).length;
+  }
+
+  // Phase 3: epochenspezifische Monumente, skaliert mit Bevoelkerung/Stufe und Hauptstadt-Status
+  _placeMonuments(c, epoch, lists, placed, radius, baseRot, rng, cs, realmCol) {
+    const monQ = QUALITY_PHASE3[this.quality].monuments;
+    const pop = Math.max(200, c.population || 600);
+    const big = c.capital ? 1.25 : 1.0;
+    const grow = clamp(0.8 + Math.sqrt(pop) / 420 + (c.level || 1) * 0.06, 0.85, 1.6) * big;
+    const spot = (dist, ang, minY = 0.12) => {
+      for (let k = 0; k < 10; k++) {
+        const a = ang + k * 0.63;
+        const x = c.x + Math.cos(a) * dist, z = c.z + Math.sin(a) * dist;
+        if (this.heightAt(x, z) > minY) return [x, z, a];
+      }
+      return null;
+    };
+    const put = (kind, x, z, rot, sx, sy, sz, col = realmCol) => {
+      const y = this.heightAt(x, z);
+      if (y < 0.08) return false;
+      lists[kind].push([x, y - 0.05, z, rot, sx, sy, sz, 0, col[0], col[1], col[2], 0]);
+      this.monumentCounts[epoch] = (this.monumentCounts[epoch] || 0) + 1;
+      return true;
+    };
+    const count = (n) => Math.max(1, Math.round(n * monQ));
+    if (epoch === "antiquity") {
+      const s = spot(radius * 0.95 + 1.2, baseRot + 2.2);
+      if (s && (c.capital || pop > 6000)) put("amphitheater", s[0], s[1], s[2], 1.5 * grow, 1.3 * grow, 1.5 * grow);
+      const ncol = count(c.capital ? 6 : 3);
+      for (let k = 0; k < ncol; k++) {
+        const a = baseRot + 0.4 + (k - (ncol - 1) / 2) * 0.32;
+        const x = c.x + Math.cos(a) * 2.3, z = c.z + Math.sin(a) * 2.3;
+        put("column", x, z, 0, 1.1 * grow, 1.15 * grow, 1.1 * grow);
+      }
+    } else if (epoch === "medieval") {
+      const s = spot(radius * 0.8 + 1.0, baseRot - 1.9);
+      if (s) put("cathedral", s[0], s[1], s[2] + Math.PI / 2, 1.25 * grow, 1.3 * grow, 1.25 * grow);
+      // Stadtmauer als Ring aus Mauerstuecken mit Tuermen
+      const R = radius + 1.3;
+      const nseg = count(c.capital ? 16 : 11);
+      const segLen = (2 * Math.PI * R) / nseg;
+      for (let k = 0; k < nseg; k++) {
+        const a = baseRot + (k + 0.5) / nseg * Math.PI * 2;
+        const x = c.x + Math.cos(a) * R, z = c.z + Math.sin(a) * R;
+        if (this.heightAt(x, z) < 0.15) continue;
+        put("wall", x, z, -a - Math.PI / 2, segLen * 1.04, 1.0 * big, 1.0 * big);
+        if (k % 3 === 0) put("tower", x, z, a, 0.55 * big, 0.62 * big, 0.55 * big);
+      }
+    } else if (epoch === "industrial") {
+      const nf = count(c.capital ? 3 : (pop > 5000 ? 2 : 1));
+      for (let k = 0; k < nf; k++) {
+        const s = spot(radius * 0.9 + 1.4, baseRot + 1.2 + k * 2.1);
+        if (s) put("factory", s[0], s[1], s[2] + Math.PI / 2, 1.25 * grow, 1.2 * grow, 1.25 * grow, [0.5, 0.5, 0.5]);
+      }
+      const s2 = spot(radius * 0.7 + 1.0, baseRot + 3.6);
+      if (s2) put("factory", s2[0], s2[1], s2[2] + Math.PI / 2, 0.95 * grow, 0.8 * grow, 1.1 * grow, [0.5, 0.45, 0.4]); // Lagerhalle mit Sheddach
+    } else if (epoch === "modern") {
+      const nt = count(c.capital ? 5 : (pop > 5000 ? 3 : 2));
+      for (let k = 0; k < nt; k++) {
+        const a = baseRot + k * 2.4;
+        const d = 1.6 + (k % 2) * 0.9;
+        const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+        const hh = (0.8 + rng() * 0.5) * grow * (k === 0 && c.capital ? 1.35 : 1.0);
+        put("skyscraper", x, z, baseRot, 1.0 * grow, hh, 1.0 * grow, [rng(), rng(), 0.5]);
+      }
+    }
   }
 
   _updateActors() {
@@ -978,7 +1152,302 @@ export class MapEngine {
       this._updateProvData();
     }
     if (frame.weather) this.weather = frame.weather;
+    // Phase 3
+    if (frame.snowline !== undefined) this.setSnowline(frame.snowline);
+    if (frame.clouds !== undefined) this.setClouds(frame.clouds);
+    if (frame.sieges !== undefined || frame.navalBattles !== undefined || frame.battles !== undefined) {
+      const b = frame.battles && typeof frame.battles === "object" && !Array.isArray(frame.battles) ? frame.battles : {};
+      this.setBattles({ sieges: frame.sieges ?? b.sieges, navalBattles: frame.navalBattles ?? b.navalBattles ?? b.naval });
+    }
     return this;
+  }
+
+  // ------------------------------------------------ Phase 3 API
+  /** Schneegrenze: height01 in 0..1 (linear auf 0..20 Hoeheneinheiten), null = saisonale Automatik (Winter 0.55). */
+  setSnowline(height01) {
+    if (height01 === null || height01 === undefined || height01 === "auto") this.snowlineOverride = null;
+    else if (isFinite(+height01)) this.snowlineOverride = clamp(+height01, 0, 1);
+    return this;
+  }
+  _seasonWeights() {
+    const sv = this.seasonValue;
+    return [0, 1, 2, 3].map((k) => { let d = Math.abs(((sv - k + 2) % 4 + 4) % 4 - 2); return smooth(1.0, 0.0, d); });
+  }
+  _autoSnowline01() {
+    const w = this._seasonWeights();
+    const sum = w.reduce((a, b) => a + b, 0) || 1;
+    return w.reduce((a, b, k) => a + b * SNOWLINE_SEASON[k], 0) / sum;
+  }
+  _winterWeight() { return this._seasonWeights()[3]; }
+  getSnowline() {
+    const auto = this._autoSnowline01();
+    const v = this.snowlineOverride ?? auto;
+    return { height01: v, height: v * SNOW_REF, mode: this.snowlineOverride === null ? "auto" : "manual", autoHeight01: auto, winter: this._winterWeight() };
+  }
+
+  setClouds(enabled) { this.cloudsEnabled = !!enabled; return this; }
+  /** true nur wenn eingeschaltet UND Qualitaet nicht 'low'. */
+  getClouds() { return this.cloudsEnabled && QUALITY_PHASE3[this.quality].cloudLayer > 0; }
+  getCloudsEnabled() { return this.cloudsEnabled; }
+
+  setMonuments(enabled) { this.monumentsEnabled = !!enabled; this._epochBuilt = null; return this; }
+
+  /**
+   * Schlachten setzen. setBattles({ sieges, navalBattles }) oder setBattles(null) zum Loeschen.
+   * Belagerung: Provinz-Id, Stadt-Id-Objekt { city }, { province }, { x, z }.
+   * Seeschlacht: { x, z } (Weltkoordinaten).
+   * Optional: intensity (0..1.5), id.
+   */
+  setBattles(battles) {
+    if (battles === null) { this.sieges = []; this.navalBattles = []; return this; }
+    if (!battles || typeof battles !== "object") return this;
+    if (battles.sieges !== undefined) this.sieges = this._normSieges(battles.sieges);
+    const nb = battles.navalBattles ?? battles.naval;
+    if (nb !== undefined) this.navalBattles = this._normNaval(nb);
+    return this;
+  }
+  getBattles() { return { sieges: this.sieges.map((s) => ({ ...s })), navalBattles: this.navalBattles.map((s) => ({ ...s })), visible: this.battlesVisible }; }
+  setBattlesVisible(on) { this.battlesVisible = !!on; return this; }
+  _normSieges(list) {
+    const out = [];
+    if (!this.world || list === null || list === undefined) return out;
+    const arr = Array.isArray(list) || ArrayBuffer.isView(list) ? Array.from(list) : Object.keys(list).map((k) => ({ province: +k, intensity: list[k] }));
+    const w = this.world;
+    for (const e of arr) {
+      let x, z, province = -1, city = null;
+      if (typeof e === "number") {
+        province = e;
+      } else if (e && typeof e === "object") {
+        if (e.x !== undefined && e.z !== undefined) { x = +e.x; z = +e.z; province = e.province ?? -1; }
+        else if (e.city !== undefined) { city = w.cities[e.city]; if (city) province = city.province; }
+        else province = e.province ?? e.provId ?? e.id ?? -1;
+      }
+      if (x === undefined) {
+        if (!city && province >= 0) city = (w.cities || []).find((c) => c.province === province) || null;
+        if (city) { x = city.x; z = city.z; }
+        else if (w.provinces[province]) { const p = w.provinces[province]; x = p.centroid ? p.centroid[0] : p.cx - 127.5; z = p.centroid ? p.centroid[1] : p.cy - 127.5; }
+        else continue;
+      }
+      if (province < 0) province = this.provinceAt(x, z);
+      const inten = e && typeof e === "object" && e.intensity !== undefined ? +e.intensity : 1;
+      if (inten <= 0) continue;
+      out.push({ x, z, province, intensity: clamp(inten, 0, 1.5), id: e && typeof e === "object" ? e.id ?? null : null });
+    }
+    return out;
+  }
+  _normNaval(list) {
+    const out = [];
+    if (!list) return out;
+    for (const e of Array.from(list)) {
+      if (!e) continue;
+      const x = Array.isArray(e) ? +e[0] : +e.x, z = Array.isArray(e) ? +e[1] : +e.z;
+      if (!isFinite(x) || !isFinite(z)) continue;
+      const inten = !Array.isArray(e) && e.intensity !== undefined ? +e.intensity : 1;
+      if (inten <= 0) continue;
+      out.push({ x, z, intensity: clamp(inten, 0, 1.5), id: Array.isArray(e) ? null : e.id ?? null });
+    }
+    return out;
+  }
+
+  /** Pinsel: { active, tool: 'raise'|'lower'|'biome'|'owner', radius (Welt-Einheiten), applyEdits, strength, biome, realm } */
+  setBrushMode(opts = {}) {
+    if (typeof opts === "boolean") opts = { active: opts };
+    const b = this.brush;
+    if (opts.active !== undefined) b.active = !!opts.active;
+    if (opts.tool !== undefined && BRUSH_TOOLS.includes(opts.tool)) b.tool = opts.tool;
+    if (opts.radius !== undefined && isFinite(+opts.radius)) b.radius = clamp(+opts.radius, 0.5, 60);
+    if (opts.applyEdits !== undefined) b.applyEdits = !!opts.applyEdits;
+    if (opts.strength !== undefined && isFinite(+opts.strength)) b.strength = clamp(+opts.strength, 0.01, 3);
+    if (opts.biome !== undefined) b.biome = opts.biome;
+    if (opts.realm !== undefined) b.realm = opts.realm;
+    if (!b.active) { this._brushStroke = null; this.brushHit = null; }
+    if (this.canvas) this.canvas.style.cursor = b.active ? "crosshair" : "grab";
+    return this;
+  }
+  getBrushMode() { return { ...this.brush, hover: this.brushHit ? { ...this.brushHit } : null, strokes: this.brushStrokeCount }; }
+  /** Callback registrieren; Rueckgabe = Abmeldefunktion. Alternativ engine.onBrushStroke setzen. */
+  onBrushStrokeEvent(cb) {
+    if (typeof cb !== "function") return () => {};
+    this._brushListeners.push(cb);
+    return () => { this._brushListeners = this._brushListeners.filter((f) => f !== cb); };
+  }
+
+  _brushInfo(sx, sy, phase, extra = {}) {
+    const hit = this.pick(sx, sy);
+    if (!hit) return null;
+    const i = Math.round(hit.x + 127.5), j = Math.round(hit.z + 127.5);
+    const cell = [clamp(i, 0, N - 1), clamp(j, 0, N - 1)];
+    const r = this.brush.radius;
+    const provs = new Set();
+    const ids = this.world.provinceIds;
+    const rc = Math.ceil(r);
+    for (let dj = -rc; dj <= rc; dj++) for (let di = -rc; di <= rc; di++) {
+      if (di * di + dj * dj > r * r) continue;
+      const ci = cell[0] + di, cj = cell[1] + dj;
+      if (ci < 0 || cj < 0 || ci >= N || cj >= N) continue;
+      const p = ids[cj * N + ci];
+      if (p !== 0xffff && p < this.world.provinces.length) provs.add(p);
+    }
+    return {
+      phase, tool: this.brush.tool, radius: r,
+      worldPos: { x: hit.x, y: hit.y, z: hit.z }, x: hit.x, y: hit.y, z: hit.z,
+      cell, cellIndex: cell[1] * N + cell[0], heightmapCell: { i: cell[0], j: cell[1], index: cell[1] * N + cell[0] },
+      provinceId: hit.province, provinceIds: Array.from(provs).sort((a, b) => a - b),
+      surface: hit.surface, screen: { x: sx, y: sy }, strokeId: this._brushStrokeId, applied: false,
+      ...extra,
+    };
+  }
+
+  _emitBrush(info) {
+    if (!info) return;
+    if (this.brush.applyEdits) info.applied = this.applyBrushStroke(info);
+    this.brushStrokeCount++;
+    this.lastBrushStroke = info;
+    if (this.onBrushStroke) { try { this.onBrushStroke(info); } catch (e) { console.error("onBrushStroke:", e); } }
+    for (const cb of this._brushListeners) { try { cb(info); } catch (e) { console.error("onBrushStroke:", e); } }
+  }
+
+  /**
+   * Terrain-/Provinz-Mutation fuer einen Pinselstrich (wird bei applyEdits automatisch aufgerufen).
+   * raise/lower: Heightmap; biome: 'forest'|'grass'|'dry' oder Feuchte 0..1; owner: Realm-Id (Standard: Realm der gewaehlten Provinz).
+   * Aktualisiert die GPU-Texturen per Teil-Upload. Liefert true, wenn etwas geaendert wurde.
+   */
+  applyBrushStroke(stroke, opts = {}) {
+    const w = this.world;
+    if (!w || !stroke) return false;
+    const tool = opts.tool ?? stroke.tool;
+    const r = opts.radius ?? stroke.radius ?? this.brush.radius;
+    const cx = stroke.worldPos ? stroke.worldPos.x : stroke.x, cz = stroke.worldPos ? stroke.worldPos.z : stroke.z;
+    const ci = Math.round(cx + 127.5), cj = Math.round(cz + 127.5);
+    const rc = Math.ceil(r);
+    const i0 = clamp(ci - rc - 1, 0, N - 1), i1 = clamp(ci + rc + 1, 0, N - 1);
+    const j0 = clamp(cj - rc - 1, 0, N - 1), j1 = clamp(cj + rc + 1, 0, N - 1);
+    const strength = opts.strength ?? this.brush.strength;
+    let changed = false;
+    const gl = this.gl;
+    if (tool === "raise" || tool === "lower") {
+      const h = w.heightmap, sgn = tool === "raise" ? 1 : -1;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i - (cx + 127.5), j - (cz + 127.5));
+        if (d > r) continue;
+        const f = 0.5 + 0.5 * Math.cos(Math.PI * d / r);
+        const k = j * N + i;
+        h[k] = clamp(h[k] + sgn * strength * f, -14, 24);
+        changed = true;
+      }
+      if (changed) this._uploadRegion("height", w.heightmap, i0, j0, i1, j1, gl.R32F, gl.RED, gl.FLOAT);
+    } else if (tool === "biome") {
+      const m = w.moisture;
+      let target = opts.biome ?? this.brush.biome ?? 0.85;
+      if (typeof target === "string") target = { forest: 0.9, wald: 0.9, grass: 0.45, grassland: 0.45, dry: 0.12 }[target] ?? 0.85;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i - (cx + 127.5), j - (cz + 127.5));
+        if (d > r || h_isSea(w, j * N + i)) continue;
+        const f = 0.5 + 0.5 * Math.cos(Math.PI * d / r);
+        const k = j * N + i;
+        m[k] = m[k] + (target - m[k]) * Math.min(1, f * 0.9);
+        changed = true;
+      }
+      if (changed) {
+        const u8 = new Uint8Array(N * N);
+        for (let k = 0; k < N * N; k++) u8[k] = Math.round(clamp(m[k], 0, 1) * 255);
+        this._uploadRegion("moist", u8, i0, j0, i1, j1, gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1);
+      }
+    } else if (tool === "owner") {
+      let realm = opts.realm ?? this.brush.realm;
+      if (realm === null || realm === undefined) realm = this.selProv >= 0 && w.provinces[this.selProv] ? w.provinces[this.selProv].realm : null;
+      if (realm === null || realm === undefined || !w.realms[realm]) return false;
+      for (const p of stroke.provinceIds || []) {
+        if (w.provinces[p] && w.provinces[p].realm !== realm) { w.provinces[p].realm = realm; changed = true; }
+      }
+      if (changed) this._updateProvData();
+    }
+    return changed;
+  }
+
+  _uploadRegion(key, data, i0, j0, i1, j1, internal, format, type, align = 4) {
+    const gl = this.gl;
+    const wdt = i1 - i0 + 1, hgt = j1 - j0 + 1;
+    const bytes = type === gl.FLOAT ? 4 : type === gl.UNSIGNED_SHORT ? 2 : 1;
+    const sub = new data.constructor(wdt * hgt);
+    for (let j = 0; j < hgt; j++) for (let i = 0; i < wdt; i++) sub[j * wdt + i] = data[(j0 + j) * N + i0 + i];
+    gl.bindTexture(gl.TEXTURE_2D, this.tex[key]);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, align);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, i0, j0, wdt, hgt, format, type, sub);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  }
+
+  // Effekt-Sprites (Belagerung / Seeschlacht)
+  _initFxBuffers() {
+    const gl = this.gl;
+    this.fxVAO = gl.createVertexArray();
+    gl.bindVertexArray(this.fxVAO);
+    this._buffer(gl.ARRAY_BUFFER, new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1]));
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.fxInst = gl.createBuffer();
+    this.resources.push({ type: "buffer", obj: this.fxInst });
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fxInst);
+    gl.bufferData(gl.ARRAY_BUFFER, this._fxData.byteLength, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 2; k++) {
+      gl.enableVertexAttribArray(1 + k);
+      gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, 32, k * 16);
+      gl.vertexAttribDivisor(1 + k, 1);
+    }
+    gl.bindVertexArray(null);
+    this.fxCap = this._fxData.length / 8;
+  }
+  _fxPush(x, y, z, size, type, age, seed, alpha) {
+    if (this._fxN >= this.fxCap) return;
+    const d = this._fxData, o = this._fxN * 8;
+    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = size;
+    d[o + 4] = type; d[o + 5] = age; d[o + 6] = seed; d[o + 7] = alpha;
+    this._fxN++;
+  }
+  _buildFx() {
+    this._fxN = 0;
+    if (!this.battlesVisible) return;
+    const t = this.animTime;
+    const pq = QUALITY_PHASE3[this.quality].fxParticles;
+    const nS = Math.max(3, Math.round(9 * pq)), nF = Math.max(2, Math.round(5 * pq));
+    this.sieges.forEach((sg, si) => {
+      const gy = Math.max(0.1, this.heightAt(sg.x, sg.z));
+      for (let k = 0; k < nS; k++) {
+        const seed = si * 3.1 + k * 0.77;
+        const age = (t * 0.32 + k / nS + si * 0.37) % 1;
+        const a = seed * 2.4 + t * 0.15;
+        const rr = 0.6 + (k % 3) * 0.7;
+        const drift = age * 1.6;
+        this._fxPush(sg.x + Math.cos(a) * rr + drift * 0.6, gy + 0.6 + age * 7.5, sg.z + Math.sin(a) * rr + drift * 0.3, 2.2 + age * 1.5, 0, age, seed, sg.intensity);
+      }
+      for (let k = 0; k < nF; k++) {
+        const seed = si * 1.7 + k * 1.31;
+        const age = (t * 0.9 + k / nF) % 1;
+        const a = seed * 3.3;
+        const rr = 0.4 + (k % 3) * 0.8;
+        this._fxPush(sg.x + Math.cos(a) * rr, gy + 0.2 + age * 2.2, sg.z + Math.sin(a) * rr, 1.6, 1, age, seed, sg.intensity);
+      }
+    });
+    this.navalBattles.forEach((nb, bi) => {
+      const nP = Math.max(3, Math.round(7 * pq));
+      for (let k = 0; k < nP; k++) {
+        const seed = bi * 2.3 + k * 0.91;
+        const age = (t * 0.7 + k / nP) % 1;
+        const a = seed * 2.9;
+        const rr = 1.0 + (k % 3) * 1.1;
+        // Gischt
+        this._fxPush(nb.x + Math.cos(a) * rr, 0.0, nb.z + Math.sin(a) * rr, 1.4 + age * 2.2, 3, age, seed, nb.intensity);
+        // Muendungsfeuer
+        const fa = (t * 1.3 + k / nP + seed) % 1;
+        if (fa < 0.35) this._fxPush(nb.x + Math.cos(a + 1.3) * (rr + 1.2), 0.5, nb.z + Math.sin(a + 1.3) * (rr + 1.2), 2.0, 2, fa / 0.35, seed, nb.intensity);
+      }
+      for (let k = 0; k < nS; k++) {
+        const seed = bi * 4.1 + k * 0.63;
+        const age = (t * 0.28 + k / nS) % 1;
+        const a = seed * 2.1;
+        this._fxPush(nb.x + Math.cos(a) * 1.5 + age * 2.2, 0.4 + age * 6.5, nb.z + Math.sin(a) * 1.5, 2.0 + age * 1.6, 0, age, seed, nb.intensity * 0.9);
+      }
+    });
   }
 
   /** Krisen pro Provinz: Array/TypedArray (0/1/2 oder 'famine'/'plague'), Map oder Objekt {provId: wert}, oder Liste [{province|id, type|crisis}]. null = zurück auf Provinzdaten. */
@@ -1148,6 +1617,12 @@ export class MapEngine {
       selectedRealmId: this._selRealm(),
       crisisProvinces: this.world ? this.world.provinces.map((_, i) => this.getProvinceCrisis(i)).filter((c) => c > 0).length : 0,
       cameraAnimating: !!this.camera.anim,
+      snowline: this.getSnowline(),
+      clouds: this.getClouds(),
+      cloudsEnabled: this.cloudsEnabled,
+      battles: { sieges: this.sieges.length, navalBattles: this.navalBattles.length, particles: this._fxN },
+      monuments: this.monumentCounts ? { ...this.monumentCounts } : null,
+      brush: { active: this.brush.active, tool: this.brush.tool, radius: this.brush.radius, applyEdits: this.brush.applyEdits, strokes: this.brushStrokeCount },
     };
   }
 
@@ -1197,11 +1672,28 @@ export class MapEngine {
       if (e.button !== 0 && e.button !== 2) return;
       c.setPointerCapture(e.pointerId);
       const [x, y] = pos(e);
+      // Phase 3: Pinselmodus faengt die linke Taste ab (ohne Shift); Rechtsklick/Shift bleiben Kamera
+      if (this.brush.active && e.button === 0 && !e.shiftKey) {
+        this._brushStrokeId++;
+        this._brushStroke = { id: e.pointerId, x, y, lastX: x, lastY: y };
+        try { c.setPointerCapture(e.pointerId); } catch {}
+        this._emitBrush(this._brushInfo(x, y, "start"));
+        return;
+      }
       const mode = e.button === 2 || e.shiftKey ? "orbit" : "pan";
       this._drag = { mode, x, y, sx: x, sy: y, moved: 0, id: e.pointerId };
     });
     c.addEventListener("pointermove", (e) => {
       const [x, y] = pos(e);
+      if (this.brush.active) this._hoverPending = [x, y];
+      if (this._brushStroke && this._brushStroke.id === e.pointerId) {
+        const bs = this._brushStroke;
+        if (Math.hypot(x - bs.lastX, y - bs.lastY) >= 3) {
+          bs.lastX = x; bs.lastY = y;
+          this._emitBrush(this._brushInfo(x, y, "move"));
+        }
+        return;
+      }
       if (this._drag && this._drag.id === e.pointerId) {
         const dx = x - this._drag.x, dy = y - this._drag.y;
         this._drag.x = x; this._drag.y = y;
@@ -1213,6 +1705,13 @@ export class MapEngine {
       }
     });
     c.addEventListener("pointerup", (e) => {
+      if (this._brushStroke && this._brushStroke.id === e.pointerId) {
+        this._brushStroke = null;
+        try { c.releasePointerCapture(e.pointerId); } catch {}
+        const [x, y] = pos(e);
+        this._emitBrush(this._brushInfo(x, y, "end"));
+        return;
+      }
       if (!this._drag || this._drag.id !== e.pointerId) return;
       const d = this._drag;
       this._drag = null;
@@ -1224,7 +1723,8 @@ export class MapEngine {
         this.selectProvince(pid, true);
       }
     });
-    c.addEventListener("pointercancel", () => { this._drag = null; });
+    c.addEventListener("pointercancel", () => { this._drag = null; this._brushStroke = null; });
+    c.addEventListener("pointerleave", () => { if (this.brush.active && !this._brushStroke) this.brushHit = null; });
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.camera.zoom(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0024);
@@ -1281,7 +1781,10 @@ export class MapEngine {
         this.hoverProv = hp;
         if (this.onHover) this.onHover(hp >= 0 ? hp : null);
       }
-      this.canvas.style.cursor = hp >= 0 ? "pointer" : "grab";
+      this.canvas.style.cursor = this.brush.active ? "crosshair" : hp >= 0 ? "pointer" : "grab";
+      if (this.brush.active) {
+        this.brushHit = hit ? { x: hit.x, y: hit.y, z: hit.z, province: hit.province, surface: hit.surface } : null;
+      }
     }
 
     const ep = EPOCHS[this.epoch] || EPOCHS.antiquity;
@@ -1341,6 +1844,29 @@ export class MapEngine {
     gl.uniform1i(pr.u.uSelRealm, this._selRealm());
     gl.uniform1i(pr.u.uNationHighlight, this.nationHighlight ? 1 : 0);
     gl.uniform1i(pr.u.uCrisisEnabled, this.crisisEnabled ? 1 : 0);
+    // Phase 3
+    const sl = this.getSnowline();
+    const winterW = sl.winter;
+    const cloudLayer = this.cloudsEnabled ? QUALITY_PHASE3[this.quality].cloudLayer : 0;
+    gl.uniform1f(pr.u.uSnowlineH, sl.height);
+    gl.uniform1f(pr.u.uWinterSnow, winterW);
+    gl.uniform1f(pr.u.uSnowCover, overlayIdx === 0 ? 1.0 : 0.85);
+    gl.uniform1f(pr.u.uLayerCloud, cloudLayer * 0.8);
+    this._buildFx();
+    const fxList = [];
+    if (this.battlesVisible) {
+      for (const sg of this.sieges) { if (fxList.length < FX_MAX) fxList.push([sg.x, sg.z, 0, sg.intensity]); }
+      for (const nb of this.navalBattles) { if (fxList.length < FX_MAX) fxList.push([nb.x, nb.z, 1, nb.intensity]); }
+    }
+    gl.uniform1i(pr.u.uFxCount, fxList.length);
+    if (fxList.length) gl.uniform4fv(pr.u.uFx, new Float32Array(fxList.flat()));
+    gl.uniform1f(pr.u.uFxScale, 1.0);
+    const brushOn = this.brush.active && this.brushHit;
+    gl.uniform1i(pr.u.uBrushActive, brushOn ? 1 : 0);
+    if (brushOn) {
+      gl.uniform3f(pr.u.uBrush, this.brushHit.x, this.brushHit.z, this.brush.radius);
+      gl.uniform3fv(pr.u.uBrushColor, BRUSH_COLORS[this.brush.tool] || BRUSH_COLORS.raise);
+    }
     gl.uniform1f(pr.u.uSkirtDepth, -16.0);
     gl.uniform3fv(pr.u.uDeepColor, ep.deep);
     gl.bindVertexArray(this.terrainVAO);
@@ -1393,7 +1919,7 @@ export class MapEngine {
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
       draws++; tris += m.triangles * m.instances; inst += m.instances;
     };
-    for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "cart", "soldier", "banner"]) drawMesh(n);
+    for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper", "cart", "soldier", "banner"]) drawMesh(n);
 
     // 3b. Armee-Formationssockel (Phase 2)
     if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
@@ -1464,6 +1990,50 @@ export class MapEngine {
       drawRibbon(this.ribbons.tradeLand, 3, tradeFull ? [0.42, 0.90, 1.0] : [1.0, 0.66, 0.24], landBase);
       gl.depthMask(true);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.BLEND);
+    }
+
+    // 6b. Phase 3: Effekt-Sprites fuer Belagerung und Seeschlacht
+    if (this._fxN > 0) {
+      const fp = this.prog.fx;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(fp.p);
+      gl.uniformMatrix4fv(fp.u.uViewProj, false, this.camera.viewProj);
+      const eye = this.camera.eye, tg = this.camera.target;
+      let rx = -(eye[2] - tg.z), rz = eye[0] - tg.x;
+      const rl = Math.hypot(rx, rz) || 1;
+      gl.uniform3f(fp.u.uCamRight, rx / rl, 0, rz / rl);
+      gl.uniform1f(fp.u.uTime, this.animTime);
+      gl.bindVertexArray(this.fxVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.fxInst);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._fxData.subarray(0, this._fxN * 8));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this._fxN);
+      draws++; tris += 2 * this._fxN; inst += this._fxN;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // 6c. Phase 3: driftende Wolkenschicht ueber der Insel
+    if (cloudLayer > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      pr = this.prog.cloudLayer;
+      gl.useProgram(pr.p);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(pr.u.uPlaneY, 36.0);
+      gl.uniform1f(pr.u.uTime, this.animTime);
+      gl.uniform1f(pr.u.uStrength, cloudLayer);
+      gl.uniform3fv(pr.u.uSunColor, ep.sun);
+      gl.uniform3fv(pr.u.uSunDir, sunDir);
+      gl.uniform3fv(pr.u.uCamPos, this.camera.eye);
+      gl.uniform3fv(pr.u.uFogColor, ep.fog);
+      gl.bindVertexArray(this.cloudVAO);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      draws++; tris += 2;
+      gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
 

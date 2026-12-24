@@ -2,7 +2,7 @@
 import { I18N, saveLang } from "./i18n.js";
 import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
-import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS } from "./sim_adapter.js";
+import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
   classic: {
@@ -42,10 +42,16 @@ const ROUTES_TABLE_LIMIT = 40;
 const SAVED_SCENARIO_KEY = "inselkronik-studio-last-scenario";
 
 export class StudioUI {
-  constructor({ schema, sim, viewport, initialLang }) {
+  constructor({ schema, sim, viewport, audio = null, starterScenarios = [], initialLang }) {
     this.schema = schema;
     this.sim = sim;
     this.viewport = viewport;
+    this.audio = audio;
+    this.starterScenarios = Array.isArray(starterScenarios) ? starterScenarios : [];
+    this.userAudioEnabled = false;
+    this._lastCrisisTotal = 0;
+    this._brushStrokeCount = 0;
+    this._lastBrushInfo = null;
     this.lang = initialLang;
     this.activeGroup = schema.groups[0].id;
     this.activeInspectorTab = "province";
@@ -188,7 +194,7 @@ export class StudioUI {
     this.applyLayout();
     if (opts.log) {
       const key = { classic: "layoutClassic", mapEconomy: "layoutMapEconomy", analytics: "layoutAnalytics", fullscreen: "layoutFullscreen", custom: "layoutCustom" }[id];
-      this.addLog(`${this.t("layoutLogPrefix")}: ${this.t(key)}`, { kind: "system" });
+      this.addLog(`${this.t("layoutLogPrefix")}: ${this.t(key)}`, { kind: "system", msgKey: "chronicleLayoutEntry", msgParams: { presetKey: key } });
     }
     return true;
   }
@@ -208,8 +214,11 @@ export class StudioUI {
     const provId = Number.isInteger(opts.provId) && opts.provId >= 0 ? opts.provId : null;
     const time = `${hh}:${mm}:${ss}`;
     const msgKey = typeof opts.msgKey === "string" ? opts.msgKey : null;
-    this.chronicle.unshift({ time, year, msg, msgKey, text: `[${time} · ${this.lang === "en" ? "Y" : "J"}${year}] ${msg}`, provId, kind: opts.kind === "world" ? "world" : "system", tick: this.sim.snapshot ? this.sim.snapshot.tick : 0 });
+    const msgParams = opts.msgParams && typeof opts.msgParams === "object" ? opts.msgParams : null;
+    this.chronicle.unshift({ time, year, msg, msgKey, msgParams, text: `[${time} · ${this.lang === "en" ? "Y" : "J"}${year}] ${msg}`, provId, kind: opts.kind === "world" ? "world" : "system", tick: this.sim.snapshot ? this.sim.snapshot.tick : 0 });
     if (this.chronicle.length > 60) this.chronicle.pop();
+    this._syncAudioControls();
+    this._syncGraphicsControls();
     this.renderChronicle();
     if (this.activeInspectorTab === "world") this.renderWorldTab();
   }
@@ -248,6 +257,7 @@ export class StudioUI {
   init() {
     this._bindSplitters();
     this._bindTopBar();
+    this._bindAudioControls();
     this._bindViewportControls();
     this._bindGraphicsControls();
     this._bindInspectorTabs();
@@ -332,7 +342,8 @@ export class StudioUI {
       for (const p of this.schema.parameters) this.sim.setParam(p.key, p.default);
       this.sim.applyParams(PRESETS[key], true);
       this.reloadWorldView();
-      this.addLog(`${this.t("presetsLabel")}: ${e.target.options[e.target.selectedIndex].text}`);
+      const optKey = e.target.options[e.target.selectedIndex]?.dataset?.i18n || null;
+      this.addLog(`${this.t("presetsLabel")}: ${e.target.options[e.target.selectedIndex].text}`, { msgKey: "chroniclePresetEntry", msgParams: { labelKey: optKey, label: e.target.options[e.target.selectedIndex].text } });
     });
 
     document.getElementById("resetParamsBtn").addEventListener("click", () => {
@@ -340,7 +351,7 @@ export class StudioUI {
       this.sim.rebuildWorld();
       document.getElementById("presetSelect").value = "classic";
       this.reloadWorldView();
-      this.addLog(this.t("resetParamsBtn"));
+      this.addLog(this.t("resetParamsBtn"), { msgKey: "resetParamsBtn" });
     });
 
     document.getElementById("resetLayoutBtn").addEventListener("click", () => {
@@ -355,7 +366,7 @@ export class StudioUI {
     document.getElementById("rebuildWorldBtn").addEventListener("click", () => {
       this.sim.rebuildWorld();
       this.reloadWorldView();
-      this.addLog(`${this.t("rebuiltToast")} (Seed ${this.sim.params["world.seed"]})`);
+      this.addLog(`${this.t("rebuiltToast")} (Seed ${this.sim.params["world.seed"]})`, { msgKey: "chronicleRebuildEntry", msgParams: { seed: this.sim.params["world.seed"] } });
       this.showToast(this.t("rebuiltToast"));
     });
 
@@ -373,7 +384,7 @@ export class StudioUI {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.showToast(this.t("savedToast"));
-      this.addLog(`${this.t("saveLogPrefix")}: ${payload.meta.name}.json`);
+      this.addLog(`${this.t("saveLogPrefix")}: ${payload.meta.name}.json`, { msgKey: "chronicleSaveEntry", msgParams: { fileName: `${payload.meta.name}.json` } });
     });
 
     // Load Scenario JSON
@@ -399,8 +410,8 @@ export class StudioUI {
         this.onSpeedChange?.(sp);
       });
     });
-    document.getElementById("stepTickBtn").addEventListener("click", () => this.onStep?.(1));
-    document.getElementById("stepYearBtn").addEventListener("click", () => {
+    document.getElementById("stepTickBtn").addEventListener("click", () => { this.audio?.playSfx("click"); this.onStep?.(1); });
+    document.getElementById("stepYearBtn").addEventListener("click", () => { this.audio?.playSfx("click");
       const tpy = Number(this.sim.params["simulation.ticks_per_year"]) || 4;
       this.onStep?.(tpy);
     });
@@ -409,6 +420,79 @@ export class StudioUI {
   setActiveSpeedButton(sp) {
     document.querySelectorAll("[data-speed]").forEach((b) => {
       b.classList.toggle("active", Number(b.dataset.speed) === sp);
+    });
+  }
+
+
+  // ------------------------------------------------ Chunk 74: Klangwerk Phase-3 Audio
+  _bindAudioControls() {
+    const btn = document.getElementById("audioToggleBtn");
+    const vol = document.getElementById("audioVolSlider");
+    if (btn && this.audio) {
+      btn.addEventListener("click", () => {
+        const muted = this.audio.toggle();
+        this.userAudioEnabled = !muted;
+        this._syncAudioControls();
+        if (!muted) {
+          this.syncAudioFromSim();
+          this.audio.playSfx("click");
+        }
+      });
+    }
+    if (vol && this.audio) {
+      vol.addEventListener("input", (e) => {
+        this.audio.setVolume(Number(e.target.value));
+      });
+    }
+    this._syncAudioControls();
+  }
+
+  _syncAudioControls() {
+    const btn = document.getElementById("audioToggleBtn");
+    const vol = document.getElementById("audioVolSlider");
+    const muted = this.audio ? this.audio.isMuted() : true;
+    if (btn) {
+      btn.textContent = muted ? "🔇" : "🔊";
+      btn.classList.toggle("unmuted", !muted);
+      btn.setAttribute("aria-pressed", String(!muted));
+      btn.title = this.t(muted ? "audioMuteTip" : "audioUnmuteTip");
+    }
+    if (vol) {
+      vol.setAttribute("aria-label", this.t("audioVolLabel"));
+      vol.title = this.t("audioVolLabel");
+    }
+  }
+
+  syncAudioFromSim() {
+    if (!this.audio) return;
+    const s = this.sim.snapshot;
+    const m = this.sim.metrics || {};
+    if (!s) return;
+    const nats = Array.isArray(m.nations_summary) ? m.nations_summary : [];
+    const avgTech = nats.length
+      ? nats.reduce((a, n) => a + (Number(n.tech_count ?? n.techs ?? n.epoch) || 0), 0) / nats.length
+      : 0;
+    const sea = this.viewport.getSeason?.() || { season: "spring" };
+    const zoom = this.viewport.getCameraZoom?.() ?? 2.35;
+    const warCount = Number(m.wars_active) || 0;
+    const tradeVolume = s.worldGdp > 0 ? Math.min(1, (Number(s.tradeVol) || 0) / (s.worldGdp * 0.4)) : 0;
+    const unrest = Number(s.avgUnrest) || 0;
+    const activeCrises = (s.provinces || []).filter((p) => p.hasFamine || p.hasPlague).length;
+    const c = m.crises || {};
+    const crisisTotal = (Number(c.famine?.total_outbreaks) || 0) + (Number(c.plague?.total_outbreaks) || 0) +
+      (Number(c.rebellions?.total) || 0) + (Number(c.naval_battles?.total) || 0) + (Number(c.amphibious_landings?.total) || 0);
+    if (this._lastCrisisTotal > 0 && crisisTotal > this._lastCrisisTotal) {
+      this.audio.playSfx("crisisAlert");
+    }
+    this._lastCrisisTotal = crisisTotal;
+    this.audio.updateFromSim({
+      zoom,
+      season: sea.season || "spring",
+      avgTech,
+      warCount,
+      tradeVolume,
+      unrest,
+      crisisCount: activeCrises,
     });
   }
 
@@ -481,6 +565,51 @@ export class StudioUI {
       vp.setTradePulses?.(b.dataset.tradePulses);
       this._syncGraphicsControls();
     }));
+    // Phase-3 Kartenwerk Controls
+    document.getElementById("gfxSnowAutoBtn")?.addEventListener("click", () => {
+      vp.setSnowline?.(null);
+      this.audio?.playSfx("click");
+      this._syncGraphicsControls();
+    });
+    document.getElementById("gfxSnowSlider")?.addEventListener("input", (e) => {
+      vp.setSnowline?.(Number(e.target.value));
+      this._syncGraphicsControls();
+    });
+    document.getElementById("gfxCloudsChk")?.addEventListener("change", (e) => {
+      vp.setClouds?.(e.target.checked);
+      this._syncGraphicsControls();
+    });
+    document.getElementById("gfxMonumentsChk")?.addEventListener("change", (e) => {
+      vp.setMonuments?.(e.target.checked);
+      this._syncGraphicsControls();
+    });
+    document.getElementById("gfxBattlesChk")?.addEventListener("change", (e) => {
+      vp.setBattlesVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+    });
+    document.getElementById("gfxBrushChk")?.addEventListener("change", (e) => {
+      const cur = vp.getBrushMode?.() || {};
+      vp.setBrushMode?.({ active: e.target.checked, tool: cur.tool || "raise", radius: cur.radius || 6, applyEdits: true });
+      this.audio?.playSfx("click");
+      this._syncGraphicsControls();
+    });
+    document.querySelectorAll("#gfxBrushToolSeg [data-brush-tool]").forEach((b) => b.addEventListener("click", () => {
+      const cur = vp.getBrushMode?.() || {};
+      vp.setBrushMode?.({ active: !!cur.active, tool: b.dataset.brushTool, radius: cur.radius || 6, applyEdits: true });
+      this.audio?.playSfx("click");
+      this._syncGraphicsControls();
+    }));
+    document.getElementById("gfxBrushRadius")?.addEventListener("input", (e) => {
+      const cur = vp.getBrushMode?.() || {};
+      vp.setBrushMode?.({ active: !!cur.active, tool: cur.tool || "raise", radius: Number(e.target.value), applyEdits: true });
+      this._syncGraphicsControls();
+    });
+    vp.onBrushStroke?.((stroke) => {
+      if (!stroke) return;
+      if (stroke.phase === "end") this._brushStrokeCount += 1;
+      this._lastBrushInfo = { tool: stroke.tool || "raise", provId: stroke.provinceId, applied: Boolean(stroke.applied) };
+      this._syncBrushStatus();
+    });
     this._applyGraphicsUrlHooks();
     this._syncGraphicsControls();
     this._gfxTimer = setInterval(() => this._syncGraphicsControls(true), 700);
@@ -563,6 +692,60 @@ export class StudioUI {
     if (cri) cri.checked = vp.getCrisisVisible ? vp.getCrisisVisible() !== false : true;
     const tp = vp.getTradePulses?.() || "subtle";
     document.querySelectorAll("#gfxTradeSeg [data-trade-pulses]").forEach((b) => b.classList.toggle("active", b.dataset.tradePulses === tp));
+
+    // Phase-3 Sync: Schneegrenze, Wolken, Monumente, Schlachten, 3D-Pinsel
+    const snow = vp.getSnowline?.() || { height01: 0.66, mode: "auto" };
+    const snowAutoBtn = document.getElementById("gfxSnowAutoBtn");
+    if (snowAutoBtn) snowAutoBtn.classList.toggle("active", snow.mode === "auto");
+    const snowSlider = document.getElementById("gfxSnowSlider");
+    if (snowSlider && document.activeElement !== snowSlider) snowSlider.value = Number(snow.height01).toFixed(2);
+    const snowVal = document.getElementById("gfxSnowVal");
+    if (snowVal) snowVal.textContent = this.fmtDec(snow.height01, 2);
+    dock.dataset.snowlineMode = snow.mode || "auto";
+
+    const cloudsChk = document.getElementById("gfxCloudsChk");
+    const cloudsWrap = document.getElementById("gfxCloudsWrap");
+    const cloudsHint = document.getElementById("gfxCloudsHint");
+    const isLow = quality === "low";
+    if (cloudsChk) {
+      cloudsChk.disabled = isLow;
+      cloudsChk.checked = isLow ? false : (vp.getCloudsEnabled ? vp.getCloudsEnabled() : true);
+    }
+    if (cloudsWrap) cloudsWrap.classList.toggle("disabled-look", isLow);
+    if (cloudsHint) cloudsHint.hidden = !isLow;
+
+    const monChk = document.getElementById("gfxMonumentsChk");
+    if (monChk) monChk.checked = vp.getMonuments ? vp.getMonuments() : true;
+
+    const batChk = document.getElementById("gfxBattlesChk");
+    const batState = vp.getBattles?.();
+    if (batChk) batChk.checked = batState ? batState.visible !== false : true;
+
+    const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
+    const brushChk = document.getElementById("gfxBrushChk");
+    if (brushChk) brushChk.checked = !!brush.active;
+    document.querySelectorAll("#gfxBrushToolSeg [data-brush-tool]").forEach((b) => b.classList.toggle("active", b.dataset.brushTool === (brush.tool || "raise")));
+    const brRad = document.getElementById("gfxBrushRadius");
+    if (brRad && document.activeElement !== brRad) brRad.value = String(Math.round(brush.radius || 6));
+    const brVal = document.getElementById("gfxBrushRadiusVal");
+    if (brVal) brVal.textContent = this.fmtInt(Math.round(brush.radius || 6));
+    dock.dataset.brushActive = brush.active ? "1" : "0";
+    this._syncBrushStatus();
+  }
+
+  _syncBrushStatus() {
+    const el = document.getElementById("gfxBrushStatus");
+    if (!el) return;
+    const brush = this.viewport.getBrushMode?.() || { strokes: 0, tool: "raise" };
+    const strokes = Math.max(this._brushStrokeCount, Number(brush.strokes) || 0);
+    if (!this._lastBrushInfo && strokes === 0) {
+      el.textContent = this.t("gfxBrushIdle");
+      return;
+    }
+    const toolMap = { raise: "gfxBrushRaise", lower: "gfxBrushLower", biome: "gfxBrushBiome", owner: "gfxBrushOwner" };
+    const toolLbl = this.t(toolMap[this._lastBrushInfo?.tool || brush.tool] || "gfxBrushRaise");
+    const provPart = Number.isInteger(this._lastBrushInfo?.provId) && this._lastBrushInfo.provId >= 0 ? ` · #${this._lastBrushInfo.provId}` : "";
+    el.textContent = `${toolLbl}${provPart} · ${this.fmtInt(strokes)} ${this.t("gfxBrushStrokes")}`;
   }
 
   _bindTimeseriesExport() {
@@ -614,7 +797,7 @@ export class StudioUI {
       this.sim.applyParams(updates, true);
       this.reloadWorldView({ epoch: updates["tech.starting_epoch"] });
       close();
-      this.addLog(`${this.t("rebuiltToast")}: ${updates["world.topology"]}, Seed ${updates["world.seed"]}`);
+      this.addLog(`${this.t("rebuiltToast")}: ${updates["world.topology"]}, Seed ${updates["world.seed"]}`, { msgKey: "chronicleWorldGenEntry", msgParams: { topology: updates["world.topology"], seed: updates["world.seed"] } });
       this.showToast(this.t("rebuiltToast"));
     });
   }
@@ -646,6 +829,55 @@ export class StudioUI {
     setRange("wgProvCount", "world.province_count");
     setRange("wgNationCount", "world.nation_count");
     setRange("wgRichness", "world.resource_richness");
+    this.renderStarterScenarios();
+  }
+
+  renderStarterScenarios() {
+    const list = document.getElementById("wgScenariosList");
+    if (!list) return;
+    if (!this.starterScenarios.length) {
+      list.innerHTML = "";
+      return;
+    }
+    const isEn = this.lang === "en";
+    list.innerHTML = this.starterScenarios.map((item) => {
+      const title = isEn ? item.title_en : item.title_de;
+      const desc = isEn ? item.desc_en : item.desc_de;
+      const tags = (isEn ? item.tags_en : item.tags_de) || [];
+      const seed = item.scenario?.seed ?? "";
+      return '<div class="wg-scen-card" data-scenario-id="' + this._esc(item.id) + '">' +
+        '<div class="wg-scen-head">' +
+          '<strong class="wg-scen-title">' + this._esc(title) + '</strong>' +
+          '<button type="button" class="btn primary sm wg-scen-btn" data-launch-scenario="' + this._esc(item.id) + '">' + this._esc(this.t("wgLaunchScenario")) + '</button>' +
+        '</div>' +
+        '<p class="wg-scen-desc">' + this._esc(desc) + '</p>' +
+        '<div class="wg-scen-tags">' +
+          tags.map((tg) => '<span class="wg-scen-tag">' + this._esc(tg) + '</span>').join("") +
+          '<span class="wg-scen-tag wg-scen-seed">' + this._esc(this.t("wgScenarioSeed")) + ' ' + this._esc(String(seed)) + '</span>' +
+        '</div>' +
+      '</div>';
+    }).join("");
+    list.querySelectorAll("[data-launch-scenario]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.loadStarterScenario(btn.dataset.launchScenario);
+      });
+    });
+  }
+
+  async loadStarterScenario(id) {
+    const item = this.starterScenarios.find((s) => s.id === id);
+    if (!item || !item.scenario) return null;
+    const modal = document.getElementById("worldGenModal");
+    if (modal) modal.hidden = true;
+    if (this.audio) this.audio.playSfx("click");
+    const title = this.lang === "en" ? item.title_en : item.title_de;
+    const payload = {
+      ...item.scenario,
+      meta: { ...(item.scenario.meta || {}), name: title, title_de: item.title_de, title_en: item.title_en },
+    };
+    const info = await this.importScenario(payload, title);
+    this.updateLiveViews();
+    return info;
   }
 
   /** Szenario gemäss schema/scenario_schema.json (Seed, alle Parameter, Layout, Metadaten). */
@@ -655,7 +887,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v3.0 Scenario",
+        description: "Inselkronik Studio v3.1 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -721,7 +953,7 @@ export class StudioUI {
     document.getElementById("presetSelect").value = "classic";
 
     const savedTick = Math.max(0, Math.floor(Number(data.snapshot_meta?.tick) || 0));
-    const info = { restore: Boolean(restore), savedTick, restoredTick: 0, historyRestored: false, reached: true };
+    const info = { restore: Boolean(restore), savedTick, restoredTick: 0, historyRestored: false, historyRecorded: false, reached: true };
     if (restore && savedTick > 0) {
       const hist = data.timeseries_history;
       const hasHist = Boolean(hist && typeof hist === "object" && Array.isArray(hist.entries) && hist.entries.length);
@@ -733,6 +965,7 @@ export class StudioUI {
         const ff = await this.sim.fastForwardTo(savedTick, { record: !hasHist, batch: 8 });
         info.reached = ff.reached;
         if (hasHist) info.historyRestored = this.sim.restoreTimeseriesHistory(hist);
+        else info.historyRecorded = Boolean(this.sim.exportTimeseriesHistory?.()?.entries?.length);
       } finally {
         this.restoreBusy = false;
       }
@@ -743,13 +976,24 @@ export class StudioUI {
     this.reloadWorldView();
     this._syncViewportButtons();
     const name = data.meta?.name || sourceName || "scenario";
+    const loadParams = {
+      name,
+      titleDe: data.meta?.title_de || null,
+      titleEn: data.meta?.title_en || null,
+      restoredTick: restore && savedTick > 0 ? info.restoredTick : 0,
+      historyRestored: info.historyRestored,
+      historyRecorded: info.historyRecorded,
+    };
     if (restore && savedTick > 0) {
       const msg = `${this.t("restoredToast")} ${info.restoredTick}`;
-      this.showToast(msg);
-      this.addLog(`${this.t("loadLogPrefix")}: ${name} · ${msg}${info.historyRestored ? " · " + this.t("historyRestoredLog") : ""}`);
+      const histSuffix = info.historyRestored
+        ? " · " + this.t("historyRestoredLog")
+        : (info.historyRecorded ? " · " + this.t("historyRecordedLog") : "");
+      this.showToast(`${msg}${histSuffix}`);
+      this.addLog(`${this.t("loadLogPrefix")}: ${name} · ${msg}${histSuffix}`, { msgKey: "chronicleLoadEntry", msgParams: loadParams });
     } else {
       this.showToast(this.t("loadedToast"));
-      this.addLog(`${this.t("loadLogPrefix")}: ${name}`);
+      this.addLog(`${this.t("loadLogPrefix")}: ${name}`, { msgKey: "chronicleLoadEntry", msgParams: loadParams });
     }
     return info;
   }
@@ -779,6 +1023,7 @@ export class StudioUI {
     if (this.shortcutsOpen) this._renderShortcuts();
     if (this.compareOpen) this.renderComparePane(true);
     this.renderChronicle();
+    if (this.activeInspectorTab === "world") this.renderWorldTab();
     this._syncGraphicsControls();
   }
 
@@ -921,6 +1166,7 @@ export class StudioUI {
     this.renderWorldTab();
     this.renderDiplomacyTab();
     this.renderComparePane();
+    this.syncAudioFromSim();
   }
 
   selectInspectorTab(tab) {
@@ -941,6 +1187,7 @@ export class StudioUI {
       return;
     }
     const p = s.provinces[pid];
+    const det = this.sim.getProvinceDetail ? this.sim.getProvinceDetail(pid) : null;
     const nat = s.nations[p.owner];
     const nCol = nat ? `rgb(${nat.color.join(",")})` : "#888";
     const biomes = this.t("biomes");
@@ -961,6 +1208,7 @@ export class StudioUI {
       <div class="kv-grid">
         <div class="kv"><span>${this.t("popLabel")}</span><strong>${this.fmtInt(p.pop)}</strong></div>
         <div class="kv"><span>${this.t("gdpLabel")}</span><strong>${this.fmtInt(p.gdp)}</strong></div>
+        <div class="kv" data-prov-real-gdp><span>${this.t("realGdpLabel")}</span><strong>${this.fmtInt(det?.real_gdp ?? p.gdp)}</strong></div>
         <div class="kv"><span>${this.t("foodPriceLabel")}</span><strong>${this.fmtDec(p.foodPrice, 2)}</strong></div>
         <div class="kv"><span>${this.t("prosperityLabel")}</span><strong>${this.fmtDec(p.prosperity * 100, 1)} %</strong></div>
         <div class="kv"><span>${this.t("cityLevelLabel")}</span><strong>${p.cityLevel}</strong></div>
@@ -974,8 +1222,45 @@ export class StudioUI {
       ${this._provinceTimeseriesHtml(pid)}
     `;
     host.dataset.provId = String(pid);
+    host.querySelectorAll("button.district-btn[data-build-district]").forEach((b) => {
+      b.addEventListener("click", () => this.buildProvinceDistrict(pid, Number(b.dataset.buildDistrict)));
+    });
     this._bindChartHover(host);
     this._drawCharts(host);
+  }
+
+  /** Baut/erweitert einen Stadtbezirk in der Provinz (Phase 3 WASM sim_build_district). */
+  buildProvinceDistrict(provinceId, districtType) {
+    const pid = Number(provinceId), dt = Number(districtType);
+    const rc = this.sim.buildDistrict(pid, dt);
+    this.lastDistrictBuild = { provinceId: pid, districtType: dt, rc, tick: this.sim.snapshot?.tick };
+    const spec = DISTRICT_TYPES[dt];
+    if (rc === 0) {
+      this.audio?.playSfx("districtBuilt");
+      this.viewport.loadSnapshot(this.sim.snapshot);
+      this.viewport.syncBattlesFromMetrics(this.sim.metrics, this.sim.snapshot);
+      this.updateLiveViews();
+      const det = this.sim.lastProvinceDetail || this.sim.getProvinceDetail(pid);
+      const newLvl = det?.districts?.[spec.key] ?? 1;
+      const dName = (this.t("districtNames") || {})[spec.key] || spec.key;
+      const toastMsg = `${this.t("districtBuiltToast")}: ${dName} (${this.t("pdDistrictLevel")} ${newLvl}) · #${pid}`;
+      this.showToast(toastMsg);
+      this.addLog(toastMsg, {
+        msgKey: "chronDistrictBuilt",
+        msgParams: { prov: pid, districtKey: spec.key, level: newLvl },
+        provId: pid,
+        kind: "world",
+      });
+    } else if (rc === -4) {
+      this.showToast(this.t("districtErrTreasury"));
+    } else if (rc === -5) {
+      this.showToast(this.t("districtErrLimit"));
+    } else if (rc === -6) {
+      this.showToast(this.t("districtErrCoastal"));
+    } else {
+      this.showToast(`${this.t("districtErrGeneric")} (${rc})`);
+    }
+    return rc;
   }
 
   _provinceTimeseriesHtml(pid) {
@@ -1234,6 +1519,7 @@ export class StudioUI {
       '<div class="kpi-grid">' +
         '<div class="kpi"><span>' + this.t("kpiPop") + '</span><strong>' + this.fmtInt(s.worldPop) + '</strong></div>' +
         '<div class="kpi"><span>' + this.t("kpiGdp") + '</span><strong>' + this.fmtInt(s.worldGdp) + '</strong></div>' +
+        '<div class="kpi" data-kpi="real_gdp"><span>' + this.t("kpiRealGdp") + '</span><strong>' + this.fmtInt(m.real_gdp ?? s.worldGdp) + '</strong></div>' +
         '<div class="kpi"><span>' + this.t("kpiTrade") + '</span><strong>' + this.fmtInt(s.tradeVol) + '</strong></div>' +
         '<div class="kpi"><span>' + this.t("kpiGini") + '</span><strong>' + this.fmtDec(s.gini, 3) + '</strong></div>' +
         '<div class="kpi"><span>' + this.t("kpiInfl") + '</span><strong>' + this.fmtDec(s.inflation * 100, 2) + ' %</strong></div>' +
@@ -1255,7 +1541,77 @@ export class StudioUI {
 
   _chronicleLine(e) {
     const yrPrefix = this.lang === "en" ? "Y" : "J";
-    const body = e.msgKey ? this.t(e.msgKey) : (e.msg ?? "");
+    const p = e.msgParams || {};
+    let body;
+    switch (e.msgKey) {
+      case "chronicleCrisisEntry": {
+        const kinds = (p.crisisKinds || []).map((k) => this.t(k === "famine" ? "famineTag" : "plagueTag"));
+        body = `${this.t("chronicleCrisisNew")}: ${kinds.join(" & ")} — ${this.t("provLabel")} #${p.prov}`;
+        break;
+      }
+      case "chronicleEpochEntry": {
+        const epochs = this.t("epochNames") || [];
+        const epName = epochs[Math.min(Number(p.epoch) || 0, epochs.length - 1)] || String(p.epoch ?? "");
+        const ids = (p.nationIds || []).map((i) => "#" + (i + 1)).join(", ");
+        body = `${this.t("chronicleEpochMilestone")}: ${epName} (${ids})`;
+        break;
+      }
+      case "chronicleLawEntry": {
+        const catLabel = (this.t("lawCategories") || {})[p.catKey] || p.catKey;
+        const valLabel = (this.t("lawValues") || {})[p.valKey] || p.valKey;
+        body = `${this.t("lawChangedToast")}: ${this.t("nationCol")} #${Number(p.nationId) + 1} · ${catLabel} → ${valLabel}`;
+        break;
+      }
+      case "chronicleDipEntry": {
+        const actLabel = (this.t("dipActions") || {})[p.actionName] || p.actionName;
+        body = `${this.t("dipActionDoneToast")}: #${Number(p.nationA) + 1} ↔ #${Number(p.nationB) + 1} · ${actLabel}`;
+        break;
+      }
+      case "chronicleLayoutEntry": {
+        body = `${this.t("layoutLogPrefix")}: ${this.t(p.presetKey)}`;
+        break;
+      }
+      case "chroniclePresetEntry": {
+        const lbl = p.labelKey ? this.t(p.labelKey) : (p.label || "");
+        body = `${this.t("presetsLabel")}: ${lbl}`;
+        break;
+      }
+      case "chronicleRebuildEntry": {
+        body = `${this.t("rebuiltToast")} (Seed ${p.seed})`;
+        break;
+      }
+      case "chronicleWorldGenEntry": {
+        body = `${this.t("rebuiltToast")}: ${p.topology}, Seed ${p.seed}`;
+        break;
+      }
+      case "chronicleSaveEntry": {
+        body = `${this.t("saveLogPrefix")}: ${p.fileName}`;
+        break;
+      }
+      case "chronicleLoadEntry": {
+        const scName = this.lang === "en" ? (p.titleEn || p.name) : (p.titleDe || p.name);
+        if (p.restoredTick > 0) {
+          const histSuffix = p.historyRestored
+            ? " · " + this.t("historyRestoredLog")
+            : (p.historyRecorded ? " · " + this.t("historyRecordedLog") : "");
+          body = `${this.t("loadLogPrefix")}: ${scName} · ${this.t("restoredToast")} ${p.restoredTick}${histSuffix}`;
+        } else {
+          body = `${this.t("loadLogPrefix")}: ${scName}`;
+        }
+        break;
+      }
+      default: {
+        body = e.msgKey ? this.t(e.msgKey) : (e.msg ?? "");
+        if (e.msgKey && e.msgParams) {
+          const dName = p.districtKey ? ((this.t("districtNames") || {})[p.districtKey] || p.districtKey) : "";
+          body = body
+            .replace("{district}", dName)
+            .replace("{level}", String(p.level ?? ""))
+            .replace("{prov}", String(p.prov ?? ""));
+        }
+        break;
+      }
+    }
     return e.time ? `[${e.time} · ${yrPrefix}${e.year ?? 0}] ${body}` : e.text;
   }
 
@@ -1300,10 +1656,11 @@ export class StudioUI {
     const current = new Set(crises.map((p) => p.id));
     for (const p of crises) {
       if (this._knownCrises.has(p.id)) continue;
+      const crisisKinds = [];
       const kinds = [];
-      if (p.hasFamine) kinds.push(this.t("famineTag"));
-      if (p.hasPlague) kinds.push(this.t("plagueTag"));
-      this.addLog(`${this.t("chronicleCrisisNew")}: ${kinds.join(" & ")} — ${this.t("provLabel")} #${p.id}`, { provId: p.id, kind: "world" });
+      if (p.hasFamine) { crisisKinds.push("famine"); kinds.push(this.t("famineTag")); }
+      if (p.hasPlague) { crisisKinds.push("plague"); kinds.push(this.t("plagueTag")); }
+      this.addLog(`${this.t("chronicleCrisisNew")}: ${kinds.join(" & ")} — ${this.t("provLabel")} #${p.id}`, { provId: p.id, kind: "world", msgKey: "chronicleCrisisEntry", msgParams: { crisisKinds, prov: p.id } });
     }
     this._knownCrises = current;
     const byEpoch = new Map();
@@ -1317,7 +1674,7 @@ export class StudioUI {
       this._knownEpochs.add(ep);
       if (this._milestoneTick === null) continue; // Ausgangszustand nur merken, nicht melden
       const name = epochs[Math.min(ep, epochs.length - 1)] || String(ep);
-      this.addLog(`${this.t("chronicleEpochMilestone")}: ${name} (${ids.map((i) => "#" + (i + 1)).join(", ")})`, { kind: "world" });
+      this.addLog(`${this.t("chronicleEpochMilestone")}: ${name} (${ids.map((i) => "#" + (i + 1)).join(", ")})`, { kind: "world", msgKey: "chronicleEpochEntry", msgParams: { epoch: ep, nationIds: ids } });
     }
     if (this._milestoneTick === null) this._milestoneTick = s.tick;
   }
@@ -1506,6 +1863,12 @@ export class StudioUI {
       (m.wars_active > 0 ? '<div class="war-banner">' + m.wars_active + ' ' + this.t("warsActive") + '</div>' : '') +
       '<div class="sec-head">' + this.t("worldCrisesHeader") + ' <span class="count-badge" id="crisisCountBadge">' + crises.length + '</span></div>' +
       '<div class="crisis-list" id="crisisList">' + (crisisRows || '<div class="empty-note sm">' + this.t("worldNoCrises") + '</div>') + '</div>' +
+      '<div class="sec-head">' + this.t("worldPhase3CrisesHeader") + '</div>' +
+      '<div class="p3-crises-grid" id="phase3CrisesStats">' +
+        '<div class="p3-crisis-row" data-p3-crisis="rebellions"><span>' + this.t("worldRebellions") + '</span><span class="p3-crisis-vals">' + this.t("worldCrisisDecade") + ': <strong>' + this.fmtInt(m.crises?.rebellions?.decade ?? 0) + '</strong> · ' + this.t("worldCrisisTotal") + ': <strong>' + this.fmtInt(m.crises?.rebellions?.total ?? 0) + '</strong></span></div>' +
+        '<div class="p3-crisis-row" data-p3-crisis="naval_battles"><span>' + this.t("worldNavalBattles") + '</span><span class="p3-crisis-vals">' + this.t("worldCrisisDecade") + ': <strong>' + this.fmtInt(m.crises?.naval_battles?.decade ?? 0) + '</strong> · ' + this.t("worldCrisisTotal") + ': <strong>' + this.fmtInt(m.crises?.naval_battles?.total ?? 0) + '</strong></span></div>' +
+        '<div class="p3-crisis-row" data-p3-crisis="amphibious_landings"><span>' + this.t("worldAmphibious") + '</span><span class="p3-crisis-vals">' + this.t("worldCrisisDecade") + ': <strong>' + this.fmtInt(m.crises?.amphibious_landings?.decade ?? 0) + '</strong> · ' + this.t("worldCrisisTotal") + ': <strong>' + this.fmtInt(m.crises?.amphibious_landings?.total ?? 0) + '</strong></span></div>' +
+      '</div>' +
       '<div class="sec-head">' + this.t("worldMilitaryHeader") + ' <span class="count-badge" id="unitCountBadge">' + units.length + '</span></div>' +
       (units.length
         ? '<div class="units-scroll"><table class="data-table units-table" id="unitsTable"><thead><tr>' +
@@ -1550,7 +1913,7 @@ export class StudioUI {
         '<td class="stratum-name">' + this._esc(strataL[k] || k) + '</td>' +
         '<td class="stratum-share"><span class="share-track"><span class="share-fill stratum-' + k + '" style="width:' + (share * 100).toFixed(1) + '%"></span></span><span class="share-pct">' + this.fmtDec(share * 100, 1) + ' %</span></td>' +
         '<td>' + this.fmtInt(x.pop) + '</td>' +
-        '<td>' + this.fmtDec(x.income, 2) + '</td>' +
+        '<td class="stratum-inc-wlth" title="' + this._esc(this.t("pdIncomeCol") + " / " + this.t("pdWealthCol")) + '">' + this.fmtDec(x.income, 2) + '<span class="stratum-wealth" data-stratum-wealth="' + k + '">' + this.fmtDec(x.wealth ?? 0, 2) + '</span></td>' +
         '<td class="sat ' + (sat >= 0.7 ? "good" : sat >= 0.45 ? "mid" : "bad") + '">' + this.fmtDec(sat * 100, 0) + ' %</td>' +
       '</tr>';
     }).join("");
@@ -1603,10 +1966,48 @@ export class StudioUI {
       '</tr>';
     }).join("");
 
-    return '<div class="prov-detail" id="provDetail" data-prov-id="' + pid + '">' +
+
+    const dist = det.districts || { granary: 0, harbor: 0, manufactory: 0, marketplace: 0, fortress: 0, academy: 0, total: 0, max_slots: Math.min(12, 4 + (det.city_level || 0)) };
+    const distTotal = Number(dist.total) || 0;
+    const distMaxSlots = Number(dist.max_slots) || Math.min(12, 4 + (det.city_level || 0));
+    const ownerSummary = this._nationSummary(det.owner);
+    const ownerTreasury = Number(ownerSummary?.treasury ?? this.sim.snapshot?.nations?.[det.owner]?.treasury ?? 0);
+    const dNames = this.t("districtNames") || {};
+    const dBonuses = this.t("districtBonuses") || {};
+    const districtRows = DISTRICT_TYPES.map((spec) => {
+      const lvl = Math.max(0, Math.min(spec.maxLevel, Number(dist[spec.key]) || 0));
+      const cost = districtBuildCost(spec, lvl);
+      const isCoastalErr = spec.coastalOnly && !det.is_coastal;
+      const isMaxLvl = lvl >= spec.maxLevel;
+      const isSlotsFull = distTotal >= distMaxSlots;
+      const isPoor = ownerTreasury < cost;
+      const disabled = isCoastalErr || isMaxLvl || isSlotsFull || isPoor;
+      let tip = "";
+      if (isCoastalErr) tip = this.t("districtTipCoastal");
+      else if (isMaxLvl) tip = this.t("districtTipMaxLevel");
+      else if (isSlotsFull) tip = this.t("districtTipSlotsFull");
+      else if (isPoor) tip = this.t("districtTipTreasury");
+      const btnLabel = isMaxLvl ? this.t("pdDistrictMax") : (lvl === 0 ? this.t("pdDistrictBuild") : this.t("pdDistrictUpgrade"));
+      const costHtml = isMaxLvl ? "" : '<span class="district-cost">' + this.t("pdDistrictCost") + ': ' + this.fmtInt(cost) + '</span>';
+      return '<div class="district-row" data-district-key="' + spec.key + '" data-district-level="' + lvl + '">' +
+        '<div class="district-info">' +
+          '<div class="district-head"><span>' + this._esc(dNames[spec.key] || spec.key) + '</span><span class="district-lvl">' + this.t("pdDistrictLevel") + ' ' + lvl + '/' + spec.maxLevel + '</span></div>' +
+          '<div class="district-bonus">' + this._esc(dBonuses[spec.key] || "") + '</div>' +
+        '</div>' +
+        '<div class="district-act">' + costHtml +
+          '<button type="button" class="btn sm district-btn" data-build-district="' + spec.id + '" data-prov-id="' + pid + '"' +
+            (disabled ? ' disabled' : '') + (tip ? ' title="' + this._esc(tip) + '"' : '') + '>' + this._esc(btnLabel) + '</button>' +
+        '</div>' +
+      '</div>';
+    }).join("");
+    const districtsHtml =
+      '<div class="sec-head">' + this.t("pdDistrictsHeader") + ' <span class="count-badge" id="provDistrictSlots">' + this.t("pdDistrictSlots") + ' ' + distTotal + ' / ' + distMaxSlots + '</span></div>' +
+      '<div class="districts-list" id="provDistricts">' + districtRows + '</div>';
+
+    return '<div class="prov-detail" id="provDetail" data-prov-id="' + pid + '">' + districtsHtml +
       '<div class="sec-head">' + this.t("pdStrataHeader") + ' <span class="count-badge" id="strataCount">' + STRATA_KEYS.filter((k) => st[k]).length + '</span></div>' +
       '<table class="data-table strata-table" id="strataTable"><thead><tr>' +
-        '<th>' + this.t("pdStratumCol") + '</th><th>' + this.t("pdShareCol") + '</th><th>' + this.t("pdPopCol") + '</th><th>' + this.t("pdIncomeCol") + '</th><th>' + '<span title="' + this._esc(this.t("pdSatisfactionCol")) + '">' + this.t("pdSatisfactionShort") + '</span></th>' +
+        '<th>' + this.t("pdStratumCol") + '</th><th>' + this.t("pdShareCol") + '</th><th>' + this.t("pdPopCol") + '</th><th><span title="' + this._esc(this.t("pdIncomeCol") + " / " + this.t("pdWealthCol")) + '">' + this.t("pdIncomeCol") + ' / ' + this.t("pdWealthShort") + '</span></th><th>' + '<span title="' + this._esc(this.t("pdSatisfactionCol")) + '">' + this.t("pdSatisfactionShort") + '</span></th>' +
       '</tr></thead><tbody>' + stRows + '</tbody></table>' +
       '<div class="cr-grid">' +
         '<div class="cr-block" id="provCultures"><div class="cr-label">' + this.t("pdCulturesHeader") + '</div><div class="pill-row">' + pills(det.cultures, "pdCultureLabel", "culture") + '</div></div>' +
@@ -1705,6 +2106,13 @@ export class StudioUI {
       '<div class="sec-head an-head">' + this.t("activeNationLabel") + '</div>' +
       '<div class="an-select-row"><span class="an-swatch" >' + this._nationLabel(id) + '</span>' +
         '<select id="activeNationSelect" class="rf-select" aria-label="' + this._esc(this.t("activeNationLabel")) + '">' + this._nationOptions(id) + '</select></div>' +
+      '<div class="sec-head">' + this.t("nationFiscalHeader") + '</div>' +
+      '<div class="fiscal-grid" id="nationFiscalGrid">' +
+        '<div class="kv" data-nation-kpi="real_gdp"><span>' + this.t("nationRealGdp") + '</span><strong>' + this.fmtInt(ns.real_gdp ?? ns.gdp ?? 0) + '</strong></div>' +
+        '<div class="kv" data-nation-kpi="debt_to_gdp"><span>' + this.t("nationDebtToGdp") + '</span><strong>' + this.fmtDec((Number(ns.debt_to_gdp) || 0) * 100, 1) + ' %</strong></div>' +
+        '<div class="kv" data-nation-kpi="fiscal_upkeep"><span>' + this.t("nationFiscalUpkeep") + '</span><strong>' + this.fmtDec(ns.fiscal_upkeep ?? 0, 1) + '</strong></div>' +
+        '<div class="kv" data-nation-kpi="debt_interest"><span>' + this.t("nationDebtInterest") + '</span><strong>' + this.fmtDec(ns.debt_interest ?? 0, 1) + '</strong></div>' +
+      '</div>' +
       '<div class="sec-head">' + this.t("lawsHeader") + ' <span class="count-badge">' + LAW_CATEGORIES.length + '</span></div>' +
       '<div class="laws-list" id="nationLaws">' + lawRows + '</div>' +
       '<div class="sec-head">' + this.t("researchHeader") + ' <span class="count-badge" id="techUnlockedBadge">' + this.t("researchUnlocked") + ' ' + unlockedCount + ' / ' + catalog.length + '</span></div>' +
@@ -1730,12 +2138,15 @@ export class StudioUI {
     const cat = LAW_CATEGORIES[lawCategory];
     const valKey = cat?.values?.[lawValue]?.key;
     if (rc === 0) {
+      this.audio?.playSfx("lawEnacted");
       this.viewport.loadSnapshot(this.sim.snapshot);
       this.updateLiveViews();
       const msg = this.t("lawChangedToast") + ": " + this.t("nationCol") + " #" + (nationId + 1) + " · " +
         ((this.t("lawCategories") || {})[cat.key] || cat.key) + " → " + ((this.t("lawValues") || {})[valKey] || valKey);
       this.showToast(msg);
-      this.addLog(msg);
+      this.addLog(msg, { msgKey: "chronicleLawEntry", msgParams: { nationId, catKey: cat.key, valKey } });
+    } else if (rc === -5) {
+      this.showToast(this.t("lawCooldownErrToast"));
     } else {
       this.showToast(this.t("lawFailedToast") + " (" + rc + ")");
     }
@@ -1890,11 +2301,13 @@ export class StudioUI {
     this.lastDiplomacyAction = { nationA, nationB, actionCode, rc, tick: this.sim.snapshot?.tick };
     const name = DIPLOMACY_ACTION_NAMES[actionCode] || String(actionCode);
     if (rc === 0) {
+      const sfx = actionCode === DIPLOMACY_ACTIONS.DECLARE_WAR ? "warDeclared" : (actionCode === DIPLOMACY_ACTIONS.MAKE_PEACE ? "peaceTreaty" : "diplomacy");
+      this.audio?.playSfx(sfx);
       this.viewport.loadSnapshot(this.sim.snapshot);
       this.updateLiveViews();
       const msg = this.t("dipActionDoneToast") + ": #" + (nationA + 1) + " ↔ #" + (nationB + 1) + " · " + ((this.t("dipActions") || {})[name] || name);
       this.showToast(msg);
-      this.addLog(msg);
+      this.addLog(msg, { msgKey: "chronicleDipEntry", msgParams: { nationA, nationB, actionName: name } });
     } else {
       this.showToast(this.t("dipActionFailedToast") + " (" + rc + ")");
     }

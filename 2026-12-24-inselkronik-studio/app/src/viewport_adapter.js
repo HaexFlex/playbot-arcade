@@ -1,5 +1,6 @@
 // viewport_adapter.js — Kopplung von Weltarchitekt IKS3 an Kartenwerk WebGL2-3D (mit 2D-Canvas-Fallback, 11 Layer, 0 Eszett)
-import { MapEngine, OVERLAYS } from "./webgl/map_engine.js";
+import { MapEngine, OVERLAYS, BRUSH_TOOLS } from "./webgl/map_engine.js";
+export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
 // Chunk 66: Fokus-Kamera (Provinz-Fokus aus Handelsrouten, Krisen, Einheiten, Chronik)
@@ -416,8 +417,23 @@ function buildWorldFromIKS3(snap, lang = "de-CH") {
     };
   }).filter((rc) => rc.provCount > 0);
 
+  // Adaptive Auto-Schneegrenze aus der tatsächlichen Land-Höhenverteilung (SNOW_REF = 20)
+  const landHeights = [];
+  for (let i = 0; i < cells; i++) {
+    if (pidRaw[i] !== 0xFFFF && heightmap[i] > 0.05) landHeights.push(heightmap[i]);
+  }
+  landHeights.sort((a, b) => a - b);
+  const lq = (p) => landHeights.length ? landHeights[Math.min(landHeights.length - 1, Math.floor(p * landHeights.length))] : 4.0;
+  const autoSnowTable = [
+    clamp(lq(0.95) / 20, 0.20, 0.58),          // Frühling: höchste Gipfel
+    clamp((lq(0.995) + 1.5) / 20, 0.42, 0.85), // Sommer: grün / schneefrei
+    clamp(lq(0.92) / 20, 0.18, 0.55),          // Herbst: Hochgipfel leicht angezuckert
+    clamp((lq(0.50) + 0.3) / 20, 0.05, 0.35),  // Winter: Hochland, Hügel & Norden klar weiss
+  ];
+
   return {
     heightmap,
+    autoSnowTable,
     moisture,
     riverMask,
     provinceIds: snap.provinceIdMap,
@@ -469,6 +485,18 @@ export class ViewportAdapter {
     this.dragStart = { x: 0, y: 0, cx: 128, cy: 128 };
     this._dirtyRaster = true;
     this._frameCount2d = 0;
+
+    // Phase-3 Zustand & 2D-Fallback
+    this._snowline = null;
+    this._autoSnowTable = [0.38, 0.55, 0.36, 0.19];
+    this._cloudsEnabled = true;
+    this._monumentsEnabled = true;
+    this._battles = { sieges: [], navalBattles: [] };
+    this._battlesVisible = true;
+    this._brushMode = { active: false, tool: "raise", radius: 6, applyEdits: false, strength: 0.35, biome: 2, realm: 0 };
+    this._brushStrokes = 0;
+    this._brushCallbacks = new Set();
+    this._lastBrushStroke = null;
   }
 
   mount(canvas, callbacks = {}) {
@@ -495,6 +523,9 @@ export class ViewportAdapter {
         },
         onFrame: () => {
           this._updateLabels3D();
+        },
+        onBrushStroke: (stroke) => {
+          this._handleBrushStroke(stroke);
         },
       });
       this.rendererMode = "webgl2";
@@ -650,6 +681,7 @@ export class ViewportAdapter {
     const geoChanged = sig !== this._geoSig;
     this._geoSig = sig;
     this.world = buildWorldFromIKS3(snap, this.lang);
+    if (Array.isArray(this.world.autoSnowTable)) this._autoSnowTable = this.world.autoSnowTable;
 
     if (this.engine) {
       this.engine.loadWorld(this.world, geoChanged);
@@ -808,6 +840,7 @@ export class ViewportAdapter {
       this.engine.updateFrame({ tick: snap.tick });
     }
     this._applyStoredQuality();
+    this._syncAutoSnowline();
   }
 
   _applyStoredQuality() {
@@ -822,6 +855,7 @@ export class ViewportAdapter {
     const m = SEASON_MODES.includes(mode) ? mode : (Number.isInteger(mode) && mode >= 0 && mode <= 3 ? SEASON_MODES[mode + 1] : "auto");
     this._seasonMode = m;
     if (this.engine && typeof this.engine.setSeason === "function") this.engine.setSeason(m);
+    this._syncAutoSnowline();
     return this.getSeason();
   }
 
@@ -916,6 +950,248 @@ export class ViewportAdapter {
     return this._tradePulses || "subtle";
   }
 
+
+  // ------------------------------------------------------------------ Chunk 74: Phase-3 Grafik, Schlachten & 3D-Pinsel
+  _effectiveAutoSnowline01() {
+    const tbl = this._autoSnowTable || [0.38, 0.55, 0.36, 0.19];
+    const mode = this._seasonMode || "auto";
+    let idx;
+    if (mode !== "auto") {
+      idx = SEASON_MODES.indexOf(mode) - 1;
+    } else {
+      const sea = this.getSeason();
+      idx = Number.isInteger(sea.autoIndex) ? sea.autoIndex : Number(sea.index);
+    }
+    idx = Math.max(0, Math.min(3, Number.isFinite(idx) ? idx : 0));
+    return tbl[idx];
+  }
+
+  _syncAutoSnowline() {
+    if (this._snowline !== null) return;
+    if (this.engine && typeof this.engine.setSnowline === "function") {
+      this.engine.setSnowline(this._effectiveAutoSnowline01());
+    }
+  }
+
+  setSnowline(height01OrNull) {
+    if (height01OrNull === null || height01OrNull === undefined || height01OrNull === "auto") {
+      this._snowline = null;
+      this._syncAutoSnowline();
+    } else {
+      const v = Number(height01OrNull);
+      if (Number.isFinite(v)) {
+        this._snowline = clamp(v, 0, 1);
+        if (this.engine && typeof this.engine.setSnowline === "function") {
+          this.engine.setSnowline(this._snowline);
+        }
+      }
+    }
+    return this.getSnowline();
+  }
+
+  getSnowline() {
+    const autoHeight01 = this._effectiveAutoSnowline01();
+    const height01 = this._snowline === null ? autoHeight01 : this._snowline;
+    const winter = this.engine && typeof this.engine._winterWeight === "function"
+      ? this.engine._winterWeight()
+      : (this.getSeason().index === 3 ? 1 : 0);
+    return {
+      height01,
+      height: height01 * 20,
+      mode: this._snowline === null ? "auto" : "manual",
+      autoHeight01,
+      winter,
+    };
+  }
+
+  setClouds(enabled) {
+    this._cloudsEnabled = Boolean(enabled);
+    if (this.engine && typeof this.engine.setClouds === "function") {
+      this.engine.setClouds(this._cloudsEnabled);
+    }
+    return this.getClouds();
+  }
+
+  getClouds() {
+    if (this.engine && typeof this.engine.getClouds === "function") {
+      return this.engine.getClouds();
+    }
+    return this.getQualityPreset() === "low" ? false : Boolean(this._cloudsEnabled);
+  }
+
+  getCloudsEnabled() {
+    if (this.engine && typeof this.engine.getCloudsEnabled === "function") {
+      return this.engine.getCloudsEnabled();
+    }
+    return Boolean(this._cloudsEnabled);
+  }
+
+  setMonuments(enabled) {
+    this._monumentsEnabled = Boolean(enabled);
+    if (this.engine && typeof this.engine.setMonuments === "function") {
+      this.engine.setMonuments(this._monumentsEnabled);
+    }
+    return this._monumentsEnabled;
+  }
+
+  getMonuments() {
+    if (this.engine && this.engine.monumentsEnabled !== undefined) {
+      return Boolean(this.engine.monumentsEnabled);
+    }
+    return Boolean(this._monumentsEnabled);
+  }
+
+  setBattles(objOrNull) {
+    if (!objOrNull) {
+      this._battles = { sieges: [], navalBattles: [] };
+      if (this.engine && typeof this.engine.setBattles === "function") this.engine.setBattles(null);
+      return this.getBattles();
+    }
+    const sieges = Array.isArray(objOrNull.sieges) ? objOrNull.sieges : [];
+    const navalBattles = Array.isArray(objOrNull.navalBattles) ? objOrNull.navalBattles : [];
+    this._battles = { sieges, navalBattles };
+    if (this.engine && typeof this.engine.setBattles === "function") {
+      this.engine.setBattles(this._battles);
+    }
+    return this.getBattles();
+  }
+
+  setBattlesVisible(bool) {
+    this._battlesVisible = Boolean(bool);
+    if (this.engine && typeof this.engine.setBattlesVisible === "function") {
+      this.engine.setBattlesVisible(this._battlesVisible);
+    }
+    return this._battlesVisible;
+  }
+
+  getBattles() {
+    if (this.engine && typeof this.engine.getBattles === "function") {
+      return this.engine.getBattles();
+    }
+    return {
+      sieges: [...this._battles.sieges],
+      navalBattles: [...this._battles.navalBattles],
+      visible: Boolean(this._battlesVisible),
+    };
+  }
+
+  /**
+   * Kopplung Weltarchitekt -> Kartenwerk: wandelt metrics.naval_events, amphibious_events und rebel_events
+   * der letzten windowTicks Takte relativ zu snap.tick über die exakte IKS3-Projektion (x - 127.5, y - 127.5)
+   * in MapEngine-Weltkoordinaten (x, z) um und setzt die Schlachten/Belagerungen.
+   */
+  syncBattlesFromMetrics(metrics, snap = this.snapshot, windowTicks = 16) {
+    if (!metrics || typeof metrics !== "object") return this.getBattles();
+    const curTick = Number(snap?.tick ?? metrics.tick ?? 0);
+    const recent = (arr) => (Array.isArray(arr) ? arr : []).filter((ev) => {
+      if (!ev || typeof ev !== "object") return false;
+      const dt = curTick - Number(ev.tick);
+      return Number.isFinite(dt) && dt >= 0 && dt <= windowTicks;
+    });
+    const toWorld = (ev) => {
+      const sx = Number(ev.x), sy = Number(ev.y);
+      if (Number.isFinite(sx) && Number.isFinite(sy)) {
+        return { x: sx - 127.5, z: sy - 127.5 };
+      }
+      const p = Number.isInteger(ev.province_id) ? this.findProvince(ev.province_id) : null;
+      if (p) return { x: Number(p.cx) - 127.5, z: Number(p.cy) - 127.5 };
+      return null;
+    };
+    const intensityFor = (ev, base = 1.15) => {
+      const dt = Math.max(0, curTick - Number(ev.tick));
+      return clamp(base * (1 - dt / (windowTicks + 6)), 0.35, 1.4);
+    };
+
+    const navalBattles = [];
+    for (const ev of recent(metrics.naval_events)) {
+      const pos = toWorld(ev);
+      if (!pos) continue;
+      navalBattles.push({
+        x: pos.x,
+        z: pos.z,
+        intensity: intensityFor(ev, 1.2),
+        id: "naval-" + ev.tick + "-" + (ev.province_id ?? navalBattles.length),
+      });
+    }
+
+    const sieges = [];
+    for (const ev of recent(metrics.amphibious_events)) {
+      const pos = toWorld(ev);
+      const entry = {
+        intensity: intensityFor(ev, 1.15),
+        id: "amph-" + ev.tick + "-" + (ev.province_id ?? sieges.length),
+      };
+      if (pos) { entry.x = pos.x; entry.z = pos.z; }
+      if (Number.isInteger(ev.province_id)) entry.province = ev.province_id;
+      if (pos || entry.province !== undefined) sieges.push(entry);
+    }
+    for (const ev of recent(metrics.rebel_events)) {
+      const pos = toWorld(ev);
+      const entry = {
+        intensity: intensityFor(ev, 1.25),
+        id: "rebel-" + ev.tick + "-" + (ev.province_id ?? sieges.length),
+      };
+      if (pos) { entry.x = pos.x; entry.z = pos.z; }
+      if (Number.isInteger(ev.province_id)) entry.province = ev.province_id;
+      if (pos || entry.province !== undefined) sieges.push(entry);
+    }
+
+    return this.setBattles({ sieges, navalBattles });
+  }
+
+  setBrushMode(opts) {
+    if (typeof opts === "boolean") {
+      this._brushMode = { ...this._brushMode, active: opts };
+    } else if (opts && typeof opts === "object") {
+      this._brushMode = { ...this._brushMode, ...opts };
+    }
+    if (this.engine && typeof this.engine.setBrushMode === "function") {
+      this.engine.setBrushMode(opts);
+    }
+    return this.getBrushMode();
+  }
+
+  getBrushMode() {
+    if (this.engine && typeof this.engine.getBrushMode === "function") {
+      return this.engine.getBrushMode();
+    }
+    return { ...this._brushMode, hover: null, strokes: this._brushStrokes };
+  }
+
+  applyBrushStroke(stroke, opts) {
+    if (this.engine && typeof this.engine.applyBrushStroke === "function") {
+      return this.engine.applyBrushStroke(stroke, opts);
+    }
+    this._brushStrokes += 1;
+    this._lastBrushStroke = stroke || null;
+    return false;
+  }
+
+  onBrushStroke(cb) {
+    if (typeof cb !== "function") return () => {};
+    this._brushCallbacks.add(cb);
+    return () => this._brushCallbacks.delete(cb);
+  }
+
+  _handleBrushStroke(stroke) {
+    this._lastBrushStroke = stroke;
+    if (stroke && stroke.phase === "end") this._brushStrokes += 1;
+    for (const cb of this._brushCallbacks) {
+      try { cb(stroke); } catch { /* Callback-Fehler isolieren */ }
+    }
+  }
+
+  /** Normalisierter Zoom (1.2 weit .. 12 nah) für Klangwerk StudioAudio. */
+  getCameraZoom() {
+    if (this.engine && this.engine.camera) {
+      const dist = Number(this.engine.camera.dist ?? this.engine.camera.goal?.dist ?? 140);
+      // dist ~ 300 (weit -> 1.2) bis ~ 28 (nah -> 12)
+      const t = clamp((280 - dist) / (280 - 28), 0, 1);
+      return 1.2 + t * (12 - 1.2);
+    }
+    return clamp(Number(this.cam?.zoom) || 2.35, 1.2, 12);
+  }
+
   getStats() {
     if (this.engine) {
       const st = this.engine.getStats();
@@ -930,6 +1206,12 @@ export class ViewportAdapter {
         cameraAnimating: st.cameraAnimating ?? false,
         tradePulses: st.tradePulses ?? this.getTradePulses(),
         crisisVisible: this.getCrisisVisible(),
+        snowline: this.getSnowline(),
+        clouds: this.getClouds(),
+        cloudsEnabled: this.getCloudsEnabled(),
+        monuments: this.getMonuments(),
+        battles: this.getBattles(),
+        brush: this.getBrushMode(),
       };
     }
     return {
