@@ -1,0 +1,2535 @@
+// map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS } from "./shaders.js";
+import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
+
+const N = 256;
+const VSCALE = 1.65;
+const SEA_Y = 0.0;
+const LAND_TRADE_LIFT = 1.35; // Welt-Einheiten über dem Relief (vorher 0.45)
+const PROV_TEX_W = 512;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// Phase 2: Grafik-Qualitätsstufen
+export const QUALITY_PRESETS = {
+  low:    { dprCap: 1.0,  waterDetail: 0.15, cloudShadow: 0.0, ao: 0.45, pulseDetail: 0.25, tradeBase: 0.55, cityDensity: 0.45, armyDetail: 0.5,  wakeScale: 0.7 },
+  medium: { dprCap: 1.25, waterDetail: 0.55, cloudShadow: 0.5, ao: 0.8,  pulseDetail: 0.6,  tradeBase: 0.7,  cityDensity: 0.72, armyDetail: 0.75, wakeScale: 0.85 },
+  high:   { dprCap: 1.5,  waterDetail: 0.85, cloudShadow: 1.0, ao: 1.0,  pulseDetail: 1.0,  tradeBase: 0.85, cityDensity: 1.0,  armyDetail: 1.0,  wakeScale: 1.0 },
+  ultra:  { dprCap: 2.0,  waterDetail: 1.0,  cloudShadow: 1.0, ao: 1.15, pulseDetail: 1.0,  tradeBase: 0.9,  cityDensity: 1.2,  armyDetail: 1.0,  wakeScale: 1.25 },
+};
+// Phase 3: Wolkenschicht, Monumente und Effekt-Partikel je Qualitaetsstufe
+export const QUALITY_PHASE3 = {
+  low:    { cloudLayer: 0.0,  monuments: 0.6, fxParticles: 0.4 },
+  medium: { cloudLayer: 0.7,  monuments: 0.85, fxParticles: 0.7 },
+  high:   { cloudLayer: 0.9,  monuments: 1.0, fxParticles: 1.0 },
+  ultra:  { cloudLayer: 1.0,  monuments: 1.0, fxParticles: 1.0 },
+};
+export const BRUSH_TOOLS = ["raise", "lower", "biome", "owner"];
+export const BRUSH_COLORS = { raise: [0.45, 0.95, 0.55], lower: [1.0, 0.55, 0.30], biome: [0.40, 0.85, 1.0], owner: [0.95, 0.45, 0.95] };
+// Phase 3: Schneegrenze. height01 0..1 bildet linear auf 0..SNOW_REF Hoeheneinheiten ab.
+const SNOW_REF = 20.0;
+const SNOWLINE_SEASON = [0.66, 0.76, 0.62, 0.55]; // Fruehling, Sommer, Herbst, Winter (Winter = Default 0.55)
+const FX_MAX = 12;
+const h_isSea = (w, k) => w.heightmap[k] <= 0.0;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export const SEASONS = ["spring", "summer", "autumn", "winter"];
+const SEASON_ALIASES = { spring: 0, summer: 1, autumn: 2, fall: 2, winter: 3, fruehling: 0, sommer: 1, herbst: 2 };
+export function seasonIndex(v) {
+  if (v === null || v === undefined || v === "auto") return -1;
+  if (typeof v === "number" && isFinite(v)) return ((Math.round(v) % 4) + 4) % 4;
+  const k = String(v).toLowerCase();
+  if (k in SEASON_ALIASES) return SEASON_ALIASES[k];
+  const n = parseInt(k, 10);
+  return isFinite(n) ? ((n % 4) + 4) % 4 : -1;
+}
+function crisisCode(v) {
+  if (v === null || v === undefined || v === false || v === 0 || v === "none") return 0;
+  if (v === 2 || v === "plague" || v === "seuche") return 2;
+  if (typeof v === "object") return v.plague || v.hasPlague ? 2 : (v.famine || v.hasFamine || v.crisis ? 1 : 0);
+  return 1;
+}
+function provinceCrisis(pr) {
+  if (!pr) return 0;
+  if (pr.hasPlague || pr.plague) return 2;
+  if (pr.hasFamine || pr.famine) return 1;
+  return crisisCode(pr.crisis);
+}
+
+export const OVERLAYS = [
+  "terrain",
+  "politics",
+  "economy",
+  "trade",
+  "prices",
+  "population",
+  "culture",
+  "unrest",
+  "military",
+  "ideology",
+  "fertility",
+];
+
+export const EPOCHS = {
+  antiquity: {
+    sunAz: 42, sunEl: 46,
+    sun: [1.14, 1.00, 0.80], sky: [0.66, 0.78, 0.90], ground: [0.40, 0.34, 0.25],
+    fog: [0.76, 0.83, 0.89], fogDensity: 0.00058, tint: [1.03, 1.00, 0.94],
+    clouds: 0.28, deep: [0.05, 0.16, 0.27], shallow: [0.16, 0.56, 0.58],
+    wall: [0.92, 0.88, 0.80], roof: [0.78, 0.42, 0.26], accent: [0.85, 0.72, 0.42],
+  },
+  medieval: {
+    sunAz: 52, sunEl: 38,
+    sun: [1.06, 0.98, 0.88], sky: [0.60, 0.72, 0.85], ground: [0.32, 0.32, 0.26],
+    fog: [0.68, 0.75, 0.83], fogDensity: 0.00068, tint: [0.99, 1.00, 1.00],
+    clouds: 0.46, deep: [0.04, 0.13, 0.22], shallow: [0.14, 0.46, 0.48],
+    wall: [0.82, 0.78, 0.70], roof: [0.58, 0.32, 0.22], accent: [0.52, 0.50, 0.46],
+  },
+  industrial: {
+    sunAz: 62, sunEl: 32,
+    sun: [1.00, 0.91, 0.78], sky: [0.56, 0.63, 0.70], ground: [0.30, 0.27, 0.23],
+    fog: [0.64, 0.66, 0.68], fogDensity: 0.00084, tint: [0.98, 0.96, 0.92],
+    clouds: 0.60, deep: [0.04, 0.11, 0.18], shallow: [0.14, 0.38, 0.40],
+    wall: [0.66, 0.44, 0.36], roof: [0.28, 0.30, 0.34], accent: [0.26, 0.26, 0.28],
+  },
+  modern: {
+    sunAz: 36, sunEl: 54,
+    sun: [1.08, 1.06, 1.04], sky: [0.64, 0.80, 0.96], ground: [0.34, 0.36, 0.38],
+    fog: [0.74, 0.84, 0.94], fogDensity: 0.00050, tint: [1.00, 1.01, 1.03],
+    clouds: 0.26, deep: [0.04, 0.14, 0.24], shallow: [0.12, 0.50, 0.56],
+    wall: [0.78, 0.82, 0.86], roof: [0.34, 0.40, 0.46], accent: [0.46, 0.66, 0.82],
+  },
+};
+
+function rgbArrToFloat(rgb) {
+  if (Array.isArray(rgb)) {
+    return rgb[0] > 1 || rgb[1] > 1 || rgb[2] > 1
+      ? [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255]
+      : [rgb[0], rgb[1], rgb[2]];
+  }
+  if (typeof rgb === "string" && rgb.startsWith("#")) {
+    const n = parseInt(rgb.slice(1), 16);
+    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  }
+  return [0.55, 0.55, 0.55];
+}
+
+// ------------------------------------------------------------------ Mesh-Baukasten
+class MeshBuilder {
+  constructor() { this.v = []; this.i = []; }
+  vert(p, n, part) { this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], part); return this.v.length / 7 - 1; }
+  quad(a, b, c, d, n, part) {
+    const i0 = this.vert(a, n, part), i1 = this.vert(b, n, part), i2 = this.vert(c, n, part), i3 = this.vert(d, n, part);
+    this.i.push(i0, i1, i2, i0, i2, i3);
+  }
+  tri(a, b, c, n, part) { const i0 = this.vert(a, n, part), i1 = this.vert(b, n, part), i2 = this.vert(c, n, part); this.i.push(i0, i1, i2); }
+  box(x0, y0, z0, x1, y1, z1, part, top = true, bottom = false) {
+    this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], part);
+    this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], part);
+    this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], part);
+    this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], part);
+    if (top) this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], part);
+    if (bottom) this.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], part);
+  }
+  gableRoof(x0, x1, z0, z1, y, rh, part, gablePart = 0) {
+    const zm = (z0 + z1) * 0.5, hz = (z1 - z0) * 0.5;
+    const nl = Math.hypot(hz, rh);
+    const n1 = [0, hz / nl, rh / nl], n2 = [0, hz / nl, -rh / nl];
+    this.quad([x0, y, z1], [x1, y, z1], [x1, y + rh, zm], [x0, y + rh, zm], n1, part);
+    this.quad([x1, y, z0], [x0, y, z0], [x0, y + rh, zm], [x1, y + rh, zm], n2, part);
+    this.tri([x0, y, z0], [x0, y, z1], [x0, y + rh, zm], [-1, 0, 0], gablePart);
+    this.tri([x1, y, z1], [x1, y, z0], [x1, y + rh, zm], [1, 0, 0], gablePart);
+  }
+  pyramid(x0, x1, z0, z1, y, rh, part) {
+    const xm = (x0 + x1) * 0.5, zm = (z0 + z1) * 0.5;
+    const apex = [xm, y + rh, zm];
+    const face = (a, b) => {
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = apex[0] - a[0], vy = apex[1] - a[1], vz = apex[2] - a[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      this.tri(a, b, apex, [nx / l, ny / l, nz / l], part);
+    };
+    face([x0, y, z1], [x1, y, z1]); face([x1, y, z1], [x1, y, z0]);
+    face([x1, y, z0], [x0, y, z0]); face([x0, y, z0], [x0, y, z1]);
+  }
+  cylinder(cx, cz, r, y0, y1, seg, part, topPart = part) {
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+      const am = (a0 + a1) * 0.5;
+      const n = [Math.cos(am), 0, Math.sin(am)];
+      const x0 = cx + Math.cos(a0) * r, z0 = cz + Math.sin(a0) * r;
+      const x1 = cx + Math.cos(a1) * r, z1 = cz + Math.sin(a1) * r;
+      this.quad([x0, y0, z0], [x1, y0, z1], [x1, y1, z1], [x0, y1, z0], n, part);
+      this.tri([cx, y1, cz], [x0, y1, z0], [x1, y1, z1], [0, 1, 0], topPart);
+    }
+  }
+  data() { return { vertices: new Float32Array(this.v), indices: new Uint16Array(this.i) }; }
+}
+
+function meshHouse() { const m = new MeshBuilder(); m.box(-0.5, 0, -0.4, 0.5, 0.62, 0.4, 0); m.gableRoof(-0.5, 0.5, -0.4, 0.4, 0.62, 0.42, 1); return m.data(); }
+function meshTownhouse() { const m = new MeshBuilder(); m.box(-0.42, 0, -0.38, 0.42, 1.15, 0.38, 0); m.gableRoof(-0.42, 0.42, -0.38, 0.38, 1.15, 0.36, 1); m.box(0.18, 1.1, -0.2, 0.30, 1.62, -0.08, 2); return m.data(); }
+function meshTower() {
+  const m = new MeshBuilder();
+  m.box(-0.36, 0, -0.36, 0.36, 1.75, 0.36, 5);
+  m.box(-0.44, 1.65, -0.44, 0.44, 1.85, 0.44, 5);
+  m.pyramid(-0.42, 0.42, -0.42, 0.42, 1.85, 0.85, 1);
+  return m.data();
+}
+function meshKeep() {
+  const m = new MeshBuilder();
+  m.box(-0.85, 0, -0.75, 0.85, 1.25, 0.75, 5);
+  for (const [sx, sz] of [[-0.8, -0.7], [0.8, -0.7], [-0.8, 0.7], [0.8, 0.7]]) {
+    m.box(sx - 0.24, 0, sz - 0.24, sx + 0.24, 1.75, sz + 0.24, 5);
+    m.pyramid(sx - 0.28, sx + 0.28, sz - 0.28, sz + 0.28, 1.75, 0.55, 1);
+  }
+  m.box(-0.42, 1.25, -0.42, 0.42, 2.25, 0.42, 5);
+  m.pyramid(-0.46, 0.46, -0.46, 0.46, 2.25, 0.75, 1);
+  return m.data();
+}
+function meshModern() { const m = new MeshBuilder(); m.box(-0.4, 0, -0.4, 0.4, 2.2, 0.4, 0); m.box(-0.42, 2.2, -0.42, 0.42, 2.3, 0.42, 2); m.box(-0.15, 2.3, -0.15, 0.15, 2.55, 0.15, 2); return m.data(); }
+function meshIndustrial() { const m = new MeshBuilder(); m.box(-0.7, 0, -0.45, 0.7, 0.8, 0.45, 0); m.gableRoof(-0.7, 0.7, -0.45, 0.45, 0.8, 0.3, 1); m.box(0.35, 0.8, -0.25, 0.52, 2.1, -0.08, 2); return m.data(); }
+function meshTemple() {
+  const m = new MeshBuilder();
+  m.box(-0.85, 0, -0.58, 0.85, 0.22, 0.58, 5);
+  m.box(-0.62, 0.22, -0.36, 0.62, 0.95, 0.36, 0);
+  for (let i = -3; i <= 3; i++) {
+    m.box(i * 0.24 - 0.05, 0.22, 0.46, i * 0.24 + 0.05, 0.98, 0.54, 0);
+    m.box(i * 0.24 - 0.05, 0.22, -0.54, i * 0.24 + 0.05, 0.98, -0.46, 0);
+  }
+  m.gableRoof(-0.86, 0.86, -0.58, 0.58, 0.98, 0.42, 1);
+  return m.data();
+}
+// Phase 3: epochenspezifische Monumente
+function meshAmphitheater() {
+  const m = new MeshBuilder();
+  const seg = 14;
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const tier = (r0, r1, y0, y1, part) => {
+      const p = (r, a, y) => [Math.cos(a) * r, y, Math.sin(a) * r * 0.82];
+      const n = [Math.cos((a0 + a1) / 2), 0.2, Math.sin((a0 + a1) / 2)];
+      m.quad(p(r1, a0, y0), p(r1, a1, y0), p(r1, a1, y1), p(r1, a0, y1), n, part);
+      m.quad(p(r0, a1, y1), p(r1, a1, y1), p(r1, a0, y1), p(r0, a0, y1), [0, 1, 0], part);
+      m.quad(p(r0, a0, y0), p(r0, a1, y0), p(r0, a1, y1), p(r0, a0, y1), [-n[0], 0.2, -n[2]], part);
+    };
+    tier(0.42, 0.62, 0, 0.22, 5);
+    tier(0.62, 0.84, 0, 0.44, 0);
+    tier(0.84, 1.05, 0, 0.66, 5);
+  }
+  // Heller Arenaboden (Faerbung wie Segeltuch), damit die Arena nicht als schwarzes Loch wirkt
+  m.cylinder(0, 0, 0.44, 0, 0.06, seg, 0, 4);
+  return m.data();
+}
+function meshColumn() {
+  const m = new MeshBuilder();
+  m.box(-0.2, 0, -0.2, 0.2, 0.1, 0.2, 5);
+  m.cylinder(0, 0, 0.11, 0.1, 1.45, 7, 0);
+  m.box(-0.2, 1.45, -0.2, 0.2, 1.58, 0.2, 5);
+  return m.data();
+}
+function meshCathedral() {
+  const m = new MeshBuilder();
+  m.box(-0.45, 0, -1.0, 0.45, 1.05, 0.55, 5);
+  m.gableRoof(-0.45, 0.45, -1.0, 0.55, 1.05, 0.5, 1, 5);
+  m.box(-1.0, 0, -0.2, 1.0, 0.85, 0.25, 5);
+  m.gableRoof(-1.0, 1.0, -0.2, 0.25, 0.85, 0.4, 1, 5);
+  for (const sx of [-0.3, 0.3]) {
+    m.box(sx - 0.2, 0, 0.55, sx + 0.2, 1.9, 0.95, 5);
+    m.pyramid(sx - 0.24, sx + 0.24, 0.51, 0.99, 1.9, 0.85, 1);
+  }
+  m.box(-0.08, 1.5, -0.3, 0.08, 2.1, -0.14, 2);
+  return m.data();
+}
+function meshWall() {
+  // Gerades Mauerstueck entlang x, Laenge 1, mit Zinnen
+  const m = new MeshBuilder();
+  m.box(-0.5, 0, -0.09, 0.5, 0.62, 0.09, 5);
+  for (let k = 0; k < 4; k++) { const x = -0.5 + k * 0.25 + 0.06; m.box(x, 0.62, -0.09, x + 0.12, 0.78, 0.09, 5); }
+  return m.data();
+}
+function meshFactory() {
+  const m = new MeshBuilder();
+  m.box(-0.9, 0, -0.5, 0.9, 0.75, 0.5, 0);
+  // Sheddach (Saegedach)
+  for (let k = 0; k < 3; k++) {
+    const z0 = -0.5 + k * 0.333, z1 = z0 + 0.333;
+    m.quad([-0.9, 0.75, z1], [0.9, 0.75, z1], [0.9, 1.05, z0 + 0.08], [-0.9, 1.05, z0 + 0.08], [0, 0.7, 0.7], 1);
+    m.quad([-0.9, 0.75, z0], [-0.9, 1.05, z0 + 0.08], [0.9, 1.05, z0 + 0.08], [0.9, 0.75, z0], [0, 0.3, -0.9], 2);
+  }
+  m.cylinder(-0.62, -0.28, 0.11, 0.7, 2.35, 7, 2);
+  m.cylinder(-0.36, -0.30, 0.09, 0.7, 1.95, 7, 2);
+  return m.data();
+}
+function meshSkyscraper() {
+  const m = new MeshBuilder();
+  m.box(-0.36, 0, -0.36, 0.36, 2.6, 0.36, 0);
+  m.box(-0.26, 2.6, -0.26, 0.26, 3.6, 0.26, 2);
+  m.box(-0.15, 3.6, -0.15, 0.15, 4.3, 0.15, 0);
+  m.box(-0.03, 4.3, -0.03, 0.03, 5.0, 0.03, 2);
+  return m.data();
+}
+function meshPier() {
+  const m = new MeshBuilder();
+  m.box(-0.32, 0.15, 0, 0.32, 0.28, 1.0, 3);
+  for (const z of [0.15, 0.5, 0.85]) for (const x of [-0.26, 0.26]) m.box(x - 0.05, -0.6, z - 0.05, x + 0.05, 0.34, z + 0.05, 3);
+  return m.data();
+}
+function meshWarehouse() { const m = new MeshBuilder(); m.box(-0.5, 0, -0.35, 0.5, 0.55, 0.35, 3); m.gableRoof(-0.5, 0.5, -0.35, 0.35, 0.55, 0.3, 1, 3); return m.data(); }
+function meshShip() {
+  const m = new MeshBuilder();
+  m.box(-0.32, 0.0, -0.82, 0.32, 0.38, 0.62, 3);
+  m.quad([-0.32, 0.0, 0.62], [0, 0.12, 1.18], [0, 0.44, 1.15], [-0.32, 0.38, 0.62], [-0.7, 0.1, 0.7], 3);
+  m.quad([0.32, 0.0, 0.62], [0.32, 0.38, 0.62], [0, 0.44, 1.15], [0, 0.12, 1.18], [0.7, 0.1, 0.7], 3);
+  m.tri([-0.32, 0.38, 0.62], [0.32, 0.38, 0.62], [0, 0.44, 1.15], [0, 1, 0], 3);
+  m.box(-0.30, 0.38, -0.82, 0.30, 0.62, -0.36, 3);
+  m.box(-0.04, 0.38, -0.02, 0.04, 1.92, 0.06, 3);
+  m.box(-0.58, 1.62, 0.04, 0.58, 1.68, 0.10, 3);
+  m.quad([-0.55, 0.66, 0.09], [0.55, 0.66, 0.09], [0.55, 1.62, 0.09], [-0.55, 1.62, 0.09], [0, 0, 1], 4);
+  m.quad([0.55, 0.66, 0.06], [-0.55, 0.66, 0.06], [-0.55, 1.62, 0.06], [0.55, 1.62, 0.06], [0, 0, -1], 4);
+  m.quad([0, 1.72, 0.02], [0.52, 1.78, 0.02], [0.52, 1.92, 0.02], [0, 1.92, 0.02], [0, 0, 1], 6);
+  return m.data();
+}
+function meshCart() {
+  const m = new MeshBuilder();
+  m.box(-0.24, 0.16, -0.38, 0.24, 0.40, 0.38, 3);
+  m.box(-0.22, 0.40, -0.34, 0.22, 0.68, 0.34, 4);
+  for (const sx of [-0.27, 0.27]) for (const sz of [-0.24, 0.24]) m.box(sx - 0.04, 0, sz - 0.12, sx + 0.04, 0.24, sz + 0.12, 3);
+  return m.data();
+}
+function meshSoldier() {
+  const m = new MeshBuilder();
+  m.box(-0.14, 0, -0.10, 0.14, 0.42, 0.10, 6);
+  m.box(-0.10, 0.42, -0.09, 0.10, 0.60, 0.09, 0);
+  m.box(0.14, 0.12, -0.02, 0.19, 1.08, 0.03, 3);
+  return m.data();
+}
+function meshBanner() {
+  const m = new MeshBuilder();
+  // Phase 2: höheres Feldzeichen mit Wimpelspitze und Querholz, damit Armeen auf Distanz lesbar sind
+  m.box(-0.035, 0, -0.035, 0.035, 2.6, 0.035, 3);
+  m.box(-0.05, 2.5, -0.05, 0.42, 2.58, 0.05, 3);
+  m.quad([0.035, 1.62, 0], [1.25, 1.70, 0], [1.25, 2.50, 0], [0.035, 2.56, 0], [0, 0, 1], 6);
+  m.quad([1.25, 1.70, -0.01], [0.035, 1.62, -0.01], [0.035, 2.56, -0.01], [1.25, 2.50, -0.01], [0, 0, -1], 6);
+  m.tri([1.25, 1.70, 0], [1.62, 2.10, 0], [1.25, 2.50, 0], [0, 0, 1], 6);
+  m.tri([1.62, 2.10, -0.01], [1.25, 1.70, -0.01], [1.25, 2.50, -0.01], [0, 0, -1], 6);
+  return m.data();
+}
+
+// ------------------------------------------------------------------ GL-Helfer
+function compile(gl, type, src, name) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh);
+    gl.deleteShader(sh);
+    throw new Error("Shader " + name + ": " + log);
+  }
+  return sh;
+}
+
+function program(gl, vs, fs, name) {
+  const p = gl.createProgram();
+  const s1 = compile(gl, gl.VERTEX_SHADER, vs, name + " VS");
+  const s2 = compile(gl, gl.FRAGMENT_SHADER, fs, name + " FS");
+  gl.attachShader(p, s1); gl.attachShader(p, s2); gl.linkProgram(p);
+  gl.deleteShader(s1); gl.deleteShader(s2);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("Link " + name + ": " + gl.getProgramInfoLog(p));
+  const u = {};
+  const cnt = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < cnt; i++) {
+    const info = gl.getActiveUniform(p, i);
+    u[info.name] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+
+function prepPolyline(pts) {
+  if (!pts || pts.length < 2) return { pts: pts || [[0, 0], [0, 0]], cum: [0, 0], length: 0.001 };
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, length: cum[cum.length - 1] || 0.001 };
+}
+
+function samplePolyline(pl, s) {
+  s = clamp(s, 0, pl.length);
+  const c = pl.cum, pts = pl.pts;
+  let lo = 0, hi = c.length - 2;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (c[m + 1] < s) lo = m + 1; else hi = m; }
+  const seg = c[lo + 1] - c[lo] || 1e-6;
+  const t = (s - c[lo]) / seg;
+  const a = pts[lo], b = pts[lo + 1];
+  const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+  return { x: a[0] + dx * t, z: a[1] + dz * t, tx: dx / l, tz: dz / l };
+}
+
+// ------------------------------------------------------------------ MapEngine
+// ================================================================ Phase 4
+export const LIGHTING_MOODS = ["day", "golden", "dusk", "atlas"];
+const MOOD_ALIASES = { day: "day", tag: "day", golden: "golden", gold: "golden", dusk: "dusk", daemmerung: "dusk", atlas: "atlas" };
+// Faktoren relativ zur Epochen-Beleuchtung; "day" = Identitaet (Phase-3-Bild unveraendert)
+const MOOD_CFG = {
+  golden: { elMul: 0.42, elAdd: -4, azAdd: -14, sunMul: [1.16, 0.84, 0.52], skyMul: [1.04, 0.88, 0.70], groundMul: [1.10, 0.92, 0.72], fogMul: [1.08, 0.86, 0.66], fogDen: 1.25, tintMul: [1.06, 0.97, 0.84], deepMul: [1.05, 0.95, 0.80], shallowMul: [1.08, 0.92, 0.74], sat: 1.08, glow: 0.10 },
+  dusk:   { elMul: 0.20, elAdd: -2, azAdd: -26, sunMul: [1.05, 0.52, 0.34], skyMul: [0.52, 0.46, 0.70], groundMul: [0.55, 0.46, 0.52], fogMul: [0.62, 0.42, 0.50], fogDen: 1.6, tintMul: [0.92, 0.80, 0.86], deepMul: [0.55, 0.52, 0.78], shallowMul: [0.62, 0.56, 0.80], sat: 0.92, glow: 1.0 },
+  atlas:  { elSet: 72, sunSet: [1.0, 1.0, 1.0], skySet: [0.86, 0.88, 0.90], groundSet: [0.62, 0.62, 0.60], fogSet: [0.90, 0.91, 0.92], fogDen: 0.35, tintSet: [1.0, 1.0, 1.0], sat: 0.55, glow: 0.0 },
+};
+const mul3 = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+const FLOW_MAX = 400;
+
+export class MapEngine {
+  constructor(canvas, options = {}) {
+    this.canvas = canvas;
+    this.options = options;
+    this.gl = canvas.getContext("webgl2", {
+      antialias: true,
+      alpha: false,
+      depth: true,
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
+      powerPreference: "high-performance",
+    });
+    if (!this.gl) throw new Error("WebGL2 nicht verfügbar");
+    this.gl.getExtension("EXT_color_buffer_float");
+
+    this.camera = new OrbitalCamera(options.camera);
+    this.overlay = options.overlay ?? "politics";
+    this.epoch = options.epoch ?? "antiquity";
+    this.time = 0;
+    this.animTime = 0;
+    this.speed = 1;
+    this.paused = false;
+    this.hoverProv = -1;
+    this.selProv = -1;
+    // Phase 2
+    this.quality = QUALITY_PRESETS[options.quality] ? options.quality : "high";
+    this.seasonMode = "auto";
+    this.seasonAuto = 0;
+    this.seasonValue = 0;
+    this.seasonTarget = 0;
+    this.tick = null;
+    this.sunOverride = null;
+    this.nationHighlight = !!options.nationHighlight;
+    this.crisisEnabled = options.crises !== false;
+    this.tradePulses = options.tradePulses ?? "subtle"; // 'off' | 'subtle' | 'full'
+    this.crisisOverride = null;
+    // Phase 3
+    this.snowlineOverride = null;           // height01 oder null = saisonale Automatik
+    this.cloudsEnabled = options.clouds !== false;
+    // Phase 4
+    this.tradeFlows = [];
+    this.tradeFlowArcs = [];
+    this.tradeFlowHighlight = null;
+    this.showTradeFlows = true;
+    this._tradeFlowsAutoShow = true;
+    this.flowRibbon = null;
+    this.lightingMood = MOOD_ALIASES[String(options.lightingMood ?? "day").toLowerCase()] || "day";
+    this._fly = null;
+    this._ovCache = null;
+    this.sieges = [];
+    this.navalBattles = [];
+    this.battlesVisible = true;
+    this.monumentsEnabled = options.monuments !== false;
+    this.brush = { active: false, tool: "raise", radius: 6, applyEdits: false, strength: 0.35, biome: null, realm: null };
+    this.brushHit = null;
+    this._brushStroke = null;
+    this._brushStrokeId = 0;
+    this.brushStrokeCount = 0;
+    this.lastBrushStroke = null;
+    this._fxData = new Float32Array(8 * 600);
+    this._fxN = 0;
+    this.hoverInfo = null;
+    this.world = null;
+    this.frame = null;
+    this.keys = {};
+    this.stats = {
+      rendererMode: "webgl2",
+      fps: 0,
+      frameMs: 0,
+      cpuMs: 0,
+      drawCalls: 0,
+      triangles: 0,
+      instances: 0,
+      frames: 0,
+    };
+    this._frameTimes = [];
+    this.onHover = options.onHover || null;
+    this.onSelect = options.onSelect || null;
+    this.onStats = options.onStats || null;
+    this.onFrame = options.onFrame || null;
+    this.onOverlayChange = options.onOverlayChange || null;
+    this.onBrushStroke = options.onBrushStroke || null;
+    this._brushListeners = [];
+    this.resources = [];
+    this.contextLost = false;
+    this._hoverPending = null;
+    this._drag = null;
+
+    this._initGL();
+    this._bindInput();
+    this.resize();
+    this._startLoop();
+  }
+
+  _initGL() {
+    const gl = this.gl;
+    this.prog = {
+      terrain: program(gl, TERRAIN_VS, TERRAIN_FS, "terrain"),
+      ocean: program(gl, OCEAN_VS, OCEAN_FS, "ocean"),
+      ribbon: program(gl, RIBBON_VS, RIBBON_FS, "ribbon"),
+      inst: program(gl, INST_VS, INST_FS, "inst"),
+      cloud: program(gl, CLOUD_VS, CLOUD_FS, "cloud"),
+      cloudLayer: program(gl, CLOUD_VS, CLOUD_LAYER_FS, "cloudLayer"),
+      fx: program(gl, FX_VS, FX_FS, "fx"),
+      flow: program(gl, FLOW_VS, FLOW_FS, "flow"),
+    };
+    this.flowRibbon = null;
+    this._initFxBuffers();
+
+    // Terrain 256x256 Gitter
+    const verts = new Float32Array(N * N * 2);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const k = (y * N + x) * 2;
+      verts[k] = x; verts[k + 1] = y;
+    }
+    const idx = new Uint32Array((N - 1) * (N - 1) * 6);
+    let p = 0;
+    for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) {
+      const a = y * N + x, b = a + 1, c = a + N, d = c + 1;
+      idx[p++] = a; idx[p++] = c; idx[p++] = b;
+      idx[p++] = b; idx[p++] = c; idx[p++] = d;
+    }
+    this.terrainVAO = gl.createVertexArray();
+    gl.bindVertexArray(this.terrainVAO);
+    this._buffer(gl.ARRAY_BUFFER, verts);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this._buffer(gl.ELEMENT_ARRAY_BUFFER, idx);
+    this.terrainIndexCount = idx.length;
+
+    const makePlane = (size) => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      this._buffer(gl.ARRAY_BUFFER, new Float32Array([-size, -size, size, -size, -size, size, size, size]));
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      return vao;
+    };
+    this.oceanVAO = makePlane(980);
+    this.cloudVAO = makePlane(980);
+    gl.bindVertexArray(null);
+
+    this.meshes = {};
+    const defs = {
+      house: meshHouse(), townhouse: meshTownhouse(), tower: meshTower(), keep: meshKeep(),
+      modern: meshModern(), industrial: meshIndustrial(), temple: meshTemple(),
+      pier: meshPier(), warehouse: meshWarehouse(), ship: meshShip(),
+      amphitheater: meshAmphitheater(), column: meshColumn(), cathedral: meshCathedral(), wall: meshWall(),
+      factory: meshFactory(), skyscraper: meshSkyscraper(),
+      cart: meshCart(), soldier: meshSoldier(), banner: meshBanner(),
+    };
+    for (const [k, d] of Object.entries(defs)) this.meshes[k] = this._createInstancedMesh(d);
+    this.ribbons = { roads: null, tradeSea: null, tradeLand: null, wakes: null };
+    gl.polygonOffset(-1, -1);
+  }
+
+  _buffer(target, data, usage = this.gl.STATIC_DRAW) {
+    const gl = this.gl;
+    const b = gl.createBuffer();
+    this.resources.push({ type: "buffer", obj: b });
+    gl.bindBuffer(target, b);
+    gl.bufferData(target, data, usage);
+    return b;
+  }
+
+  _createInstancedMesh(d) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    this._buffer(gl.ARRAY_BUFFER, d.vertices);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    this._buffer(gl.ELEMENT_ARRAY_BUFFER, d.indices);
+    const inst = gl.createBuffer();
+    this.resources.push({ type: "buffer", obj: inst });
+    gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+    gl.bufferData(gl.ARRAY_BUFFER, 48, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 3; k++) {
+      gl.enableVertexAttribArray(3 + k);
+      gl.vertexAttribPointer(3 + k, 4, gl.FLOAT, false, 48, k * 16);
+      gl.vertexAttribDivisor(3 + k, 1);
+    }
+    gl.bindVertexArray(null);
+    return { vao, inst, count: d.indices.length, triangles: d.indices.length / 3, instances: 0, cap: 1 };
+  }
+
+  _uploadInstances(mesh, data) {
+    const gl = this.gl;
+    mesh.instances = data.length / 12;
+    if (!mesh.instances) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.inst);
+    if (mesh.instances > mesh.cap) {
+      mesh.cap = Math.max(mesh.instances, mesh.cap * 2);
+      gl.bufferData(gl.ARRAY_BUFFER, mesh.cap * 48, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  }
+
+  // ------------------------------------------------ Welt laden & inkrementell aktualisieren
+  loadWorld(world, geometryChanged = true) {
+    this.world = world;
+    this.roadLines = (world.roads || []).map((r) => prepPolyline(r.points));
+    this.seaLines = (world.seaRoutes || []).map((r) => prepPolyline(r.points));
+    this.landTradeLines = (world.landRoutes || world.roads || []).map((r) => prepPolyline(r.points));
+    this._ovCache = null;
+    if (geometryChanged || !this.tex || !this.tex.height) {
+      this._epochBuilt = null;
+      this._uploadWorld();
+      if (this.selProv >= world.provinces.length) this.selProv = -1;
+      if (this.hoverProv >= world.provinces.length) this.hoverProv = -1;
+      if (this.tradeFlows.length) this._buildTradeFlowArcs();
+    } else {
+      this._updateProvData();
+      this._buildTradeRibbons();
+      if (this.tradeFlows.length) this._buildTradeFlowArcs();
+      if (this._cityCountBuilt !== world.cities.length) {
+        this._epochBuilt = null;
+      }
+    }
+    return this;
+  }
+
+  _uploadWorld() {
+    const gl = this.gl, w = this.world;
+    if (!w) return;
+    if (!this.tex) this.tex = {};
+    const mk = (key) => {
+      if (this.tex[key]) gl.deleteTexture(this.tex[key]);
+      const t = gl.createTexture();
+      this.tex[key] = t;
+      return t;
+    };
+
+    // Heightmap R32F
+    let t = mk("height");
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, N, N, 0, gl.RED, gl.FLOAT, w.heightmap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const toU8 = (arr) => {
+      const o = new Uint8Array(arr.length);
+      for (let i = 0; i < arr.length; i++) o[i] = Math.round(clamp(arr[i], 0, 1) * 255);
+      return o;
+    };
+    for (const [key, src] of [["moist", w.moisture], ["river", w.riverMask]]) {
+      t = mk(key);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, N, N, 0, gl.RED, gl.UNSIGNED_BYTE, toU8(src));
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+
+    // Provinz-IDs R16UI
+    t = mk("prov");
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, N, N, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, w.provinceIds);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+    // Provinzdaten 512x4 RGBA32F
+    t = mk("provData");
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    this.provData = new Float32Array(PROV_TEX_W * 4 * 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PROV_TEX_W, 4, 0, gl.RGBA, gl.FLOAT, this.provData);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+    this._updateProvData();
+    this._buildRoads();
+    this._buildTradeRibbons();
+    this._buildStaticInstances();
+    this._epochBuilt = null;
+  }
+
+  _updateProvData() {
+    const w = this.world, d = this.provData;
+    if (!w || !d) return;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const normField = (fn) => {
+      let mn = Infinity, mx = -Infinity;
+      const vals = new Float32Array(P);
+      for (let i = 0; i < P; i++) {
+        const v = fn(w.provinces[i]);
+        vals[i] = v;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+      return vals;
+    };
+
+    const gdpN = normField((p) => p.gdp);
+    const popN = normField((p) => p.population);
+    const tradeN = normField((p) => p.trade);
+    const priceN = normField((p) => p.price);
+    const milN = normField((p) => p.military ?? p.garrison ?? 0);
+
+    for (let p = 0; p < P; p++) {
+      const pr = w.provinces[p];
+      const realm = w.realms[pr.realm];
+      const c = realm ? rgbArrToFloat(realm.color) : [0.5, 0.5, 0.5];
+      // Row 0: realmR, realmG, realmB, realmId
+      const r0 = p * 4;
+      d[r0] = c[0]; d[r0 + 1] = c[1]; d[r0 + 2] = c[2]; d[r0 + 3] = pr.realm;
+      // Row 1: gdpNorm, popNorm, unrestNorm, tradeNorm
+      const r1 = (PROV_TEX_W + p) * 4;
+      d[r1] = Math.pow(gdpN[p], 0.65);
+      d[r1 + 1] = Math.pow(popN[p], 0.65);
+      d[r1 + 2] = clamp(pr.unrest, 0, 1);
+      d[r1 + 3] = tradeN[p];
+      // Row 2: priceNorm, fertilityNorm, militaryNorm, supplyNorm
+      const r2 = (PROV_TEX_W * 2 + p) * 4;
+      d[r2] = priceN[p];
+      d[r2 + 1] = clamp(pr.fertility, 0, 1);
+      d[r2 + 2] = Math.pow(milN[p], 0.55);
+      d[r2 + 3] = clamp(pr.supply, 0, 1);
+      // Row 3: cultureId, ideologyId, crisisFlags, prosperityNorm
+      const r3 = (PROV_TEX_W * 3 + p) * 4;
+      d[r3] = typeof pr.culture === "number" ? pr.culture : (pr.realm ?? 0);
+      d[r3 + 1] = typeof pr.ideology === "number" ? pr.ideology : (pr.realm ?? 0) % 5;
+      d[r3 + 2] = this.crisisOverride && this.crisisOverride[p] !== undefined ? this.crisisOverride[p] : provinceCrisis(pr);
+      d[r3 + 3] = clamp(pr.prosperity ?? 0.5, 0, 1);
+    }
+
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tex.provData);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 4, gl.RGBA, gl.FLOAT, d);
+  }
+
+  heightAt(x, z) {
+    if (!this.world) return 0;
+    const h = this.world.heightmap;
+    const fx = clamp(x + 127.5, 0, N - 1.001), fz = clamp(z + 127.5, 0, N - 1.001);
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j;
+    const a = h[j * N + i], b = h[j * N + i + 1], c = h[(j + 1) * N + i], d = h[(j + 1) * N + i + 1];
+    return ((a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz) * VSCALE;
+  }
+
+  provinceAt(x, z) {
+    if (!this.world) return -1;
+    const i = Math.round(x + 127.5), j = Math.round(z + 127.5);
+    if (i < 0 || j < 0 || i >= N || j >= N) return -1;
+    const p = this.world.provinceIds[j * N + i];
+    return p === 0xffff || p >= this.world.provinces.length ? -1 : p;
+  }
+
+  // ------------------------------------------------ Bänder
+  _createRibbon(verts, prev) {
+    const gl = this.gl;
+    if (prev && prev.buf) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, prev.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      prev.count = verts.length / 6;
+      return prev;
+    }
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = this._buffer(gl.ARRAY_BUFFER, verts);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+    return { vao, buf, count: verts.length / 6 };
+  }
+
+  _ribbonVertices(lines) {
+    const out = [];
+    for (const L of lines) {
+      const pl = L.pl;
+      if (!pl || pl.length < 0.1) continue;
+      const step = L.step ?? 1.2;
+      const n = Math.max(2, Math.min(80, Math.ceil(pl.length / step) + 1));
+      const rows = [];
+      for (let k = 0; k < n; k++) {
+        const s = (k / (n - 1)) * pl.length;
+        const p = samplePolyline(pl, s);
+        const nx = -p.tz, nz = p.tx;
+        const hw = (typeof L.width === "function" ? L.width(s / pl.length, s) : L.width) * 0.5;
+        const lx = p.x + nx * hw, lz = p.z + nz * hw, rx = p.x - nx * hw, rz = p.z - nz * hw;
+        rows.push([lx, L.yFn(lx, lz, s / pl.length), lz, -1, s, L.param ?? 0, rx, L.yFn(rx, rz, s / pl.length), rz, 1, s, L.param ?? 0]);
+      }
+      for (let k = 0; k < rows.length - 1; k++) {
+        const a = rows[k], b = rows[k + 1];
+        out.push(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+        out.push(a[6], a[7], a[8], a[9], a[10], a[11], b[6], b[7], b[8], b[9], b[10], b[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+      }
+    }
+    return new Float32Array(out);
+  }
+
+  _buildRoads() {
+    const yFn = (x, z) => Math.max(this.heightAt(x, z), SEA_Y) + 0.08;
+    const verts = this._ribbonVertices(this.roadLines.map((pl) => ({ pl, width: 0.58, yFn })));
+    this.ribbons.roads = this._createRibbon(verts, this.ribbons.roads);
+  }
+
+  _buildTradeRibbons() {
+    const w = this.world;
+    // Polish (c): kräftigere, gut sichtbare Handelsrouten-Bänder mit sanften See-Bögen
+    const sea = this.seaLines.map((pl, k) => {
+      const vol = w.seaRoutes[k]?.volume ?? 1;
+      const width = clamp(0.85 + Math.log1p(vol) * 0.35, 0.85, 2.1);
+      return {
+        pl,
+        param: k * 0.37,
+        width,
+        yFn: (x, z, t) => 0.38 + Math.sin(t * Math.PI) * Math.min(7.5, pl.length * 0.055),
+      };
+    });
+    this.ribbons.tradeSea = this._createRibbon(this._ribbonVertices(sea), this.ribbons.tradeSea);
+
+    const land = this.landTradeLines.map((pl, k) => {
+      const vol = (w.landRoutes?.[k]?.volume) ?? 1;
+      const width = clamp(0.75 + Math.log1p(vol) * 0.28, 0.75, 1.75);
+      return {
+        pl,
+        param: k * 0.53,
+        width,
+        // Polish (Chunk 64): höherer Relief-Offset + Nachbarschafts-Maximum, damit die
+        // Binnen-Handelsbänder (cyan) nicht mehr vom Terrain geclippt werden.
+        yFn: (x, z) => Math.max(
+          this.heightAt(x, z),
+          this.heightAt(x + 0.7, z), this.heightAt(x - 0.7, z),
+          this.heightAt(x, z + 0.7), this.heightAt(x, z - 0.7),
+          SEA_Y,
+        ) + LAND_TRADE_LIFT,
+      };
+    });
+    this.ribbons.tradeLand = this._createRibbon(this._ribbonVertices(land), this.ribbons.tradeLand);
+  }
+
+  // ------------------------------------------------ Gebäude / Instanzen
+  _rngFactory(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  _buildStaticInstances() {
+    const w = this.world;
+    const piers = [], whs = [];
+    for (const p of w.ports || []) {
+      const rot = Math.atan2(p.dx, p.dz);
+      const y = 0.22;
+      piers.push([p.x, y, p.z, rot, 1.4, 1, p.length, 0, 0.5, 0.5, 0.5, 0]);
+      const c = w.cities[p.city];
+      if (c) {
+        if (c.capital) {
+          const ox = -p.dz * 2.6, oz = p.dx * 2.6;
+          piers.push([p.x + ox, y, p.z + oz, rot, 1.1, 1, p.length * 0.75, 0, 0.5, 0.5, 0.5, 0]);
+        }
+        const bx = c.x - p.dz * 2.0, bz = c.z + p.dx * 2.0;
+        const by = this.heightAt(bx, bz);
+        if (by > 0) whs.push([bx, by - 0.05, bz, rot, 1.35, 1.35, 1.35, 0, 0.6, 0.5, 0.4, 0]);
+      }
+    }
+    this._uploadInstances(this.meshes.pier, new Float32Array(piers.flat()));
+    this._uploadInstances(this.meshes.warehouse, new Float32Array(whs.flat()));
+  }
+
+  _buildCityInstances() {
+    const w = this.world;
+    if (!w) return;
+    const epoch = this.epoch;
+    const rng = this._rngFactory(4242);
+    const lists = { house: [], townhouse: [], tower: [], keep: [], modern: [], industrial: [], temple: [],
+      amphitheater: [], column: [], cathedral: [], wall: [], factory: [], skyscraper: [] };
+    this.monumentCounts = { antiquity: 0, medieval: 0, industrial: 0, modern: 0 };
+    const epochScale = { antiquity: 0.85, medieval: 1.0, industrial: 1.12, modern: 1.25 }[epoch] || 1.0;
+
+    for (const c of w.cities || []) {
+      const popScale = Math.max(200, c.population || 600);
+      const dens = QUALITY_PRESETS[this.quality].cityDensity;
+      const count = Math.max(2, Math.round(clamp(4 + Math.sqrt(popScale) / 9 + (c.level || 1) * 2.5, 5, 28) * dens));
+      const radius = 1.4 + Math.sqrt(count) * 0.55;
+      const baseRot = rng() * Math.PI;
+      const realm = w.realms[c.realm];
+      const realmCol = realm ? rgbArrToFloat(realm.color) : [0.7, 0.7, 0.7];
+      const placed = [];
+      const cy = Math.max(0.1, this.heightAt(c.x, c.z));
+      const center = epoch === "antiquity" ? "temple" : epoch === "modern" ? "modern" : epoch === "industrial" ? "industrial" : (c.capital ? "keep" : "tower");
+      const cs = (c.capital ? 1.35 : 0.95) * epochScale;
+      lists[center].push([c.x, cy - 0.05, c.z, baseRot, cs, cs * (epoch === "modern" ? 1.4 : 1), cs, 0, realmCol[0], realmCol[1], realmCol[2], 0]);
+      placed.push([c.x, c.z, 1.3]);
+
+      if (c.capital && epoch !== "modern") {
+        for (let k = 0; k < 2; k++) {
+          const a = baseRot + k * Math.PI + 0.6;
+          const x = c.x + Math.cos(a) * 2.0, z = c.z + Math.sin(a) * 2.0;
+          const y = this.heightAt(x, z);
+          if (y > 0.1) {
+            lists.tower.push([x, y - 0.05, z, baseRot, cs * 0.75, cs * 0.85, cs * 0.75, 0, realmCol[0], realmCol[1], realmCol[2], 0]);
+            placed.push([x, z, 0.85]);
+          }
+        }
+      }
+
+      let tries = 0;
+      while (placed.length < count + 1 && tries < 220) {
+        tries++;
+        const a = rng() * Math.PI * 2;
+        const r = Math.sqrt(rng()) * radius;
+        const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+        const y = this.heightAt(x, z);
+        if (y < 0.12) continue;
+        const size = (0.75 + rng() * 0.35) * epochScale;
+        if (placed.some((p) => Math.hypot(p[0] - x, p[1] - z) < (p[2] + size) * 0.68)) continue;
+        placed.push([x, z, size]);
+        let kind = "house";
+        const rr = rng();
+        if (epoch === "modern") kind = rr < 0.45 ? "modern" : rr < 0.8 ? "townhouse" : "house";
+        else if (epoch === "industrial") kind = rr < 0.25 ? "industrial" : rr < 0.65 ? "townhouse" : "house";
+        else if (epoch === "medieval") kind = rr < 0.35 ? "townhouse" : "house";
+        else kind = rr < 0.18 ? "townhouse" : "house";
+        const rot = baseRot + (rng() - 0.5) * 0.8 + (rng() < 0.5 ? 0 : Math.PI / 2);
+        lists[kind].push([x, y - 0.05, z, rot, size, size * (0.9 + rng() * 0.3), size, 0, rng(), rng(), 0.5, 0]);
+      }
+      if (this.monumentsEnabled) this._placeMonuments(c, epoch, lists, placed, radius, baseRot, rng, cs, realmCol);
+    }
+
+    for (const k of Object.keys(lists)) this._uploadInstances(this.meshes[k], new Float32Array(lists[k].flat()));
+    this._epochBuilt = epoch;
+    this._cityCountBuilt = (w.cities || []).length;
+  }
+
+  // Phase 3: epochenspezifische Monumente, skaliert mit Bevoelkerung/Stufe und Hauptstadt-Status
+  _placeMonuments(c, epoch, lists, placed, radius, baseRot, rng, cs, realmCol) {
+    const monQ = QUALITY_PHASE3[this.quality].monuments;
+    const pop = Math.max(200, c.population || 600);
+    const big = c.capital ? 1.25 : 1.0;
+    const grow = clamp(0.8 + Math.sqrt(pop) / 420 + (c.level || 1) * 0.06, 0.85, 1.6) * big;
+    const spot = (dist, ang, minY = 0.12) => {
+      for (let k = 0; k < 10; k++) {
+        const a = ang + k * 0.63;
+        const x = c.x + Math.cos(a) * dist, z = c.z + Math.sin(a) * dist;
+        if (this.heightAt(x, z) > minY) return [x, z, a];
+      }
+      return null;
+    };
+    const put = (kind, x, z, rot, sx, sy, sz, col = realmCol) => {
+      const y = this.heightAt(x, z);
+      if (y < 0.08) return false;
+      lists[kind].push([x, y - 0.05, z, rot, sx, sy, sz, 0, col[0], col[1], col[2], 0]);
+      this.monumentCounts[epoch] = (this.monumentCounts[epoch] || 0) + 1;
+      return true;
+    };
+    const count = (n) => Math.max(1, Math.round(n * monQ));
+    if (epoch === "antiquity") {
+      const s = spot(radius * 0.95 + 1.2, baseRot + 2.2);
+      if (s && (c.capital || pop > 6000)) put("amphitheater", s[0], s[1], s[2], 1.5 * grow, 1.3 * grow, 1.5 * grow);
+      const ncol = count(c.capital ? 6 : 3);
+      for (let k = 0; k < ncol; k++) {
+        const a = baseRot + 0.4 + (k - (ncol - 1) / 2) * 0.32;
+        const x = c.x + Math.cos(a) * 2.3, z = c.z + Math.sin(a) * 2.3;
+        put("column", x, z, 0, 1.1 * grow, 1.15 * grow, 1.1 * grow);
+      }
+    } else if (epoch === "medieval") {
+      const s = spot(radius * 0.8 + 1.0, baseRot - 1.9);
+      if (s) put("cathedral", s[0], s[1], s[2] + Math.PI / 2, 1.25 * grow, 1.3 * grow, 1.25 * grow);
+      // Stadtmauer als Ring aus Mauerstuecken mit Tuermen
+      const R = radius + 1.3;
+      const nseg = count(c.capital ? 16 : 11);
+      const segLen = (2 * Math.PI * R) / nseg;
+      for (let k = 0; k < nseg; k++) {
+        const a = baseRot + (k + 0.5) / nseg * Math.PI * 2;
+        const x = c.x + Math.cos(a) * R, z = c.z + Math.sin(a) * R;
+        if (this.heightAt(x, z) < 0.15) continue;
+        put("wall", x, z, -a - Math.PI / 2, segLen * 1.04, 1.0 * big, 1.0 * big);
+        if (k % 3 === 0) put("tower", x, z, a, 0.55 * big, 0.62 * big, 0.55 * big);
+      }
+    } else if (epoch === "industrial") {
+      const nf = count(c.capital ? 3 : (pop > 5000 ? 2 : 1));
+      for (let k = 0; k < nf; k++) {
+        const s = spot(radius * 0.9 + 1.4, baseRot + 1.2 + k * 2.1);
+        if (s) put("factory", s[0], s[1], s[2] + Math.PI / 2, 1.25 * grow, 1.2 * grow, 1.25 * grow, [0.5, 0.5, 0.5]);
+      }
+      const s2 = spot(radius * 0.7 + 1.0, baseRot + 3.6);
+      if (s2) put("factory", s2[0], s2[1], s2[2] + Math.PI / 2, 0.95 * grow, 0.8 * grow, 1.1 * grow, [0.5, 0.45, 0.4]); // Lagerhalle mit Sheddach
+    } else if (epoch === "modern") {
+      const nt = count(c.capital ? 5 : (pop > 5000 ? 3 : 2));
+      for (let k = 0; k < nt; k++) {
+        const a = baseRot + k * 2.4;
+        const d = 1.6 + (k % 2) * 0.9;
+        const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+        const hh = (0.8 + rng() * 0.5) * grow * (k === 0 && c.capital ? 1.35 : 1.0);
+        put("skyscraper", x, z, baseRot, 1.0 * grow, hh, 1.0 * grow, [rng(), rng(), 0.5]);
+      }
+    }
+  }
+
+  _updateActors() {
+    const w = this.world;
+    if (!w) return;
+    const t = this.time;
+    const realmCol = (r) => {
+      const rm = w.realms[r];
+      return rm ? rgbArrToFloat(rm.color) : [0.8, 0.8, 0.8];
+    };
+    const pingpong = (u) => { const f = u - Math.floor(u / 2) * 2; return f <= 1 ? [f, 1] : [2 - f, -1]; };
+
+    // Schiffe (Flotten + aktive Seehandels-Schiffe)
+    const ships = [], wakes = [];
+    for (let k = 0; k < (w.ships || []).length; k++) {
+      const s = w.ships[k];
+      let px, pz, tx, tz;
+      if (s.route >= 0 && this.seaLines[s.route]) {
+        const pl = this.seaLines[s.route];
+        const r = pingpong(s.offset * 2 + s.speed * t * 2);
+        const p = samplePolyline(pl, r[0] * pl.length);
+        px = p.x; pz = p.z; tx = p.tx * r[1]; tz = p.tz * r[1];
+      } else {
+        // Flotte patrouilliert vor der Küste
+        const ang = t * 0.45 + s.offset * 6.28;
+        const rad = 2.2;
+        px = s.x + Math.cos(ang) * rad;
+        pz = s.z + Math.sin(ang) * rad;
+        tx = -Math.sin(ang);
+        tz = Math.cos(ang);
+      }
+      const heading = Math.atan2(tx, tz);
+      const bob = Math.sin(this.animTime * 1.8 + k) * 0.05;
+      const sc = s.kind === "warship" ? 1.35 : 1.05;
+      const col = realmCol(s.realm);
+      ships.push([px, 0.03 + bob, pz, heading, sc, sc, sc, 0, col[0], col[1], col[2], 0]);
+      wakes.push({ x: px, z: pz, tx, tz, sc });
+    }
+    this._uploadInstances(this.meshes.ship, new Float32Array(ships.flat()));
+
+    // Kielwasser
+    const wv = [];
+    for (const wk of wakes) {
+      const len = 4.8 * wk.sc * QUALITY_PRESETS[this.quality].wakeScale * (1.0 + 0.08 * Math.sin(this.animTime * 2.3 + wk.x));
+      wk.phase = wk.x * 0.37 + wk.z * 0.11;
+      const rows = [];
+      for (let q = 0; q <= 6; q++) {
+        const f = q / 6;
+        const bx = wk.x - wk.tx * (0.7 + f * len), bz = wk.z - wk.tz * (0.7 + f * len);
+        const nx = -wk.tz, nz = wk.tx;
+        const hw = 0.22 + f * 1.15;
+        rows.push([bx + nx * hw, 0.06, bz + nz * hw, -1, f, wk.phase, bx - nx * hw, 0.06, bz - nz * hw, 1, f, wk.phase]);
+      }
+      for (let q = 0; q < 6; q++) {
+        const a = rows[q], b = rows[q + 1];
+        wv.push(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+        wv.push(a[6], a[7], a[8], a[9], a[10], a[11], b[6], b[7], b[8], b[9], b[10], b[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+      }
+    }
+    const gl = this.gl;
+    if (!this.ribbons.wakes || !this.ribbons.wakes.vao) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = gl.createBuffer();
+      this.resources.push({ type: "buffer", obj: buf });
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      this.ribbons.wakes = { vao, buf, count: 0, cap: 0 };
+    }
+    const arr = new Float32Array(wv);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.ribbons.wakes.buf);
+    if (arr.length > this.ribbons.wakes.cap) {
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+      this.ribbons.wakes.cap = arr.length;
+    } else if (arr.length > 0) {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr);
+    }
+    this.ribbons.wakes.count = arr.length / 6;
+
+    // Karawanen auf Landhandelsrouten
+    const carts = [];
+    for (let k = 0; k < (w.caravans || []).length; k++) {
+      const cv = w.caravans[k];
+      const pl = this.landTradeLines[cv.road] || this.roadLines[cv.road];
+      if (!pl) continue;
+      const r = pingpong(cv.offset * 2 + cv.speed * t * 2);
+      const p = samplePolyline(pl, r[0] * pl.length);
+      const heading = Math.atan2(p.tx * r[1], p.tz * r[1]);
+      const y = Math.max(this.heightAt(p.x, p.z), 0) + 0.06;
+      const bob = Math.abs(Math.sin(this.animTime * 6 + k)) * 0.03;
+      carts.push([p.x, y + bob, p.z, heading, 0.95, 0.95, 0.95, 0, 0.5, 0.5, 0.5, 0]);
+    }
+    this._uploadInstances(this.meshes.cart, new Float32Array(carts.flat()));
+
+    // Armeen (reale WASM-Armeen mit Soldaten-Formation + Banner)
+    const soldiers = [], banners = [];
+    const bases = [];
+    const armyDetail = QUALITY_PRESETS[this.quality].armyDetail;
+    for (let k = 0; k < (w.armies || []).length; k++) {
+      const ar = w.armies[k];
+      const col = realmCol(ar.realm);
+      let px = ar.x, pz = ar.z, tx = 0, tz = 1;
+      if (px === undefined && ar.road !== undefined && this.roadLines[ar.road]) {
+        // Demo-Welt: Armee marschiert entlang einer Strasse (Phase-1-Format)
+        const pl = this.roadLines[ar.road];
+        const r = pingpong((ar.offset || 0) * 2 + (ar.speed || 0.005) * t * 2);
+        const p = samplePolyline(pl, r[0] * pl.length);
+        px = p.x; pz = p.z; tx = p.tx * r[1]; tz = p.tz * r[1];
+      }
+      if (px === undefined) continue;
+      if (ar.targetX !== undefined && (Math.hypot(ar.targetX - ar.x, ar.targetZ - ar.z) > 1.0)) {
+        const dx = ar.targetX - ar.x, dz = ar.targetZ - ar.z;
+        const l = Math.hypot(dx, dz) || 1;
+        tx = dx / l; tz = dz / l;
+        const step = (Math.sin(this.animTime * 0.8 + k) * 0.5 + 0.5) * Math.min(2.0, l * 0.25);
+        px += tx * step; pz += tz * step;
+      }
+      const nx = -tz, nz = tx;
+      const heading = Math.atan2(tx, tz);
+      const count = Math.max(2, Math.round(clamp(3 + (ar.strength || (ar.size ? ar.size * 120 : 200)) / 90, 3, 9) * armyDetail));
+      const rows = Math.ceil(count / 3);
+      let idx = 0;
+      for (let rr = 0; rr < rows; rr++) {
+        for (let cc = 0; cc < 3 && idx < count; cc++, idx++) {
+          const back = rr * 0.55, side = (cc - 1) * 0.52;
+          const x = px - tx * back + nx * side, z = pz - tz * back + nz * side;
+          const y = Math.max(this.heightAt(x, z), 0) + 0.05;
+          const march = Math.abs(Math.sin(this.animTime * 6 + idx + k)) * 0.035;
+          soldiers.push([x, y + march, z, heading, 1.45, 1.45, 1.45, 0, col[0], col[1], col[2], 0]);
+        }
+      }
+      const bx = px - tx * 0.2 + nx * 0.85, bz = pz - tz * 0.2 + nz * 0.85;
+      const bob = Math.sin(this.animTime * 2.4 + k * 1.3) * 0.06;
+      const bs = 1.55 * clamp(this.camera.dist / 150, 1.0, 2.3);
+      banners.push([bx, Math.max(this.heightAt(bx, bz), 0) + 0.05 + bob, bz, heading + Math.sin(this.animTime * 1.1 + k) * 0.12, bs, bs * 1.12, bs, 0, col[0], col[1], col[2], 0]);
+      bases.push({ x: px - tx * 0.4, z: pz - tz * 0.4, col, k });
+    }
+    this._buildArmyBases(bases);
+    this._uploadInstances(this.meshes.soldier, new Float32Array(soldiers.flat()));
+    this._uploadInstances(this.meshes.banner, new Float32Array(banners.flat()));
+    this.actorPositions = { ships: wakes.length, carts: carts.length, soldiers: soldiers.length, armies: banners.length };
+  }
+
+  // Phase 2: flache Formationsscheiben unter den Armee-Bannern (Ribbon-Modus 4, pro Scheibe eigene Farbe via Textur nicht möglich -> Farbe im Vertex z)
+  _buildArmyBases(bases) {
+    const gl = this.gl;
+    const v = [];
+    const seg = 20;
+    for (const b of bases) {
+      const R = 1.9;
+      const y0 = Math.max(this.heightAt(b.x, b.z), 0);
+      for (let i = 0; i < seg; i++) {
+        const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+        const p0 = [b.x + Math.cos(a0) * R, b.z + Math.sin(a0) * R], p1 = [b.x + Math.cos(a1) * R, b.z + Math.sin(a1) * R];
+        const yA = Math.max(this.heightAt(p0[0], p0[1]), 0) + 0.12, yB = Math.max(this.heightAt(p1[0], p1[1]), 0) + 0.12;
+        v.push(b.x, y0 + 0.12, b.z, 0, 0, b.k, p0[0], yA, p0[1], 1, 0, b.k, p1[0], yB, p1[1], 1, 0, b.k);
+      }
+    }
+    if (!this.ribbons.armyBase || !this.ribbons.armyBase.vao) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = gl.createBuffer();
+      this.resources.push({ type: "buffer", obj: buf });
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      this.ribbons.armyBase = { vao, buf, count: 0, cap: 0 };
+    }
+    const arr = new Float32Array(v);
+    const rb = this.ribbons.armyBase;
+    gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+    if (arr.length > rb.cap) { gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW); rb.cap = arr.length; }
+    else if (arr.length > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr);
+    rb.count = arr.length / 6;
+    this.armyBaseColors = bases.map((b) => b.col);
+  }
+
+  // ------------------------------------------------ API
+  // ------------------------------------------------ Phase 2 API
+  /** Simulationsframe: time, tick (Jahreszeit = tick % 4), epoch, provinces{...}, crises, season, weather. */
+  updateFrame(frame = {}) {
+    this.frame = frame;
+    if (frame.time !== undefined) this.time = frame.time;
+    if (frame.epoch !== undefined && frame.epoch !== this.epoch && EPOCHS[frame.epoch]) this.setEpoch(frame.epoch);
+    if (frame.tick !== undefined && isFinite(frame.tick)) {
+      this.tick = frame.tick;
+      this.seasonAuto = ((Math.floor(frame.tick) % 4) + 4) % 4;
+    }
+    if (frame.season !== undefined) this.setSeason(frame.season);
+    if (frame.crises !== undefined) this.setProvinceCrises(frame.crises);
+    if (frame.provinces && this.world) {
+      const fp = frame.provinces;
+      const P = this.world.provinces;
+      for (let i = 0; i < P.length; i++) {
+        if (fp.gdp && fp.gdp[i] !== undefined) P[i].gdp = fp.gdp[i];
+        if (fp.population && fp.population[i] !== undefined) P[i].population = fp.population[i];
+        if (fp.unrest && fp.unrest[i] !== undefined) P[i].unrest = fp.unrest[i];
+      }
+      if (fp.crisis && this.crisisOverride === null) this.setProvinceCrises(fp.crisis, true);
+      this._updateProvData();
+    }
+    if (frame.weather) this.weather = frame.weather;
+    // Phase 3
+    if (frame.snowline !== undefined) this.setSnowline(frame.snowline);
+    if (frame.clouds !== undefined) this.setClouds(frame.clouds);
+    if (frame.sieges !== undefined || frame.navalBattles !== undefined || frame.battles !== undefined) {
+      const b = frame.battles && typeof frame.battles === "object" && !Array.isArray(frame.battles) ? frame.battles : {};
+      this.setBattles({ sieges: frame.sieges ?? b.sieges, navalBattles: frame.navalBattles ?? b.navalBattles ?? b.naval });
+    }
+    // Phase 4
+    if (frame.tradeFlows !== undefined) this.setTradeFlows(frame.tradeFlows, frame.tradeFlowOptions ?? (frame.highlightNationId !== undefined ? { highlightNationId: frame.highlightNationId } : undefined));
+    if (frame.showTradeFlows !== undefined) this.setShowTradeFlows(frame.showTradeFlows);
+    if (frame.lightingMood !== undefined) this.setLightingMood(frame.lightingMood);
+    return this;
+  }
+
+  // ------------------------------------------------ Phase 3 API
+  /** Schneegrenze: height01 in 0..1 (linear auf 0..20 Hoeheneinheiten), null = saisonale Automatik (Winter 0.55). */
+  setSnowline(height01) {
+    if (height01 === null || height01 === undefined || height01 === "auto") this.snowlineOverride = null;
+    else if (isFinite(+height01)) this.snowlineOverride = clamp(+height01, 0, 1);
+    return this;
+  }
+  _seasonWeights() {
+    const sv = this.seasonValue;
+    return [0, 1, 2, 3].map((k) => { let d = Math.abs(((sv - k + 2) % 4 + 4) % 4 - 2); return smooth(1.0, 0.0, d); });
+  }
+  _autoSnowline01() {
+    const w = this._seasonWeights();
+    const sum = w.reduce((a, b) => a + b, 0) || 1;
+    return w.reduce((a, b, k) => a + b * SNOWLINE_SEASON[k], 0) / sum;
+  }
+  _winterWeight() { return this._seasonWeights()[3]; }
+  getSnowline() {
+    const auto = this._autoSnowline01();
+    const v = this.snowlineOverride ?? auto;
+    return { height01: v, height: v * SNOW_REF, mode: this.snowlineOverride === null ? "auto" : "manual", autoHeight01: auto, winter: this._winterWeight() };
+  }
+
+  setClouds(enabled) { this.cloudsEnabled = !!enabled; return this; }
+  /** true nur wenn eingeschaltet UND Qualitaet nicht 'low'. */
+  getClouds() { return this.cloudsEnabled && QUALITY_PHASE3[this.quality].cloudLayer > 0; }
+  getCloudsEnabled() { return this.cloudsEnabled; }
+
+  setMonuments(enabled) { this.monumentsEnabled = !!enabled; this._epochBuilt = null; return this; }
+
+  /**
+   * Schlachten setzen. setBattles({ sieges, navalBattles }) oder setBattles(null) zum Loeschen.
+   * Belagerung: Provinz-Id, Stadt-Id-Objekt { city }, { province }, { x, z }.
+   * Seeschlacht: { x, z } (Weltkoordinaten).
+   * Optional: intensity (0..1.5), id.
+   */
+  setBattles(battles) {
+    if (battles === null) { this.sieges = []; this.navalBattles = []; return this; }
+    if (!battles || typeof battles !== "object") return this;
+    if (battles.sieges !== undefined) this.sieges = this._normSieges(battles.sieges);
+    const nb = battles.navalBattles ?? battles.naval;
+    if (nb !== undefined) this.navalBattles = this._normNaval(nb);
+    return this;
+  }
+  getBattles() { return { sieges: this.sieges.map((s) => ({ ...s })), navalBattles: this.navalBattles.map((s) => ({ ...s })), visible: this.battlesVisible }; }
+  setBattlesVisible(on) { this.battlesVisible = !!on; return this; }
+  _normSieges(list) {
+    const out = [];
+    if (!this.world || list === null || list === undefined) return out;
+    const arr = Array.isArray(list) || ArrayBuffer.isView(list) ? Array.from(list) : Object.keys(list).map((k) => ({ province: +k, intensity: list[k] }));
+    const w = this.world;
+    for (const e of arr) {
+      let x, z, province = -1, city = null;
+      if (typeof e === "number") {
+        province = e;
+      } else if (e && typeof e === "object") {
+        if (e.x !== undefined && e.z !== undefined) { x = +e.x; z = +e.z; province = e.province ?? -1; }
+        else if (e.city !== undefined) { city = w.cities[e.city]; if (city) province = city.province; }
+        else province = e.province ?? e.provId ?? e.id ?? -1;
+      }
+      if (x === undefined) {
+        if (!city && province >= 0) city = (w.cities || []).find((c) => c.province === province) || null;
+        if (city) { x = city.x; z = city.z; }
+        else if (w.provinces[province]) { const p = w.provinces[province]; x = p.centroid ? p.centroid[0] : p.cx - 127.5; z = p.centroid ? p.centroid[1] : p.cy - 127.5; }
+        else continue;
+      }
+      if (province < 0) province = this.provinceAt(x, z);
+      const inten = e && typeof e === "object" && e.intensity !== undefined ? +e.intensity : 1;
+      if (inten <= 0) continue;
+      out.push({ x, z, province, intensity: clamp(inten, 0, 1.5), id: e && typeof e === "object" ? e.id ?? null : null });
+    }
+    return out;
+  }
+  _normNaval(list) {
+    const out = [];
+    if (!list) return out;
+    for (const e of Array.from(list)) {
+      if (!e) continue;
+      const x = Array.isArray(e) ? +e[0] : +e.x, z = Array.isArray(e) ? +e[1] : +e.z;
+      if (!isFinite(x) || !isFinite(z)) continue;
+      const inten = !Array.isArray(e) && e.intensity !== undefined ? +e.intensity : 1;
+      if (inten <= 0) continue;
+      out.push({ x, z, intensity: clamp(inten, 0, 1.5), id: Array.isArray(e) ? null : e.id ?? null });
+    }
+    return out;
+  }
+
+  /** Pinsel: { active, tool: 'raise'|'lower'|'biome'|'owner', radius (Welt-Einheiten), applyEdits, strength, biome, realm } */
+  setBrushMode(opts = {}) {
+    if (typeof opts === "boolean") opts = { active: opts };
+    const b = this.brush;
+    if (opts.active !== undefined) b.active = !!opts.active;
+    if (opts.tool !== undefined && BRUSH_TOOLS.includes(opts.tool)) b.tool = opts.tool;
+    if (opts.radius !== undefined && isFinite(+opts.radius)) b.radius = clamp(+opts.radius, 0.5, 60);
+    if (opts.applyEdits !== undefined) b.applyEdits = !!opts.applyEdits;
+    if (opts.strength !== undefined && isFinite(+opts.strength)) b.strength = clamp(+opts.strength, 0.01, 3);
+    if (opts.biome !== undefined) b.biome = opts.biome;
+    if (opts.realm !== undefined) b.realm = opts.realm;
+    if (!b.active) { this._brushStroke = null; this.brushHit = null; }
+    if (this.canvas) this.canvas.style.cursor = b.active ? "crosshair" : "grab";
+    return this;
+  }
+  getBrushMode() { return { ...this.brush, hover: this.brushHit ? { ...this.brushHit } : null, strokes: this.brushStrokeCount }; }
+  /** Callback registrieren; Rueckgabe = Abmeldefunktion. Alternativ engine.onBrushStroke setzen. */
+  onBrushStrokeEvent(cb) {
+    if (typeof cb !== "function") return () => {};
+    this._brushListeners.push(cb);
+    return () => { this._brushListeners = this._brushListeners.filter((f) => f !== cb); };
+  }
+
+  _brushInfo(sx, sy, phase, extra = {}) {
+    const hit = this.pick(sx, sy);
+    if (!hit) return null;
+    const i = Math.round(hit.x + 127.5), j = Math.round(hit.z + 127.5);
+    const cell = [clamp(i, 0, N - 1), clamp(j, 0, N - 1)];
+    const r = this.brush.radius;
+    const provs = new Set();
+    const ids = this.world.provinceIds;
+    const rc = Math.ceil(r);
+    for (let dj = -rc; dj <= rc; dj++) for (let di = -rc; di <= rc; di++) {
+      if (di * di + dj * dj > r * r) continue;
+      const ci = cell[0] + di, cj = cell[1] + dj;
+      if (ci < 0 || cj < 0 || ci >= N || cj >= N) continue;
+      const p = ids[cj * N + ci];
+      if (p !== 0xffff && p < this.world.provinces.length) provs.add(p);
+    }
+    return {
+      phase, tool: this.brush.tool, radius: r,
+      worldPos: { x: hit.x, y: hit.y, z: hit.z }, x: hit.x, y: hit.y, z: hit.z,
+      cell, cellIndex: cell[1] * N + cell[0], heightmapCell: { i: cell[0], j: cell[1], index: cell[1] * N + cell[0] },
+      provinceId: hit.province, provinceIds: Array.from(provs).sort((a, b) => a - b),
+      surface: hit.surface, screen: { x: sx, y: sy }, strokeId: this._brushStrokeId, applied: false,
+      ...extra,
+    };
+  }
+
+  _emitBrush(info) {
+    if (!info) return;
+    if (this.brush.applyEdits) info.applied = this.applyBrushStroke(info);
+    this.brushStrokeCount++;
+    this.lastBrushStroke = info;
+    if (this.onBrushStroke) { try { this.onBrushStroke(info); } catch (e) { console.error("onBrushStroke:", e); } }
+    for (const cb of this._brushListeners) { try { cb(info); } catch (e) { console.error("onBrushStroke:", e); } }
+  }
+
+  /**
+   * Terrain-/Provinz-Mutation fuer einen Pinselstrich (wird bei applyEdits automatisch aufgerufen).
+   * raise/lower: Heightmap; biome: 'forest'|'grass'|'dry' oder Feuchte 0..1; owner: Realm-Id (Standard: Realm der gewaehlten Provinz).
+   * Aktualisiert die GPU-Texturen per Teil-Upload. Liefert true, wenn etwas geaendert wurde.
+   */
+  applyBrushStroke(stroke, opts = {}) {
+    const w = this.world;
+    if (!w || !stroke) return false;
+    const tool = opts.tool ?? stroke.tool;
+    const r = opts.radius ?? stroke.radius ?? this.brush.radius;
+    const cx = stroke.worldPos ? stroke.worldPos.x : stroke.x, cz = stroke.worldPos ? stroke.worldPos.z : stroke.z;
+    const ci = Math.round(cx + 127.5), cj = Math.round(cz + 127.5);
+    const rc = Math.ceil(r);
+    const i0 = clamp(ci - rc - 1, 0, N - 1), i1 = clamp(ci + rc + 1, 0, N - 1);
+    const j0 = clamp(cj - rc - 1, 0, N - 1), j1 = clamp(cj + rc + 1, 0, N - 1);
+    const strength = opts.strength ?? this.brush.strength;
+    let changed = false;
+    const gl = this.gl;
+    if (tool === "raise" || tool === "lower") {
+      const h = w.heightmap, sgn = tool === "raise" ? 1 : -1;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i - (cx + 127.5), j - (cz + 127.5));
+        if (d > r) continue;
+        const f = 0.5 + 0.5 * Math.cos(Math.PI * d / r);
+        const k = j * N + i;
+        h[k] = clamp(h[k] + sgn * strength * f, -14, 24);
+        changed = true;
+      }
+      if (changed) this._uploadRegion("height", w.heightmap, i0, j0, i1, j1, gl.R32F, gl.RED, gl.FLOAT);
+    } else if (tool === "biome") {
+      const m = w.moisture;
+      let target = opts.biome ?? this.brush.biome ?? 0.85;
+      if (typeof target === "string") target = { forest: 0.9, wald: 0.9, grass: 0.45, grassland: 0.45, dry: 0.12 }[target] ?? 0.85;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i - (cx + 127.5), j - (cz + 127.5));
+        if (d > r || h_isSea(w, j * N + i)) continue;
+        const f = 0.5 + 0.5 * Math.cos(Math.PI * d / r);
+        const k = j * N + i;
+        m[k] = m[k] + (target - m[k]) * Math.min(1, f * 0.9);
+        changed = true;
+      }
+      if (changed) {
+        const u8 = new Uint8Array(N * N);
+        for (let k = 0; k < N * N; k++) u8[k] = Math.round(clamp(m[k], 0, 1) * 255);
+        this._uploadRegion("moist", u8, i0, j0, i1, j1, gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1);
+      }
+    } else if (tool === "owner") {
+      let realm = opts.realm ?? this.brush.realm;
+      if (realm === null || realm === undefined) realm = this.selProv >= 0 && w.provinces[this.selProv] ? w.provinces[this.selProv].realm : null;
+      if (realm === null || realm === undefined || !w.realms[realm]) return false;
+      for (const p of stroke.provinceIds || []) {
+        if (w.provinces[p] && w.provinces[p].realm !== realm) { w.provinces[p].realm = realm; changed = true; }
+      }
+      if (changed) this._updateProvData();
+    }
+    return changed;
+  }
+
+  _uploadRegion(key, data, i0, j0, i1, j1, internal, format, type, align = 4) {
+    const gl = this.gl;
+    const wdt = i1 - i0 + 1, hgt = j1 - j0 + 1;
+    const bytes = type === gl.FLOAT ? 4 : type === gl.UNSIGNED_SHORT ? 2 : 1;
+    const sub = new data.constructor(wdt * hgt);
+    for (let j = 0; j < hgt; j++) for (let i = 0; i < wdt; i++) sub[j * wdt + i] = data[(j0 + j) * N + i0 + i];
+    gl.bindTexture(gl.TEXTURE_2D, this.tex[key]);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, align);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, i0, j0, wdt, hgt, format, type, sub);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  }
+
+  // Effekt-Sprites (Belagerung / Seeschlacht)
+  _initFxBuffers() {
+    const gl = this.gl;
+    this.fxVAO = gl.createVertexArray();
+    gl.bindVertexArray(this.fxVAO);
+    this._buffer(gl.ARRAY_BUFFER, new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1]));
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.fxInst = gl.createBuffer();
+    this.resources.push({ type: "buffer", obj: this.fxInst });
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fxInst);
+    gl.bufferData(gl.ARRAY_BUFFER, this._fxData.byteLength, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 2; k++) {
+      gl.enableVertexAttribArray(1 + k);
+      gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, 32, k * 16);
+      gl.vertexAttribDivisor(1 + k, 1);
+    }
+    gl.bindVertexArray(null);
+    this.fxCap = this._fxData.length / 8;
+  }
+  _fxPush(x, y, z, size, type, age, seed, alpha) {
+    if (this._fxN >= this.fxCap) return;
+    const d = this._fxData, o = this._fxN * 8;
+    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = size;
+    d[o + 4] = type; d[o + 5] = age; d[o + 6] = seed; d[o + 7] = alpha;
+    this._fxN++;
+  }
+  _buildFx() {
+    this._fxN = 0;
+    if (!this.battlesVisible) return;
+    const t = this.animTime;
+    const pq = QUALITY_PHASE3[this.quality].fxParticles;
+    const nS = Math.max(3, Math.round(9 * pq)), nF = Math.max(2, Math.round(5 * pq));
+    this.sieges.forEach((sg, si) => {
+      const gy = Math.max(0.1, this.heightAt(sg.x, sg.z));
+      for (let k = 0; k < nS; k++) {
+        const seed = si * 3.1 + k * 0.77;
+        const age = (t * 0.32 + k / nS + si * 0.37) % 1;
+        const a = seed * 2.4 + t * 0.15;
+        const rr = 0.6 + (k % 3) * 0.7;
+        const drift = age * 1.6;
+        this._fxPush(sg.x + Math.cos(a) * rr + drift * 0.6, gy + 0.6 + age * 7.5, sg.z + Math.sin(a) * rr + drift * 0.3, 2.2 + age * 1.5, 0, age, seed, sg.intensity);
+      }
+      for (let k = 0; k < nF; k++) {
+        const seed = si * 1.7 + k * 1.31;
+        const age = (t * 0.9 + k / nF) % 1;
+        const a = seed * 3.3;
+        const rr = 0.4 + (k % 3) * 0.8;
+        this._fxPush(sg.x + Math.cos(a) * rr, gy + 0.2 + age * 2.2, sg.z + Math.sin(a) * rr, 1.6, 1, age, seed, sg.intensity);
+      }
+    });
+    this.navalBattles.forEach((nb, bi) => {
+      const nP = Math.max(3, Math.round(7 * pq));
+      for (let k = 0; k < nP; k++) {
+        const seed = bi * 2.3 + k * 0.91;
+        const age = (t * 0.7 + k / nP) % 1;
+        const a = seed * 2.9;
+        const rr = 1.0 + (k % 3) * 1.1;
+        // Gischt
+        this._fxPush(nb.x + Math.cos(a) * rr, 0.0, nb.z + Math.sin(a) * rr, 1.4 + age * 2.2, 3, age, seed, nb.intensity);
+        // Muendungsfeuer
+        const fa = (t * 1.3 + k / nP + seed) % 1;
+        if (fa < 0.35) this._fxPush(nb.x + Math.cos(a + 1.3) * (rr + 1.2), 0.5, nb.z + Math.sin(a + 1.3) * (rr + 1.2), 2.0, 2, fa / 0.35, seed, nb.intensity);
+      }
+      for (let k = 0; k < nS; k++) {
+        const seed = bi * 4.1 + k * 0.63;
+        const age = (t * 0.28 + k / nS) % 1;
+        const a = seed * 2.1;
+        this._fxPush(nb.x + Math.cos(a) * 1.5 + age * 2.2, 0.4 + age * 6.5, nb.z + Math.sin(a) * 1.5, 2.0 + age * 1.6, 0, age, seed, nb.intensity * 0.9);
+      }
+    });
+  }
+
+  /** Krisen pro Provinz: Array/TypedArray (0/1/2 oder 'famine'/'plague'), Map oder Objekt {provId: wert}, oder Liste [{province|id, type|crisis}]. null = zurück auf Provinzdaten. */
+  setProvinceCrises(crises, keepIfEmpty = false) {
+    if (!this.world) return this;
+    if (crises === null) { this.crisisOverride = null; this._updateProvData(); return this; }
+    const n = this.world.provinces.length;
+    const out = new Uint8Array(n);
+    if (Array.isArray(crises) || ArrayBuffer.isView(crises)) {
+      for (let i = 0; i < crises.length; i++) {
+        const e = crises[i];
+        if (e && typeof e === "object") {
+          const id = e.province ?? e.provId ?? e.id;
+          if (id >= 0 && id < n) out[id] = crisisCode(e.type ?? e.crisis ?? 1);
+        } else if (i < n) out[i] = crisisCode(e);
+      }
+    } else if (crises instanceof Map) {
+      for (const [id, v] of crises) if (id >= 0 && id < n) out[id] = crisisCode(v);
+    } else if (typeof crises === "object") {
+      for (const [id, v] of Object.entries(crises)) if (id >= 0 && id < n) out[id] = crisisCode(v);
+    }
+    this.crisisOverride = out;
+    this._updateProvData();
+    return this;
+  }
+  getProvinceCrisis(id) {
+    if (!this.world || id < 0 || !this.world.provinces[id]) return 0;
+    return this.crisisOverride && this.crisisOverride[id] !== undefined ? this.crisisOverride[id] : provinceCrisis(this.world.provinces[id]);
+  }
+  setCrisisVisible(on) { this.crisisEnabled = !!on; return this; }
+
+  /** 'auto' | 'spring' | 'summer' | 'autumn' | 'winter' | 0..3 */
+  setSeason(season) {
+    const idx = seasonIndex(season);
+    this.seasonMode = idx < 0 ? "auto" : SEASONS[idx];
+    return this;
+  }
+  getSeason() {
+    const i = this._seasonTarget();
+    return { mode: this.seasonMode, season: SEASONS[i], index: i, value: this.seasonValue, autoIndex: this.seasonAuto, tick: this.tick };
+  }
+  _seasonTarget() {
+    if (this.seasonMode !== "auto") return SEASONS.indexOf(this.seasonMode);
+    if (this.tick !== null) return this.seasonAuto;
+    return ((Math.floor(this.time / 6) % 4) + 4) % 4; // ohne Takt: 6 s pro Jahreszeit
+  }
+
+  /** Sonnenstand in Grad; null, null = Epochen-Standard. */
+  setSunAngle(azimuthDeg, elevationDeg) {
+    if (azimuthDeg === null || azimuthDeg === undefined) { this.sunOverride = null; return this; }
+    const ep = EPOCHS[this.epoch] || EPOCHS.antiquity;
+    this.sunOverride = { az: +azimuthDeg, el: clamp(elevationDeg ?? ep.sunEl, 4, 88) };
+    return this;
+  }
+  getSunAngle() {
+    const ep = EPOCHS[this.epoch] || EPOCHS.antiquity;
+    return this.sunOverride ? { ...this.sunOverride, source: "manual" } : { az: ep.sunAz, el: ep.sunEl, source: "epoch" };
+  }
+
+  setNationHighlight(enabled) { this.nationHighlight = !!enabled; return this; }
+  setTradePulses(mode) { if (["off", "subtle", "full"].includes(mode)) this.tradePulses = mode; return this; }
+
+  setQualityPreset(preset) {
+    const k = String(preset || "").toLowerCase();
+    if (!QUALITY_PRESETS[k]) return this;
+    if (k !== this.quality) {
+      this.quality = k;
+      this._epochBuilt = null;
+      this.resize();
+    }
+    return this;
+  }
+  getQualityPreset() { return this.quality; }
+
+  setCamera(state, immediate = false) {
+    if (immediate && typeof immediate === "object") {
+      const d = immediate.durationMs ?? 350;
+      if (d > 0) this.camera.animateTo(state, d); else this.camera.setState(state, true);
+      return this;
+    }
+    this.camera.anim = null;
+    this.camera.setState(state, immediate === true);
+    return this;
+  }
+
+  /** Sanfter Kamera-Fokus auf eine Provinz (kubisches Ease-out, Standard 350 ms; durationMs: 0 = sofort). */
+  focusProvince(provinceId, opts = {}) {
+    const p = this.world && this.world.provinces[provinceId];
+    if (!p) return this;
+    const city = (this.world.cities || []).find((c) => c.province === provinceId);
+    const cx = p.centroid ? p.centroid[0] : (p.cx !== undefined ? p.cx - 127.5 : 0);
+    const cz = p.centroid ? p.centroid[1] : (p.cy !== undefined ? p.cy - 127.5 : 0);
+    const tx = city ? city.x : cx, tz = city ? city.z : cz;
+    const st = { targetX: tx, targetZ: tz, distance: opts.distance ?? 42, pitch: opts.pitch ?? 42 };
+    if (opts.yaw !== undefined) st.yaw = opts.yaw;
+    const dur = opts.immediate ? 0 : (opts.durationMs ?? 350);
+    if (dur > 0) this.camera.animateTo(st, dur); else { this.camera.anim = null; this.camera.setState(st, true); }
+    if (opts.select !== false) this.selectProvince(provinceId, opts.notify ?? false);
+    return this;
+  }
+
+  describeProvince(id) {
+    if (!this.world || id === null || id === undefined || id < 0) return null;
+    const p = this.world.provinces[id];
+    if (!p) return null;
+    const cities = (this.world.cities || []).filter((c) => c.province === id);
+    const realm = this.world.realms[p.realm] || {};
+    return { ...p, realmName: realm.name, realmColor: realm.color, cityNames: cities.map((c) => c.name), isCapital: cities.some((c) => c.capital), crisisType: this.getProvinceCrisis(id) };
+  }
+
+  setOverlay(layerId) {
+    if (!OVERLAYS.includes(layerId)) return this;
+    this.overlay = layerId;
+    if (this.onOverlayChange) this.onOverlayChange(layerId);
+    return this;
+  }
+
+  setEpoch(epochId) {
+    if (!EPOCHS[epochId]) return this;
+    this.epoch = epochId;
+    this._epochBuilt = null;
+    return this;
+  }
+
+  getCamera() { return this.camera.getState(); }
+
+  /** Hover-Zustand vollständig löschen (inkl. ausstehender Hover-Abfrage), damit nach Welt-Reload kein alter Hover zurückkehrt. */
+  clearHover(notify = true) {
+    const had = this.hoverProv >= 0;
+    this.hoverProv = -1;
+    this.hoverInfo = null;
+    this._hoverPending = null;
+    if (this.canvas) this.canvas.style.cursor = "grab";
+    if (notify && had && this.onHover) this.onHover(null);
+    return this;
+  }
+
+  selectProvince(id, notify = true) {
+    if (notify && typeof notify === "object") {
+      if (notify.highlightNation !== undefined) this.nationHighlight = !!notify.highlightNation;
+      notify = notify.notify ?? true;
+    }
+    this.selProv = id === null || id === undefined ? -1 : id;
+    if (notify && this.onSelect) this.onSelect(this.selProv >= 0 ? this.selProv : null);
+  }
+
+  getStats() {
+    return {
+      ...this.stats,
+      rendererMode: "webgl2",
+      activeLayer: this.overlay,
+      overlay: this.overlay,
+      epoch: this.epoch,
+      selectedProvinceId: this.selProv >= 0 ? this.selProv : null,
+      hoveredProvinceId: this.hoverProv >= 0 ? this.hoverProv : null,
+      frameCount: this.stats.frames,
+      dpr: this.dpr,
+      width: this.canvas.width,
+      height: this.canvas.height,
+      camera: this.camera.getState(),
+      actors: this.actorPositions,
+      quality: this.quality,
+      qualityConfig: { ...QUALITY_PRESETS[this.quality] },
+      season: this.getSeason(),
+      sun: this.getSunAngle(),
+      nationHighlight: this.nationHighlight,
+      selectedRealmId: this._selRealm(),
+      crisisProvinces: this.world ? this.world.provinces.map((_, i) => this.getProvinceCrisis(i)).filter((c) => c > 0).length : 0,
+      cameraAnimating: !!this.camera.anim,
+      snowline: this.getSnowline(),
+      clouds: this.getClouds(),
+      cloudsEnabled: this.cloudsEnabled,
+      battles: { sieges: this.sieges.length, navalBattles: this.navalBattles.length, particles: this._fxN },
+      monuments: this.monumentCounts ? { ...this.monumentCounts } : null,
+      brush: { active: this.brush.active, tool: this.brush.tool, radius: this.brush.radius, applyEdits: this.brush.applyEdits, strokes: this.brushStrokeCount },
+    };
+  }
+
+  _selRealm() {
+    if (!this.world || this.selProv < 0 || !this.world.provinces[this.selProv]) return -1;
+    return this.world.provinces[this.selProv].realm ?? -1;
+  }
+
+  pick(sx, sy) {
+    if (!this.world || !this.cssW || !this.cssH) return null;
+    const nx = (sx / this.cssW) * 2 - 1;
+    const ny = 1 - (sy / this.cssH) * 2;
+    const ray = this.camera.rayFromNdc(nx, ny);
+    let hit = raymarchHeight(ray, (x, z) => this.heightAt(x, z), { maxH: 40 * VSCALE, step: 0.5 });
+    const sea = rayPlane(ray, SEA_Y);
+    let kind = "terrain";
+    if (sea && (!hit || sea.t < hit.t)) { hit = sea; kind = "sea"; }
+    if (!hit) return null;
+
+    let entity = null;
+    const scale = clamp(260 / this.camera.dist, 0.6, 3.0);
+    for (const c of this.world.cities || []) {
+      const sp = projectPoint(this.camera.viewProj, [c.x, this.heightAt(c.x, c.z) + 1.5, c.z]);
+      if (!sp) continue;
+      const px = (sp[0] * 0.5 + 0.5) * this.cssW, py = (1 - (sp[1] * 0.5 + 0.5)) * this.cssH;
+      const d = Math.hypot(px - sx, py - sy);
+      if (d < 12 * scale && (!entity || d < entity.d)) entity = { type: "city", ref: c, d };
+    }
+
+    const prov = this.provinceAt(hit.x, hit.z);
+    const province = entity ? entity.ref.province : prov;
+    return { x: hit.x, y: hit.y, z: hit.z, surface: kind, province, city: entity ? entity.ref : null };
+  }
+
+  project(x, y, z) {
+    const sp = projectPoint(this.camera.viewProj, [x, y, z]);
+    if (!sp) return null;
+    return [(sp[0] * 0.5 + 0.5) * this.cssW, (1 - (sp[1] * 0.5 + 0.5)) * this.cssH, sp[2]];
+  }
+
+  // ------------------------------------------------ Eingabe (nur am Canvas)
+  _bindInput() {
+    const c = this.canvas;
+    const pos = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    c.addEventListener("contextmenu", (e) => e.preventDefault());
+    c.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.button !== 2) return;
+      this._cancelFly();
+      c.setPointerCapture(e.pointerId);
+      const [x, y] = pos(e);
+      // Phase 3: Pinselmodus faengt die linke Taste ab (ohne Shift); Rechtsklick/Shift bleiben Kamera
+      if (this.brush.active && e.button === 0 && !e.shiftKey) {
+        this._brushStrokeId++;
+        this._brushStroke = { id: e.pointerId, x, y, lastX: x, lastY: y };
+        try { c.setPointerCapture(e.pointerId); } catch {}
+        this._emitBrush(this._brushInfo(x, y, "start"));
+        return;
+      }
+      const mode = e.button === 2 || e.shiftKey ? "orbit" : "pan";
+      this._drag = { mode, x, y, sx: x, sy: y, moved: 0, id: e.pointerId };
+    });
+    c.addEventListener("pointermove", (e) => {
+      const [x, y] = pos(e);
+      if (this.brush.active) this._hoverPending = [x, y];
+      if (this._brushStroke && this._brushStroke.id === e.pointerId) {
+        const bs = this._brushStroke;
+        if (Math.hypot(x - bs.lastX, y - bs.lastY) >= 3) {
+          bs.lastX = x; bs.lastY = y;
+          this._emitBrush(this._brushInfo(x, y, "move"));
+        }
+        return;
+      }
+      if (this._drag && this._drag.id === e.pointerId) {
+        const dx = x - this._drag.x, dy = y - this._drag.y;
+        this._drag.x = x; this._drag.y = y;
+        this._drag.moved += Math.hypot(dx, dy);
+        if (this._drag.mode === "pan") this.camera.pan(dx, dy, this.cssH);
+        else this.camera.rotate(dx, dy);
+      } else {
+        this._hoverPending = [x, y];
+      }
+    });
+    c.addEventListener("pointerup", (e) => {
+      if (this._brushStroke && this._brushStroke.id === e.pointerId) {
+        this._brushStroke = null;
+        try { c.releasePointerCapture(e.pointerId); } catch {}
+        const [x, y] = pos(e);
+        this._emitBrush(this._brushInfo(x, y, "end"));
+        return;
+      }
+      if (!this._drag || this._drag.id !== e.pointerId) return;
+      const d = this._drag;
+      this._drag = null;
+      try { c.releasePointerCapture(e.pointerId); } catch {}
+      if (d.moved < 5 && e.button === 0) {
+        const [x, y] = pos(e);
+        const hit = this.pick(x, y);
+        const pid = hit && hit.province >= 0 ? hit.province : -1;
+        this.selectProvince(pid, true);
+      }
+    });
+    c.addEventListener("pointercancel", () => { this._drag = null; this._brushStroke = null; });
+    c.addEventListener("pointerleave", () => { if (this.brush.active && !this._brushStroke) this.brushHit = null; });
+    c.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      this._cancelFly();
+      this.camera.zoom(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0024);
+    }, { passive: false });
+    c.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.contextLost = true; });
+    c.addEventListener("webglcontextrestored", () => { this.contextLost = false; this._initGL(); if (this.world) this._uploadWorld(); });
+  }
+
+  resize() {
+    this.dpr = Math.min(window.devicePixelRatio || 1, QUALITY_PRESETS[this.quality].dprCap);
+    const rect = this.canvas.getBoundingClientRect();
+    this.cssW = Math.max(300, Math.round(rect.width || this.canvas.clientWidth || 800));
+    this.cssH = Math.max(240, Math.round(rect.height || this.canvas.clientHeight || 600));
+    const w = Math.round(this.cssW * this.dpr), h = Math.round(this.cssH * this.dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  _startLoop() {
+    let last = performance.now();
+    const loop = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      this.renderFrame(dt);
+      this._raf = requestAnimationFrame(loop);
+    };
+    this._raf = requestAnimationFrame(loop);
+  }
+
+  renderFrame(dt) {
+    if (this.contextLost || !this.world) return;
+    const gl = this.gl;
+    const t0 = performance.now();
+    if (!this.paused) {
+      this.animTime += dt;
+      this.time += dt * this.speed;
+    }
+    if (this._epochBuilt !== this.epoch) this._buildCityInstances();
+    this._updateActors();
+
+    this._updateFly();
+    if (this._fly && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFly();
+    this.camera.update(dt, this.keys, this.cssH);
+    const groundY = Math.max(0, this.heightAt(this.camera.target.x, this.camera.target.z)) * 0.75;
+    this.camera.updateMatrices(this.cssW / this.cssH, groundY);
+
+    if (this._hoverPending && !this._drag) {
+      const [sx, sy] = this._hoverPending;
+      this._hoverPending = null;
+      const hit = this.pick(sx, sy);
+      const hp = hit ? hit.province : -1;
+      this.hoverInfo = hit;
+      if (hp !== this.hoverProv) {
+        this.hoverProv = hp;
+        if (this.onHover) this.onHover(hp >= 0 ? hp : null);
+      }
+      this.canvas.style.cursor = this.brush.active ? "crosshair" : hp >= 0 ? "pointer" : "grab";
+      if (this.brush.active) {
+        this.brushHit = hit ? { x: hit.x, y: hit.y, z: hit.z, province: hit.province, surface: hit.surface } : null;
+      }
+    }
+
+    const ep = EPOCHS[this.epoch] || EPOCHS.antiquity;
+    const sunCfg = this.sunOverride || { az: ep.sunAz, el: ep.sunEl };
+    const L = this._moodLighting(ep, sunCfg); // Phase 4: Lichtstimmung
+    const az = sunCfg.az * Math.PI / 180, el = sunCfg.el * Math.PI / 180;
+    // Phase 2: Jahreszeit weich nachführen (kürzester Weg im Zyklus)
+    const sTarget = this._seasonTarget();
+    let sDiff = sTarget - this.seasonValue;
+    sDiff = ((sDiff + 2) % 4 + 4) % 4 - 2;
+    if (this._seasonSnap) { this.seasonValue = sTarget; this._seasonSnap = false; }
+    else this.seasonValue = (this.seasonValue + sDiff * (1 - Math.exp(-dt * 2.2)) + 4) % 4;
+    const Q = QUALITY_PRESETS[this.quality];
+    const sunDir = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
+    const overlayIdx = Math.max(0, OVERLAYS.indexOf(this.overlay));
+
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(L.fog[0], L.fog[1], L.fog[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    let draws = 0, tris = 0, inst = 0;
+    const cloudScale = 0.018, cloudWind = [0.012, 0.006];
+    const bindTex = (unit, tex, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); };
+
+    // 1. Terrain
+    let pr = this.prog.terrain;
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+    bindTex(0, this.tex.height, pr.u.uHeight);
+    bindTex(1, this.tex.moist, pr.u.uMoist);
+    bindTex(2, this.tex.river, pr.u.uRiver);
+    bindTex(3, this.tex.prov, pr.u.uProv);
+    bindTex(4, this.tex.provData, pr.u.uProvData);
+    gl.uniform1f(pr.u.uVScale, VSCALE);
+    gl.uniform3fv(pr.u.uSunDir, sunDir);
+    gl.uniform3fv(pr.u.uSunColor, L.sun);
+    gl.uniform3fv(pr.u.uSkyColor, L.sky);
+    gl.uniform3fv(pr.u.uGroundColor, L.ground);
+    gl.uniform3fv(pr.u.uFogColor, L.fog);
+    gl.uniform1f(pr.u.uFogDensity, L.fogDensity);
+    gl.uniform3fv(pr.u.uCamPos, this.camera.eye);
+    gl.uniform1f(pr.u.uTime, this.animTime);
+    gl.uniform1i(pr.u.uOverlay, overlayIdx);
+    gl.uniform1i(pr.u.uHoverProv, this.hoverProv);
+    gl.uniform1i(pr.u.uSelProv, this.selProv);
+    gl.uniform1f(pr.u.uCloudAmount, L.clouds);
+    gl.uniform1f(pr.u.uCloudScale, cloudScale);
+    gl.uniform2fv(pr.u.uCloudWind, cloudWind);
+    gl.uniform3fv(pr.u.uTint, L.tint);
+    gl.uniform1f(pr.u.uBorderStrength, 1.0);
+    gl.uniform1f(pr.u.uSeaLevel, SEA_Y);
+    gl.uniform1f(pr.u.uSeason, this.seasonValue);
+    gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
+    gl.uniform1f(pr.u.uAOStrength, Q.ao);
+    gl.uniform1i(pr.u.uSelRealm, this._selRealm());
+    gl.uniform1i(pr.u.uNationHighlight, this.nationHighlight ? 1 : 0);
+    gl.uniform1i(pr.u.uCrisisEnabled, this.crisisEnabled ? 1 : 0);
+    // Phase 3
+    const sl = this.getSnowline();
+    const winterW = sl.winter;
+    const cloudLayer = this.cloudsEnabled ? QUALITY_PHASE3[this.quality].cloudLayer : 0;
+    gl.uniform1f(pr.u.uSnowlineH, sl.height);
+    gl.uniform1f(pr.u.uWinterSnow, winterW);
+    gl.uniform1f(pr.u.uSnowCover, overlayIdx === 0 ? 1.0 : 0.85);
+    gl.uniform1f(pr.u.uLayerCloud, cloudLayer * 0.8);
+    this._buildFx();
+    const fxList = [];
+    if (this.battlesVisible) {
+      for (const sg of this.sieges) { if (fxList.length < FX_MAX) fxList.push([sg.x, sg.z, 0, sg.intensity]); }
+      for (const nb of this.navalBattles) { if (fxList.length < FX_MAX) fxList.push([nb.x, nb.z, 1, nb.intensity]); }
+    }
+    gl.uniform1i(pr.u.uFxCount, fxList.length);
+    if (fxList.length) gl.uniform4fv(pr.u.uFx, new Float32Array(fxList.flat()));
+    gl.uniform1f(pr.u.uFxScale, 1.0);
+    const brushOn = this.brush.active && this.brushHit;
+    gl.uniform1i(pr.u.uBrushActive, brushOn ? 1 : 0);
+    if (brushOn) {
+      gl.uniform3f(pr.u.uBrush, this.brushHit.x, this.brushHit.z, this.brush.radius);
+      gl.uniform3fv(pr.u.uBrushColor, BRUSH_COLORS[this.brush.tool] || BRUSH_COLORS.raise);
+    }
+    gl.uniform1f(pr.u.uMoodSat, L.sat ?? 1.0);
+    gl.uniform1f(pr.u.uSkirtDepth, -16.0);
+    gl.uniform3fv(pr.u.uDeepColor, L.deep);
+    gl.bindVertexArray(this.terrainVAO);
+    gl.drawElements(gl.TRIANGLES, this.terrainIndexCount, gl.UNSIGNED_INT, 0);
+    draws++; tris += this.terrainIndexCount / 3;
+
+    // 2. Strassen
+    const rp0 = (g, prog, pd) => { g.useProgram(prog.p); g.uniform1f(prog.u.uPulseDetail, pd); g.uniform1f(prog.u.uPulseGain, 1.0); };
+    const drawRibbon = (rb, mode, color, opacity) => {
+      if (!rb || !rb.count) return;
+      const rp = this.prog.ribbon;
+      gl.useProgram(rp.p);
+      gl.uniformMatrix4fv(rp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1i(rp.u.uMode, mode);
+      gl.uniform1f(rp.u.uTime, this.animTime);
+      gl.uniform3fv(rp.u.uColor, color);
+      gl.uniform1f(rp.u.uOpacity, opacity);
+      gl.uniform3fv(rp.u.uFogColor, L.fog);
+      gl.uniform3fv(rp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(rp.u.uFogDensity, L.fogDensity);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      draws++; tris += rb.count / 3;
+    };
+    const roadOpacity = this.overlay === "trade" ? 0.30 : 0.90;
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    drawRibbon(this.ribbons.roads, 0, this.epoch === "modern" ? [0.30, 0.30, 0.32] : [0.56, 0.45, 0.31], roadOpacity);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+
+    // 3. Instanzen (Land)
+    const ip = this.prog.inst;
+    gl.useProgram(ip.p);
+    gl.uniformMatrix4fv(ip.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(ip.u.uTime, this.animTime);
+    gl.uniform3fv(ip.u.uSunDir, sunDir);
+    gl.uniform3fv(ip.u.uSunColor, L.sun);
+    gl.uniform3fv(ip.u.uSkyColor, L.sky);
+    gl.uniform3fv(ip.u.uGroundColor, L.ground);
+    gl.uniform3fv(ip.u.uFogColor, L.fog);
+    gl.uniform1f(ip.u.uFogDensity, L.fogDensity);
+    gl.uniform3fv(ip.u.uCamPos, this.camera.eye);
+    gl.uniform3fv(ip.u.uWallColor, L.wall);
+    gl.uniform3fv(ip.u.uRoofColor, L.roof);
+    gl.uniform3fv(ip.u.uAccentColor, L.accent);
+    gl.uniform1f(ip.u.uCityGlow, L.glow);
+    gl.uniform1i(ip.u.uOverlay, overlayIdx);
+    const drawMesh = (name) => {
+      const m = this.meshes[name];
+      if (!m || !m.instances) return;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      draws++; tris += m.triangles * m.instances; inst += m.instances;
+    };
+    for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper", "cart", "soldier", "banner"]) drawMesh(n);
+
+    // 3b. Armee-Formationssockel (Phase 2)
+    if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      drawRibbon(this.ribbons.armyBase, 4, [0.95, 0.72, 0.30], 0.9);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.disable(gl.BLEND);
+    }
+
+    // 4. Meer
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    pr = this.prog.ocean;
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(pr.u.uPlaneY, SEA_Y);
+    bindTex(0, this.tex.height, pr.u.uHeight);
+    gl.uniform3fv(pr.u.uSunDir, sunDir);
+    gl.uniform3fv(pr.u.uSunColor, L.sun);
+    gl.uniform3fv(pr.u.uSkyColor, L.sky);
+    gl.uniform3fv(pr.u.uFogColor, L.fog);
+    gl.uniform1f(pr.u.uFogDensity, L.fogDensity);
+    gl.uniform3fv(pr.u.uCamPos, this.camera.eye);
+    gl.uniform1f(pr.u.uTime, this.animTime);
+    gl.uniform1i(pr.u.uOverlay, overlayIdx);
+    gl.uniform1f(pr.u.uCloudAmount, L.clouds);
+    gl.uniform1f(pr.u.uCloudScale, cloudScale);
+    gl.uniform2fv(pr.u.uCloudWind, cloudWind);
+    gl.uniform3fv(pr.u.uTint, L.tint);
+    gl.uniform3fv(pr.u.uDeepColor, L.deep);
+    gl.uniform3fv(pr.u.uShallowColor, L.shallow);
+    gl.uniform1f(pr.u.uWaterDetail, Q.waterDetail);
+    gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
+    gl.uniform1f(pr.u.uSeason, this.seasonValue);
+    gl.uniform1f(pr.u.uMoodSat, L.sat ?? 1.0);
+    gl.bindVertexArray(this.oceanVAO);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    draws++; tris += 2;
+    gl.depthMask(true);
+
+    // 5. Stege + Schiffe + Kielwasser
+    gl.depthMask(false);
+    rp0(gl, this.prog.ribbon, Q.pulseDetail);
+    drawRibbon(this.ribbons.wakes, 2, [1, 1, 1], 0.85);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.useProgram(ip.p);
+    drawMesh("pier");
+    drawMesh("ship");
+
+    // 6. Handelsrouten (Polish c: starker additiver Glow im Trade-Layer; Phase 2: auch in anderen Layern dezent sichtbar)
+    const tradeFull = this.overlay === "trade" || this.tradePulses === "full";
+    if (this.tradePulses !== "off" || this.overlay === "trade") {
+      const rp = this.prog.ribbon;
+      gl.useProgram(rp.p);
+      gl.uniform1f(rp.u.uPulseDetail, Q.pulseDetail);
+      gl.uniform1f(rp.u.uPulseGain, tradeFull ? 1.0 : 0.8);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      // In der Nähe (Stadt-/Hafenebene) werden die Bänder sehr breit: dezente Pulse dort weiter zurücknehmen
+      const nearFade = tradeFull ? 1.0 : Math.min(1.0, Math.max(0.28, this.camera.dist / 260));
+      const base = tradeFull ? 1.0 : Q.tradeBase * 0.62 * nearFade;
+      const landBase = tradeFull ? 0.96 : Q.tradeBase * 0.58 * nearFade;
+      drawRibbon(this.ribbons.tradeSea, 1, tradeFull ? [1.0, 0.76, 0.28] : [1.0, 0.80, 0.42], base);
+      drawRibbon(this.ribbons.tradeLand, 3, tradeFull ? [0.42, 0.90, 1.0] : [1.0, 0.66, 0.24], landBase);
+      gl.depthMask(true);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.BLEND);
+    }
+
+    // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
+    {
+      const fd = this._drawTradeFlowArcs(L, Q);
+      if (fd) { draws += fd; tris += this.flowRibbon.count / 3; }
+    }
+
+    // 6b. Phase 3: Effekt-Sprites fuer Belagerung und Seeschlacht
+    if (this._fxN > 0) {
+      const fp = this.prog.fx;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(fp.p);
+      gl.uniformMatrix4fv(fp.u.uViewProj, false, this.camera.viewProj);
+      const eye = this.camera.eye, tg = this.camera.target;
+      let rx = -(eye[2] - tg.z), rz = eye[0] - tg.x;
+      const rl = Math.hypot(rx, rz) || 1;
+      gl.uniform3f(fp.u.uCamRight, rx / rl, 0, rz / rl);
+      gl.uniform1f(fp.u.uTime, this.animTime);
+      gl.bindVertexArray(this.fxVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.fxInst);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._fxData.subarray(0, this._fxN * 8));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this._fxN);
+      draws++; tris += 2 * this._fxN; inst += this._fxN;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // 6c. Phase 3: driftende Wolkenschicht ueber der Insel
+    if (cloudLayer > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      pr = this.prog.cloudLayer;
+      gl.useProgram(pr.p);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(pr.u.uPlaneY, 36.0);
+      gl.uniform1f(pr.u.uTime, this.animTime);
+      gl.uniform1f(pr.u.uStrength, cloudLayer);
+      gl.uniform3fv(pr.u.uSunColor, L.sun);
+      gl.uniform3fv(pr.u.uSunDir, sunDir);
+      gl.uniform3fv(pr.u.uCamPos, this.camera.eye);
+      gl.uniform3fv(pr.u.uFogColor, L.fog);
+      gl.bindVertexArray(this.cloudVAO);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      draws++; tris += 2;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // 7. Hohe Wolkenschicht am Horizont
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    pr = this.prog.cloud;
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(pr.u.uPlaneY, 34.0);
+    gl.uniform1f(pr.u.uTime, this.animTime);
+    gl.uniform1f(pr.u.uCloudAmount, L.clouds);
+    gl.uniform1f(pr.u.uCloudScale, cloudScale);
+    gl.uniform2fv(pr.u.uCloudWind, cloudWind);
+    gl.uniform3fv(pr.u.uSunColor, L.sun);
+    gl.bindVertexArray(this.cloudVAO);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    draws++; tris += 2;
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+
+    const cpuMs = performance.now() - t0;
+    this._frameTimes.push(dt * 1000);
+    if (this._frameTimes.length > 60) this._frameTimes.shift();
+    const avg = this._frameTimes.reduce((a, b) => a + b, 0) / this._frameTimes.length;
+    this.stats.frameMs = avg;
+    this.stats.fps = avg > 0 ? 1000 / avg : 0;
+    this.stats.cpuMs = cpuMs;
+    this.stats.drawCalls = draws;
+    this.stats.triangles = tris;
+    this.stats.instances = inst;
+    this.stats.frames++;
+    if (this.onStats && this.stats.frames % 15 === 0) this.onStats(this.getStats());
+    if (this.onFrame) this.onFrame(this);
+  }
+
+  checkErrors() {
+    const gl = this.gl;
+    const errs = [];
+    let e;
+    while ((e = gl.getError()) !== gl.NO_ERROR) errs.push(e);
+    return errs;
+  }
+
+
+  // ------------------------------------------------ Phase 4 API
+  /** 3D-Handelsfluss-Boegen setzen. flows: [{ fromProv, toProv, value, goodId, seaRoute, fromNation?, toNation? }], opts: { highlightNationId } */
+  setTradeFlows(flows, opts = {}) {
+    if (flows === null || flows === undefined) flows = [];
+    if (!Array.isArray(flows)) flows = [];
+    this.tradeFlows = flows.slice(0, FLOW_MAX).map((f) => ({ ...f }));
+    if (opts && opts.highlightNationId !== undefined) {
+      const h = opts.highlightNationId;
+      this.tradeFlowHighlight = h === null || h === undefined || h === "" ? null : +h;
+    }
+    if (this.tradeFlows.length && this._tradeFlowsAutoShow) this.showTradeFlows = true;
+    this._tradeFlowsAutoShow = false;
+    this._buildTradeFlowArcs();
+    return this;
+  }
+
+  getTradeFlows() {
+    return { flows: this.tradeFlows.map((f) => ({ ...f })), highlightNationId: this.tradeFlowHighlight, visible: this.showTradeFlows, arcs: this.tradeFlowArcs.length };
+  }
+
+  setShowTradeFlows(enabled) {
+    this.showTradeFlows = !!enabled;
+    this._tradeFlowsAutoShow = false;
+    return this;
+  }
+
+  getShowTradeFlows() { return this.showTradeFlows; }
+
+  _provAnchor(id) {
+    const w = this.world;
+    if (!w || id === null || id === undefined) return null;
+    id = +id;
+    const p = w.provinces[id];
+    if (!p) return null;
+    const city = (w.cities || []).find((c) => c.province === id);
+    if (city) return { x: city.x, z: city.z, realm: p.realm };
+    const x = p.centroid ? p.centroid[0] : (p.cx !== undefined ? p.cx - 127.5 : 0);
+    const z = p.centroid ? p.centroid[1] : (p.cy !== undefined ? p.cy - 127.5 : 0);
+    return { x, z, realm: p.realm };
+  }
+
+  _buildTradeFlowArcs() {
+    const gl = this.gl;
+    this.tradeFlowArcs = [];
+    const out = [];
+    const w = this.world;
+    if (w && this.tradeFlows.length) {
+      const vals = this.tradeFlows.map((f) => Math.max(0, +f.value || 0));
+      const vmax = Math.max(1e-6, ...vals);
+      const hlN = this.tradeFlowHighlight;
+      this.tradeFlows.forEach((f, fi) => {
+        const a = this._provAnchor(f.fromProv ?? f.from), b = this._provAnchor(f.toProv ?? f.to);
+        if (!a || !b) return;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.5) return;
+        const sea = !!(f.seaRoute === true || f.seaRoute === 1 || f.seaRoute === "sea");
+        const vn = Math.sqrt(Math.min(1, vals[fi] / vmax));
+        const width = (sea ? 0.9 : 0.75) + vn * (sea ? 1.9 : 1.6);
+        const fromN = f.fromNation !== undefined ? +f.fromNation : a.realm;
+        const toN = f.toNation !== undefined ? +f.toNation : b.realm;
+        const hl = hlN === null ? 0 : (fromN === hlN || toN === hlN ? 1 : -1);
+        const apex = clamp(len * (sea ? 0.20 : 0.16), 3.0, sea ? 26 : 20) * (0.85 + 0.3 * vn);
+        const y0 = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 0.9;
+        const y1 = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 0.9;
+        const n = Math.max(10, Math.min(48, Math.ceil(len / 2.2)));
+        const nx = -dz / len, nz = dx / len;
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          let y = y0 + (y1 - y0) * t + 4 * apex * t * (1 - t);
+          if (!sea) y = Math.max(y, this.heightAt(x, z) + 1.1);
+          else y = Math.max(y, SEA_Y + 0.5);
+          const hw = width * 0.5 * (0.75 + 0.25 * Math.sin(t * Math.PI));
+          rows.push([x + nx * hw, y, z + nz * hw, -1, x - nx * hw, y, z - nz * hw, 1]);
+        }
+        const kind = sea ? 1 : 0;
+        for (let k = 0; k < n; k++) {
+          const t0 = k / n, t1 = (k + 1) / n;
+          const r0 = rows[k], r1 = rows[k + 1];
+          const L0 = [r0[0], r0[1], r0[2], r0[3], t0, kind, hl], R0 = [r0[4], r0[5], r0[6], r0[7], t0, kind, hl];
+          const L1 = [r1[0], r1[1], r1[2], r1[3], t1, kind, hl], R1 = [r1[4], r1[5], r1[6], r1[7], t1, kind, hl];
+          out.push(...L0, ...R0, ...L1, ...R0, ...R1, ...L1);
+        }
+        this.tradeFlowArcs.push({ index: fi, fromProv: f.fromProv ?? f.from, toProv: f.toProv ?? f.to, sea, value: vals[fi], width, apex, highlight: hl, from: [a.x, y0, a.z], to: [b.x, y1, b.z] });
+      });
+    }
+    const verts = new Float32Array(out);
+    if (!this.flowRibbon) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+      this.flowRibbon = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.flowRibbon.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    this.flowRibbon.count = verts.length / 7;
+  }
+
+  _drawTradeFlowArcs(L, Q) {
+    const rb = this.flowRibbon;
+    if (!this.showTradeFlows || !rb || !rb.count) return 0;
+    const gl = this.gl, fp = this.prog.flow;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    gl.useProgram(fp.p);
+    gl.uniformMatrix4fv(fp.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(fp.u.uTime, this.animTime);
+    gl.uniform1f(fp.u.uOpacity, 0.55 + 0.45 * Q.pulseDetail);
+    gl.uniform3fv(fp.u.uFogColor, L.fog);
+    gl.uniform3fv(fp.u.uCamPos, this.camera.eye);
+    gl.uniform1f(fp.u.uFogDensity, L.fogDensity);
+    gl.bindVertexArray(rb.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+    gl.depthMask(true);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
+    return 1;
+  }
+
+  /** Lichtstimmung: 'day' (Standard, unveraendert) | 'golden' | 'dusk' | 'atlas' */
+  setLightingMood(mood) {
+    const k = mood === null || mood === undefined ? "day" : String(mood).toLowerCase();
+    this.lightingMood = MOOD_ALIASES[k] || "day";
+    return this;
+  }
+
+  getLightingMood() { return this.lightingMood; }
+
+  /** Effektive Beleuchtung = Epoche x Lichtstimmung (day liefert exakt die Epochenwerte). */
+  _moodLighting(ep, sunCfg) {
+    const m = this.lightingMood;
+    const L = {
+      sunAz: sunCfg.az, sunEl: sunCfg.el, sun: ep.sun, sky: ep.sky, ground: ep.ground, fog: ep.fog, fogDensity: ep.fogDensity,
+      tint: ep.tint, clouds: ep.clouds, deep: ep.deep, shallow: ep.shallow, wall: ep.wall, roof: ep.roof, accent: ep.accent, glow: 0,
+    };
+    const c = MOOD_CFG[m];
+    if (!c) return L;
+    if (c.elSet !== undefined) L.sunEl = this.sunOverride ? sunCfg.el : c.elSet;
+    else L.sunEl = clamp(sunCfg.el * c.elMul + c.elAdd, 5, 88);
+    if (c.azAdd && !this.sunOverride) L.sunAz = sunCfg.az + c.azAdd;
+    if (c.sunSet) {
+      L.sun = c.sunSet; L.sky = c.skySet; L.ground = c.groundSet; L.fog = c.fogSet; L.tint = c.tintSet;
+      L.deep = mul3(ep.deep, [1.3, 1.3, 1.3]); L.shallow = mul3(ep.shallow, [1.15, 1.15, 1.15]);
+    } else {
+      L.sun = mul3(ep.sun, c.sunMul); L.sky = mul3(ep.sky, c.skyMul); L.ground = mul3(ep.ground, c.groundMul);
+      L.fog = mul3(ep.fog, c.fogMul); L.tint = mul3(ep.tint, c.tintMul);
+      L.deep = mul3(ep.deep, c.deepMul); L.shallow = mul3(ep.shallow, c.shallowMul);
+    }
+    L.fogDensity = ep.fogDensity * c.fogDen;
+    if (m === "dusk") { L.accent = [1.0, 0.78, 0.42]; }
+    L.glow = c.glow;
+    L.sat = c.sat;
+    return L;
+  }
+
+  /** Kamera-Lesezeichen (plain JSON): { target: [x, y, z], yaw, pitch, distance } (yaw/pitch in Grad). */
+  getCameraState() {
+    const c = this.camera;
+    const r = (v) => Math.round(v * 1000) / 1000;
+    return { target: [r(c.target.x), r(c.targetY), r(c.target.z)], yaw: r(c.yaw * 180 / Math.PI), pitch: r(c.pitch * 180 / Math.PI), distance: r(c.dist) };
+  }
+
+  /**
+   * Fly-To zu einem Lesezeichen. durationOrOpts: Zahl (ms, Standard 450) oder { durationMs, immediate }.
+   * durationMs 0 oder immediate true = sofort. Bricht bei Nutzer-Eingabe (Ziehen, Rad, WASD) ab.
+   */
+  setCameraState(state, durationOrOpts = 450) {
+    if (!state || typeof state !== "object") return this;
+    let dur = 450, immediate = false;
+    if (typeof durationOrOpts === "number") dur = durationOrOpts;
+    else if (durationOrOpts && typeof durationOrOpts === "object") {
+      if (durationOrOpts.durationMs !== undefined) dur = +durationOrOpts.durationMs;
+      immediate = !!durationOrOpts.immediate;
+    }
+    if (!(dur > 0)) immediate = true;
+    const cam = this.camera;
+    const st = {};
+    if (Array.isArray(state.target)) { st.targetX = +state.target[0]; st.targetZ = +state.target[2]; }
+    if (state.targetX !== undefined) st.targetX = +state.targetX;
+    if (state.targetZ !== undefined) st.targetZ = +state.targetZ;
+    if (state.distance !== undefined) st.distance = +state.distance;
+    if (state.yaw !== undefined) st.yaw = +state.yaw;
+    if (state.pitch !== undefined) st.pitch = +state.pitch;
+    for (const k of Object.keys(st)) if (!isFinite(st[k])) delete st[k];
+    cam.anim = null;
+    this._fly = null;
+    if (immediate) { cam.setState(st, true); return this; }
+    const from = { x: cam.target.x, z: cam.target.z, dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch };
+    cam.setState(st, false);
+    const g = cam.goal;
+    let dyaw = g.yaw - from.yaw;
+    dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+    this._fly = { from, to: { x: g.x, z: g.z, dist: g.dist, yaw: from.yaw + dyaw, pitch: g.pitch }, t0: performance.now(), dur };
+    cam.goal.x = from.x; cam.goal.z = from.z; cam.goal.dist = from.dist; cam.goal.yaw = from.yaw; cam.goal.pitch = from.pitch;
+    return this;
+  }
+
+  isCameraFlying() { return !!this._fly; }
+
+  _cancelFly() {
+    if (!this._fly) return;
+    this._fly = null;
+    const c = this.camera;
+    c.goal.x = c.target.x; c.goal.z = c.target.z; c.goal.dist = c.dist; c.goal.yaw = c.yaw; c.goal.pitch = c.pitch;
+  }
+
+  _updateFly() {
+    const F = this._fly;
+    if (!F) return;
+    const c = this.camera;
+    const u = Math.min(1, (performance.now() - F.t0) / F.dur);
+    const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; // ease-in-out kubisch
+    c.target.x = F.from.x + (F.to.x - F.from.x) * e;
+    c.target.z = F.from.z + (F.to.z - F.from.z) * e;
+    c.dist = Math.exp(Math.log(F.from.dist) + (Math.log(F.to.dist) - Math.log(F.from.dist)) * e);
+    c.yaw = F.from.yaw + (F.to.yaw - F.from.yaw) * e;
+    c.pitch = F.from.pitch + (F.to.pitch - F.from.pitch) * e;
+    c.goal.x = c.target.x; c.goal.z = c.target.z; c.goal.dist = c.dist; c.goal.yaw = c.yaw; c.goal.pitch = c.pitch;
+    if (u >= 1) {
+      this._fly = null;
+      c.goal.x = F.to.x; c.goal.z = F.to.z; c.goal.dist = F.to.dist; c.goal.yaw = F.to.yaw; c.goal.pitch = F.to.pitch;
+    }
+  }
+
+  /** Abbildung Welt (x, z) -> normierte Uebersicht (u, v) fuer eine Flaeche W x H (seitenverhaeltnis-treu, zentriert). */
+  _overviewTransform(W, H, pad = 4) {
+    const ext = 128;
+    const s = Math.min((W - 2 * pad) / (2 * ext), (H - 2 * pad) / (2 * ext));
+    const ox = W / 2, oy = H / 2;
+    return { s, ox, oy, ext };
+  }
+
+  /** Normierte Minimap-Koordinate (u, v je 0..1) -> Welt { x, z }. */
+  overviewToWorld(u, v, opts = {}) {
+    const W = opts.width ?? this._ovSize?.w ?? 1, H = opts.height ?? this._ovSize?.h ?? 1;
+    const T = this._overviewTransform(W, H, opts.padding ?? 4);
+    return { x: (u * W - T.ox) / T.s, z: (v * H - T.oy) / T.s };
+  }
+
+  worldToOverview(x, z, opts = {}) {
+    const W = opts.width ?? this._ovSize?.w ?? 1, H = opts.height ?? this._ovSize?.h ?? 1;
+    const T = this._overviewTransform(W, H, opts.padding ?? 4);
+    return { u: (T.ox + x * T.s) / W, v: (T.oy + z * T.s) / H };
+  }
+
+  /** Bodenpunkt unter einem NDC-Strahl (Relief-Raymarch, sonst Meeresebene). */
+  _groundHitNdc(nx, ny) {
+    const ray = this.camera.rayFromNdc(nx, ny);
+    let hit = raymarchHeight(ray, (x, z) => Math.max(SEA_Y, this.heightAt(x, z)), { maxT: 4000 });
+    if (!hit) hit = rayPlane(ray, SEA_Y);
+    return hit;
+  }
+
+  /** Sichtbare Bodenflaeche der Kamera als Polygon [[x, z], ...] (Ecken: unten links, unten rechts, oben rechts, oben links). */
+  getCameraFootprint() {
+    if (!this.world) return [];
+    const pts = [];
+    for (const [nx, ny] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const h = this._groundHitNdc(nx, ny);
+      if (h) pts.push([h.x ?? h[0], h.z ?? h[2]]);
+      else {
+        // Strahl trifft den Himmel: weit entfernten Punkt auf der Strahlrichtung in XZ verwenden
+        const ray = this.camera.rayFromNdc(nx, ny);
+        const d = ray.dir;
+        const o = ray.origin;
+        const l = Math.hypot(d[0], d[2]) || 1;
+        pts.push([o[0] + d[0] / l * 260, o[2] + d[2] / l * 260]);
+      }
+    }
+    return pts;
+  }
+
+  /**
+   * Zeichnet die 2D-Uebersicht in ein <canvas> (oder 2D-Kontext). Kein zweiter WebGL-Kontext.
+   * opts: { mode: 'auto'|'politics'|'terrain', colors, cities = true, tradeFlows = true, viewport = true, borders = true, padding = 4 }
+   */
+  renderOverviewCanvas(canvasOrCtx, opts = {}) {
+    if (!canvasOrCtx || !this.world) return null;
+    const isCtx = typeof canvasOrCtx.getImageData === "function" && !!canvasOrCtx.canvas;
+    const cv = isCtx ? canvasOrCtx.canvas : canvasOrCtx;
+    const ctx = isCtx ? canvasOrCtx : cv.getContext("2d");
+    if (!ctx) return null;
+    const W = cv.width, H = cv.height;
+    this._ovSize = { w: W, h: H };
+    const w = this.world;
+    const pad = opts.padding ?? 4;
+    const T = this._overviewTransform(W, H, pad);
+    const mode = opts.mode && opts.mode !== "auto" ? opts.mode : (this.overlay === "terrain" ? "terrain" : "politics");
+    // Basisbild in Kartenaufloesung (1 Pixel = 1 Heightmap-Zelle), gecacht bis sich Welt/Besitz/Modus aendern
+    const key = mode + "|" + (this._provRevision || 0);
+    if (!this._ovCache || this._ovCache.world !== w || this._ovCache.key !== key || this._ovCache.hm !== w.heightmap) {
+      const off = (typeof OffscreenCanvas !== "undefined") ? new OffscreenCanvas(N, N) : Object.assign(document.createElement("canvas"), { width: N, height: N });
+      const octx = off.getContext("2d");
+      const img = octx.createImageData(N, N);
+      const d = img.data;
+      const hm = w.heightmap, ids = w.provinceIds;
+      const realmCols = (w.realms || []).map((r) => rgbArrToFloat(r.color));
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const k = j * N + i, o = k * 4;
+        const h = hm[k];
+        if (h <= 0) {
+          const depth = clamp(-h / 14, 0, 1);
+          d[o] = 18 - depth * 10; d[o + 1] = 52 - depth * 30; d[o + 2] = 84 - depth * 44;
+        } else {
+          const pid = ids[k];
+          const p = pid !== 0xffff ? w.provinces[pid] : null;
+          let r, g, b;
+          if (mode === "terrain" || !p) {
+            const m = w.moisture ? w.moisture[k] : 0.5;
+            if (h < 0.6) { r = 214; g = 196; b = 140; }
+            else if (h > 13) { r = 236; g = 236; b = 238; }
+            else if (h > 8) { r = 140; g = 128; b = 112; }
+            else { r = 96 + (1 - m) * 70; g = 140 + m * 20; b = 70 + (1 - m) * 20; }
+          } else {
+            const c = realmCols[p.realm] || [0.5, 0.5, 0.5];
+            const shade = 0.72 + 0.28 * clamp(h / 12, 0, 1);
+            r = c[0] * 255 * shade; g = c[1] * 255 * shade; b = c[2] * 255 * shade;
+          }
+          // Schummerung aus dem Hoehengradienten
+          const hl = hm[j * N + Math.max(0, i - 1)], hr = hm[j * N + Math.min(N - 1, i + 1)];
+          const hu = hm[Math.max(0, j - 1) * N + i], hd = hm[Math.min(N - 1, j + 1) * N + i];
+          const sh = clamp(1 + ((hl - hr) + (hu - hd)) * 0.08, 0.62, 1.35);
+          r *= sh; g *= sh; b *= sh;
+          if (opts.borders !== false && p) {
+            const nb = [ids[j * N + Math.min(N - 1, i + 1)], ids[Math.min(N - 1, j + 1) * N + i]];
+            if (nb.some((q) => q !== pid && q !== 0xffff && w.provinces[q] && w.provinces[q].realm !== p.realm)) { r *= 0.45; g *= 0.45; b *= 0.45; }
+            else if (nb.some((q) => q !== pid)) { r *= 0.8; g *= 0.8; b *= 0.8; }
+          }
+          d[o] = r; d[o + 1] = g; d[o + 2] = b;
+        }
+        d[o + 3] = 255;
+      }
+      octx.putImageData(img, 0, 0);
+      this._ovCache = { world: w, key, hm, canvas: off };
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#07111d";
+    ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const size = 2 * T.ext * T.s;
+    ctx.drawImage(this._ovCache.canvas, T.ox - T.ext * T.s, T.oy - T.ext * T.s, size, size);
+    const px = (x) => T.ox + x * T.s, py = (z) => T.oy + z * T.s;
+    // Handelsfluss-Boegen (2D-Projektion, gleiche Farbcodierung wie 3D)
+    if (opts.tradeFlows !== false && this.showTradeFlows && this.tradeFlowArcs.length) {
+      ctx.lineWidth = 1.2;
+      for (const a of this.tradeFlowArcs) {
+        const col = a.sea ? "90,220,255" : "255,196,80";
+        ctx.strokeStyle = `rgba(${col},${a.highlight < 0 ? 0.18 : 0.85})`;
+        ctx.beginPath();
+        ctx.moveTo(px(a.from[0]), py(a.from[2]));
+        const mx = (a.from[0] + a.to[0]) / 2, mz = (a.from[2] + a.to[2]) / 2;
+        const dx = a.to[0] - a.from[0], dz = a.to[2] - a.from[2];
+        ctx.quadraticCurveTo(px(mx - dz * 0.18), py(mz + dx * 0.18), px(a.to[0]), py(a.to[2]));
+        ctx.stroke();
+      }
+    }
+    if (opts.cities !== false) {
+      for (const c of w.cities || []) {
+        const rr = c.capital ? 2.6 : 1.6;
+        ctx.beginPath();
+        ctx.arc(px(c.x), py(c.z), rr, 0, Math.PI * 2);
+        ctx.fillStyle = c.capital ? "#ffe6a0" : "#f4efe2";
+        ctx.fill();
+        ctx.lineWidth = 0.8; ctx.strokeStyle = "rgba(10,14,20,0.85)"; ctx.stroke();
+      }
+    }
+    let footprint = null;
+    if (opts.viewport !== false) {
+      footprint = this.getCameraFootprint();
+      if (footprint.length >= 3) {
+        ctx.beginPath();
+        footprint.forEach(([x, z], k) => { if (k === 0) ctx.moveTo(px(x), py(z)); else ctx.lineTo(px(x), py(z)); });
+        ctx.closePath();
+        ctx.fillStyle = "rgba(255, 214, 120, 0.12)";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "rgba(255, 214, 120, 0.95)";
+        ctx.stroke();
+      }
+      const tx = px(this.camera.target.x), ty = py(this.camera.target.z);
+      ctx.strokeStyle = "rgba(255, 240, 200, 0.95)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(tx - 4, ty); ctx.lineTo(tx + 4, ty); ctx.moveTo(tx, ty - 4); ctx.lineTo(tx, ty + 4); ctx.stroke();
+    }
+    ctx.restore();
+    return { width: W, height: H, mode, scale: T.s, footprint };
+  }
+
+  dispose() {
+    cancelAnimationFrame(this._raf);
+    const gl = this.gl;
+    for (const r of this.resources) if (r.type === "buffer") gl.deleteBuffer(r.obj);
+    if (this.tex) for (const t of Object.values(this.tex)) gl.deleteTexture(t);
+    for (const p of Object.values(this.prog)) gl.deleteProgram(p.p);
+  }
+}
+
+export { VSCALE };

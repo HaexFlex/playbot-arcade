@@ -1,0 +1,914 @@
+// uiv2_lab.js — Chunk 80: Inselkronik Studio v4.0 UI-v2 & Deterministisches A/B-Politik-Batch-Labor
+// Module:
+//   1) Benutzer-Workspace-Presets (localStorage: speichern, anwenden, umbenennen, löschen)
+//   2) UI-Dichte (compact / normal / spacious) & Schriftgrösse (90 / 100 / 110 / 115 %)
+//   3) Konfigurierbare Top-KPI-Leiste (ein-/ausblenden, sortieren, Standard)
+//   4) Deterministisches A/B-Politik-Batch-Labor auf isolierten WASM-Instanzen + SVG-Vergleich + Übernehmen
+
+export const UIV2_DENSITIES = ["compact", "normal", "spacious"];
+export const UIV2_FONT_SCALES = ["90", "100", "110", "115"];
+export const AB_HORIZONS = [20, 40, 80];
+
+export const KPI_CATALOG = [
+  { id: "pop", labelKey: "uiv2KpiPop", shortKey: "uiv2KpiPopShort", fmt: "int", defaultOn: true },
+  { id: "real_gdp", labelKey: "uiv2KpiRealGdp", shortKey: "uiv2KpiRealGdpShort", fmt: "int", defaultOn: true },
+  { id: "treasury", labelKey: "uiv2KpiTreasury", shortKey: "uiv2KpiTreasuryShort", fmt: "int", defaultOn: true },
+  { id: "inflation", labelKey: "uiv2KpiInflation", shortKey: "uiv2KpiInflationShort", fmt: "pct2", defaultOn: true },
+  { id: "gini", labelKey: "uiv2KpiGini", shortKey: "uiv2KpiGiniShort", fmt: "dec3", defaultOn: true },
+  { id: "trade", labelKey: "uiv2KpiTrade", shortKey: "uiv2KpiTradeShort", fmt: "int", defaultOn: true },
+  { id: "unrest", labelKey: "uiv2KpiUnrest", shortKey: "uiv2KpiUnrestShort", fmt: "pct1", defaultOn: false },
+  { id: "gdp", labelKey: "uiv2KpiGdp", shortKey: "uiv2KpiGdpShort", fmt: "int", defaultOn: false },
+];
+
+export const AB_POLICY_PARAM_KEYS = [
+  "fiscal.base_tax_rate",
+  "trade.base_tariff_rate",
+  "society.unrest_decay_rate",
+  "tech.research_speed",
+  "military.recruitment_rate",
+  "economy.capital_reinvest_rate",
+];
+
+export const AB_METRICS = [
+  { id: "real_gdp", labelKey: "uiv2KpiRealGdp", fmt: "int", higherBetter: 1 },
+  { id: "pop", labelKey: "uiv2KpiPop", fmt: "int", higherBetter: 1 },
+  { id: "treasury", labelKey: "uiv2KpiTreasury", fmt: "int", higherBetter: 1 },
+  { id: "trade", labelKey: "uiv2KpiTrade", fmt: "int", higherBetter: 1 },
+  { id: "inflation", labelKey: "uiv2KpiInflation", fmt: "pct2", higherBetter: -1 },
+  { id: "gini", labelKey: "uiv2KpiGini", fmt: "dec3", higherBetter: -1 },
+  { id: "unrest", labelKey: "uiv2KpiUnrest", fmt: "pct1", higherBetter: -1 },
+];
+
+const LS_APPEARANCE = "inselkronik-studio-uiv2-appearance";
+const LS_KPIS = "inselkronik-studio-uiv2-kpis";
+const LS_PRESETS = "inselkronik-studio-uiv2-presets";
+
+const lsGet = (k, d = null) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function defaultKpiState() {
+  const order = KPI_CATALOG.map((k) => k.id);
+  const visible = {};
+  for (const k of KPI_CATALOG) visible[k.id] = k.defaultOn;
+  return { order, visible };
+}
+
+function extractMetricsFromSim(sim) {
+  const s = sim.snapshot || {};
+  const m = sim.metrics || {};
+  let treasury = 0;
+  if (Array.isArray(m.nations_summary) && m.nations_summary.length) {
+    for (const n of m.nations_summary) treasury += Number(n?.treasury) || 0;
+  } else if (Array.isArray(s.nations)) {
+    for (const n of s.nations) treasury += Number(n?.treasury) || 0;
+  }
+  return {
+    tick: Number(s.tick) || 0,
+    year: Number(s.year) || 0,
+    pop: Number(s.worldPop) || 0,
+    gdp: Number(s.worldGdp) || 0,
+    real_gdp: Number(m.real_gdp ?? s.worldGdp) || 0,
+    treasury,
+    inflation: (Number(s.inflation) || 0) * 100,
+    gini: Number(s.gini) || 0,
+    trade: Number(s.tradeVol) || 0,
+    unrest: (Number(s.avgUnrest) || 0) * 100,
+  };
+}
+
+export class UiV2Lab {
+  constructor(ui) {
+    this.ui = ui;
+    this.sim = ui.sim;
+    this.appearance = this._loadAppearance();
+    this.kpiConfig = this._loadKpiConfig();
+    this.userPresets = this._loadUserPresets();
+    this.configOpen = false;
+    this.renamingPresetId = null;
+
+    this.ab = {
+      horizon: 40,
+      chartMetric: "real_gdp",
+      running: false,
+      bParams: this._defaultBParams(),
+      result: null,
+    };
+    this._mounted = false;
+  }
+
+  t(key) { return this.ui.t(key); }
+
+  _defaultBParams() {
+    const out = {};
+    for (const k of AB_POLICY_PARAM_KEYS) {
+      if (this.sim.paramByKey?.has(k)) out[k] = this.sim.params[k];
+    }
+    // Sinnvoller Startvorschlag fuer sofort sichtbaren Experiment-Kontrast, falls Nutzer direkt startet:
+    // Bleibt zunaechst synchron zur Live-Welt; Nutzer oder Preset kann frei verstellen.
+    return out;
+  }
+
+  // ------------------------------------------------------------------ Persistence
+  _loadAppearance() {
+    const def = { density: "normal", fontScale: "100" };
+    try {
+      const p = JSON.parse(lsGet(LS_APPEARANCE, "null"));
+      if (p && typeof p === "object") {
+        const density = UIV2_DENSITIES.includes(p.density) ? p.density : "normal";
+        const fontScale = UIV2_FONT_SCALES.includes(String(p.fontScale)) ? String(p.fontScale) : "100";
+        return { density, fontScale };
+      }
+    } catch { /* ignore */ }
+    return def;
+  }
+
+  _saveAppearance() {
+    lsSet(LS_APPEARANCE, JSON.stringify(this.appearance));
+  }
+
+  _loadKpiConfig() {
+    const def = defaultKpiState();
+    try {
+      const p = JSON.parse(lsGet(LS_KPIS, "null"));
+      if (p && Array.isArray(p.order) && p.visible && typeof p.visible === "object") {
+        const known = new Set(KPI_CATALOG.map((k) => k.id));
+        const order = p.order.filter((id) => known.has(id));
+        for (const k of KPI_CATALOG) if (!order.includes(k.id)) order.push(k.id);
+        const visible = {};
+        for (const k of KPI_CATALOG) visible[k.id] = p.visible[k.id] !== undefined ? Boolean(p.visible[k.id]) : k.defaultOn;
+        return { order, visible };
+      }
+    } catch { /* ignore */ }
+    return def;
+  }
+
+  _saveKpiConfig() {
+    lsSet(LS_KPIS, JSON.stringify(this.kpiConfig));
+  }
+
+  _loadUserPresets() {
+    try {
+      const arr = JSON.parse(lsGet(LS_PRESETS, "[]"));
+      if (Array.isArray(arr)) {
+        return arr.filter((x) => x && typeof x.id === "string" && typeof x.name === "string" && x.state && typeof x.state === "object");
+      }
+    } catch { /* ignore */ }
+    return [];
+  }
+
+  _saveUserPresets() {
+    lsSet(LS_PRESETS, JSON.stringify(this.userPresets));
+  }
+
+  // ------------------------------------------------------------------ Formatting
+  fmtMetricValue(val, fmt) {
+    const n = Number(val) || 0;
+    if (fmt === "int") return this.ui.fmtInt(n);
+    if (fmt === "dec3") return this.ui.fmtDec(n, 3);
+    if (fmt === "pct1") return this.ui.fmtDec(n, 1) + " %";
+    if (fmt === "pct2") return this.ui.fmtDec(n, 2) + " %";
+    return this.ui.fmtDec(n, 2);
+  }
+
+  fmtDeltaAbs(val, fmt) {
+    const n = Number(val) || 0;
+    const prefix = n > 0 ? "+" : "";
+    return prefix + this.fmtMetricValue(n, fmt);
+  }
+
+  fmtDeltaPct(baseVal, expVal) {
+    const a = Number(baseVal) || 0;
+    const b = Number(expVal) || 0;
+    if (Math.abs(a) < 1e-9) {
+      if (Math.abs(b) < 1e-9) return this.ui.fmtDec(0, 1) + " %";
+      return "—";
+    }
+    const pct = ((b - a) / Math.abs(a)) * 100;
+    const prefix = pct > 0 ? "+" : "";
+    return prefix + this.ui.fmtDec(pct, 1) + " %";
+  }
+
+  // ------------------------------------------------------------------ Mount DOM
+  mount() {
+    if (this._mounted) return;
+    this._mounted = true;
+
+    this.applyAppearance();
+
+    // 1. Konfigurierbare Top-KPI-Leiste direkt unter .topbar
+    const topbar = document.querySelector(".topbar");
+    const ws = document.querySelector(".workspace");
+    if (topbar && ws && !document.getElementById("topKpiBar")) {
+      const bar = document.createElement("div");
+      bar.id = "topKpiBar";
+      bar.className = "top-kpi-bar";
+      bar.setAttribute("role", "region");
+      bar.innerHTML =
+        '<div id="topKpiItems" class="top-kpi-items"></div>' +
+        '<button id="uiv2KpiConfigBtn" class="btn ghost sm top-kpi-cfg-btn" type="button" aria-haspopup="dialog" aria-controls="uiv2ConfigModal"><span aria-hidden="true">&#9881;</span> <span data-uiv2-i18n="uiv2KpiConfigBtn"></span></button>';
+      topbar.insertAdjacentElement("afterend", bar);
+      bar.querySelector("#uiv2KpiConfigBtn")?.addEventListener("click", () => this.openConfigModal());
+    }
+
+    // 2. Topbar Workspace-Config Button (#uiv2ConfigBtn)
+    const rightTools = document.querySelector(".topbar .right-tools");
+    if (rightTools && !document.getElementById("uiv2ConfigBtn")) {
+      const btn = document.createElement("button");
+      btn.id = "uiv2ConfigBtn";
+      btn.type = "button";
+      btn.className = "btn icon uiv2-cfg-btn";
+      btn.setAttribute("aria-haspopup", "dialog");
+      btn.setAttribute("aria-controls", "uiv2ConfigModal");
+      btn.innerHTML = "&#9881;";
+      const resetLayoutBtn = document.getElementById("resetLayoutBtn");
+      if (resetLayoutBtn && resetLayoutBtn.parentElement === rightTools) {
+        resetLayoutBtn.insertAdjacentElement("afterend", btn);
+      } else {
+        rightTools.appendChild(btn);
+      }
+      btn.addEventListener("click", () => this.openConfigModal());
+    }
+
+    // 3. A/B-Politik-Labor als eigener Inspektor-Tab ("lab")
+    const tabs = document.querySelector(".inspector-tabs");
+    if (tabs && !document.querySelector('[data-itab="lab"]')) {
+      const b = document.createElement("button");
+      b.className = "itab";
+      b.dataset.itab = "lab";
+      b.dataset.tab = "lab";
+      b.dataset.uiv2I18n = "uiv2TabLab";
+      tabs.appendChild(b);
+      const pane = document.createElement("div");
+      pane.id = "pane-lab";
+      pane.className = "itab-pane";
+      document.querySelector(".inspector-body")?.appendChild(pane);
+      b.addEventListener("click", () => this.ui.selectInspectorTab("lab"));
+    }
+
+    // 4. Workspace & UI-v2 Config Modal (#uiv2ConfigModal)
+    if (!document.getElementById("uiv2ConfigModal")) {
+      const modal = document.createElement("div");
+      modal.id = "uiv2ConfigModal";
+      modal.className = "modal-backdrop uiv2-modal-backdrop";
+      modal.hidden = true;
+      modal.innerHTML =
+        '<div class="modal-card modal-wide uiv2-modal-card" role="dialog" aria-modal="true" aria-labelledby="uiv2ModalTitle">' +
+          '<div class="modal-head">' +
+            '<div>' +
+              '<h2 id="uiv2ModalTitle" data-uiv2-i18n="uiv2ModalTitle"></h2>' +
+              '<p data-uiv2-i18n="uiv2ModalSubtitle"></p>' +
+            '</div>' +
+            '<button id="uiv2ModalCloseX" class="btn icon" type="button">&#10005;</button>' +
+          '</div>' +
+          '<div class="modal-body uiv2-modal-grid" id="uiv2ModalBody"></div>' +
+          '<div class="modal-foot">' +
+            '<button id="uiv2ModalCloseBtn" class="btn primary" type="button" data-uiv2-i18n="scClose"></button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => { if (e.target === modal) this.closeConfigModal(); });
+      modal.querySelector("#uiv2ModalCloseX")?.addEventListener("click", () => this.closeConfigModal());
+      modal.querySelector("#uiv2ModalCloseBtn")?.addEventListener("click", () => this.closeConfigModal());
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && this.configOpen) this.closeConfigModal();
+      });
+    }
+
+    this.renderStaticText();
+    this.renderTopKpiBar();
+    this.renderLabTab();
+  }
+
+  // ------------------------------------------------------------------ Appearance
+  applyAppearance() {
+    const root = document.documentElement;
+    root.dataset.density = this.appearance.density;
+    root.dataset.fontScale = this.appearance.fontScale;
+    const scaleNum = Number(this.appearance.fontScale) / 100 || 1;
+    root.style.setProperty("--ui-font-scale", String(scaleNum));
+  }
+
+  setDensity(density) {
+    if (!UIV2_DENSITIES.includes(density)) return false;
+    this.appearance.density = density;
+    this._saveAppearance();
+    this.applyAppearance();
+    if (this.configOpen) this.renderConfigModal();
+    this.ui.viewport?.resize?.();
+    return true;
+  }
+
+  setFontScale(scale) {
+    const s = String(scale);
+    if (!UIV2_FONT_SCALES.includes(s)) return false;
+    this.appearance.fontScale = s;
+    this._saveAppearance();
+    this.applyAppearance();
+    if (this.configOpen) this.renderConfigModal();
+    this.ui.viewport?.resize?.();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ Top KPI Bar
+  setKpiVisible(id, on) {
+    if (!KPI_CATALOG.some((k) => k.id === id)) return false;
+    this.kpiConfig.visible[id] = Boolean(on);
+    this._saveKpiConfig();
+    this.renderTopKpiBar();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  moveKpi(id, delta) {
+    const idx = this.kpiConfig.order.indexOf(id);
+    if (idx < 0) return false;
+    const next = idx + delta;
+    if (next < 0 || next >= this.kpiConfig.order.length) return false;
+    const arr = [...this.kpiConfig.order];
+    const [item] = arr.splice(idx, 1);
+    arr.splice(next, 0, item);
+    this.kpiConfig.order = arr;
+    this._saveKpiConfig();
+    this.renderTopKpiBar();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  resetKpis() {
+    this.kpiConfig = defaultKpiState();
+    this._saveKpiConfig();
+    this.renderTopKpiBar();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  renderTopKpiBar() {
+    const host = document.getElementById("topKpiItems");
+    if (!host || !this.sim.snapshot) return;
+    const vals = extractMetricsFromSim(this.sim);
+    const activeIds = this.kpiConfig.order.filter((id) => this.kpiConfig.visible[id]);
+    if (!activeIds.length) {
+      host.innerHTML = '<span class="top-kpi-empty">' + esc(this.t("uiv2KpiEmpty")) + "</span>";
+      return;
+    }
+    const byId = new Map(KPI_CATALOG.map((k) => [k.id, k]));
+    host.innerHTML = activeIds.map((id) => {
+      const spec = byId.get(id);
+      if (!spec) return "";
+      const vStr = this.fmtMetricValue(vals[id], spec.fmt);
+      const alertCls = (id === "unrest" && vals.unrest >= 45) || (id === "inflation" && vals.inflation >= 8) ? " alert" : "";
+      return '<div class="top-kpi-pill' + alertCls + '" data-top-kpi="' + id + '" title="' + esc(this.t(spec.labelKey)) + '">' +
+        '<span class="top-kpi-lbl">' + esc(this.t(spec.shortKey)) + '</span>' +
+        '<strong class="top-kpi-val">' + esc(vStr) + '</strong>' +
+      '</div>';
+    }).join("");
+  }
+
+  // ------------------------------------------------------------------ User Workspace Presets
+  captureWorkspaceState() {
+    return {
+      layout: {
+        leftWidth: this.ui.layout.leftWidth,
+        rightWidth: this.ui.layout.rightWidth,
+        leftCollapsed: Boolean(this.ui.layout.leftCollapsed),
+        rightCollapsed: Boolean(this.ui.layout.rightCollapsed),
+        bottomCollapsed: Boolean(this.ui.layout.bottomCollapsed),
+        layoutPreset: this.ui.layout.layoutPreset || "custom",
+      },
+      activeInspectorTab: this.ui.activeInspectorTab || "province",
+      activeParamGroup: this.ui.activeGroup || "world",
+      density: this.appearance.density,
+      fontScale: this.appearance.fontScale,
+      kpiOrder: [...this.kpiConfig.order],
+      kpiVisible: { ...this.kpiConfig.visible },
+      mood: this.ui.phase4?.mood || "day",
+      flowsVisible: Boolean(this.ui.phase4?.flowsVisible ?? true),
+      minimapCollapsed: Boolean(this.ui.phase4?.minimap?.collapsed ?? false),
+    };
+  }
+
+  saveUserPreset(name) {
+    const clean = String(name || "").trim();
+    if (!clean) return null;
+    const preset = {
+      id: "up-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+      name: clean.slice(0, 48),
+      createdAt: new Date().toISOString(),
+      state: this.captureWorkspaceState(),
+    };
+    this.userPresets.unshift(preset);
+    if (this.userPresets.length > 24) this.userPresets.length = 24;
+    this._saveUserPresets();
+    this.ui.showToast(this.t("uiv2PresetSaved") + ": " + preset.name);
+    if (this.configOpen) this.renderConfigModal();
+    return preset;
+  }
+
+  applyUserPreset(id) {
+    const preset = this.userPresets.find((p) => p.id === id);
+    if (!preset) return false;
+    const st = preset.state || {};
+    if (st.layout) {
+      this.ui.layout = {
+        ...this.ui.layout,
+        leftWidth: Number(st.layout.leftWidth) || 300,
+        rightWidth: Number(st.layout.rightWidth) || 300,
+        leftCollapsed: Boolean(st.layout.leftCollapsed),
+        rightCollapsed: Boolean(st.layout.rightCollapsed),
+        bottomCollapsed: Boolean(st.layout.bottomCollapsed),
+        layoutPreset: st.layout.layoutPreset || "custom",
+      };
+      this.ui._saveLayout();
+      this.ui.applyLayout();
+    }
+    if (st.activeInspectorTab) this.ui.selectInspectorTab(st.activeInspectorTab);
+    if (st.activeParamGroup && this.ui.schema?.groups?.some((g) => g.id === st.activeParamGroup)) {
+      this.ui.activeGroup = st.activeParamGroup;
+      this.ui.renderParamGroups();
+      this.ui.renderParamList();
+    }
+    if (UIV2_DENSITIES.includes(st.density)) this.appearance.density = st.density;
+    if (UIV2_FONT_SCALES.includes(String(st.fontScale))) this.appearance.fontScale = String(st.fontScale);
+    this._saveAppearance();
+    this.applyAppearance();
+
+    if (Array.isArray(st.kpiOrder) && st.kpiVisible && typeof st.kpiVisible === "object") {
+      const known = new Set(KPI_CATALOG.map((k) => k.id));
+      const order = st.kpiOrder.filter((k) => known.has(k));
+      for (const k of KPI_CATALOG) if (!order.includes(k.id)) order.push(k.id);
+      const visible = {};
+      for (const k of KPI_CATALOG) visible[k.id] = st.kpiVisible[k.id] !== undefined ? Boolean(st.kpiVisible[k.id]) : k.defaultOn;
+      this.kpiConfig = { order, visible };
+      this._saveKpiConfig();
+      this.renderTopKpiBar();
+    }
+
+    if (this.ui.phase4) {
+      if (st.mood) this.ui.phase4.setMood(st.mood);
+      if (st.flowsVisible !== undefined) this.ui.phase4.setFlowsVisible(Boolean(st.flowsVisible));
+      if (st.minimapCollapsed !== undefined) this.ui.phase4.setMinimapCollapsed(Boolean(st.minimapCollapsed));
+    }
+
+    this.ui.showToast(this.t("uiv2PresetApplied") + ": " + preset.name);
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  renameUserPreset(id, newName) {
+    const clean = String(newName || "").trim();
+    if (!clean) return false;
+    const preset = this.userPresets.find((p) => p.id === id);
+    if (!preset) return false;
+    preset.name = clean.slice(0, 48);
+    this.renamingPresetId = null;
+    this._saveUserPresets();
+    this.ui.showToast(this.t("uiv2PresetRenamed") + ": " + preset.name);
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  deleteUserPreset(id) {
+    const idx = this.userPresets.findIndex((p) => p.id === id);
+    if (idx < 0) return false;
+    const [removed] = this.userPresets.splice(idx, 1);
+    if (this.renamingPresetId === id) this.renamingPresetId = null;
+    this._saveUserPresets();
+    this.ui.showToast(this.t("uiv2PresetDeleted") + ": " + removed.name);
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ Config Modal
+  openConfigModal() {
+    this.configOpen = true;
+    const modal = document.getElementById("uiv2ConfigModal");
+    if (modal) modal.hidden = false;
+    this.renderConfigModal();
+  }
+
+  closeConfigModal() {
+    this.configOpen = false;
+    this.renamingPresetId = null;
+    const modal = document.getElementById("uiv2ConfigModal");
+    if (modal) modal.hidden = true;
+  }
+
+  renderConfigModal() {
+    const host = document.getElementById("uiv2ModalBody");
+    if (!host) return;
+    const byId = new Map(KPI_CATALOG.map((k) => [k.id, k]));
+
+    const presetsHtml = this.userPresets.length
+      ? this.userPresets.map((p) => {
+          const isRenaming = this.renamingPresetId === p.id;
+          const metaParts = [
+            this.t("uiv2Density_" + (p.state?.density || "normal")),
+            (p.state?.fontScale || "100") + " %",
+            p.state?.mood ? this.t("p4Mood" + p.state.mood[0].toUpperCase() + p.state.mood.slice(1)) : "",
+          ].filter(Boolean).join(" · ");
+          if (isRenaming) {
+            return '<div class="uiv2-preset-row renaming" data-preset-id="' + esc(p.id) + '">' +
+              '<input type="text" class="uiv2-input uiv2-rename-input" value="' + esc(p.name) + '" maxlength="48">' +
+              '<button type="button" class="btn primary sm" data-preset-rename-save="' + esc(p.id) + '">' + esc(this.t("uiv2Save")) + '</button>' +
+              '<button type="button" class="btn ghost sm" data-preset-rename-cancel="' + esc(p.id) + '">' + esc(this.t("wgCancel")) + '</button>' +
+            '</div>';
+          }
+          return '<div class="uiv2-preset-row" data-preset-id="' + esc(p.id) + '">' +
+            '<div class="uiv2-preset-info">' +
+              '<strong class="uiv2-preset-name">' + esc(p.name) + '</strong>' +
+              '<span class="uiv2-preset-meta">' + esc(metaParts) + '</span>' +
+            '</div>' +
+            '<div class="uiv2-preset-actions">' +
+              '<button type="button" class="btn primary sm" data-preset-apply="' + esc(p.id) + '">' + esc(this.t("uiv2Apply")) + '</button>' +
+              '<button type="button" class="btn sm" data-preset-rename="' + esc(p.id) + '">' + esc(this.t("uiv2Rename")) + '</button>' +
+              '<button type="button" class="btn ghost sm uiv2-danger" data-preset-del="' + esc(p.id) + '">' + esc(this.t("uiv2Delete")) + '</button>' +
+            '</div>' +
+          '</div>';
+        }).join("")
+      : '<div class="uiv2-empty">' + esc(this.t("uiv2PresetsEmpty")) + '</div>';
+
+    const kpiRowsHtml = this.kpiConfig.order.map((id, idx) => {
+      const spec = byId.get(id);
+      if (!spec) return "";
+      const checked = this.kpiConfig.visible[id] ? " checked" : "";
+      const disUp = idx === 0 ? " disabled" : "";
+      const disDown = idx === this.kpiConfig.order.length - 1 ? " disabled" : "";
+      return '<div class="uiv2-kpi-row" data-kpi-cfg-id="' + id + '">' +
+        '<label class="uiv2-check"><input type="checkbox" data-kpi-toggle="' + id + '"' + checked + '><span>' + esc(this.t(spec.labelKey)) + '</span></label>' +
+        '<div class="uiv2-kpi-move">' +
+          '<button type="button" class="btn icon sm" data-kpi-up="' + id + '"' + disUp + ' title="' + esc(this.t("uiv2MoveUp")) + '">&uarr;</button>' +
+          '<button type="button" class="btn icon sm" data-kpi-down="' + id + '"' + disDown + ' title="' + esc(this.t("uiv2MoveDown")) + '">&darr;</button>' +
+        '</div>' +
+      '</div>';
+    }).join("");
+
+    host.innerHTML =
+      // Spalte 1: Eigene Benutzer-Workspace-Presets
+      '<section class="uiv2-card">' +
+        '<h3 class="uiv2-card-title">' + esc(this.t("uiv2PresetsTitle")) + '</h3>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv2PresetsHint")) + '</p>' +
+        '<div class="uiv2-preset-create">' +
+          '<input id="uiv2PresetNameInput" type="text" class="uiv2-input" maxlength="48" placeholder="' + esc(this.t("uiv2PresetPlaceholder")) + '">' +
+          '<button id="uiv2PresetSaveBtn" type="button" class="btn primary sm">' + esc(this.t("uiv2Save")) + '</button>' +
+        '</div>' +
+        '<div id="uiv2PresetList" class="uiv2-preset-list">' + presetsHtml + '</div>' +
+      '</section>' +
+      // Spalte 2: Darstellung (Dichte & Schriftgrösse)
+      '<section class="uiv2-card">' +
+        '<h3 class="uiv2-card-title">' + esc(this.t("uiv2AppearanceTitle")) + '</h3>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv2AppearanceHint")) + '</p>' +
+        '<div class="uiv2-field">' +
+          '<span class="uiv2-field-lbl">' + esc(this.t("uiv2DensityLabel")) + '</span>' +
+          '<div class="uiv2-seg" id="uiv2DensitySeg">' +
+            UIV2_DENSITIES.map((d) => '<button type="button" class="btn sm' + (this.appearance.density === d ? " active" : "") + '" data-set-density="' + d + '">' + esc(this.t("uiv2Density_" + d)) + '</button>').join("") +
+          '</div>' +
+        '</div>' +
+        '<div class="uiv2-field">' +
+          '<span class="uiv2-field-lbl">' + esc(this.t("uiv2FontScaleLabel")) + '</span>' +
+          '<div class="uiv2-seg" id="uiv2FontScaleSeg">' +
+            UIV2_FONT_SCALES.map((s) => '<button type="button" class="btn sm' + (this.appearance.fontScale === s ? " active" : "") + '" data-set-font="' + s + '">' + s + ' %</button>').join("") +
+          '</div>' +
+        '</div>' +
+        '<div class="uiv2-preview-box">' +
+          '<span class="uiv2-preview-lbl">' + esc(this.t("uiv2LivePreview")) + '</span>' +
+          '<div class="uiv2-preview-sample">' + esc(this.t("uiv2PreviewText")) + '</div>' +
+        '</div>' +
+      '</section>' +
+      // Spalte 3: Konfigurierbare Top-KPI-Leiste
+      '<section class="uiv2-card">' +
+        '<div class="uiv2-card-head">' +
+          '<h3 class="uiv2-card-title">' + esc(this.t("uiv2KpiTitle")) + '</h3>' +
+          '<button id="uiv2KpiResetBtn" type="button" class="btn ghost sm">' + esc(this.t("uiv2ResetDefault")) + '</button>' +
+        '</div>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv2KpiHint")) + '</p>' +
+        '<div id="uiv2KpiConfigList" class="uiv2-kpi-list">' + kpiRowsHtml + '</div>' +
+      '</section>';
+
+    // Bind events
+    const nameInput = host.querySelector("#uiv2PresetNameInput");
+    const doSave = () => {
+      const v = nameInput?.value?.trim();
+      if (!v) return;
+      this.saveUserPreset(v);
+    };
+    host.querySelector("#uiv2PresetSaveBtn")?.addEventListener("click", doSave);
+    nameInput?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doSave(); } });
+
+    host.querySelectorAll("[data-preset-apply]").forEach((b) =>
+      b.addEventListener("click", () => this.applyUserPreset(b.dataset.presetApply)));
+    host.querySelectorAll("[data-preset-rename]").forEach((b) =>
+      b.addEventListener("click", () => { this.renamingPresetId = b.dataset.presetRename; this.renderConfigModal(); }));
+    host.querySelectorAll("[data-preset-rename-save]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const row = b.closest(".uiv2-preset-row");
+        const inp = row?.querySelector(".uiv2-rename-input");
+        this.renameUserPreset(b.dataset.presetRenameSave, inp?.value || "");
+      }));
+    host.querySelectorAll("[data-preset-rename-cancel]").forEach((b) =>
+      b.addEventListener("click", () => { this.renamingPresetId = null; this.renderConfigModal(); }));
+    host.querySelectorAll(".uiv2-rename-input").forEach((inp) =>
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const id = inp.closest(".uiv2-preset-row")?.dataset.presetId;
+          if (id) this.renameUserPreset(id, inp.value);
+        } else if (e.key === "Escape") {
+          this.renamingPresetId = null;
+          this.renderConfigModal();
+        }
+      }));
+    host.querySelectorAll("[data-preset-del]").forEach((b) =>
+      b.addEventListener("click", () => this.deleteUserPreset(b.dataset.presetDel)));
+
+    host.querySelectorAll("[data-set-density]").forEach((b) =>
+      b.addEventListener("click", () => this.setDensity(b.dataset.setDensity)));
+    host.querySelectorAll("[data-set-font]").forEach((b) =>
+      b.addEventListener("click", () => this.setFontScale(b.dataset.setFont)));
+
+    host.querySelectorAll("[data-kpi-toggle]").forEach((chk) =>
+      chk.addEventListener("change", () => this.setKpiVisible(chk.dataset.kpiToggle, chk.checked)));
+    host.querySelectorAll("[data-kpi-up]").forEach((b) =>
+      b.addEventListener("click", () => this.moveKpi(b.dataset.kpiUp, -1)));
+    host.querySelectorAll("[data-kpi-down]").forEach((b) =>
+      b.addEventListener("click", () => this.moveKpi(b.dataset.kpiDown, 1)));
+    host.querySelector("#uiv2KpiResetBtn")?.addEventListener("click", () => this.resetKpis());
+  }
+
+  // ------------------------------------------------------------------ A/B Policy Batch Lab
+  setAbParam(key, value) {
+    const spec = this.sim.paramByKey?.get(key);
+    if (!spec) return false;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return false;
+    this.ab.bParams[key] = num;
+    const out = document.querySelector('[data-ab-val="' + key + '"]');
+    if (out) out.textContent = "B: " + this.ui.fmtParamVal(num, spec);
+    const inp = document.querySelector('[data-ab-param="' + key + '"]');
+    if (inp) inp.value = String(num);
+    return true;
+  }
+
+  resetAbParamsToLive() {
+    this.ab.bParams = this._defaultBParams();
+    this.renderLabTab();
+  }
+
+  async runAbBatch(opts = {}) {
+    if (this.ab.running) return null;
+    const horizon = AB_HORIZONS.includes(Number(opts.horizon)) ? Number(opts.horizon) : this.ab.horizon;
+    this.ab.horizon = horizon;
+    this.ab.running = true;
+    this.renderLabTab();
+
+    const t0 = performance.now();
+    let simA = null;
+    let simB = null;
+    try {
+      const bOverrides = { ...this.ab.bParams };
+      [simA, simB] = await Promise.all([
+        this.sim.createIsolatedClone({}),
+        this.sim.createIsolatedClone(bOverrides),
+      ]);
+      const stride = horizon >= 40 ? 2 : 1;
+      const seriesA = [extractMetricsFromSim(simA)];
+      const seriesB = [extractMetricsFromSim(simB)];
+      let done = 0;
+      while (done < horizon) {
+        const stepN = Math.min(stride, horizon - done);
+        simA.step(stepN);
+        simB.step(stepN);
+        done += stepN;
+        seriesA.push(extractMetricsFromSim(simA));
+        seriesB.push(extractMetricsFromSim(simB));
+      }
+      const finalA = seriesA[seriesA.length - 1];
+      const finalB = seriesB[seriesB.length - 1];
+      const deltas = {};
+      for (const m of AB_METRICS) {
+        const a = finalA[m.id];
+        const b = finalB[m.id];
+        const abs = b - a;
+        const pct = Math.abs(a) > 1e-9 ? ((b - a) / Math.abs(a)) * 100 : 0;
+        deltas[m.id] = { a, b, abs, pct };
+      }
+      this.ab.result = {
+        seed: this.sim.currentSeed(),
+        horizon,
+        elapsedMs: performance.now() - t0,
+        mode: simA.mode,
+        isolated: simA !== this.sim && simB !== this.sim && simA.wasm !== this.sim.wasm && simB.wasm !== this.sim.wasm,
+        bParams: { ...bOverrides },
+        seriesA,
+        seriesB,
+        finalA,
+        finalB,
+        deltas,
+      };
+      return this.ab.result;
+    } finally {
+      try { simA?.destroy(); } catch { /* ignore */ }
+      try { simB?.destroy(); } catch { /* ignore */ }
+      this.ab.running = false;
+      this.renderLabTab();
+    }
+  }
+
+  applyVariantB() {
+    const src = this.ab.result?.bParams || this.ab.bParams;
+    let changed = 0;
+    for (const [k, v] of Object.entries(src)) {
+      if (this.sim.paramByKey?.has(k) && this.sim.params[k] !== v) {
+        this.sim.setParam(k, v);
+        changed += 1;
+      }
+    }
+    this.ui.renderParamList?.();
+    this.ui.updateModifiedBadge?.();
+    this.ui.updateLiveViews?.();
+    this.ui.addLog?.(this.t("uiv2AbAppliedLog") + " (" + changed + ")", { kind: "system" });
+    this.ui.showToast(this.t("uiv2AbAppliedToast") + " (" + changed + ")");
+    this.renderLabTab();
+    return changed;
+  }
+
+  _renderAbChartSvg(res) {
+    const metricSpec = AB_METRICS.find((m) => m.id === this.ab.chartMetric) || AB_METRICS[0];
+    const sA = res.seriesA || [];
+    const sB = res.seriesB || [];
+    if (sA.length < 2 || sB.length < 2) return "";
+    const W = 310, H = 132, padL = 46, padR = 10, padT = 12, padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const valsA = sA.map((p) => Number(p[metricSpec.id]) || 0);
+    const valsB = sB.map((p) => Number(p[metricSpec.id]) || 0);
+    let minV = Math.min(...valsA, ...valsB);
+    let maxV = Math.max(...valsA, ...valsB);
+    if (Math.abs(maxV - minV) < 1e-6) {
+      minV -= 1;
+      maxV += 1;
+    } else {
+      const pad = (maxV - minV) * 0.08;
+      minV -= pad;
+      maxV += pad;
+    }
+    const xOf = (i, len) => padL + (i / Math.max(1, len - 1)) * plotW;
+    const yOf = (v) => padT + (1 - (v - minV) / (maxV - minV)) * plotH;
+    const ptsA = valsA.map((v, i) => xOf(i, valsA.length).toFixed(1) + "," + yOf(v).toFixed(1)).join(" ");
+    const ptsB = valsB.map((v, i) => xOf(i, valsB.length).toFixed(1) + "," + yOf(v).toFixed(1)).join(" ");
+    const midV = (minV + maxV) / 2;
+    const yTicks = [maxV, midV, minV];
+    const gridHtml = yTicks.map((tv) => {
+      const y = yOf(tv).toFixed(1);
+      const lbl = this.fmtMetricValue(tv, metricSpec.fmt);
+      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(142,161,184,0.16)" stroke-width="1"/>' +
+        '<text x="' + (padL - 4) + '" y="' + (Number(y) + 3).toFixed(1) + '" text-anchor="end" fill="#8ea1b8" font-size="8.5">' + esc(lbl) + '</text>';
+    }).join("");
+    const lastAX = xOf(valsA.length - 1, valsA.length).toFixed(1);
+    const lastAY = yOf(valsA[valsA.length - 1]).toFixed(1);
+    const lastBX = xOf(valsB.length - 1, valsB.length).toFixed(1);
+    const lastBY = yOf(valsB[valsB.length - 1]).toFixed(1);
+    return '<svg id="abChartSvg" class="uiv2-ab-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(this.t(metricSpec.labelKey)) + '">' +
+      gridHtml +
+      '<polyline fill="none" stroke="#5cc8ff" stroke-width="1.8" stroke-dasharray="4 3" points="' + ptsA + '"/>' +
+      '<polyline fill="none" stroke="#e7b94c" stroke-width="2.2" points="' + ptsB + '"/>' +
+      '<circle cx="' + lastAX + '" cy="' + lastAY + '" r="3" fill="#5cc8ff"/>' +
+      '<circle cx="' + lastBX + '" cy="' + lastBY + '" r="3.2" fill="#e7b94c"/>' +
+      '<text x="' + padL + '" y="' + (H - 5) + '" fill="#8ea1b8" font-size="8.5">T0</text>' +
+      '<text x="' + (padL + plotW / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" fill="#8ea1b8" font-size="8.5">T' + Math.round(res.horizon / 2) + '</text>' +
+      '<text x="' + (W - padR) + '" y="' + (H - 5) + '" text-anchor="end" fill="#8ea1b8" font-size="8.5">T' + res.horizon + '</text>' +
+    '</svg>';
+  }
+
+  renderLabTab() {
+    const host = document.getElementById("pane-lab");
+    if (!host) return;
+    const seed = this.sim.currentSeed();
+    const controlsHtml = AB_POLICY_PARAM_KEYS.map((key) => {
+      const spec = this.sim.paramByKey?.get(key);
+      if (!spec) return "";
+      const label = this.ui.lang === "en" ? spec.label_en : spec.label_de;
+      const baseVal = this.sim.params[key];
+      const expVal = this.ab.bParams[key] !== undefined ? this.ab.bParams[key] : baseVal;
+      const diffCls = Math.abs(Number(expVal) - Number(baseVal)) > 1e-9 ? " modified" : "";
+      return '<div class="uiv2-ab-param' + diffCls + '">' +
+        '<div class="uiv2-ab-param-head">' +
+          '<span class="uiv2-ab-param-lbl">' + esc(label) + '</span>' +
+          '<span class="uiv2-ab-param-vals">' +
+            '<span class="uiv2-ab-base" title="A">A: ' + esc(this.ui.fmtParamVal(baseVal, spec)) + '</span>' +
+            '<strong class="uiv2-ab-exp" data-ab-val="' + key + '">B: ' + esc(this.ui.fmtParamVal(expVal, spec)) + '</strong>' +
+          '</span>' +
+        '</div>' +
+        '<input type="range" class="uiv2-ab-slider" data-ab-param="' + key + '" min="' + spec.min + '" max="' + spec.max + '" step="' + spec.step + '" value="' + expVal + '">' +
+      '</div>';
+    }).join("");
+
+    let resultHtml = '<div class="uiv2-empty">' + esc(this.t("uiv2AbEmpty")) + '</div>';
+    const res = this.ab.result;
+    if (res) {
+      const rowsHtml = AB_METRICS.map((m) => {
+        const d = res.deltas[m.id];
+        const goodSign = d.abs * m.higherBetter;
+        const cls = Math.abs(d.abs) < 1e-9 ? "" : (goodSign > 0 ? " pos" : " neg");
+        return '<tr data-ab-metric-row="' + m.id + '">' +
+          '<td>' + esc(this.t(m.labelKey)) + '</td>' +
+          '<td class="num">' + esc(this.fmtMetricValue(d.a, m.fmt)) + '</td>' +
+          '<td class="num">' + esc(this.fmtMetricValue(d.b, m.fmt)) + '</td>' +
+          '<td class="num' + cls + '">' + esc(this.fmtDeltaAbs(d.abs, m.fmt)) + '</td>' +
+          '<td class="num' + cls + '">' + esc(this.fmtDeltaPct(d.a, d.b)) + '</td>' +
+        '</tr>';
+      }).join("");
+
+      const metricOpts = AB_METRICS.map((m) =>
+        '<option value="' + m.id + '"' + (this.ab.chartMetric === m.id ? " selected" : "") + '>' + esc(this.t(m.labelKey)) + '</option>'
+      ).join("");
+
+      resultHtml =
+        '<div class="uiv2-ab-meta">' +
+          '<span>Seed ' + res.seed + ' · ' + res.horizon + ' ' + esc(this.t("uiv2AbTicks")) + '</span>' +
+          '<span>' + esc(this.ui.fmtDec(res.elapsedMs, 0)) + ' ms · ' + (res.mode === "wasm" ? "WASM" : "JS") + '</span>' +
+        '</div>' +
+        '<div class="uiv2-ab-table-wrap"><table class="uiv2-ab-table" id="abResultTable">' +
+          '<thead><tr><th>' + esc(this.t("uiv2AbColMetric")) + '</th><th>A</th><th>B</th><th>&Delta;</th><th>&Delta; %</th></tr></thead>' +
+          '<tbody>' + rowsHtml + '</tbody>' +
+        '</table></div>' +
+        '<div class="uiv2-ab-chart-card">' +
+          '<div class="uiv2-ab-chart-head">' +
+            '<span class="uiv2-ab-legend"><i class="leg-a"></i>A &nbsp;<i class="leg-b"></i>B</span>' +
+            '<select id="abChartMetricSel" class="tb-select uiv2-ab-select">' + metricOpts + '</select>' +
+          '</div>' +
+          this._renderAbChartSvg(res) +
+        '</div>' +
+        '<div class="uiv2-ab-apply-row">' +
+          '<button id="abApplyBBtn" type="button" class="btn primary uiv2-full">' + esc(this.t("uiv2AbApplyB")) + '</button>' +
+        '</div>';
+    }
+
+    host.innerHTML =
+      '<div class="uiv2-lab-wrap">' +
+        '<div class="uiv2-lab-head">' +
+          '<div><strong>' + esc(this.t("uiv2AbTitle")) + '</strong><div class="uiv2-lab-sub">' + esc(this.t("uiv2AbSubtitle")) + ' (Seed ' + seed + ')</div></div>' +
+        '</div>' +
+        '<div class="uiv2-ab-horizon-row">' +
+          '<span class="uiv2-field-lbl">' + esc(this.t("uiv2AbHorizon")) + '</span>' +
+          '<div class="uiv2-seg" id="abHorizonSeg">' +
+            AB_HORIZONS.map((h) => '<button type="button" class="btn sm' + (this.ab.horizon === h ? " active" : "") + '" data-ab-horizon="' + h + '">' + h + ' ' + esc(this.t("uiv2AbTicksShort")) + '</button>').join("") +
+          '</div>' +
+        '</div>' +
+        '<div class="uiv2-ab-params">' + controlsHtml + '</div>' +
+        '<div class="uiv2-ab-actions">' +
+          '<button id="abRunBtn" type="button" class="btn primary"' + (this.ab.running ? " disabled" : "") + '>' + esc(this.ab.running ? this.t("uiv2AbRunning") : this.t("uiv2AbRun")) + '</button>' +
+          '<button id="abResetBtn" type="button" class="btn ghost sm">' + esc(this.t("uiv2AbReset")) + '</button>' +
+        '</div>' +
+        '<div id="abResultArea" class="uiv2-ab-results">' + resultHtml + '</div>' +
+      '</div>';
+
+    host.querySelectorAll("[data-ab-horizon]").forEach((b) =>
+      b.addEventListener("click", () => { this.ab.horizon = Number(b.dataset.abHorizon); this.renderLabTab(); }));
+    host.querySelectorAll("[data-ab-param]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const key = inp.dataset.abParam;
+        const spec = this.sim.paramByKey?.get(key);
+        const val = Number(inp.value);
+        this.ab.bParams[key] = val;
+        const out = host.querySelector('[data-ab-val="' + key + '"]');
+        if (out && spec) out.textContent = "B: " + this.ui.fmtParamVal(val, spec);
+        const row = inp.closest(".uiv2-ab-param");
+        if (row) row.classList.toggle("modified", Math.abs(val - Number(this.sim.params[key])) > 1e-9);
+      });
+    });
+    host.querySelector("#abRunBtn")?.addEventListener("click", () => this.runAbBatch());
+    host.querySelector("#abResetBtn")?.addEventListener("click", () => this.resetAbParamsToLive());
+    host.querySelector("#abChartMetricSel")?.addEventListener("change", (e) => {
+      this.ab.chartMetric = e.target.value;
+      this.renderLabTab();
+    });
+    host.querySelector("#abApplyBBtn")?.addEventListener("click", () => this.applyVariantB());
+  }
+
+  // ------------------------------------------------------------------ Lifecycle Hooks
+  renderStaticText() {
+    document.querySelectorAll("[data-uiv2-i18n]").forEach((el) => {
+      el.textContent = this.t(el.dataset.uiv2I18n);
+    });
+    const cfgBtn = document.getElementById("uiv2ConfigBtn");
+    if (cfgBtn) cfgBtn.title = this.t("uiv2ConfigBtnTip");
+    const bar = document.getElementById("topKpiBar");
+    if (bar) bar.setAttribute("aria-label", this.t("uiv2KpiTitle"));
+    this.renderTopKpiBar();
+    if (this.configOpen) this.renderConfigModal();
+    if (this.ui.activeInspectorTab === "lab") this.renderLabTab();
+  }
+
+  update() {
+    if (!this._mounted) return;
+    this.renderTopKpiBar();
+  }
+
+  onWorldReloaded() {
+    this.ab.bParams = this._defaultBParams();
+    this.ab.result = null;
+    this.renderTopKpiBar();
+    if (this.ui.activeInspectorTab === "lab") this.renderLabTab();
+  }
+}
