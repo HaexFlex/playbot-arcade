@@ -284,6 +284,7 @@ export class Phase5Timeline {
 
   onWorldReloaded() {
     this.scrubIndex = null;
+    this._lastEpochAdvanceTick = null;
     this.update();
   }
 
@@ -304,6 +305,7 @@ export class Phase5Timeline {
       list.sort((a, b) => a.tick - b.tick);
       this.bookmarks[key] = list.slice(-16);
       this._saveBookmarks();
+      this.ui.audio?.playSfx("bookmarkSaved");
     }
     this.update();
   }
@@ -338,6 +340,16 @@ export class Phase5Timeline {
     if (this.toggleBtn) {
       const suffix = n > 0 ? " (" + n + ")" : "";
       this.toggleBtn.textContent = this.t("p5TimelineBtn") + suffix;
+    }
+    let maxEpochTick = -1;
+    for (const h of hist) {
+      if (h.majorEvent === "epoch_advance" && h.tick > maxEpochTick) maxEpochTick = h.tick;
+    }
+    if (this._lastEpochAdvanceTick === undefined || this._lastEpochAdvanceTick === null) {
+      this._lastEpochAdvanceTick = maxEpochTick;
+    } else if (maxEpochTick > this._lastEpochAdvanceTick) {
+      this._lastEpochAdvanceTick = maxEpochTick;
+      this.ui.audio?.playSfx("epochAdvance");
     }
     if (!this.open) return;
 

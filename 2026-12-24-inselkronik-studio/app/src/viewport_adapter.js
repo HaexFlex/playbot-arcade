@@ -712,13 +712,27 @@ export class ViewportAdapter {
   }
 
   setEpoch(id) {
-    this.epoch = id;
     if (this.engine) {
       this.engine.setEpoch(id);
-      return;
+      this.epoch = typeof this.engine.getEpoch === "function" ? this.engine.getEpoch() : id;
+      this._p5RenderNow();
+      return this;
     }
+    this.epoch = id;
     this._dirtyRaster = true;
     this.render();
+    return this;
+  }
+
+  getEpoch() {
+    if (this.engine && typeof this.engine.getEpoch === "function") return this.engine.getEpoch();
+    return this.epoch || "antiquity";
+  }
+
+  getEpochIndex() {
+    if (this.engine && typeof this.engine.getEpochIndex === "function") return this.engine.getEpochIndex();
+    const idx = ["antiquity", "medieval", "industrial", "modern"].indexOf(this.epoch);
+    return idx >= 0 ? idx : 0;
   }
 
   /** Löscht Hover-Provinz und meldet dies an die UI (Hover-Anzeige unten links -> „—“). */
@@ -1358,6 +1372,44 @@ export class ViewportAdapter {
     return e ? Boolean(e.getShowTradeFlows()) : Boolean(this._tradeFlowsVisible);
   }
 
+  // ------------------------------------------------------------------ Chunk 92: Kartenwerk Phase 6 (Konvois, Epochen-Haefen, High-Res-PNG-Export)
+  hasPhase6Graphics() {
+    return Boolean(this._p4("exportHighResPng") && this._p4("setShowConvoys"));
+  }
+
+  setShowConvoys(enabled) {
+    this._showConvoys = Boolean(enabled);
+    const e = this._p4("setShowConvoys");
+    if (e) { e.setShowConvoys(this._showConvoys); this._p5RenderNow(); }
+    return this;
+  }
+
+  getShowConvoys() {
+    const e = this._p4("getShowConvoys");
+    return e ? Boolean(e.getShowConvoys()) : (this._showConvoys !== false);
+  }
+
+  getConvoyStats() {
+    const e = this._p4("getConvoyStats");
+    if (e) return e.getConvoyStats();
+    return { convoys: 0, convoyShips: 0, patrols: 0, visible: this.getShowConvoys(), routes: 0, blockadeZones: 0 };
+  }
+
+  async exportHighResPng(opts = {}) {
+    const e = this._p4("exportHighResPng");
+    if (e) return await e.exportHighResPng(opts);
+    // 2D-Fallback falls keine WebGL2-Engine aktiv ist
+    const w = Math.max(1, Math.min(4096, Math.round(Number(opts.width) || this.canvas?.width || 1280)));
+    const h = Math.max(1, Math.min(4096, Math.round(Number(opts.height) || this.canvas?.height || 720)));
+    if (!this.canvas || typeof this.canvas.toDataURL !== "function") {
+      return { dataUrl: "", width: 0, height: 0, bytes: 0, capped: false, maxSize: 0 };
+    }
+    const dataUrl = this.canvas.toDataURL(opts.mimeType || "image/png");
+    const b64 = dataUrl.split(",")[1] || "";
+    const bytes = Math.floor((b64.length * 3) / 4);
+    return { dataUrl, width: this.canvas.width || w, height: this.canvas.height || h, bytes, capped: false, maxSize: 4096 };
+  }
+
   setLightingMood(mood) {
     const e = this._p4("setLightingMood");
     // Chunk 85 (Phase 5): 5. Lichtstimmung "presentation" (Alias "praesentation")
@@ -1431,6 +1483,8 @@ export class ViewportAdapter {
         crisisVisible: this.getCrisisVisible(),
         snowline: this.getSnowline(),
         clouds: this.getClouds(),
+        epoch: this.getEpoch(),
+        convoyStats: this.getConvoyStats(),
         cloudsEnabled: this.getCloudsEnabled(),
         monuments: this.getMonuments(),
         battles: this.getBattles(),

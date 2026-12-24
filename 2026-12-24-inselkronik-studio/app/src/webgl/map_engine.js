@@ -314,6 +314,125 @@ function meshBanner() {
   return m.data();
 }
 
+
+// ============================ Phase 6: Epochen-Haefen, Konvois, High-Res-Export ============================
+export const EPOCH_IDS = ["antiquity", "medieval", "industrial", "modern"];
+const EPOCH_ALIASES = { antiquity: 0, antike: 0, medieval: 1, mittelalter: 1, industrial: 2, industrie: 2, modern: 3, moderne: 3 };
+/** Epoche normalisieren: 0..3, "0".."3" oder String-ID. Liefert Index oder -1. */
+export function epochIndexOf(v) {
+  if (v === null || v === undefined || typeof v === "boolean") return -1;
+  if (typeof v === "number") return isFinite(v) && v >= 0 ? Math.min(3, Math.round(v)) : -1;
+  const k = String(v).trim().toLowerCase();
+  if (/^[0-3]$/.test(k)) return +k;
+  return k in EPOCH_ALIASES ? EPOCH_ALIASES[k] : -1;
+}
+// Epochen-Faerbung der Konvoi-Schiffe (Rumpf/Segel ueber Instanzfarbe mit Alpha > 0.5)
+const CONVOY_TINT = {
+  antiquity: [0.62, 0.40, 0.22],
+  medieval: [0.46, 0.31, 0.19],
+  industrial: [0.24, 0.24, 0.26],
+  modern: [0.62, 0.66, 0.70],
+};
+
+function meshStoneQuay() {
+  // Antike: steinerner Kai mit Kantensteinen entlang +z (Laenge 1)
+  const m = new MeshBuilder();
+  m.box(-0.62, -0.35, 0, 0.62, 0.26, 1.0, 5);
+  m.box(-0.62, 0.26, 0.0, -0.46, 0.40, 1.0, 5);
+  m.box(0.46, 0.26, 0.0, 0.62, 0.40, 1.0, 5);
+  return m.data();
+}
+function meshPharos() {
+  // Antiker Leuchtturm: gestufte Kalkstein-Tuerme mit Feuerkorb
+  const m = new MeshBuilder();
+  m.box(-0.46, -0.2, -0.46, 0.46, 0.28, 0.46, 5);
+  m.box(-0.34, 0.28, -0.34, 0.34, 1.35, 0.34, 0);
+  m.box(-0.25, 1.35, -0.25, 0.25, 2.25, 0.25, 0);
+  m.cylinder(0, 0, 0.17, 2.25, 2.85, 8, 0);
+  m.cylinder(0, 0, 0.12, 2.85, 3.1, 6, 2);
+  m.pyramid(-0.22, 0.22, -0.22, 0.22, 3.1, 0.3, 1);
+  return m.data();
+}
+function meshHarborTower() {
+  // Mittelalter: befestigter Hafenturm mit Zinnenkranz
+  const m = new MeshBuilder();
+  m.box(-0.42, -0.3, -0.42, 0.42, 2.0, 0.42, 5);
+  m.box(-0.52, 1.9, -0.52, 0.52, 2.15, 0.52, 5);
+  for (const [x, z] of [[-0.52, -0.52], [0.32, -0.52], [-0.52, 0.32], [0.32, 0.32], [-0.1, -0.52], [-0.1, 0.42], [-0.52, -0.1], [0.42, -0.1]]) {
+    m.box(x, 2.15, z, x + 0.2, 2.38, z + 0.1 + (Math.abs(x) > 0.4 && Math.abs(z) > 0.4 ? 0.1 : 0), 5);
+  }
+  m.pyramid(-0.5, 0.5, -0.5, 0.5, 2.15, 0.55, 1);
+  return m.data();
+}
+function meshHarborCrane() {
+  // Holz-/Eisen-Kran: Mast mit schraegem Ausleger und Seil (Holz in Mittelalter, Eisen in Industrie per Faerbung)
+  const m = new MeshBuilder();
+  m.box(-0.22, -0.1, -0.22, 0.22, 0.18, 0.22, 3);
+  m.box(-0.07, 0.18, -0.07, 0.07, 1.9, 0.07, 3);
+  // Ausleger schraeg nach +z oben
+  m.box(-0.06, 1.72, -0.35, 0.06, 1.86, 0.1, 3);
+  m.quad([-0.05, 1.55, 0], [0.05, 1.55, 0], [0.05, 2.25, 1.35], [-0.05, 2.25, 1.35], [0, 0.9, -0.4], 3);
+  m.quad([0.05, 1.45, 0], [-0.05, 1.45, 0], [-0.05, 2.15, 1.35], [0.05, 2.15, 1.35], [0, -0.9, 0.4], 3);
+  m.box(-0.015, 1.35, 1.2, 0.015, 2.22, 1.23, 3);
+  m.box(-0.12, 1.18, 1.08, 0.12, 1.36, 1.34, 3);
+  // Stuetzstrebe
+  m.box(-0.04, 1.0, -0.55, 0.04, 1.9, -0.45, 3);
+  return m.data();
+}
+function meshDockWarehouse() {
+  // Industrie: Backstein-Lagerhalle am Kai mit Sheddach
+  const m = new MeshBuilder();
+  m.box(-0.55, 0, -0.85, 0.55, 0.72, 0.85, 0);
+  for (let k = 0; k < 3; k++) {
+    const z0 = -0.85 + k * 0.567, z1 = z0 + 0.567;
+    m.quad([-0.55, 0.72, z1], [0.55, 0.72, z1], [0.55, 0.98, z0 + 0.1], [-0.55, 0.98, z0 + 0.1], [0, 0.7, 0.7], 1);
+    m.quad([-0.55, 0.72, z0], [-0.55, 0.98, z0 + 0.1], [0.55, 0.98, z0 + 0.1], [0.55, 0.72, z0], [0, 0.3, -0.9], 2);
+  }
+  return m.data();
+}
+function meshDockChimney() {
+  const m = new MeshBuilder();
+  m.box(-0.2, 0, -0.2, 0.2, 0.3, 0.2, 0);
+  m.cylinder(0, 0, 0.14, 0.3, 2.3, 8, 0);
+  m.cylinder(0, 0, 0.17, 2.3, 2.45, 8, 2);
+  // Rauchfahne
+  m.box(-0.16, 2.5, -0.16, 0.18, 2.78, 0.16, 4);
+  m.box(-0.1, 2.8, -0.24, 0.3, 3.05, 0.2, 4);
+  return m.data();
+}
+function meshSteelDock() {
+  // Moderne: breiter Stahlkai mit Pollern
+  const m = new MeshBuilder();
+  m.box(-1.25, -0.4, 0, 1.25, 0.2, 1.0, 3);
+  m.box(-1.25, 0.2, 0, 1.25, 0.23, 1.0, 2);
+  for (const z of [0.2, 0.55, 0.9]) for (const x of [-1.12, 1.12]) m.box(x - 0.05, 0.23, z - 0.05, x + 0.05, 0.36, z + 0.05, 2);
+  return m.data();
+}
+function meshGantry() {
+  // Moderne: Container-Portalkran ueber dem Kai (Beine links/rechts, Quertraeger, Ausleger)
+  const m = new MeshBuilder();
+  for (const x of [-1.0, 1.0]) for (const z of [-0.28, 0.28]) m.box(x - 0.07, -0.1, z - 0.07, x + 0.07, 2.0, z + 0.07, 2);
+  for (const x of [-1.0, 1.0]) m.box(x - 0.08, 0.6, -0.3, x + 0.08, 0.7, 0.3, 2);
+  m.box(-1.15, 2.0, -0.36, 1.15, 2.2, 0.36, 2);
+  m.box(-0.12, 2.2, -1.6, 0.12, 2.36, 1.1, 2);
+  m.box(-0.16, 1.75, -0.9, 0.16, 2.2, -0.66, 3);
+  m.box(-0.2, 2.36, -0.3, 0.2, 2.62, 0.05, 0);
+  return m.data();
+}
+function meshContainerStack() {
+  const m = new MeshBuilder();
+  const cols = [[0.72, 0.30, 0.22], [0.22, 0.42, 0.62], [0.30, 0.55, 0.36]];
+  let k = 0;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) {
+    const x0 = -0.62 + i * 0.64, z0 = -0.95 + j * 0.64;
+    const lv = (i + j) % 3 === 0 ? 3 : 2;
+    for (let l = 0; l < lv; l++) m.box(x0, l * 0.27, z0, x0 + 0.56, l * 0.27 + 0.25, z0 + 0.27, l === lv - 1 && k % 2 ? 2 : 3);
+    k++;
+  }
+  void cols;
+  return m.data();
+}
+
 // ------------------------------------------------------------------ GL-Helfer
 function compile(gl, type, src, name) {
   const sh = gl.createShader(type);
@@ -450,6 +569,10 @@ export class MapEngine {
     this.showMigrationFlows = !!options.showMigrationFlows; // Standard: aus
     this.strat = {};
     this._p5 = null;
+    // Phase 6
+    this.showConvoys = options.showConvoys !== false;
+    this._p6 = null;
+    if (options.epoch !== undefined) { const ei = epochIndexOf(options.epoch); if (ei >= 0) this.epoch = EPOCH_IDS[ei]; }
     this._ovCache = null;
     this.sieges = [];
     this.navalBattles = [];
@@ -557,6 +680,7 @@ export class MapEngine {
     for (const [k, d] of Object.entries(defs)) this.meshes[k] = this._createInstancedMesh(d);
     this.ribbons = { roads: null, tradeSea: null, tradeLand: null, wakes: null };
     this.strat = {};
+    this._p6 = null; this.p6Meshes = {}; this.p6Wakes = null; // Phase 6: nach Context-Restore neu anlegen
     gl.polygonOffset(-1, -1);
   }
 
@@ -611,6 +735,7 @@ export class MapEngine {
     this.landTradeLines = (world.landRoutes || world.roads || []).map((r) => prepPolyline(r.points));
     this._ovCache = null;
     this._p5WorldDirty = true;
+    this._harborBuilt = null;
     if (geometryChanged || !this.tex || !this.tex.height) {
       this._epochBuilt = null;
       this._uploadWorld();
@@ -938,6 +1063,7 @@ export class MapEngine {
     }
 
     for (const k of Object.keys(lists)) this._uploadInstances(this.meshes[k], new Float32Array(lists[k].flat()));
+    this._buildHarborEpoch(); // Phase 6
     this._epochBuilt = epoch;
     this._cityCountBuilt = (w.cities || []).length;
   }
@@ -1191,7 +1317,8 @@ export class MapEngine {
   updateFrame(frame = {}) {
     this.frame = frame;
     if (frame.time !== undefined) this.time = frame.time;
-    if (frame.epoch !== undefined && frame.epoch !== this.epoch && EPOCHS[frame.epoch]) this.setEpoch(frame.epoch);
+    if (frame.epoch !== undefined) { const ei6 = epochIndexOf(frame.epoch); if (ei6 >= 0 && EPOCH_IDS[ei6] !== this.epoch) this.setEpoch(ei6); }
+    if (frame.showConvoys !== undefined) this.setShowConvoys(frame.showConvoys); // Phase 6
     if (frame.tick !== undefined && isFinite(frame.tick)) {
       this.tick = frame.tick;
       this.seasonAuto = ((Math.floor(frame.tick) % 4) + 4) % 4;
@@ -1634,12 +1761,7 @@ export class MapEngine {
     return this;
   }
 
-  setEpoch(epochId) {
-    if (!EPOCHS[epochId]) return this;
-    this.epoch = epochId;
-    this._epochBuilt = null;
-    return this;
-  }
+  // setEpoch: siehe Phase 6 API (akzeptiert 0..3 und String-IDs)
 
   getCamera() { return this.camera.getState(); }
 
@@ -1837,6 +1959,7 @@ export class MapEngine {
     }
     if (this._epochBuilt !== this.epoch) this._buildCityInstances();
     this._updateActors();
+    this._updateConvoys(); // Phase 6
 
     this._updateFly();
     if (this._fly && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFly();
@@ -1988,6 +2111,13 @@ export class MapEngine {
     gl.uniform3fv(ip.u.uAccentColor, L.accent);
     gl.uniform1f(ip.u.uCityGlow, L.glow);
     gl.uniform1i(ip.u.uOverlay, overlayIdx);
+    const drawMesh6 = (name) => {
+      const m = this.p6Meshes[name];
+      if (!m || !m.instances) return;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      draws++; tris += m.triangles * m.instances; inst += m.instances;
+    };
     const drawMesh = (name) => {
       const m = this.meshes[name];
       if (!m || !m.instances) return;
@@ -1996,6 +2126,8 @@ export class MapEngine {
       draws++; tris += m.triangles * m.instances; inst += m.instances;
     };
     for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper", "cart", "soldier", "banner"]) drawMesh(n);
+    this._p6Init();
+    for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
 
     // 3b. Armee-Formationssockel (Phase 2)
     if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
@@ -2047,7 +2179,18 @@ export class MapEngine {
     gl.disable(gl.BLEND);
     gl.useProgram(ip.p);
     drawMesh("pier");
+    for (const n of ["stoneQuay", "steelDock", "pharos", "harborTower", "harborCrane", "gantry"]) drawMesh6(n);
     drawMesh("ship");
+    drawMesh6("convoy");
+    if (this.p6Wakes && this.p6Wakes.count) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      rp0(gl, this.prog.ribbon, Q.pulseDetail);
+      drawRibbon(this.p6Wakes, 2, [1, 1, 1], 0.85);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
 
     // 6. Handelsrouten (Polish c: starker additiver Glow im Trade-Layer; Phase 2: auch in anderen Layern dezent sichtbar)
     const tradeFull = this.overlay === "trade" || this.tradePulses === "full";
@@ -2870,6 +3013,284 @@ export class MapEngine {
     return [d, t];
   }
 
+
+  // ================================================================ Phase 6 API
+  _p6Init() {
+    if (this._p6) return;
+    const gl = this.gl;
+    this._p6 = { vaos: [] };
+    const defs = {
+      stoneQuay: meshStoneQuay(), pharos: meshPharos(), harborTower: meshHarborTower(), harborCrane: meshHarborCrane(),
+      dockWarehouse: meshDockWarehouse(), dockChimney: meshDockChimney(), steelDock: meshSteelDock(), gantry: meshGantry(),
+      containerStack: meshContainerStack(), convoy: meshShip(),
+    };
+    this.p6Meshes = {};
+    for (const [k, d] of Object.entries(defs)) { const m = this._createInstancedMesh(d); this.p6Meshes[k] = m; }
+    // Kielwasser der Konvois/Patrouillen (eigenes Band, gleiches Layout wie ribbons.wakes)
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    this.resources.push({ type: "buffer", obj: buf });
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+    this.p6Wakes = { vao, buf, count: 0, cap: 0 };
+    this._p6.vaos.push(vao);
+    this.harborCounts = {};
+    this._harborBuilt = null;
+    this.convoyStats = { convoys: 0, convoyShips: 0, patrols: 0 };
+  }
+
+  /** Epoche setzen: 0..3 oder 'antiquity' | 'medieval' | 'industrial' | 'modern' (auch '0'..'3'). */
+  setEpoch(epochId) {
+    const idx = epochIndexOf(epochId);
+    if (idx < 0) return this;
+    const id = EPOCH_IDS[idx];
+    if (id !== this.epoch) { this.epoch = id; this._epochBuilt = null; }
+    return this;
+  }
+  getEpoch() { return this.epoch; }
+  getEpochIndex() { return Math.max(0, EPOCH_IDS.indexOf(this.epoch)); }
+
+  /** Epochen-Hafensilhouetten zusaetzlich zu den Phase-1-Stegen. */
+  _buildHarborEpoch() {
+    this._p6Init();
+    const w = this.world;
+    const epoch = this.epoch;
+    const L = { stoneQuay: [], pharos: [], harborTower: [], harborCrane: [], dockWarehouse: [], dockChimney: [], steelDock: [], gantry: [], containerStack: [] };
+    const rng = this._rngFactory(6060);
+    for (const p of (w && w.ports) || []) {
+      const rot = Math.atan2(p.dx, p.dz);
+      const c = w.cities[p.city];
+      const cap = !!(c && c.capital);
+      const sx = -p.dz, sz = p.dx; // seitlich (lokale +x-Achse)
+      const at = (along, side) => [p.x + p.dx * along + sx * side, p.z + p.dz * along + sz * side];
+      const land = (x, z) => Math.max(0.05, this.heightAt(x, z));
+      const rc = c && w.realms[c.realm] ? rgbArrToFloat(w.realms[c.realm].color) : [0.7, 0.7, 0.7];
+      const len = p.length;
+      if (epoch === "antiquity") {
+        L.stoneQuay.push([p.x, 0.08, p.z, rot, 1.35, 1, len * 0.92, 0, 0.5, 0.5, 0.5, 0]);
+        if (cap) { const [qx, qz] = at(0, -3.0); L.stoneQuay.push([qx, 0.08, qz, rot, 1.05, 1, len * 0.7, 0, 0.5, 0.5, 0.5, 0]); }
+        const [lx, lz] = at(len * 0.98, 1.15);
+        L.pharos.push([lx, 0.1, lz, rot, cap ? 1.15 : 0.9, cap ? 1.2 : 0.95, cap ? 1.15 : 0.9, 0, 0.5, 0.5, 0.5, 0]);
+      } else if (epoch === "medieval") {
+        const [tx, tz] = at(len * 0.12, 2.1);
+        L.harborTower.push([tx, 0.0, tz, rot, cap ? 1.25 : 1.0, cap ? 1.3 : 1.05, cap ? 1.25 : 1.0, 0, rc[0], rc[1], rc[2], 0]);
+        const [kx, kz] = at(len * 0.55, -1.25);
+        L.harborCrane.push([kx, 0.2, kz, rot + Math.PI / 2, 1.25, 1.25, 1.25, 0, 0.40, 0.28, 0.17, 1]);
+        if (cap) { const [k2x, k2z] = at(len * 0.8, 1.25); L.harborCrane.push([k2x, 0.2, k2z, rot - Math.PI / 2, 1.1, 1.1, 1.1, 0, 0.40, 0.28, 0.17, 1]); }
+      } else if (epoch === "industrial") {
+        const nwh = cap ? 2 : 1;
+        for (let k = 0; k < nwh; k++) {
+          const [bx, bz] = at(-1.2 - k * 0.2, 3.4 + k * 2.6);
+          L.dockWarehouse.push([bx, land(bx, bz) - 0.05, bz, rot, 1.45, 1.45, 1.45, 0, 0.62, 0.30, 0.22, 0.2]);
+        }
+        const [cx, cz] = at(-2.2, -3.2);
+        L.dockChimney.push([cx, land(cx, cz) - 0.05, cz, rot, 1.3, 1.35, 1.3, 0, 0.55, 0.28, 0.22, 0.2]);
+        for (const [along, side, flip] of [[len * 0.35, -1.35, 1], [len * 0.7, 1.35, -1]]) {
+          if (flip < 0 && !cap) continue;
+          const [kx, kz] = at(along, side);
+          L.harborCrane.push([kx, 0.2, kz, rot + flip * Math.PI / 2, 1.55, 1.6, 1.55, 0, 0.20, 0.20, 0.22, 1]);
+        }
+      } else if (epoch === "modern") {
+        L.steelDock.push([p.x, 0.06, p.z, rot, 1.35, 1, len * 1.0, 0, 0.40, 0.42, 0.45, 1]);
+        const ng = cap ? 2 : 1;
+        for (let k = 0; k < ng; k++) {
+          const [gx, gz] = at(len * (0.4 + k * 0.34), 0);
+          L.gantry.push([gx, 0.1, gz, rot, 1.25, 1.3, 1.25, 0, 0.85, 0.42, 0.16, 0.2]);
+        }
+        const [sx0, sz0] = at(len * 0.3, 3.6);
+        L.containerStack.push([sx0, land(sx0, sz0) - 0.05, sz0, rot, 1.35, 1.35, 1.35, 0, 0.30, 0.45, 0.62, 1]);
+        if (cap) { const [s2x, s2z] = at(len * 0.3, -3.9); L.containerStack.push([s2x, land(s2x, s2z) - 0.05, s2z, rot, 1.2, 1.2, 1.2, 0, 0.66, 0.32, 0.24, 1]); }
+      }
+      void rng;
+    }
+    this.harborCounts = {};
+    for (const k of Object.keys(L)) { this._uploadInstances(this.p6Meshes[k], new Float32Array(L[k].flat())); this.harborCounts[k] = L[k].length; }
+    this._harborBuilt = epoch;
+  }
+
+  /** Seehandelsrouten fuer Konvois bestimmen (aus setTradeFlows, seaRoute = true). */
+  _p6ConvoyRoutes() {
+    const w = this.world;
+    const routes = [];
+    if (!w) return routes;
+    const ports = w.ports || [];
+    const provOfPort = (p) => { const c = p && w.cities[p.city]; return c ? c.province : -1; };
+    this.tradeFlows.forEach((f, fi) => {
+      const sea = !!(f.seaRoute === true || f.seaRoute === 1 || f.seaRoute === "sea");
+      if (!sea) return;
+      if (f.value !== undefined && !(+f.value > 0)) return;
+      const fp = +(f.fromProv ?? f.from), tp = +(f.toProv ?? f.to);
+      let pl = null;
+      if (Array.isArray(f.points) && f.points.length >= 2) pl = prepPolyline(f.points.map((q) => [q[0], q[1]]));
+      if (!pl) {
+        for (let r = 0; r < (w.seaRoutes || []).length; r++) {
+          const rt = w.seaRoutes[r];
+          const a = provOfPort(ports[rt.a]), b = provOfPort(ports[rt.b]);
+          if ((a === fp && b === tp) || (a === tp && b === fp)) { pl = this.seaLines[r]; break; }
+        }
+      }
+      if (!pl) {
+        const a = this._provAnchor(fp), b = this._provAnchor(tp);
+        if (!a || !b) return;
+        // Gerade zwischen den Provinzen: nur nutzen, wenn die Mitte ueber Wasser liegt
+        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        if (this.heightAt(mx, mz) > 0) return;
+        pl = prepPolyline([[a.x, a.z], [b.x, b.z]]);
+      }
+      if (pl.length < 4) return;
+      routes.push({ fi, pl, value: Math.max(0, +f.value || 0) });
+    });
+    return routes;
+  }
+
+  _updateConvoys() {
+    this._p6Init();
+    const ships = [], wakes = [];
+    const stats = { convoys: 0, convoyShips: 0, patrols: 0 };
+    if (this.showConvoys && this.world) {
+      const tint = CONVOY_TINT[this.epoch] || CONVOY_TINT.antiquity;
+      const dens = QUALITY_PRESETS[this.quality].cityDensity;
+      const t = this.time;
+      const routes = this._p6ConvoyRoutes();
+      routes.forEach((r, ri) => {
+        const n = Math.max(2, Math.round((r.value > 0 ? 3 : 3) * (dens < 0.5 ? 0.75 : 1)));
+        stats.convoys++;
+        const base = (t * 0.018 + ri * 0.371) % 1;
+        const pingpong = (u) => { const f = u - Math.floor(u / 2) * 2; return f <= 1 ? [f, 1] : [2 - f, -1]; };
+        for (let i = 0; i < n; i++) {
+          // Formation: LeitSchiff vorne, Folgeschiffe gestaffelt dahinter mit seitlichem Versatz
+          const [u, dir] = pingpong((base - i * 0.035) * 2);
+          const p = samplePolyline(r.pl, u * r.pl.length);
+          const lat = i === 0 ? 0 : (i % 2 ? 0.75 : -0.75);
+          const x = p.x - p.tz * lat * dir, z = p.z + p.tx * lat * dir;
+          const tx = p.tx * dir, tz = p.tz * dir;
+          const heading = Math.atan2(tx, tz);
+          const bob = Math.sin(this.animTime * 1.8 + i + ri) * 0.05;
+          const sc = (i === 0 ? 1.25 : 1.0) * (this.epoch === "modern" ? 1.15 : 1.0);
+          ships.push([x, 0.03 + bob, z, heading, sc, sc, sc, 0, tint[0], tint[1], tint[2], 1]);
+          wakes.push({ x, z, tx, tz, sc: sc * 0.8 });
+          stats.convoyShips++;
+        }
+      });
+      // Blockade-Patrouillen: kreisen um aktive Sperrzonen
+      this.blockadeZones.forEach((zn, zi) => {
+        const n = zn.intensity >= 0.8 ? 3 : 2;
+        const rad = zn.radius * 1.02;
+        for (let i = 0; i < n; i++) {
+          const dirSign = zi % 2 ? -1 : 1;
+          const ang = dirSign * t * 0.32 + (i / n) * Math.PI * 2 + zi * 0.9;
+          const x = zn.x + Math.cos(ang) * rad, z = zn.z + Math.sin(ang) * rad;
+          if (this.heightAt(x, z) > 0.05) continue;
+          const tx = -Math.sin(ang) * dirSign, tz = Math.cos(ang) * dirSign;
+          const heading = Math.atan2(tx, tz);
+          const bob = Math.sin(this.animTime * 1.8 + i) * 0.05;
+          const sc = 1.3;
+          ships.push([x, 0.03 + bob, z, heading, sc, sc, sc, 0, 0.30, 0.27, 0.26, 1]);
+          wakes.push({ x, z, tx, tz, sc: 0.9 });
+          stats.patrols++;
+        }
+      });
+    }
+    this.convoyStats = stats;
+    this._uploadInstances(this.p6Meshes.convoy, new Float32Array(ships.flat()));
+    // Kielwasser-Band
+    const gl = this.gl, wv = [];
+    for (const wk of wakes) {
+      const len = 4.2 * wk.sc * QUALITY_PRESETS[this.quality].wakeScale;
+      wk.phase = wk.x * 0.37 + wk.z * 0.11;
+      const rows = [];
+      for (let q = 0; q <= 6; q++) {
+        const f = q / 6;
+        const bx = wk.x - wk.tx * (0.7 + f * len), bz = wk.z - wk.tz * (0.7 + f * len);
+        const nx = -wk.tz, nz = wk.tx;
+        const hw = 0.2 + f * 1.0;
+        rows.push([bx + nx * hw, 0.06, bz + nz * hw, -1, f, wk.phase, bx - nx * hw, 0.06, bz - nz * hw, 1, f, wk.phase]);
+      }
+      for (let q = 0; q < 6; q++) {
+        const a = rows[q], b = rows[q + 1];
+        wv.push(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+        wv.push(a[6], a[7], a[8], a[9], a[10], a[11], b[6], b[7], b[8], b[9], b[10], b[11], b[0], b[1], b[2], b[3], b[4], b[5]);
+      }
+    }
+    const arr = new Float32Array(wv);
+    const rb = this.p6Wakes;
+    gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+    if (arr.length > rb.cap) { rb.cap = Math.max(arr.length, rb.cap * 2, 1024); gl.bufferData(gl.ARRAY_BUFFER, rb.cap * 4, gl.DYNAMIC_DRAW); }
+    if (arr.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr);
+    rb.count = arr.length / 6;
+  }
+
+  setShowConvoys(enabled) { this.showConvoys = !!enabled; return this; }
+  getShowConvoys() { return this.showConvoys; }
+  getConvoyStats() { return { ...this.convoyStats, visible: this.showConvoys, routes: this._p6ConvoyRoutes().length, blockadeZones: this.blockadeZones.length }; }
+
+  /**
+   * Hochaufloesendes PNG des aktuellen Kartenbilds.
+   * options: { width = 2560, height = 1440, mood = null, mimeType = 'image/png' }
+   * Liefert Promise<{ dataUrl, width, height, bytes, capped, maxSize }>.
+   */
+  async exportHighResPng(options = {}) {
+    const gl = this.gl;
+    const o = options || {};
+    let W = Math.round(+o.width) || 2560, H = Math.round(+o.height) || 1440;
+    W = Math.max(16, W); H = Math.max(16, H);
+    const mime = typeof o.mimeType === "string" && o.mimeType ? o.mimeType : "image/png";
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    const maxRb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096;
+    const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS) || [4096, 4096];
+    const maxSize = Math.min(maxTex, maxRb, vp[0], vp[1]);
+    let capped = false;
+    if (W > maxSize || H > maxSize) { const s = maxSize / Math.max(W, H); W = Math.max(16, Math.floor(W * s)); H = Math.max(16, Math.floor(H * s)); capped = true; }
+    if (this.contextLost || !this.world) return { dataUrl: "", width: 0, height: 0, bytes: 0, capped, maxSize };
+
+    const canvas = this.canvas;
+    const saved = {
+      cw: canvas.width, ch: canvas.height, cssW: this.cssW, cssH: this.cssH,
+      mood: this.lightingMood, paused: this.paused, fly: this._fly,
+    };
+    const moodIdx = o.mood === null || o.mood === undefined ? null : MOOD_ALIASES[String(o.mood).toLowerCase()];
+    let dataUrl = "";
+    this._exporting = true;
+    try {
+      // Temporaer: Canvas in Exportgroesse, Seitenverhaeltnis = Exportformat
+      canvas.width = W; canvas.height = H;
+      this.cssW = W; this.cssH = H;
+      if (moodIdx) this.lightingMood = moodIdx;
+      this.paused = true;
+      this._fly = null;
+      this.renderFrame(0);
+      dataUrl = canvas.toDataURL(mime);
+      // Falls der Treiber die Groesse nicht tragen konnte (Context-Verlust), kleiner erneut versuchen
+      if (gl.isContextLost()) { dataUrl = ""; }
+    } finally {
+      canvas.width = saved.cw; canvas.height = saved.ch;
+      this.cssW = saved.cssW; this.cssH = saved.cssH;
+      this.lightingMood = saved.mood;
+      this.paused = saved.paused;
+      this._fly = saved.fly;
+      this._exporting = false;
+      if (!gl.isContextLost()) this.renderFrame(0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    let bytes = 0;
+    const comma = dataUrl.indexOf(",");
+    if (comma >= 0) { const b64 = dataUrl.slice(comma + 1); bytes = Math.floor(b64.length * 3 / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0); }
+    return { dataUrl, width: dataUrl ? W : 0, height: dataUrl ? H : 0, bytes, capped, maxSize };
+  }
+
+  _disposePhase6() {
+    const gl = this.gl;
+    for (const v of (this._p6 && this._p6.vaos) || []) gl.deleteVertexArray(v);
+    for (const m of Object.values(this.p6Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    this.p6Meshes = {};
+    this.p6Wakes = null;
+    this._p6 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -2880,6 +3301,15 @@ export class MapEngine {
     for (const rb of Object.values(this.strat || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
     this.strat = {};
     this._p5 = null;
+    this._disposePhase6();
+    // Instanz-Mesh-VAOs (Phase 1-3) freigeben
+    for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
+    if (this.fxVAO) gl.deleteVertexArray(this.fxVAO);
+    if (this.terrainVAO) gl.deleteVertexArray(this.terrainVAO);
+    if (this.oceanVAO) gl.deleteVertexArray(this.oceanVAO);
+    if (this.cloudVAO) gl.deleteVertexArray(this.cloudVAO);
+    this.meshes = {};
   }
 }
 

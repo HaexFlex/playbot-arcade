@@ -1,8 +1,12 @@
-// studio_audio.js — Inselkronik Studio Phase 3: prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 5: prozedurale Epochen-Soundscape & UI-SFX
+// Baut auf Phase 3 auf (rueckwaertskompatibel) und ergaenzt Blockade-, Frontlinien- und Migrations-Stems
+// sowie 5 neue SFX (blockadeImposed, blockadeLifted, famineAlert, epochAdvance, bookmarkSaved).
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
-const SFX_TYPES = ["click", "selectProvince", "lawEnacted", "diplomacy", "warDeclared", "peaceTreaty", "districtBuilt", "crisisAlert"];
+const SFX_TYPES_P3 = ["click", "selectProvince", "lawEnacted", "diplomacy", "warDeclared", "peaceTreaty", "districtBuilt", "crisisAlert"];
+const SFX_TYPES_P5 = ["blockadeImposed", "blockadeLifted", "famineAlert", "epochAdvance", "bookmarkSaved"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5);
 const SEASON_NAMES = { spring: 0, summer: 1, autumn: 2, fall: 2, winter: 3, fruehling: 0, sommer: 1, herbst: 2 };
 // Pentatonik D (D, E, G, A, B) ueber zwei Oktaven, sparsame Holz-/Streicher-Impulse
 const PENTA = [293.66, 329.63, 392.0, 440.0, 493.88, 587.33, 659.25, 783.99];
@@ -47,7 +51,7 @@ export class StudioAudio {
     this._lastByType = {};
     this._lastUpdate = -1e9;
     this._pending = null;
-    this._sim = { zoom: 2.35, season: 0, avgTech: 0.1, warCount: 0, tradeVolume: 0.1, unrest: 0.1, crisisCount: 0, far: 0.89 };
+    this._sim = { zoom: 2.35, season: 0, avgTech: 0.1, warCount: 0, tradeVolume: 0.1, unrest: 0.1, crisisCount: 0, far: 0.89, blockadeCount: 0, frontlineCount: 0, supplyStress: 0, migrationVolume: 0 };
     this._sched = null;
     this._schedTime = 0;
     this._step = 0;
@@ -266,7 +270,60 @@ export class StudioAudio {
     rlfo.connect(rlfoG); rlfoG.connect(rumbleGain.gain);
     for (const o of [r1, r2, r3, rlfo]) { try { o.start(0); } catch (e) {} sources.push(o); }
 
-    this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG };
+    // ---- Phase 5 ----
+    // Blockade: Hafen-/Nebelhorn-Unterbett, metallisch-dumpf (Quinte D2/A2 + inharmonischer Teilton, tiefpassgefiltert), langsames An-/Abschwellen
+    const hornFilter = mk(ctx.createBiquadFilter()); hornFilter.type = "lowpass"; hornFilter.frequency.value = 320; hornFilter.Q.value = 0.9;
+    const hornGain = mk(ctx.createGain()); hornGain.gain.value = 0;
+    hornFilter.connect(hornGain); hornGain.connect(ambBus);
+    const horn = (freq, type, level, detune) => {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = detune || 0;
+      const g = mk(ctx.createGain()); g.gain.value = level;
+      o.connect(g); g.connect(hornFilter);
+      try { o.start(0); } catch (e) {}
+      sources.push(o);
+    };
+    horn(73.42, "sawtooth", 0.35, -4);
+    horn(110.0, "triangle", 0.3, 5);
+    horn(202.7, "sine", 0.06, 0); // inharmonischer Teilton (~2.76 x D2) fuer metallischen Beiklang
+    const hornSwell = ctx.createOscillator(); hornSwell.type = "sine"; hornSwell.frequency.value = 0.09;
+    const hornSwellG = mk(ctx.createGain()); hornSwellG.gain.value = 0;
+    hornSwell.connect(hornSwellG); hornSwellG.connect(hornGain.gain);
+    try { hornSwell.start(0); } catch (e) {} sources.push(hornSwell);
+
+    // Frontlinien / Nachschub: gedaempfte rhythmische Spannung, langsamer Puls (~0.8 Hz) auf tiefem, dumpfem Ton
+    const frontFilter = mk(ctx.createBiquadFilter()); frontFilter.type = "lowpass"; frontFilter.frequency.value = 220; frontFilter.Q.value = 0.8;
+    const frontGain = mk(ctx.createGain()); frontGain.gain.value = 0;
+    frontFilter.connect(frontGain); frontGain.connect(ambBus);
+    const fr1 = ctx.createOscillator(); fr1.type = "triangle"; fr1.frequency.value = 61.74; // B1
+    const fr2 = ctx.createOscillator(); fr2.type = "sine"; fr2.frequency.value = 92.5; fr2.detune.value = -6; // F#2, kleiner Tritonus-Schatten
+    const frg2 = mk(ctx.createGain()); frg2.gain.value = 0.25;
+    fr1.connect(frontFilter); fr2.connect(frg2); frg2.connect(frontFilter);
+    const frontPulse = ctx.createOscillator(); frontPulse.type = "sine"; frontPulse.frequency.value = 0.8;
+    const frontPulseG = mk(ctx.createGain()); frontPulseG.gain.value = 0;
+    frontPulse.connect(frontPulseG); frontPulseG.connect(frontGain.gain);
+    for (const o of [fr1, fr2, frontPulse]) { try { o.start(0); } catch (e) {} sources.push(o); }
+
+    // Migration: weiches, luftiges Streicher-/Wind-Motiv (Streicher A3/D4/E4 leicht verstimmt + Bandrauschen "Wind")
+    const migFilter = mk(ctx.createBiquadFilter()); migFilter.type = "lowpass"; migFilter.frequency.value = 1200; migFilter.Q.value = 0.6;
+    const migGain = mk(ctx.createGain()); migGain.gain.value = 0;
+    migFilter.connect(migGain); migGain.connect(ambBus);
+    const mig = (freq, detune, level) => {
+      const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = freq; o.detune.value = detune;
+      const g = mk(ctx.createGain()); g.gain.value = level;
+      o.connect(g); g.connect(migFilter);
+      try { o.start(0); } catch (e) {} sources.push(o);
+    };
+    mig(220.0, -7, 0.3); mig(293.66, 6, 0.25); mig(329.63, -3, 0.18);
+    const migWind = ctx.createBufferSource(); migWind.buffer = buf; migWind.loop = true;
+    const migWindF = mk(ctx.createBiquadFilter()); migWindF.type = "bandpass"; migWindF.frequency.value = 1500; migWindF.Q.value = 0.7;
+    const migWindG = mk(ctx.createGain()); migWindG.gain.value = 0.5;
+    migWind.connect(migWindF); migWindF.connect(migWindG); migWindG.connect(migGain);
+    try { migWind.start(0); } catch (e) {} sources.push(migWind);
+    lfo(0.045, 0.015, migGain.gain);
+    lfo(0.037, 400, migWindF.frequency);
+
+    this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
+      hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain };
     this._applyAmbience(true);
   }
 
@@ -299,6 +356,11 @@ export class StudioAudio {
       tradeVolume: s.tradeVolume === undefined ? p.tradeVolume : (fin(s.tradeVolume, p.tradeVolume) > 1 ? clamp(fin(s.tradeVolume, 0) / 100, 0, 1) : clamp(fin(s.tradeVolume, p.tradeVolume), 0, 1)),
       unrest: s.unrest === undefined ? p.unrest : unit(s.unrest, p.unrest),
       crisisCount: clamp(fin(s.crisisCount, p.crisisCount), 0, 50),
+      // Phase 5: optional, fehlend = letzter Wert (Start 0), NaN/falscher Typ = letzter Wert
+      blockadeCount: s.blockadeCount === undefined ? p.blockadeCount : clamp(fin(s.blockadeCount, p.blockadeCount), 0, 50),
+      frontlineCount: s.frontlineCount === undefined ? p.frontlineCount : clamp(fin(s.frontlineCount, p.frontlineCount), 0, 100),
+      supplyStress: s.supplyStress === undefined ? p.supplyStress : unit(s.supplyStress, p.supplyStress),
+      migrationVolume: s.migrationVolume === undefined ? p.migrationVolume : unit(s.migrationVolume, p.migrationVolume),
     };
     this._sim = next;
     if (!this.ctx || !this._nodes) return { ...next };
@@ -343,6 +405,18 @@ export class StudioAudio {
     this._tension = ten;
     set(n.rumbleGain.gain, 0.07 * ten);
     set(n.rlfoG.gain, 0.025 * ten);
+    // ---- Phase 5 ----
+    const blk = clamp(s.blockadeCount / 3, 0, 1);
+    const hornLvl = s.blockadeCount > 0 ? 0.04 + 0.05 * blk : 0;
+    set(n.hornGain.gain, hornLvl, initial ? 0.01 : 1.2);
+    set(n.hornSwellG.gain, hornLvl * 0.6, initial ? 0.01 : 1.2);
+    const front = clamp(s.frontlineCount / 6, 0, 1);
+    const stress = clamp(0.6 * front + 0.6 * s.supplyStress, 0, 1);
+    set(n.frontGain.gain, 0.055 * stress, initial ? 0.01 : 1.0);
+    set(n.frontPulseG.gain, 0.035 * stress, initial ? 0.01 : 1.0);
+    set(n.frontPulse.frequency, 0.7 + 0.3 * s.supplyStress);
+    const migv = s.migrationVolume;
+    set(n.migGain.gain, 0.08 * Math.sqrt(migv), initial ? 0.01 : 1.5);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -396,6 +470,27 @@ export class StudioAudio {
       this._drum(t, a);
       this._drum(t + 0.42, a * 0.6);
     }
+    // Migration: gelegentliches weiches Streicher-Motiv (zwei aufsteigende Toene), etwa alle 6-12 s bei viel Migration
+    const migv = s.migrationVolume || 0;
+    if (migv > 0.05 && this._step % 4 === 2 && this._rand() < 0.4 + 0.5 * migv) {
+      const i = Math.floor(this._rand() * 3);
+      const a = 0.05 * Math.sqrt(migv);
+      this._stringSwell(PENTA[i + 1], t, a);
+      this._stringSwell(PENTA[i + 3], t + 1.1, a * 0.8);
+    }
+  }
+
+  _stringSwell(f, t, peak) {
+    const ctx = this.ctx, n = this._nodes;
+    const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.detune.value = 4;
+    const fl = ctx.createBiquadFilter(); fl.type = "lowpass"; fl.frequency.value = 1400;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.7);
+    g.gain.linearRampToValueAtTime(0, t + 2.6);
+    o.connect(fl); fl.connect(g); g.connect(n.ambBus);
+    o.start(t); const end = t + 2.7; o.stop(end);
+    o.onended = () => { for (const x of [o, fl, g]) { try { x.disconnect(); } catch (e) {} } };
   }
 
   _env(g, t, peak, attack, dur) {
@@ -540,6 +635,48 @@ export class StudioAudio {
       this._tone(t + 0.2, { f: 493.88, dur: 0.35, peak: 0.09, attack: 0.015, type: "triangle", lp: 2000 }),
     ], done);
   }
+  // ---- Phase 5 ----
+  _sfx_blockadeImposed(t, done) {
+    // Nebelhorn: tiefer, metallisch-dumpfer Ruf, leicht fallend
+    this._finish([
+      this._tone(t, { f: 98.0, f2: 92.5, dur: 1.3, peak: 0.16, attack: 0.18, type: "sawtooth", lp: 420, glide: 1.1 }),
+      this._tone(t, { f: 146.83, f2: 138.6, dur: 1.25, peak: 0.09, attack: 0.2, type: "triangle", lp: 500, glide: 1.1 }),
+      this._tone(t + 0.05, { f: 270.5, dur: 1.0, peak: 0.02, attack: 0.25 }),
+    ], done);
+  }
+  _sfx_blockadeLifted(t, done) {
+    // Horn oeffnet sich nach oben, danach heller Quint-Klang
+    this._finish([
+      this._tone(t, { f: 92.5, f2: 110.0, dur: 0.9, peak: 0.13, attack: 0.15, type: "triangle", lp: 600, glide: 0.8 }),
+      this._tone(t + 0.55, { f: 587.33, dur: 0.7, peak: 0.08, attack: 0.04, type: "triangle", lp: 2400 }),
+      this._tone(t + 0.7, { f: 880.0, dur: 0.8, peak: 0.05, attack: 0.05 }),
+    ], done);
+  }
+  _sfx_famineAlert(t, done) {
+    // hohler, fallender Ruf (kleine Terz abwaerts), trocken
+    this._finish([
+      this._tone(t, { f: 349.23, dur: 0.45, peak: 0.10, attack: 0.05, type: "triangle", lp: 1200 }),
+      this._tone(t + 0.32, { f: 293.66, dur: 0.8, peak: 0.11, attack: 0.05, type: "triangle", lp: 1100 }),
+      this._tone(t + 0.32, { f: 146.83, dur: 0.9, peak: 0.06, attack: 0.08 }),
+    ], done);
+  }
+  _sfx_epochAdvance(t, done) {
+    // aufsteigender Quint-/Oktav-Bogen mit leisem Glockenschimmer
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 0.6, peak: 0.10, attack: 0.03, type: "triangle", lp: 2200 }),
+      this._tone(t + 0.18, { f: 440.0, dur: 0.6, peak: 0.09, attack: 0.03, type: "triangle", lp: 2400 }),
+      this._tone(t + 0.36, { f: 587.33, dur: 0.9, peak: 0.09, attack: 0.03, type: "triangle", lp: 2600 }),
+      this._tone(t + 0.54, { f: 1174.66, dur: 1.2, peak: 0.035, attack: 0.02 }),
+    ], done);
+  }
+  _sfx_bookmarkSaved(t, done) {
+    // kurzer, leiser Doppel-Tick mit kleinem Glockenton
+    this._finish([
+      this._tone(t, { f: 1568.0, dur: 0.05, peak: 0.06, attack: 0.003 }),
+      this._tone(t + 0.07, { f: 2093.0, dur: 0.18, peak: 0.05, attack: 0.003 }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -549,5 +686,5 @@ export class StudioAudio {
 }
 
 StudioAudio.SFX_TYPES = SFX_TYPES.slice();
-export { SFX_TYPES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5 };
 export default StudioAudio;

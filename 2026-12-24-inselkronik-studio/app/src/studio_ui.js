@@ -5,6 +5,9 @@ import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./t
 import { Phase4UI } from "./phase4_ui.js";
 import { UiV2Lab } from "./uiv2_lab.js";
 import { Phase5Timeline } from "./phase5_timeline.js";
+import { Phase6Ledger } from "./phase6_ledger.js";
+import { Phase6ScenarioHub } from "./phase6_scenarios.js";
+import { Phase6Politics } from "./phase6_politics.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -276,6 +279,11 @@ export class StudioUI {
     this.uiv2.mount();
     this.phase5 = new Phase5Timeline(this);
     this.phase5.mount();
+    this.phase6 = new Phase6Ledger(this);
+    this.phase6.mount();
+    this.phase6Scenarios = new Phase6ScenarioHub(this);
+    this.phase6Scenarios.mount();
+    this.phase6Politics = new Phase6Politics(this);
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -495,6 +503,21 @@ export class StudioUI {
       this.audio.playSfx("crisisAlert");
     }
     this._lastCrisisTotal = crisisTotal;
+    const activeFamines = (s.provinces || []).filter((p) => p.hasFamine).length;
+    if (this._lastFamine === 0 && activeFamines > 0) {
+      this.audio.playSfx("famineAlert");
+    }
+    this._lastFamine = activeFamines;
+    const p5SupplyNats = nats.filter((n) => Number.isFinite(Number(n.supply_health)));
+    const supplyStress = p5SupplyNats.length
+      ? Math.max(0, Math.min(1, 1 - p5SupplyNats.reduce((a, n) => a + Number(n.supply_health), 0) / p5SupplyNats.length))
+      : 0;
+    const p5Flows = Array.isArray(m.migration_flows) ? m.migration_flows : [];
+    const p5Migrants = p5Flows.reduce((a, f) => a + (Number(f.migrants) || 0), 0);
+    const p5WorldPop = Number(s.worldPop) || 0;
+    const migrationVolume = p5WorldPop > 0
+      ? Math.min(1, p5Migrants / (p5WorldPop * 0.02))
+      : Math.min(1, p5Flows.length / 8);
     this.audio.updateFromSim({
       zoom,
       season: sea.season || "spring",
@@ -503,6 +526,10 @@ export class StudioUI {
       tradeVolume,
       unrest,
       crisisCount: activeCrises,
+      blockadeCount: Array.isArray(m.blockades) ? m.blockades.length : 0,
+      frontlineCount: Array.isArray(m.frontlines) ? m.frontlines.length : 0,
+      supplyStress,
+      migrationVolume,
     });
   }
 
@@ -897,7 +924,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v5.0 Scenario",
+        description: "Inselkronik Studio v6.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1042,6 +1069,8 @@ export class StudioUI {
     this.phase4?.renderStaticText();
     this.uiv2?.renderStaticText();
     this.phase5?.renderStaticText();
+    this.phase6?.renderStaticText();
+    this.phase6Scenarios?.renderStaticText();
   }
 
   renderParamGroups() {
@@ -1163,6 +1192,7 @@ export class StudioUI {
     this.phase4?.onWorldReloaded();
     this.uiv2?.onWorldReloaded();
     this.phase5?.onWorldReloaded();
+    this.phase6?.onWorldReloaded();
   }
 
   updateLiveViews() {
@@ -1190,6 +1220,7 @@ export class StudioUI {
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
+    this.phase6?.update();
   }
 
   selectInspectorTab(tab) {
@@ -1243,6 +1274,7 @@ export class StudioUI {
         <div class="bar-label"><span>${this.t("unrestLabel")}</span><span>${this.fmtDec(p.unrest * 100, 1)} %</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, p.unrest * 100)}%;background:${p.unrest > 0.5 ? "#e05252" : "#e3b341"}"></div></div>
       </div>
+      ${this.phase6Politics ? this.phase6Politics.provinceEcologyHtml(pid, det) : ""}
       ${this._provinceDetailHtml(pid)}
       ${this._p5BlockadeHtml(pid, p)}
       ${this._provinceTimeseriesHtml(pid)}
@@ -1319,6 +1351,7 @@ export class StudioUI {
     const rc = this.sim.setBlockade ? this.sim.setBlockade(attackerNation, provinceId, active) : -1;
     this.lastBlockadeAction = { attackerNation, provinceId, active: Boolean(active), rc, tick: this.sim.snapshot?.tick };
     if (rc === 0) {
+      this.audio?.playSfx(active ? "blockadeImposed" : "blockadeLifted");
       this.viewport.loadSnapshot(this.sim.snapshot);
       this.viewport.syncBattlesFromMetrics(this.sim.metrics, this.sim.snapshot);
       this.updateLiveViews();
@@ -1641,12 +1674,14 @@ export class StudioUI {
       this._chartCard("nGini", this.t("kpiGini"), legendFor("gini")) +
       this._chartCard("nUnrest", this.t("unrestLabel"), legendFor("unrest")) +
       this._activeNationPanelHtml() +
+      (this.phase6Politics ? this.phase6Politics.nationsPoliticsHtml() : "") +
       (this.phase4 ? this.phase4.nationsInspectorHtml() : "") +
       this._p5NationsHtml();
     this.phase4?.bindTradeInspector(host);
     this._bindChartHover(host);
     this._drawCharts(host);
     this._bindActiveNationPanel(host);
+    this.phase6Politics?.bindNationsPolitics(host);
   }
 
   renderEconomyTab() {
@@ -1689,10 +1724,12 @@ export class StudioUI {
       this._chartCard("eTrade", this.t("kpiTrade"), [{ label: this.t("kpiTrade"), color: "#ffb25c" }]) +
       this._chartCard("eGini", this.t("kpiGini") + " & " + this.t("kpiUnrest"), [{ label: this.t("kpiGini"), color: "#ff7b7b" }, { label: this.t("kpiUnrest"), color: "#c9a0ff", dash: true }]) +
       this._marketsHtml(s) +
-      (this.phase4 ? this.phase4.tradeInspectorHtml() : "");
+      (this.phase4 ? this.phase4.tradeInspectorHtml() : "") +
+      (this.phase6Politics ? this.phase6Politics.worldEcologyHtml() : "");
     this.phase4?.bindTradeInspector(host);
     this._bindChartHover(host);
     this._drawCharts(host);
+    this.phase6Politics?.bindWorldEcology(host);
     this._bindMarketsControls(host);
   }
 
@@ -2570,6 +2607,9 @@ export class StudioUI {
       return;
     }
     if (k === "Escape") {
+      // Chunk 94: Escape im Inline-Umbenennen bricht nur die Bearbeitung ab (Modal bleibt offen).
+      const tgt = e.target;
+      if (tgt && typeof tgt.hasAttribute === "function" && tgt.hasAttribute("data-p6-rename-input")) return;
       const wg = document.getElementById("worldGenModal");
       if (wg && !wg.hidden) { e.preventDefault(); wg.hidden = true; }
       return;

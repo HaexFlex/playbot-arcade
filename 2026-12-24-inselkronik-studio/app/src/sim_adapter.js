@@ -80,6 +80,8 @@ export const SANDBOX_EVENT_KEYS = Object.freeze(["bumper_harvest", "plague_outbr
 /** Ereignisse 0..1 zielen auf eine Provinz, 2..4 auf eine Nation. */
 export const SANDBOX_EVENT_TARGET = Object.freeze({ 0: "province", 1: "province", 2: "nation", 3: "nation", 4: "nation" });
 export const FISCAL_KEYS = Object.freeze(["tax_income", "tariff_income", "army_upkeep", "admin_upkeep", "infra_upkeep", "debt_interest", "net_balance"]);
+export const FACTION_KEYS = Object.freeze(["agrarian", "mercantile", "military", "scholars"]);
+export const FACTION_ACTIONS = Object.freeze({ subsidize: 0, charter: 1, crackdown: 2 });
 
 const fin = (v, d = 0) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d);
 
@@ -675,7 +677,7 @@ export class SimAdapter {
           },
         };
       })(),
-      famine_ticks: 0, plague_ticks: 0, infrastructure: 0, strata,
+      famine_ticks: 0, plague_ticks: 0, infrastructure: 0, soil_health: 0.85, forest_cover: 0.55, strata,
       cultures: [{ id: Number(p.cultureId) || 0, share: 1 }], religions: [{ id: p.owner, share: 1 }], unrest_factors: uf, goods, synthetic: true,
     };
   }
@@ -839,6 +841,69 @@ export class SimAdapter {
   /** Bilaterale Handelsfluesse des letzten Takts (Kopie, max. 32). */
   getTradeFlows() {
     return (this.metrics?.trade_flows || []).map((f) => ({ ...f }));
+  }
+
+  // ------------------------------------------------------------- Chunk 91: Phase 6 Innenpolitik, Kreditmarkt & Oekologie
+  hasPhase6() {
+    return this._hasPhase2Export("sim_appease_faction") && this._hasPhase2Export("sim_issue_bond");
+  }
+
+  /**
+   * Innenpolitische Fraktions-Aktion (Phase-6-ABI sim_appease_faction).
+   * factionId: 0..3 oder "agrarian"|"mercantile"|"military"|"scholars".
+   * actionKind: 0..2 oder "subsidize"|"charter"|"crackdown".
+   * Rueckgabe: 0 = OK, -1 = ungueltiges Handle/Export, -2 = ungueltige Nation,
+   * -3 = ungueltige Fraktion, -4 = ungueltige Aktion oder unzureichender Schatz.
+   */
+  appeaseFaction(nationId, factionId, actionKind) {
+    const nid = Number(nationId);
+    const fid = typeof factionId === "string" ? FACTION_KEYS.indexOf(factionId) : Number(factionId);
+    const act = typeof actionKind === "string" ? (FACTION_ACTIONS[actionKind] ?? -1) : Number(actionKind);
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_appease_faction")) return -1;
+    if (!Number.isInteger(nid) || nid < 0) return -2;
+    if (!Number.isInteger(fid) || fid < 0 || fid > 3) return -3;
+    if (!Number.isInteger(act) || act < 0 || act > 2) return -4;
+    let rc;
+    try { rc = this.wasm.sim_appease_faction(this.handle, nid >>> 0, fid >>> 0, act >>> 0); } catch { return -1; }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "faction", nationId: nid, factionId: fid, actionKind: act });
+    }
+    return rc;
+  }
+
+  /**
+   * Staatsanleihe ausgeben (amount > 0) oder Schulden tilgen (amount < 0) (Phase-6-ABI sim_issue_bond).
+   * Rueckgabe: 0 = OK, -1 = ungueltiges Handle/Export, -2 = ungueltige Nation,
+   * -3 = ungueltiger Betrag (NaN/Inf/0), -4 = Kreditlimit, Schatz oder Schuld ueberschritten.
+   */
+  issueBond(nationId, amount) {
+    const nid = Number(nationId);
+    const amt = Number(amount);
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_issue_bond")) return -1;
+    if (!Number.isInteger(nid) || nid < 0) return -2;
+    if (!Number.isFinite(amt) || amt === 0) return -3;
+    let rc;
+    try { rc = this.wasm.sim_issue_bond(this.handle, nid >>> 0, amt); } catch { return -1; }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "bond", nationId: nid, amount: amt });
+    }
+    return rc;
+  }
+
+  /** Oekologie-Zusammenfassung aus metrics.ecology (Kopie). */
+  getEcologySummary() {
+    const eco = this.metrics?.ecology;
+    if (!eco || typeof eco !== "object") {
+      return { avg_soil_health: 1, avg_forest_cover: 1, depleted_provinces: 0, top_depleted: [] };
+    }
+    return {
+      avg_soil_health: Number(eco.avg_soil_health) || 0,
+      avg_forest_cover: Number(eco.avg_forest_cover) || 0,
+      depleted_provinces: Number(eco.depleted_provinces) || 0,
+      top_depleted: Array.isArray(eco.top_depleted) ? eco.top_depleted.map((d) => ({ ...d })) : [],
+    };
   }
 
   _readState() {

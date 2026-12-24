@@ -14,6 +14,12 @@ const FIELD_KEYS = { elevation: "p4Elevation", biome: "p4Biome", owner: "p4Owner
 const EVENT_LABEL_KEYS = { bumper_harvest: "p4EvHarvest", plague_outbreak: "p4EvPlague", trade_boom: "p4EvBoom", financial_panic: "p4EvPanic", tech_breakthrough: "p4EvTech" };
 const LS_MOOD = "inselkronik-studio-p4-mood";
 const LS_FLOWS = "inselkronik-studio-p4-flows";
+const LS_CONVOYS = "inselkronik-studio-p6-convoys";
+export const P6_EXPORT_PRESETS = Object.freeze([
+  { id: "1920x1080", w: 1920, h: 1080, key: "p6ExportResFhd" },
+  { id: "2560x1440", w: 2560, h: 1440, key: "p6ExportResQhd" },
+  { id: "3840x2160", w: 3840, h: 2160, key: "p6ExportResUhd" },
+]);
 const LS_BOOKMARKS = "inselkronik-studio-p4-bookmarks";
 const LS_MINIMAP = "inselkronik-studio-p4-minimap";
 const LS_TOOLS = "inselkronik-studio-p4-tools";
@@ -31,6 +37,8 @@ export class Phase4UI {
     const storedMood = lsGet(LS_MOOD, "day");
     this.mood = P4_MOODS.includes(storedMood) ? storedMood : "day";
     this.flowsVisible = lsGet(LS_FLOWS, "1") !== "0";
+    this.convoysVisible = lsGet(LS_CONVOYS, "1") !== "0";
+    this.lastHighResExport = null;
     this.p5Overlays = { blockades: false, frontlines: false, migration: false };
     this.highlightNation = null;
     this.bookmarks = this._loadBookmarks();
@@ -45,6 +53,7 @@ export class Phase4UI {
     this.editLog = []; // Szenario-Export: applied edits & events
     this.eventLog = [];
     this.lastExport = null;
+    this.lastExportStatus = null; // Chunk 94: null | {kind:'busy'} | {kind:'ok', width, height, bytes, capped} | {kind:'err'}
     this._strokeSeen = new Map();
     this._lastFlowSig = "";
     this._minimapTimer = null;
@@ -68,6 +77,7 @@ export class Phase4UI {
       '<button type="button" class="p4-dock-toggle" id="p4ToolsToggle" aria-controls="p4ToolsBody"><span class="p4-ico" aria-hidden="true">&#10022;</span><span data-p4-i18n="p4ToolsTitle"></span><span class="p4-caret" aria-hidden="true">&#9662;</span></button>' +
       '<div class="p4-dock-body" id="p4ToolsBody">' +
         '<div class="p4-row"><label class="p4-check" title=""><input type="checkbox" id="p4FlowsChk"><span data-p4-i18n="p4Flows"></span></label><span class="p4-badge" id="p4FlowsCount">0</span></div>' +
+        '<div class="p4-row" id="p6ConvoysRow"><label class="p4-check" title=""><input type="checkbox" id="p6ConvoysChk"><span data-p4-i18n="p6Convoys"></span></label><span class="p4-badge" id="p6ConvoysCount">0</span></div>' +
         '<div class="p4-row"><span class="p4-label" data-p4-i18n="p4Highlight"></span><select id="p4HighlightSel" class="p4-select"></select></div>' +
         '<div class="p4-row p4-col p5-overlays" id="p5OverlayRows"><span class="p4-label" data-p4-i18n="p5OverlaysTitle"></span>' +
           P5_OVERLAYS.map((o) => '<div class="p4-row p5-ov-row"><label class="p4-check"><input type="checkbox" id="' + o.chk + '" data-p5-overlay="' + o.id + '"><span data-p4-i18n="' + o.key + '"></span></label><span class="p4-badge" id="' + o.cnt + '">0</span></div>').join("") +
@@ -75,6 +85,17 @@ export class Phase4UI {
         '<div class="p4-row p4-col"><span class="p4-label" data-p4-i18n="p4Mood"></span><div class="p4-seg p4-wrap" id="p4MoodSeg" role="group">' +
           P4_MOODS.map((m) => '<button type="button" class="p4-btn" data-mood="' + m + '" data-p4-i18n="' + MOOD_KEYS[m] + '"></button>').join("") +
         '</div></div>' +
+        '<div class="p4-row p4-col p6-export-box" id="p6ExportBox">' +
+          '<span class="p4-label" data-p4-i18n="p6ExportTitle"></span>' +
+          '<div class="p6-export-row">' +
+            '<select id="p6ExportResSel" class="p4-select p6-export-sel" aria-label="Export resolution">' +
+              P6_EXPORT_PRESETS.map((p) => '<option value="' + p.id + '"' + (p.id === "2560x1440" ? " selected" : "") + ' data-p4-i18n="' + p.key + '"></option>').join("") +
+            '</select>' +
+            '<select id="p6ExportMoodSel" class="p4-select p6-export-sel" aria-label="Export mood"></select>' +
+          '</div>' +
+          '<button type="button" class="p4-btn p4-accent p6-export-btn" id="p6ExportPngBtn" data-p4-i18n="p6ExportBtn"></button>' +
+          '<div class="p6-export-status" id="p6ExportStatus" aria-live="polite"></div>' +
+        '</div>' +
         '<div class="p4-row p4-bm-head"><span class="p4-label" data-p4-i18n="p4Bookmarks"></span><button type="button" class="p4-btn p4-accent" id="p4BookmarkSaveBtn" data-p4-i18n="p4BookmarkSave"></button></div>' +
         '<div class="p4-bookmarks" id="p4BookmarkList"></div>' +
       '</div></div>';
@@ -112,10 +133,12 @@ export class Phase4UI {
     this._bindBrush();
     this.viewport.setLightingMood?.(this.mood);
     this.viewport.setShowTradeFlows?.(this.flowsVisible);
+    this.viewport.setShowConvoys?.(this.convoysVisible);
     for (const o of P5_OVERLAYS) this.viewport[o.show]?.(false);
     this.renderStaticText();
     this.syncPhase5Overlays();
     this.syncTradeFlows(true);
+    this.syncConvoys();
     this._startMinimapLoop();
   }
 
@@ -127,6 +150,8 @@ export class Phase4UI {
       document.getElementById("p4ToolsToggle")?.setAttribute("aria-expanded", String(!this.toolsCollapsed));
     });
     document.getElementById("p4FlowsChk")?.addEventListener("change", (e) => this.setFlowsVisible(e.target.checked));
+    document.getElementById("p6ConvoysChk")?.addEventListener("change", (e) => this.setConvoysVisible(e.target.checked));
+    document.getElementById("p6ExportPngBtn")?.addEventListener("click", () => { this.exportHighResMap(); });
     document.getElementById("p4HighlightSel")?.addEventListener("change", (e) => {
       const v = e.target.value;
       this.setHighlightNation(v === "" ? null : Number(v));
@@ -181,6 +206,122 @@ export class Phase4UI {
     this.viewport.setShowTradeFlows?.(this.flowsVisible);
     const cnt = document.getElementById("p4FlowsCount");
     if (cnt) cnt.textContent = this.ui.fmtInt(this.viewport.getTradeFlows?.().arcs ?? flows.length);
+    this.syncConvoys();
+  }
+
+  // ------------------------------------------------------------------ Chunk 92: Phase-6 Konvois & High-Res-PNG-Export
+  setConvoysVisible(v) {
+    this.convoysVisible = Boolean(v);
+    lsSet(LS_CONVOYS, this.convoysVisible ? "1" : "0");
+    this.viewport.setShowConvoys?.(this.convoysVisible);
+    this.syncConvoys();
+    return this.convoysVisible;
+  }
+
+  syncConvoys() {
+    const chk = document.getElementById("p6ConvoysChk");
+    const on = Boolean(this.viewport.getShowConvoys?.() ?? this.convoysVisible);
+    if (chk) chk.checked = on;
+    const st = this.viewport.getConvoyStats?.() || { convoys: 0, convoyShips: 0, patrols: 0, visible: on };
+    const cnt = document.getElementById("p6ConvoysCount");
+    if (cnt) {
+      const total = (st.convoyShips || 0) + (st.patrols || 0);
+      cnt.textContent = this.ui.fmtInt(total);
+      cnt.title = this.t("p6ConvoysTip")
+        .replace("{convoys}", this.ui.fmtInt(st.convoys || 0))
+        .replace("{ships}", this.ui.fmtInt(st.convoyShips || 0))
+        .replace("{patrols}", this.ui.fmtInt(st.patrols || 0));
+    }
+    return st;
+  }
+
+  _syncExportMoodOptions() {
+    const sel = document.getElementById("p6ExportMoodSel");
+    if (!sel) return;
+    const prev = sel.value;
+    const sig = this.ui.lang;
+    if (sel.dataset.sig === sig) return;
+    sel.dataset.sig = sig;
+    sel.innerHTML =
+      '<option value="">' + esc(this.t("p6ExportCurrentMood")) + "</option>" +
+      '<option value="presentation">' + esc(this.t("p5MoodPresentation")) + "</option>" +
+      '<option value="day">' + esc(this.t("p4MoodDay")) + "</option>" +
+      '<option value="golden">' + esc(this.t("p4MoodGolden")) + "</option>" +
+      '<option value="dusk">' + esc(this.t("p4MoodDusk")) + "</option>" +
+      '<option value="atlas">' + esc(this.t("p4MoodAtlas")) + "</option>";
+    sel.value = prev || "presentation";
+  }
+
+  async exportHighResMap(opts = {}) {
+    const btn = document.getElementById("p6ExportPngBtn");
+    const status = document.getElementById("p6ExportStatus");
+    const resSel = document.getElementById("p6ExportResSel");
+    const moodSel = document.getElementById("p6ExportMoodSel");
+    const preset = P6_EXPORT_PRESETS.find((p) => p.id === (opts.preset || resSel?.value)) || P6_EXPORT_PRESETS[1];
+    const width = Number(opts.width) || preset.w;
+    const height = Number(opts.height) || preset.h;
+    const moodVal = opts.mood !== undefined ? opts.mood : (moodSel?.value || null);
+    const mood = moodVal ? moodVal : null;
+    if (btn) btn.disabled = true;
+    this.lastExportStatus = { kind: "busy" };
+    this.renderExportStatus();
+    try {
+      const res = await this.viewport.exportHighResPng?.({ width, height, mood, mimeType: "image/png" });
+      this.lastHighResExport = res || null;
+      if (!res || !res.dataUrl || !res.bytes) {
+        this.lastExportStatus = { kind: "err" };
+        this.renderExportStatus();
+        return res || null;
+      }
+      if (opts.download !== false && typeof document !== "undefined") {
+        const tick = this.sim.snapshot?.tick ?? 0;
+        const a = document.createElement("a");
+        a.href = res.dataUrl;
+        a.download = "inselkronik-studio-t" + tick + "-" + res.width + "x" + res.height + ".png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      this.lastExportStatus = { kind: "ok", width: res.width, height: res.height, bytes: res.bytes, capped: Boolean(res.capped) };
+      this.renderExportStatus();
+      return res;
+    } catch (err) {
+      this.lastExportStatus = { kind: "err" };
+      this.renderExportStatus();
+      return null;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /** Chunk 94: Rendert #p6ExportStatus aus dem strukturierten Zustand in der aktuellen Sprache. */
+  renderExportStatus() {
+    const status = document.getElementById("p6ExportStatus");
+    if (!status) return;
+    const st = this.lastExportStatus;
+    if (!st) {
+      status.textContent = "";
+      status.className = "p6-export-status";
+      return;
+    }
+    if (st.kind === "busy") {
+      status.textContent = this.t("p6ExportBusy");
+      status.className = "p6-export-status busy";
+      return;
+    }
+    if (st.kind === "err") {
+      status.textContent = this.t("p6ExportFailed");
+      status.className = "p6-export-status err";
+      return;
+    }
+    const mb = (Number(st.bytes) / (1024 * 1024)).toFixed(2);
+    const mbFmt = this.ui.lang === "de-CH" ? mb.replace(".", ",") : mb;
+    const baseMsg = this.t("p6ExportDone")
+      .replace("{w}", String(st.width))
+      .replace("{h}", String(st.height))
+      .replace("{mb}", mbFmt);
+    status.textContent = st.capped ? baseMsg + " (" + this.t("p6ExportCapped") + ")" : baseMsg;
+    status.className = "p6-export-status ok";
   }
 
   setFlowsVisible(v) {
@@ -225,6 +366,7 @@ export class Phase4UI {
         cnt.textContent = this.ui.fmtInt(n);
       }
     }
+    this.syncConvoys();
   }
 
   // ------------------------------------------------------------------ Lichtstimmung
@@ -455,7 +597,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v5.0 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v6.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,
@@ -713,6 +855,11 @@ export class Phase4UI {
     document.getElementById("p4BookmarkSaveBtn")?.setAttribute("title", this.t("p4BookmarkSave"));
     const sel = document.getElementById("p4HighlightSel");
     if (sel) sel.dataset.sig = "";
+    const moodSel = document.getElementById("p6ExportMoodSel");
+    if (moodSel) moodSel.dataset.sig = "";
+    this._syncExportMoodOptions();
+    this.renderExportStatus();
+    this.syncConvoys();
     this._syncToolsControls();
     this._syncMinimapControls();
     this.renderBookmarks();
@@ -724,6 +871,7 @@ export class Phase4UI {
     if (!this._mounted) return;
     this.syncTradeFlows();
     this.syncPhase5Overlays();
+    this.syncConvoys();
     this._syncToolsControls();
     this.renderEditor();
     this.renderMinimap();
@@ -737,7 +885,9 @@ export class Phase4UI {
     this.editor.paint = false;
     this.viewport.setBrushMode?.({ active: false });
     this.viewport.setLightingMood?.(this.mood);
+    this.viewport.setShowConvoys?.(this.convoysVisible);
     this.syncTradeFlows(true);
+    this.syncConvoys();
     this.update();
   }
 }
