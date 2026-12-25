@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v13.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v14.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -81,6 +81,9 @@ async function boot() {
   if (typeof viewport.bindPhase12Sim === "function") viewport.bindPhase12Sim(sim);
   // Chunk 119: Kartenwerk Phase 13 — Kraftwerke, Verbundnetz, Megaprojekte & Overlays 26-28
   if (typeof viewport.bindPhase13Sim === "function") viewport.bindPhase13Sim(sim);
+  // Chunk 122: Kartenwerk Phase 14 — Katastrophenherde, Zivilschutz, Hilfseinsätze & Overlays 29-31
+  if (typeof viewport.bindPhase14Sim === "function") viewport.bindPhase14Sim(sim);
+  if (typeof viewport.bindPhase14Audio === "function") viewport.bindPhase14Audio(audio);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -283,6 +286,30 @@ async function boot() {
       getAudioMood: () => (typeof audio.getEnergyMood === "function" ? audio.getEnergyMood() : null),
       getEvents: () => [...(ui.phase13AudioEvents || [])],
       openPanel: () => { ui.selectInspectorTab("energy"); ui.renderEnergyTab(); return Boolean(document.getElementById("pane-energy")); },
+    },
+    // Chunk 122: Phase-14-Testhooks (Katastrophen, Zivilschutz, Sofort-Einsätze, 4x4 Zivilschutz-Politik, Overlays 29-31, Layer crisis, Audio)
+    phase14: {
+      hasPhase14: () => sim.hasPhase14(),
+      getPhase14: () => sim.getPhase14(),
+      getNationCrisis: (nid) => sim.getNationCrisis(nid),
+      getProvinceCrisis: (pid) => sim.getProvinceCrisis(pid),
+      buildResilience: (pid, kind) => ui.phase14Crisis.buildResilience(pid, kind),
+      dispatchRelief: (nid, pid, kind) => { ui.phase14Crisis.nationId = Number(nid) || 0; return ui.phase14Crisis.dispatchRelief(pid, kind); },
+      setCrisisPolicy: (nid, slot, mode) => { ui.phase14Crisis.nationId = Number(nid) || 0; return ui.phase14Crisis.applyCrisisPolicy(slot, mode); },
+      selectProvince: (pid) => { ui.phase14Crisis.selectProvince(pid, true); return ui.phase14Crisis.selectedProv; },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setCrisisState: (h, r, o) => viewport.setCrisisState(h, r, o),
+      getCrisisState: () => viewport.getCrisisState(),
+      setCrisisLayerVisible: (v) => viewport.setCrisisLayerVisible(v),
+      setLayerVisible: (k, v) => viewport.setLayerVisible(k, v),
+      isCrisisLayerVisible: () => viewport.isCrisisLayerVisible(),
+      getOverlayData: () => viewport.getPhase14OverlayData(),
+      getStats: () => viewport.getPhase14Stats(),
+      hasGraphics: () => viewport.hasPhase14Graphics(),
+      getAudioMood: () => (typeof audio.getCrisisMood === "function" ? audio.getCrisisMood() : null),
+      getEvents: () => [...(ui.phase14AudioEvents || [])],
+      detectEvents: () => sim.detectPhase14Events(),
+      openPanel: () => { ui.selectInspectorTab("crisis"); ui.renderCrisisTab(); return Boolean(document.getElementById("pane-crisis")); },
     },
   };
 }

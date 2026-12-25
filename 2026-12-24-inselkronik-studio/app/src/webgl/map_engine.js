@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -84,7 +84,17 @@ export const OVERLAYS = [
   "energy_balance",
   "emissions",
   "grid_stress",
+  "hazard_risk",
+  "disaster_damage",
+  "resilience_index",
 ];
+
+// Phase 14: Aliase
+export const OVERLAY_ALIASES_P14 = {
+  hazardRisk: "hazard_risk",
+  disasterDamage: "disaster_damage",
+  resilienceIndex: "resilience_index",
+};
 
 // Phase 13: Aliase
 export const OVERLAY_ALIASES_P13 = {
@@ -712,6 +722,8 @@ export class MapEngine {
       p12arc: program(gl, P12_ARC_VS, P12_ARC_FS, "p12arc"),
       p13obj: program(gl, P13_OBJ_VS, P13_OBJ_FS, "p13obj"),
       p13line: program(gl, P13_LINE_VS, P13_LINE_FS, "p13line"),
+      p14obj: program(gl, P14_OBJ_VS, P14_OBJ_FS, "p14obj"),
+      p14arc: program(gl, P14_ARC_VS, P14_ARC_FS, "p14arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1571,6 +1583,31 @@ export class MapEngine {
     if (gs13 !== undefined) this.setEnergyOverlayData({ gridStress: gs13 });
     const ev13 = f8.energyVisible ?? f8.energy_visible ?? p13.visible ?? p13.energyVisible;
     if (ev13 !== undefined) this.setLayerVisibility("energy", ev13);
+    // Phase 14
+    this._p14State();
+    const p14 = f8.phase14 && typeof f8.phase14 === "object" ? f8.phase14 : {};
+    const hz14 = f8.crisisHazards ?? f8.crisis_hazards ?? f8.hazards ?? p14.hazards ?? p14.crisisHazards ?? p14.crisis_hazards;
+    const rs14 = f8.resilienceSites ?? f8.resilience_sites ?? p14.resilienceSites ?? p14.resilience_sites ?? p14.sites;
+    const ro14 = f8.reliefOps ?? f8.relief_ops ?? p14.reliefOps ?? p14.relief_ops ?? p14.ops;
+    if (hz14 !== undefined || rs14 !== undefined || ro14 !== undefined) {
+      this.setCrisisState(hz14 !== undefined ? hz14 : this.crisisHazards14, rs14, ro14);
+    } else if (f8.crisisState && typeof f8.crisisState === "object") {
+      this.setCrisisState(f8.crisisState);
+    } else if (f8.crisis_state && typeof f8.crisis_state === "object") {
+      this.setCrisisState(f8.crisis_state);
+    }
+    const cov14 = f8.crisisOverlayData ?? f8.crisis_overlay_data ?? p14.overlayData ?? p14.overlay_data;
+    if (cov14 !== undefined) this.setCrisisOverlayData(cov14);
+    const src14 = [f8, p14, f8.provinces || {}];
+    const pick14 = (...keys) => { for (const s of src14) for (const k of keys) if (s && s[k] !== undefined && (s[k] === null || isNumList(s[k]))) return s[k]; return undefined; };
+    const hr14 = pick14("hazardRisk", "hazard_risk");
+    if (hr14 !== undefined) this.setCrisisOverlayData({ hazardRisk: hr14 });
+    const dd14 = pick14("disasterDamage", "disaster_damage");
+    if (dd14 !== undefined) this.setCrisisOverlayData({ disasterDamage: dd14 });
+    const ri14 = pick14("resilienceIndex", "resilience_index");
+    if (ri14 !== undefined) this.setCrisisOverlayData({ resilienceIndex: ri14 });
+    const cv14 = f8.crisisVisible ?? f8.crisis_visible ?? p14.visible ?? p14.crisisVisible;
+    if (cv14 !== undefined) this.setLayerVisibility("crisis", cv14);
     return this;
   }
 
@@ -1985,6 +2022,7 @@ export class MapEngine {
     if (OVERLAY_ALIASES_P11[id]) id = OVERLAY_ALIASES_P11[id];
     if (OVERLAY_ALIASES_P12[id]) id = OVERLAY_ALIASES_P12[id];
     if (OVERLAY_ALIASES_P13[id]) id = OVERLAY_ALIASES_P13[id];
+    if (OVERLAY_ALIASES_P14[id]) id = OVERLAY_ALIASES_P14[id];
     return OVERLAYS.includes(id) ? id : null;
   }
 
@@ -1998,6 +2036,7 @@ export class MapEngine {
       layerId = rid;
     }
     if (typeof layerId === "string" && OVERLAY_ALIASES_P13[layerId]) layerId = OVERLAY_ALIASES_P13[layerId];
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P14[layerId]) layerId = OVERLAY_ALIASES_P14[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
@@ -2280,6 +2319,7 @@ export class MapEngine {
     this._p11BindTerrain(pr); // Phase 11
     this._p12BindTerrain(pr); // Phase 12
     this._p13BindTerrain(pr); // Phase 13
+    this._p14BindTerrain(pr); // Phase 14
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2486,6 +2526,7 @@ export class MapEngine {
     { const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst; } // Phase 11: Seehandelsrouten & Haefen
     { this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst; } // Phase 12: Demografie
     { this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst; } // Phase 13: Energie
+    { const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst; } // Phase 14: Krise
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4429,6 +4470,7 @@ export class MapEngine {
     else if (kl === "maritime" || kl === "maritimeroutes" || kl === "maritime_routes" || kl === "ports") { this._p11State(); this.maritimeVisible = on; }
     else if (kl === "demographics" || kl === "demographic" || kl === "demografie" || kl === "demography") { this._p12State(); this.demographicsVisible = on; }
     else if (kl === "energy" || kl === "energygrid" || kl === "energy_grid" || kl === "power" || kl === "energie") { this._p13State(); this.energyVisible13 = on; }
+    else if (kl === "crisis" || kl === "crises" || kl === "disaster" || kl === "disasters" || kl === "krise") { this._p14State(); this.crisisVisible14 = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4453,6 +4495,7 @@ export class MapEngine {
       maritime: (this._p11State(), !!this.maritimeVisible),
       demographics: (this._p12State(), !!this.demographicsVisible),
       energy: (this._p13State(), !!this.energyVisible13),
+      crisis: (this._p14State(), !!this.crisisVisible14),
     };
   }
 
@@ -6148,6 +6191,7 @@ export class MapEngine {
       const mode = this._p13ResolveOverlay(values);
       const arr = maybeArray;
       if (mode === "energy_balance" || mode === "emissions" || mode === "grid_stress") return this.setEnergyOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "hazard_risk" || mode === "disaster_damage" || mode === "resilience_index") return this.setCrisisOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
       if (values === null) return this;
       return this;
@@ -6158,6 +6202,9 @@ export class MapEngine {
     const p12 = {};
     for (const k of ["urbanization", "urbanization_rate", "socialUnrest", "social_unrest", "migration", "netMigration", "net_migration", "migrationSigned"]) if (values[k] !== undefined) p12[k] = values[k];
     if (Object.keys(p12).length) this.setDemographicOverlayData(p12);
+    const p14 = {};
+    for (const k of ["hazardRisk", "hazard_risk", "disasterDamage", "disaster_damage", "resilienceIndex", "resilience_index"]) if (values[k] !== undefined) p14[k] = values[k];
+    if (Object.keys(p14).length) this.setCrisisOverlayData(p14);
     return this;
   }
 
@@ -6466,6 +6513,458 @@ export class MapEngine {
     this.texP13 = null;
   }
 
+  // ================================================================ Phase 14 API
+  _p14State() {
+    if (this._p14Ready) return;
+    this._p14Ready = true;
+    this.crisisHazards14 = [];
+    this.resilienceSites14 = [];
+    this.reliefOps14 = [];
+    this.crisisVisible14 = true;
+    this._p14OverlayData = {};
+    this.texP14 = null;
+    this._p14TexDirty = true;
+    this.p14Mesh = null;
+    this.p14Arcs = null;
+    this._p14Built = null;
+    this._p14Counts = { hazards: 0, sites: 0, markers: 0, beacons: 0, arcs: 0 };
+  }
+
+  _p14Num01(v, def) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  _p14Kind(k, names, aliases) {
+    if (typeof k === "number" || (typeof k === "string" && /^\s*\d+\s*$/.test(k))) {
+      const n = Math.round(+k);
+      return names[clamp(isFinite(n) ? n : 0, 0, names.length - 1)];
+    }
+    const s = String(k ?? names[0]).toLowerCase().replace(/[\s\-/]+/g, "_");
+    if (names.includes(s)) return s;
+    if (aliases[s]) return aliases[s];
+    return names[0];
+  }
+
+  _p14HazardKind(k) {
+    return this._p14Kind(k, ["cyclone", "drought", "wildfire", "quake", "flood"], { storm: "cyclone", hurricane: "cyclone", typhoon: "cyclone", sturm: "cyclone", heatwave: "drought", duerre: "drought", fire: "wildfire", waldbrand: "wildfire", earthquake: "quake", beben: "quake", flood_: "flood", flut: "flood", inundation: "flood" });
+  }
+
+  _p14ReliefKind(k) {
+    return this._p14Kind(k, ["emergency_rescue", "reconstruction", "pact_convoy"], { rescue: "emergency_rescue", emergency: "emergency_rescue", rebuild: "reconstruction", wiederaufbau: "reconstruction", pact: "pact_convoy", convoy: "pact_convoy" });
+  }
+
+  _p14Tier(v) {
+    if (v === true) return 1;
+    if (v === false || v === undefined || v === null || v === "") return 0;
+    const x = +v;
+    return isFinite(x) ? Math.max(0, x) : 0;
+  }
+
+  /**
+   * Phase 14: Krisen-Zustand.
+   * hazards: [{ provId|prov_id, kind, severity, ticksLeft|ticks_left, nationId|nation_id }]
+   * resilienceSites: [{ provId|prov_id, levee, radar, shelter, reservoir, resilienceIndex|resilience_index, nationId|nation_id }]
+   * reliefOps: [{ fromProv|from_prov, toProv|to_prov, kind, progress, nationId|nation_id }]
+   * Auch setCrisisState({ hazards, resilienceSites, reliefOps }).
+   * [] / null loescht den jeweiligen Teil; undefined behaelt die bisherigen Eintraege.
+   */
+  setCrisisState(hazards, resilienceSites, reliefOps) {
+    this._p14State();
+    if (hazards && !Array.isArray(hazards) && typeof hazards === "object") {
+      const o = hazards;
+      resilienceSites = resilienceSites ?? o.resilienceSites ?? o.resilience_sites ?? o.sites;
+      reliefOps = reliefOps ?? o.reliefOps ?? o.relief_ops ?? o.ops;
+      hazards = o.hazards ?? o.crisisHazards ?? o.crisis_hazards ?? o.disasters ?? [];
+    }
+    if (hazards === undefined) hazards = this.crisisHazards14;
+    if (hazards === null) hazards = [];
+    if (resilienceSites === undefined) resilienceSites = this.resilienceSites14;
+    if (resilienceSites === null) resilienceSites = [];
+    if (reliefOps === undefined) reliefOps = this.reliefOps14;
+    if (reliefOps === null) reliefOps = [];
+    const HZ = [];
+    if (Array.isArray(hazards)) {
+      for (const h of hazards.slice(0, 600)) {
+        if (!h || typeof h !== "object") continue;
+        const pid = this._p5ValidProv(h.provId ?? h.prov_id ?? h.provinceId ?? h.province_id ?? h.province ?? h.id);
+        if (pid < 0) continue;
+        let tl = +(h.ticksLeft ?? h.ticks_left ?? h.ticks ?? 0);
+        if (!isFinite(tl)) tl = 0;
+        const nid = h.nationId ?? h.nation_id ?? h.nation;
+        HZ.push({
+          provId: pid,
+          kind: this._p14HazardKind(h.kind ?? h.hazardKind ?? h.hazard_kind ?? h.type ?? h.hazard),
+          severity: this._p14Num01(h.severity ?? h.intensity ?? h.strength, 0.6),
+          ticksLeft: Math.max(0, tl),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+        });
+      }
+    }
+    const RS = [];
+    if (Array.isArray(resilienceSites)) {
+      for (const s of resilienceSites.slice(0, 600)) {
+        if (!s || typeof s !== "object") continue;
+        const pid = this._p5ValidProv(s.provId ?? s.prov_id ?? s.provinceId ?? s.province_id ?? s.province ?? s.id);
+        if (pid < 0) continue;
+        const nid = s.nationId ?? s.nation_id ?? s.nation;
+        RS.push({
+          provId: pid,
+          levee: this._p14Tier(s.levee ?? s.levees ?? s.deich),
+          radar: this._p14Tier(s.radar ?? s.radars),
+          shelter: this._p14Tier(s.shelter ?? s.shelters ?? s.schutzraum),
+          reservoir: this._p14Tier(s.reservoir ?? s.reservoirs ?? s.speicher),
+          resilienceIndex: this._p14Num01(s.resilienceIndex ?? s.resilience_index ?? s.resilience, 0),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+        });
+      }
+    }
+    const RO = [];
+    if (Array.isArray(reliefOps)) {
+      for (const o of reliefOps.slice(0, 600)) {
+        if (!o || typeof o !== "object") continue;
+        const a = this._p5ValidProv(o.fromProv ?? o.from_prov ?? o.from ?? o.source ?? o.a);
+        const b = this._p5ValidProv(o.toProv ?? o.to_prov ?? o.to ?? o.target ?? o.b ?? a);
+        if (a < 0 || b < 0) continue;
+        let pr = +(o.progress ?? o.progress_pct ?? o.percent ?? 0);
+        if (!isFinite(pr)) pr = 0;
+        const nid = o.nationId ?? o.nation_id ?? o.nation;
+        RO.push({ fromProv: a, toProv: b, kind: this._p14ReliefKind(o.kind ?? o.reliefKind ?? o.relief_kind ?? o.type), progress: clamp(pr, 0, 100), nationId: nid ?? null });
+      }
+    }
+    this.crisisHazards14 = HZ;
+    this.resilienceSites14 = RS;
+    this.reliefOps14 = RO;
+    this._p14Built = null;
+    this._p14TexDirty = true;
+    return this;
+  }
+
+  getCrisisState() {
+    this._p14State();
+    return {
+      hazards: this.crisisHazards14.map((h) => ({ ...h })),
+      resilienceSites: this.resilienceSites14.map((s) => ({ ...s })),
+      reliefOps: this.reliefOps14.map((o) => ({ ...o })),
+      visible: !!this.crisisVisible14,
+    };
+  }
+
+  getPhase14Stats() {
+    this._p14State();
+    const hk = { cyclone: 0, drought: 0, wildfire: 0, quake: 0, flood: 0 };
+    for (const h of this.crisisHazards14) hk[h.kind]++;
+    const rk = { emergency_rescue: 0, reconstruction: 0, pact_convoy: 0 };
+    for (const o of this.reliefOps14) rk[o.kind]++;
+    const tiers = { levee: 0, radar: 0, shelter: 0, reservoir: 0 };
+    for (const s of this.resilienceSites14) for (const k of Object.keys(tiers)) if (s[k] > 0) tiers[k]++;
+    const c = this._p14Counts;
+    return {
+      hazardCount: this.crisisHazards14.length,
+      hazardKinds: hk,
+      resilienceSiteCount: this.resilienceSites14.length,
+      resilienceTiers: tiers,
+      reliefOpCount: this.reliefOps14.length,
+      reliefKinds: rk,
+      reliefArcCount: this.reliefOps14.filter((o) => o.fromProv !== o.toProv).length,
+      reliefBeaconCount: this.reliefOps14.filter((o) => o.fromProv === o.toProv).length,
+      objectInstances: this.p14Mesh ? this.p14Mesh.instances : 0,
+      markerInstances: c.markers,
+      arcVertices: this.p14Arcs ? this.p14Arcs.count : 0,
+      crisisVisible: !!this.crisisVisible14,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 14: Overlay-Daten { hazardRisk|hazard_risk, disasterDamage|disaster_damage, resilienceIndex|resilience_index }. null setzt auf den Demo-Fallback zurueck. */
+  setCrisisOverlayData(data) {
+    this._p14State();
+    if (data === null) { this._p14OverlayData = {}; this._p14TexDirty = true; return this; }
+    if (!data || typeof data !== "object") return this;
+    const put = (key, v) => {
+      if (v === undefined) return;
+      if (v === null) delete this._p14OverlayData[key];
+      else if (typeof v.length === "number") this._p14OverlayData[key] = Array.from(v, (x) => +x);
+    };
+    put("hazard_risk", data.hazardRisk ?? data.hazard_risk ?? data.risk);
+    put("disaster_damage", data.disasterDamage ?? data.disaster_damage ?? data.damage);
+    put("resilience_index", data.resilienceIndex ?? data.resilience_index ?? data.resilience);
+    this._p14TexDirty = true;
+    return this;
+  }
+
+  getCrisisOverlayData() {
+    this._p14State();
+    if (!this.world) return null;
+    return { hazardRisk: Array.from(this._p14OverlayValues("hazard_risk")), disasterDamage: Array.from(this._p14OverlayValues("disaster_damage")), resilienceIndex: Array.from(this._p14OverlayValues("resilience_index")) };
+  }
+
+  _p14OverlayValues(key) {
+    this._p14State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      hazard_risk: ["hazard_risk", "hazardRisk", "crisis_risk", "disaster_risk"],
+      disaster_damage: ["disaster_damage", "disasterDamage", "damage"],
+      resilience_index: ["resilience_index", "resilienceIndex", "resilience"],
+    }[key];
+    const ov = this._p14OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        const hz = this.crisisHazards14.find((h) => h.provId === i);
+        const site = this.resilienceSites14.find((s) => s.provId === i);
+        if (key === "hazard_risk") {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.037 + 1.1) * Math.cos(cz * 0.031 - 0.4) + 0.15 * (hsh(r + 1, 2.7) - 0.5) + 0.08 * (hsh(i + 1, 4.1) - 0.5);
+          if (hz) v = 0.45 * v + 0.55 * (0.55 + 0.45 * hz.severity);
+        } else if (key === "disaster_damage") {
+          v = 0.5 + 0.34 * Math.cos(cx * 0.029 - cz * 0.043 + 2.0) + 0.16 * (hsh(r + 1, 9.1) - 0.5) + 0.08 * (hsh(i + 1, 3.9) - 0.5);
+          if (hz) v = 0.4 * v + 0.6 * hz.severity;
+        } else {
+          v = 0.5 + 0.35 * Math.sin(cx * 0.034 - cz * 0.026 + 0.3) + 0.15 * (hsh(r + 1, 6.3) - 0.5) + 0.08 * (hsh(i + 1, 8.2) - 0.5);
+          if (site) v = 0.4 * v + 0.6 * site.resilienceIndex;
+        }
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) if (isFinite(vals[i])) mx = Math.max(mx, Math.abs(vals[i]));
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p14Upload() {
+    this._p14State();
+    const gl = this.gl;
+    if (!this.texP14 || !gl.isTexture(this.texP14)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP14 = t;
+      this._p14TexDirty = true;
+    }
+    if (!this._p14TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p14OverlayValues("hazard_risk"), b2 = this._p14OverlayValues("disaster_damage"), c = this._p14OverlayValues("resilience_index");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(a[i]); data[o + 1] = b(b2[i]); data[o + 2] = b(c[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP14);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p14TexDirty = false;
+  }
+
+  _p14BindTerrain(pr) {
+    this._p14Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP14);
+    if (pr.u.uP14) gl.uniform1i(pr.u.uP14, 9);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p14Init() {
+    this._p14State();
+    const gl = this.gl;
+    if (this.p14Mesh && gl.isVertexArray(this.p14Mesh.vao)) return;
+    this.p14Mesh = this._createInstancedMesh(meshP14Objects());
+  }
+
+  _buildCrisisP14() {
+    this._p14Init();
+    const inst = [];
+    const counts = { hazards: 0, sites: 0, markers: 0, beacons: 0, arcs: 0 };
+    const HK = { cyclone: 0, drought: 1, wildfire: 2, quake: 3, flood: 4 };
+    const RK = { emergency_rescue: 0, reconstruction: 1, pact_convoy: 2 };
+    const gy = (x, z) => Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+    const hazardProv = new Set(this.crisisHazards14.map((h) => h.provId));
+    if (this.world) {
+      for (const h of this.crisisHazards14) {
+        const an = this._provAnchor(h.provId);
+        if (!an) continue;
+        const s = (0.95 + 0.55 * h.severity) * 1.15;
+        // Versatz vom Provinzanker, damit Stadtcluster und Megaprojekte den Herd nicht verdecken
+        const hang = (h.provId * 2.39996) % (Math.PI * 2) + Math.PI * 0.5;
+        let hx = an.x + Math.cos(hang) * 4.6, hz = an.z + Math.sin(hang) * 4.6;
+        if (this.heightAt(hx, hz) < SEA_Y + 0.02) { hx = an.x + Math.cos(hang) * 1.8; hz = an.z + Math.sin(hang) * 1.8; }
+        inst.push([hx, gy(hx, hz) + 0.25, hz, (h.provId * 0.7) % 6.28, s, s, s, HK[h.kind] ?? 0, h.severity, 0, h.provId * 0.61, 0]);
+        counts.hazards++;
+      }
+      for (const st of this.resilienceSites14) {
+        const an = this._provAnchor(st.provId);
+        if (!an) continue;
+        const tiers = [["levee", 10], ["radar", 11], ["shelter", 12], ["reservoir", 13]].filter(([k]) => st[k] > 0);
+        if (!tiers.length) continue;
+        counts.sites++;
+        const base = (st.provId * 2.39996) % (Math.PI * 2) + (hazardProv.has(st.provId) ? 0.0 : 0.0);
+        const R = hazardProv.has(st.provId) ? 7.2 : 4.6;
+        tiers.forEach(([k, code], j) => {
+          const ang = base + (j - (tiers.length - 1) / 2) * 0.62 + Math.PI * 0.75;
+          let x = an.x + Math.cos(ang) * R, z = an.z + Math.sin(ang) * R;
+          if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + Math.cos(ang) * R * 0.45; z = an.z + Math.sin(ang) * R * 0.45; }
+          const sc = 2.3 + 0.2 * clamp(st[k] - 1, 0, 3);
+          inst.push([x, gy(x, z), z, -ang + Math.PI / 2, sc, sc, sc, code, st.resilienceIndex, st[k], st.provId * 0.43 + j, 0]);
+          counts.markers++;
+        });
+      }
+      for (const o of this.reliefOps14) {
+        if (o.fromProv !== o.toProv) continue;
+        const an = this._provAnchor(o.toProv);
+        if (!an) continue;
+        const ang = (o.toProv * 2.39996) % (Math.PI * 2) + Math.PI * 1.6;
+        let x = an.x + Math.cos(ang) * 5.0, z = an.z + Math.sin(ang) * 5.0;
+        if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x; z = an.z; }
+        inst.push([x, gy(x, z), z, 0, 1.9, 1.9, 1.9, 20, o.progress / 100, RK[o.kind] ?? 0, o.toProv * 0.8, 0]);
+        counts.beacons++;
+      }
+    }
+    this._uploadInstances(this.p14Mesh, new Float32Array(inst.flat()));
+    this._p14Counts = counts;
+
+    // Hilfskonvoi-Boegen
+    const out = [];
+    const tri = (a, b, c) => { out.push(...a, ...b, ...c); };
+    if (this.world) {
+      for (const o of this.reliefOps14) {
+        if (o.fromProv === o.toProv) continue;
+        const a = this._provAnchor(o.fromProv), b = this._provAnchor(o.toProv);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1.0) continue;
+        const n = Math.max(12, Math.min(96, Math.ceil(len / 1.4)));
+        const nx = -dz / len, nz = dx / len;
+        const ay = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 1.2, by = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 1.2;
+        let maxH = Math.max(ay, by);
+        for (let k = 0; k <= n; k++) { const t = k / n; maxH = Math.max(maxH, this.heightAt(a.x + dx * t, a.z + dz * t)); }
+        const apex = Math.max(maxH + 6.0, (ay + by) * 0.5 + 5.0) + Math.min(22, len * 0.22);
+        const cy = 2 * apex - 0.5 * (ay + by);
+        const kind = RK[o.kind] ?? 0;
+        const prog = o.progress / 100;
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n, u = 1 - t;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          let y = u * u * ay + 2 * u * t * cy + t * t * by;
+          y = Math.max(y, Math.max(SEA_Y, this.heightAt(x, z)) + 1.6);
+          rows.push({ x, y, z, t });
+        }
+        const hw = 1.25;
+        const H = (r, side) => [r.x + nx * hw * side, r.y, r.z + nz * hw * side, side, r.t, prog, kind];
+        const V = (r, up) => [r.x, r.y + hw * up, r.z, up, r.t, prog, kind];
+        for (let k = 0; k < n; k++) {
+          const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+          tri(L0, R0, L1); tri(R0, R1, L1);
+          const U0 = V(rows[k], 1), D0 = V(rows[k], -1), U1 = V(rows[k + 1], 1), D1 = V(rows[k + 1], -1);
+          tri(U0, D0, U1); tri(D0, D1, U1);
+        }
+        counts.arcs++;
+      }
+    }
+    this._p14Counts = counts;
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p14Arcs;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+      rb = this.p14Arcs = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 7;
+    this._p14Built = this.world;
+  }
+
+  _drawPhase14(L) {
+    this._p14State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this.crisisHazards14.length > 0 || this.resilienceSites14.length > 0 || this.reliefOps14.length > 0;
+    if (!this.crisisVisible14 || !any || !this.world) return res;
+    if (this._p14Built !== this.world) this._buildCrisisP14();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const m = this.p14Mesh;
+    if (m && m.instances > 0) {
+      const cp = this.prog.p14obj;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p14Arcs;
+    if (rb && rb.count > 0) {
+      const sp = this.prog.p14arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase14() {
+    const gl = this.gl;
+    if (!this._p14Ready) return;
+    if (this.p14Mesh && this.p14Mesh.vao) gl.deleteVertexArray(this.p14Mesh.vao);
+    if (this.p14Arcs && this.p14Arcs.vao) gl.deleteVertexArray(this.p14Arcs.vao);
+    if (this.texP14) gl.deleteTexture(this.texP14);
+    this.p14Mesh = null;
+    this.p14Arcs = null;
+    this.texP14 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -6484,6 +6983,7 @@ export class MapEngine {
     this._disposePhase11();
     this._disposePhase12();
     this._disposePhase13();
+    this._disposePhase14();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -6861,5 +7361,152 @@ function meshP13Objects() {
   }
   m.cylinder(0, 0, 0.28, 2.4, 5.4, 8, 93);
   p13Lathe(m, 0, 0, [[0.45, 5.4], [0.0, 6.1]], 8, 93);
+  return m.data();
+}
+
+// ============================ Phase 14: Katastrophenherde, Zivilschutz-Marker, Rettungs-Leuchtfeuer ============================
+function p14Lathe(m, cx, cz, prof, seg, part) {
+  for (let j = 0; j < prof.length - 1; j++) {
+    const [r0, y0] = prof[j], [r1, y1] = prof[j + 1];
+    const dr = r1 - r0, dy = y1 - y0;
+    const nl = Math.hypot(dy, dr) || 1;
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2, am = (a0 + a1) * 0.5;
+      const n = [Math.cos(am) * dy / nl, -dr / nl, Math.sin(am) * dy / nl];
+      const A = [cx + Math.cos(a0) * r0, y0, cz + Math.sin(a0) * r0], B = [cx + Math.cos(a1) * r0, y0, cz + Math.sin(a1) * r0];
+      const C = [cx + Math.cos(a1) * r1, y1, cz + Math.sin(a1) * r1], D = [cx + Math.cos(a0) * r1, y1, cz + Math.sin(a0) * r1];
+      if (r0 < 1e-4) m.tri(A, C, D, n, part);
+      else if (r1 < 1e-4) m.tri(A, B, C, n, part);
+      else { m.quad(A, B, C, D, n, part); m.quad(D, C, B, A, [-n[0], -n[1], -n[2]], part); }
+    }
+  }
+}
+function p14Ring(m, r0, r1, y, seg, part) {
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const p = (r, a) => [Math.cos(a) * r, y, Math.sin(a) * r];
+    m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], part);
+    m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], part);
+  }
+}
+function p14Disc(m, r, y, seg, part) {
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    m.tri([0, y, 0], [Math.cos(a0) * r, y, Math.sin(a0) * r], [Math.cos(a1) * r, y, Math.sin(a1) * r], [0, 1, 0], part);
+    m.tri([0, y, 0], [Math.cos(a1) * r, y, Math.sin(a1) * r], [Math.cos(a0) * r, y, Math.sin(a0) * r], [0, -1, 0], part);
+  }
+}
+// Spiralsegment: Ringstueck von Winkel a0..a1, Radius waechst mit dem Winkel
+function p14Spiral(m, a0, a1, r0, r1, w, y, steps, part) {
+  for (let k = 0; k < steps; k++) {
+    const t0 = k / steps, t1 = (k + 1) / steps;
+    const A0 = a0 + (a1 - a0) * t0, A1 = a0 + (a1 - a0) * t1;
+    const R0 = r0 + (r1 - r0) * t0, R1 = r0 + (r1 - r0) * t1;
+    const p = (R, A) => [Math.cos(A) * R, y, Math.sin(A) * R];
+    m.quad(p(R0 - w, A0), p(R0 + w, A0), p(R1 + w, A1), p(R1 - w, A1), [0, 1, 0], part);
+    m.quad(p(R1 - w, A1), p(R1 + w, A1), p(R0 + w, A0), p(R0 - w, A0), [0, -1, 0], part);
+  }
+}
+function meshP14Objects() {
+  const m = new MeshBuilder();
+  // ---- 0..3 Zyklon: drei Spiralbaender auf verschiedenen Hoehen + Trichter
+  for (let arm = 0; arm < 3; arm++) {
+    const off = arm / 3 * Math.PI * 2;
+    p14Spiral(m, off, off + 2.3, 1.6, 5.6, 0.55, 7.6, 14, 0);
+    p14Spiral(m, off + 0.5, off + 2.6, 1.2, 4.0, 0.45, 5.2, 12, 1);
+    p14Spiral(m, off + 1.0, off + 2.9, 0.8, 2.6, 0.38, 3.0, 10, 2);
+  }
+  p14Lathe(m, 0, 0, [[0.35, 0.2], [0.9, 2.6], [1.9, 5.4], [3.4, 8.4]], 18, 3);
+  p14Ring(m, 5.4, 6.3, 7.8, 32, 4);
+  // ---- 10..12 Duerre: gluehende Hitzescheibe + Halo-Ring
+  p14Disc(m, 4.2, 0.25, 32, 10);
+  p14Ring(m, 4.4, 5.6, 0.3, 36, 11);
+  p14Ring(m, 2.0, 2.6, 0.32, 28, 12);
+  // ---- 20..23 Waldbrand: Flammen (Kegel), Glut, Rauchsaeule
+  const flame = (cx, cz, r, h, part) => p14Lathe(m, cx, cz, [[r, 0.0], [r * 0.75, h * 0.35], [r * 0.35, h * 0.75], [0.0, h]], 8, part);
+  flame(0, 0, 1.5, 5.6, 20);
+  flame(-2.0, 0.8, 1.0, 3.8, 21);
+  flame(1.9, -0.7, 1.1, 4.2, 21);
+  flame(0.6, 1.8, 0.8, 3.0, 21);
+  p14Disc(m, 3.4, 0.12, 20, 22);
+  for (let k = 0; k < 4; k++) {
+    const y0 = 4.6 + k * 2.0;
+    const ox = Math.sin(k * 1.3) * 0.6, oz = Math.cos(k * 1.1) * 0.5;
+    p14Lathe(m, ox, oz, [[1.1 + k * 0.45, y0], [1.5 + k * 0.55, y0 + 2.1]], 10, 23);
+  }
+  // ---- 30..32 Beben: Schockwellenringe + gezackte Bruchlinie
+  p14Ring(m, 2.2, 3.0, 0.22, 36, 30);
+  p14Ring(m, 4.2, 5.0, 0.22, 40, 31);
+  {
+    const pts = [[-5.2, -1.2], [-3.4, 0.6], [-2.2, -0.8], [-0.6, 1.0], [0.8, -0.6], [2.4, 0.9], [3.6, -0.4], [5.2, 1.1]];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [x0, z0] = pts[k], [x1, z1] = pts[k + 1];
+      const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz);
+      const nx = -dz / l * 0.32, nz = dx / l * 0.32;
+      const y = 0.35;
+      m.quad([x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz], [x1 - nx, y, z1 - nz], [x0 - nx, y, z0 - nz], [0, 1, 0], 32);
+    }
+  }
+  // ---- 40..42 Flut: pulsierende konzentrische Wellenringe + Wasserflaeche
+  p14Disc(m, 5.6, 0.14, 32, 42);
+  p14Ring(m, 1.4, 2.0, 0.22, 28, 40);
+  p14Ring(m, 3.0, 3.6, 0.22, 32, 41);
+  p14Ring(m, 4.6, 5.3, 0.22, 36, 40);
+  // ---- 50..51 Deich: blauer Kuestenwall mit Krone
+  m.box(-4.2, 0.0, -0.9, 4.2, 1.2, 0.9, 50);
+  m.box(-4.4, 1.2, -0.45, 4.4, 1.9, 0.45, 50);
+  m.box(-4.5, 1.9, -0.55, 4.5, 2.15, 0.55, 51);
+  m.box(-4.3, 0.0, 0.9, 4.3, 0.25, 1.9, 51);
+  // ---- 60..62 Radar: Mast, drehende Schuessel, Kuppel
+  p14Lathe(m, 0, 0, [[0.9, 0.0], [0.7, 0.6]], 10, 60);
+  m.box(-0.28, 0.6, -0.28, 0.28, 4.6, 0.28, 60);
+  {
+    // Schuessel: flache Schale, geneigt, Teil 61 dreht
+    const seg = 16;
+    const tilt = 0.55;
+    const P = (r, a) => {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, y = r * r * 0.16;
+      return [x, 4.6 + y * Math.cos(tilt) - z * Math.sin(tilt) + 0.6, y * Math.sin(tilt) + z * Math.cos(tilt)];
+    };
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+      m.tri(P(0, 0), P(1.9, a0), P(1.9, a1), [0, 0.6, 0.8], 61);
+      m.tri(P(0, 0), P(1.9, a1), P(1.9, a0), [0, -0.6, -0.8], 61);
+    }
+    m.box(-0.08, 4.6, 0.0, 0.08, 5.4, 1.3, 61);
+  }
+  p7Dome(m, 2.4, -1.4, 1.3, 0.0, 1.3, 14, 62);
+  m.cylinder(2.4, -1.4, 1.4, -0.05, 0.25, 14, 60);
+  // ---- 70..72 Schutzraum: gruener Bunker mit Schild
+  m.box(-2.0, 0.0, -1.4, 2.0, 1.6, 1.4, 70);
+  m.box(-2.2, 1.6, -1.6, 2.2, 1.9, 1.6, 71);
+  m.box(-0.6, 0.0, 1.4, 0.6, 1.1, 1.5, 72);
+  {
+    // Schild: Fuenfeck, steht aufrecht vor dem Bunker
+    const y0 = 2.0, z = 1.75;
+    const S = [[-1.3, 3.2], [1.3, 3.2], [1.3, 1.4], [0.0, 0.0], [-1.3, 1.4]];
+    for (let k = 1; k < S.length - 1; k++) {
+      const a = S[0], b = S[k], c = S[k + 1];
+      m.tri([a[0], y0 + a[1], z], [b[0], y0 + b[1], z], [c[0], y0 + c[1], z], [0, 0, 1], 72);
+      m.tri([a[0], y0 + a[1], z - 0.25], [c[0], y0 + c[1], z - 0.25], [b[0], y0 + b[1], z - 0.25], [0, 0, -1], 72);
+    }
+  }
+  // ---- 80..82 Speicher: tuerkises Becken mit Wasserflaeche
+  {
+    const seg = 20, R = 2.8, ri = 2.2;
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+      const o = (r, a, y) => [Math.cos(a) * r, y, Math.sin(a) * r];
+      const am = (a0 + a1) / 2;
+      m.quad(o(R, a0, 0), o(R, a1, 0), o(R, a1, 1.3), o(R, a0, 1.3), [Math.cos(am), 0, Math.sin(am)], 80);
+      m.quad(o(ri, a1, 0.2), o(ri, a0, 0.2), o(ri, a0, 1.3), o(ri, a1, 1.3), [-Math.cos(am), 0, -Math.sin(am)], 80);
+      m.quad(o(ri, a0, 1.3), o(R, a0, 1.3), o(R, a1, 1.3), o(ri, a1, 1.3), [0, 1, 0], 81);
+    }
+    p14Disc(m, ri, 0.95, seg, 82);
+  }
+  // ---- 90..92 Rettungs-Leuchtfeuer: Saeule + Ringe
+  p14Lathe(m, 0, 0, [[0.9, 0.0], [0.55, 9.5], [0.2, 11.0]], 12, 90);
+  p14Ring(m, 1.6, 2.3, 0.2, 32, 91);
+  p14Ring(m, 2.8, 3.4, 0.2, 36, 92);
   return m.data();
 }

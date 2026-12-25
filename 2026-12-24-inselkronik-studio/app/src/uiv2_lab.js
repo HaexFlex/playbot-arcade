@@ -76,6 +76,8 @@ export const WORKSTATION_PRESETS = {
   society: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "society", minimapCollapsed: null, kpiVisible: true, overlay: "urbanization", demographicsLayer: true, societyCockpit: true },
   // Chunk 119 (Phase 13): Energie-&-Megaprojekte-Workstation — Tab «Energie», Overlay Energiebilanz, 3D-Layer energy aktiv
   energy: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "energy", minimapCollapsed: null, kpiVisible: true, overlay: "energy_balance", energyLayer: true, energyCockpit: true },
+  // Chunk 122 (Phase 14): Zivilschutz-&-Klima-Workstation — Tab «Zivilschutz», Overlay Gefahrenrisiko, 3D-Layer crisis aktiv
+  crisis: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "crisis", minimapCollapsed: null, kpiVisible: true, overlay: "hazard_risk", crisisLayer: true, crisisCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -436,7 +438,7 @@ export class UiV2Lab {
       layoutPreset: "custom",
     };
     // Chunk 106: Auf schmalen Bildschirmen (< 760 px) wuerde das linke Panel das Geopolitik-Cockpit aus dem Sichtbereich schieben
-    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit || p.societyCockpit || p.energyCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
+    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit || p.societyCockpit || p.energyCockpit || p.crisisCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
     ui._saveLayout?.();
     ui.applyLayout?.();
     if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
@@ -453,6 +455,7 @@ export class UiV2Lab {
     if (p.financeCockpit) this._openFinanceCockpit();
     if (p.societyCockpit) this._openSocietyCockpit();
     if (p.energyCockpit) this._openEnergyCockpit();
+    if (p.crisisCockpit) this._openCrisisCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -528,6 +531,22 @@ export class UiV2Lab {
     }
   }
 
+
+  /** Chunk 122: Phase-14-Cockpit «Zivilschutz» im rechten Inspektor sichtbar machen (Tab Zivilschutz aktiv, Layer crisis aktiv). */
+  _openCrisisCockpit() {
+    const ui = this.ui;
+    ui.phase14Crisis?.mountTab?.();
+    if (ui.activeInspectorTab !== "crisis") ui.selectInspectorTab?.("crisis");
+    if (ui.viewport && typeof ui.viewport.setCrisisLayerVisible === "function") ui.viewport.setCrisisLayerVisible(true);
+    const gfxChk = document.getElementById("gfxCrisisLayerChk");
+    if (gfxChk) gfxChk.checked = true;
+    ui.renderCrisisTab?.();
+    const pane = document.getElementById("pane-crisis");
+    if (pane) {
+      pane.dataset.p14Preset = "crisis";
+      if (typeof pane.scrollTo === "function") pane.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
 
   /** Chunk 119: Phase-13-Cockpit «Energie» im rechten Inspektor sichtbar machen (Tab Energie aktiv, Layer energy aktiv). */
   _openEnergyCockpit() {
@@ -716,7 +735,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "13.0",
+      version: "14.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -743,7 +762,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v13.0.json";
+    a.download = "inselkronik-workspace-v14.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

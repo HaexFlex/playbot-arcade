@@ -14,6 +14,11 @@ const OVERLAY_ALIASES_P13 = MapEngineModule.OVERLAY_ALIASES_P13 || {
   gridStress: "grid_stress", blackout_risk: "grid_stress", blackoutRisk: "grid_stress",
 };
 export const PHASE13_OVERLAYS = ["energy_balance", "emissions", "grid_stress"];
+// Chunk 122: Phase-14-Aliase & Overlays 29-31 (hazard_risk, disaster_damage, resilience_index).
+const OVERLAY_ALIASES_P14 = MapEngineModule.OVERLAY_ALIASES_P14 || {
+  hazardRisk: "hazard_risk", disasterDamage: "disaster_damage", resilienceIndex: "resilience_index",
+};
+export const PHASE14_OVERLAYS = ["hazard_risk", "disaster_damage", "resilience_index"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -32,7 +37,7 @@ const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
-export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -755,7 +760,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P14 && OVERLAY_ALIASES_P14[id]) || (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -3070,4 +3075,213 @@ export class ViewportAdapter {
     };
   }
 
+  // ================================================================
+  // Chunk 122 (Phase 14 — v14.0): Naturkatastrophen, Zivilschutz, Hilfseinsätze & Overlays 29-31
+  // ================================================================
+
+  hasPhase14Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setCrisisState === "function");
+  }
+
+  bindPhase14Sim(sim) {
+    this._phase14Sim = sim || null;
+    if (sim) this.syncPhase14State(sim);
+  }
+
+  /** Phase 14: Krisen-Zustand an die 3D-Engine (Katastrophenherde, Zivilschutz-Standorte, Hilfseinsätze). */
+  setCrisisState(hazards, resilienceSites, reliefOps) {
+    if (hazards && !Array.isArray(hazards) && typeof hazards === "object") {
+      const o = hazards;
+      resilienceSites = resilienceSites ?? o.resilienceSites ?? o.resilience_sites ?? o.sites;
+      reliefOps = reliefOps ?? o.reliefOps ?? o.relief_ops ?? o.ops;
+      hazards = o.hazards ?? o.crisisHazards ?? o.crisis_hazards ?? o.disasters ?? [];
+    }
+    if (hazards !== undefined && hazards !== null) this._phase14Hazards = Array.isArray(hazards) ? hazards.slice() : [];
+    if (resilienceSites !== undefined && resilienceSites !== null) this._phase14Sites = Array.isArray(resilienceSites) ? resilienceSites.slice() : [];
+    if (reliefOps !== undefined && reliefOps !== null) this._phase14ReliefOps = Array.isArray(reliefOps) ? reliefOps.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setCrisisState === "function") {
+      try {
+        e.setCrisisState(this._phase14Hazards || [], this._phase14Sites || [], this._phase14ReliefOps || []);
+      } catch (err) {
+        this._phase14EngineError = String(err && err.message || err);
+      }
+    }
+    return this.getCrisisState();
+  }
+
+  getCrisisState() {
+    const e = this.engine;
+    if (e && typeof e.getCrisisState === "function") {
+      try { return e.getCrisisState(); } catch { /* fallback */ }
+    }
+    return {
+      hazards: (this._phase14Hazards || []).map((h) => ({ ...h })),
+      resilienceSites: (this._phase14Sites || []).map((s) => ({ ...s })),
+      reliefOps: (this._phase14ReliefOps || []).map((o) => ({ ...o })),
+      visible: this._phase14CrisisVisible !== false,
+    };
+  }
+
+  syncPhase14State(phase14OrSim) {
+    let p14 = null;
+    if (phase14OrSim && typeof phase14OrSim.getPhase14 === "function") {
+      this._phase14Sim = phase14OrSim;
+      p14 = phase14OrSim.getPhase14();
+    } else if (phase14OrSim && typeof phase14OrSim === "object" && (Array.isArray(phase14OrSim.provinces) || Array.isArray(phase14OrSim.hazards))) {
+      p14 = phase14OrSim;
+    } else if (this._phase14Sim && typeof this._phase14Sim.getPhase14 === "function") {
+      p14 = this._phase14Sim.getPhase14();
+    }
+    if (!p14) return this.getPhase14Stats();
+    const snap = this._phase14Sim?.snapshot || this.snapshot;
+    const provCount = Math.max(snap?.provinces?.length || 0, p14.provinces?.length || 0);
+    const hazards = (p14.hazards || []).map((h) => ({
+      id: h.id,
+      provId: h.prov_id,
+      nationId: h.nation_id,
+      kind: h.kind || "cyclone",
+      severity: clamp(Number(h.severity) || 0, 0, 1),
+      ticksLeft: Math.max(0, Number(h.ticks_left) || 0),
+    }));
+    const resilienceSites = (p14.provinces || [])
+      .filter((p) => {
+        const inf = p.infra || {};
+        return (Number(inf.levee) || 0) + (Number(inf.radar) || 0) + (Number(inf.shelter) || 0) + (Number(inf.reservoir) || 0) > 0;
+      })
+      .map((p) => ({
+        provId: p.prov_id,
+        nationId: p.nation_id,
+        levee: Number(p.infra?.levee) || 0,
+        radar: Number(p.infra?.radar) || 0,
+        shelter: Number(p.infra?.shelter) || 0,
+        reservoir: Number(p.infra?.reservoir) || 0,
+        resilienceIndex: clamp(Number(p.resilience_index) || 0, 0, 1),
+      }));
+    // Hilfseinsaetze: Startpunkt = Hauptstadt/erste Provinz der entsendenden Nation (fuer Konvoi-Boegen), Ziel = Einsatzprovinz.
+    const homeOf = new Map();
+    for (const p of (p14.provinces || [])) {
+      const nid = Number(p.nation_id);
+      if (!homeOf.has(nid)) homeOf.set(nid, Number(p.prov_id));
+    }
+    const reliefOps = (p14.relief_ops || []).map((o) => {
+      const to = Number(o.prov_id);
+      let from = to;
+      if (o.kind === "pact_convoy") {
+        const home = homeOf.get(Number(o.nation_id));
+        if (Number.isInteger(home) && home >= 0) from = home;
+      }
+      return {
+        id: o.id,
+        fromProv: from,
+        toProv: to,
+        nationId: o.nation_id,
+        kind: o.kind || "emergency_rescue",
+        progress: clamp(Number(o.progress) || 0, 0, 100),
+      };
+    });
+    this.setCrisisState(hazards, resilienceSites, reliefOps);
+
+    const ovRisk = new Array(provCount).fill(0);
+    const ovDmg = new Array(provCount).fill(0);
+    const ovRes = new Array(provCount).fill(0);
+    for (const p of (p14.provinces || [])) {
+      const pid = Math.trunc(Number(p.prov_id));
+      if (pid < 0 || pid >= provCount) continue;
+      ovRisk[pid] = clamp(Number(p.hazard_risk) || 0, 0, 1);
+      ovDmg[pid] = clamp(Number(p.disaster_damage) || 0, 0, 1);
+      ovRes[pid] = clamp(Number(p.resilience_index) || 0, 0, 1);
+    }
+    this._phase14Overlay = { hazard_risk: ovRisk, disaster_damage: ovDmg, resilience_index: ovRes };
+    const e = this.engine;
+    if (e && typeof e.setCrisisOverlayData === "function") {
+      try {
+        e.setCrisisOverlayData({ hazardRisk: ovRisk, disasterDamage: ovDmg, resilienceIndex: ovRes });
+      } catch (err) {
+        this._phase14EngineError = String(err && err.message || err);
+      }
+    }
+    if (e && typeof e.setLayerVisibility === "function" && this.hasPhase14Graphics()) {
+      try { e.setLayerVisibility("crisis", this._phase14CrisisVisible !== false); } catch { /* defensiv */ }
+    }
+    this._phase14SyncCount = (this._phase14SyncCount || 0) + 1;
+    return this.getPhase14Stats();
+  }
+
+  /** 3D-Layer «crisis» (Katastrophenherde, Zivilschutz, Hilfseinsätze) ein-/ausblenden. */
+  setCrisisLayerVisible(visible) {
+    this._phase14CrisisVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility("crisis", this._phase14CrisisVisible); } catch { /* defensiv */ }
+    }
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this._phase14CrisisVisible;
+  }
+
+  isCrisisLayerVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase14Graphics()) {
+      try {
+        const lv = this.engine.getLayerVisibility();
+        if (lv && typeof lv.crisis === "boolean") return lv.crisis;
+      } catch { /* defensiv */ }
+    }
+    return this._phase14CrisisVisible !== false;
+  }
+
+  /** Brief-kompatibler Alias: setLayerVisible("crisis", ...) bzw. andere Layer-Schluessel. */
+  setLayerVisible(key, visible) {
+    const k = String(key || "").toLowerCase();
+    if (k === "crisis" || k === "crises" || k === "disaster" || k === "disasters") return this.setCrisisLayerVisible(visible);
+    if (k === "energy") return this.setEnergyVisible(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility(key, Boolean(visible)); } catch { /* defensiv */ }
+    }
+    return Boolean(visible);
+  }
+
+  getPhase14OverlayData() {
+    const o = this._phase14Overlay || { hazard_risk: [], disaster_damage: [], resilience_index: [] };
+    return {
+      hazard_risk: o.hazard_risk.slice(),
+      disaster_damage: o.disaster_damage.slice(),
+      resilience_index: o.resilience_index.slice(),
+    };
+  }
+
+  getPhase14Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase14Stats === "function") {
+      try { return { ...e.getPhase14Stats(), syncCount: this._phase14SyncCount || 0, engineSupported: true }; } catch { /* fallback */ }
+    }
+    return {
+      hazardCount: (this._phase14Hazards || []).length,
+      resilienceSiteCount: (this._phase14Sites || []).length,
+      reliefOpCount: (this._phase14ReliefOps || []).length,
+      crisisVisible: this._phase14CrisisVisible !== false,
+      syncCount: this._phase14SyncCount || 0,
+      engineSupported: this.hasPhase14Graphics(),
+    };
+  }
+
+  /** Klangwerk Phase 14: Krisen-Klangschicht (Audio-Instanz wird von main.js/studio_ui gebunden). */
+  bindPhase14Audio(audio) {
+    this._phase14Audio = audio || null;
+  }
+
+  setCrisisMood(mood) {
+    const audio = this._phase14Audio || this.audio || null;
+    if (audio && typeof audio.setCrisisMood === "function") {
+      try { return audio.setCrisisMood(mood || {}); } catch { /* defensiv */ }
+    }
+    return null;
+  }
+
+  playPhase14Sfx(type, intensity) {
+    const audio = this._phase14Audio || this.audio || null;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
+    if (typeof play !== "function") return false;
+    try { return play.call(audio, type, intensity); } catch { return false; }
+  }
 }

@@ -15,6 +15,7 @@ import { Phase10CultureEditor } from "./phase10_culture_editor.js";
 import { Phase11FinanceTech } from "./phase11_finance_tech.js";
 import { Phase12Demographics } from "./phase12_demographics.js";
 import { Phase13Energy } from "./phase13_energy.js";
+import { Phase14Crisis } from "./phase14_crisis.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -305,6 +306,8 @@ export class StudioUI {
     // Chunk 119: Phase-13-Cockpit «Energie»
     this.phase13Energy = new Phase13Energy(this);
     this.phase13Energy.mountTab();
+    this.phase14Crisis = new Phase14Crisis(this);
+    this.phase14Crisis.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -662,6 +665,12 @@ export class StudioUI {
       this._syncGraphicsControls();
       this.renderFinanceTab();
     });
+    // Chunk 122: 3D-Layer «Krise» (Katastrophenherde, Zivilschutz, Hilfseinsätze)
+    document.getElementById("gfxCrisisLayerChk")?.addEventListener("change", (e) => {
+      vp.setCrisisLayerVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderCrisisTab();
+    });
     // Chunk 115: 3D-Layer «Demografie» (Staedte & Migration)
     document.getElementById("gfxDemographicsChk")?.addEventListener("change", (e) => {
       vp.setDemographicsVisible?.(e.target.checked);
@@ -823,6 +832,8 @@ export class StudioUI {
 
     const energyChk = document.getElementById("gfxEnergyChk");
     if (energyChk) energyChk.checked = vp.isEnergyVisible ? vp.isEnergyVisible() : true;
+    const crisisLayerChk = document.getElementById("gfxCrisisLayerChk");
+    if (crisisLayerChk) crisisLayerChk.checked = vp.isCrisisLayerVisible ? vp.isCrisisLayerVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -990,7 +1001,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v13.0 Scenario",
+        description: "Inselkronik Studio v14.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1456,6 +1467,10 @@ export class StudioUI {
     this.syncPhase13Viewport();
     this.syncPhase13Audio();
     this.renderEnergyTab();
+    // Chunk 122: Phase-14-Krise (Katastrophenherde, Zivilschutz, Hilfseinsätze, Overlays 29-31) & Krisen-Klangschicht
+    this.syncPhase14Viewport();
+    this.syncPhase14Audio();
+    this.renderCrisisTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -3853,4 +3868,82 @@ export class StudioUI {
     return audio.playEvent(kind, intensity);
   }
 
+  renderCrisisTab() {
+    this.phase14Crisis?.render();
+  }
+
+  /** Speist Phase-14-Krise (Katastrophenherde, Zivilschutz-Standorte, Hilfseinsätze, Overlays 29-31) in den Viewport. */
+  syncPhase14Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase14State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase14 && typeof sim?.getPhase14 !== "function") return vp.syncPhase14State(metrics.phase14);
+    return vp.syncPhase14State(sim);
+  }
+
+  /** Berechnet Klangwerk-Phase-14-Krisenstimmung (0..1) aus metrics.phase14. */
+  computePhase14AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase14 !== "function") return null;
+    const p14 = sim.getPhase14();
+    if (!p14 || !p14.has_phase14 || !p14.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const g = p14.global || {};
+    const hz = p14.hazards || [];
+    const stormKinds = new Set(["cyclone", "flood"]);
+    const stormSev = hz.filter((h) => stormKinds.has(h.kind)).reduce((mx, h) => Math.max(mx, Number(h.severity) || 0), 0);
+    const maxSev = hz.reduce((mx, h) => Math.max(mx, Number(h.severity) || 0), 0);
+    const active = Math.max(0, Number(g.active_disasters) || 0);
+    const clim = Number(g.climate_hazard_multiplier) || 1;
+    const ops = p14.relief_ops || [];
+    const opsProgress = ops.length ? ops.reduce((s, o) => s + (Number(o.progress) || 0), 0) / ops.length / 100 : 0;
+    return {
+      stormIntensity: clamp01(Math.max(stormSev, (clim - 1) * 1.5, hz.some((h) => stormKinds.has(h.kind)) ? 0.3 : 0)),
+      hazardAlert: clamp01(Math.max(maxSev, (Number(g.mean_hazard_risk) || 0) * 0.8 + Math.min(active, 6) * 0.05)),
+      recoveryMomentum: clamp01(Math.max(ops.length ? 0.35 + 0.5 * opsProgress : 0, (Number(g.mean_resilience) || 0) * 0.6)),
+      activeDisasters: active,
+      totalSeen: Math.max(0, Math.round(Number(g.total_disasters_seen) || 0)),
+    };
+  }
+
+  /** Phase-14-Krisen-Klangschicht & Ereignissignale (disaster_strike, emergency_mobilized, reconstruction_complete). */
+  syncPhase14Audio(metrics) {
+    const mood = this.computePhase14AudioMood();
+    if (!mood) return null;
+    const vp = this.viewport;
+    if (vp && typeof vp.bindPhase14Audio === "function" && this.audio) vp.bindPhase14Audio(this.audio);
+    if (vp && typeof vp.setCrisisMood === "function" && vp._phase14Audio) {
+      vp.setCrisisMood({ stormIntensity: mood.stormIntensity, hazardAlert: mood.hazardAlert, recoveryMomentum: mood.recoveryMomentum });
+    } else if (this.audio && typeof this.audio.setCrisisMood === "function") {
+      this.audio.setCrisisMood({ stormIntensity: mood.stormIntensity, hazardAlert: mood.hazardAlert, recoveryMomentum: mood.recoveryMomentum });
+    }
+    this.phase14AudioMood = mood;
+    const sim = this.sim;
+    const events = sim && typeof sim.detectPhase14Events === "function" ? sim.detectPhase14Events() : [];
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p14EventCooldowns) this._p14EventCooldowns = {};
+    const fired = new Set();
+    for (const ev of events) {
+      if (fired.has(ev.type)) continue;
+      if (now - (this._p14EventCooldowns[ev.type] || 0) < 4000) continue;
+      fired.add(ev.type);
+      this._p14EventCooldowns[ev.type] = now;
+      this.onPhase14Event(ev.type, ev.intensity);
+    }
+    return mood;
+  }
+
+  /** Phase-14-Ereignissignal (disaster_strike | emergency_mobilized | reconstruction_complete) abspielen & protokollieren. */
+  onPhase14Event(kind, intensity) {
+    if (!this.phase14AudioEvents) this.phase14AudioEvents = [];
+    this.phase14AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase14AudioEvents.length > 50) this.phase14AudioEvents.shift();
+    const vp = this.viewport;
+    if (vp && typeof vp.playPhase14Sfx === "function" && (vp._phase14Audio || vp.audio)) return vp.playPhase14Sfx(kind, intensity);
+    const audio = this.audio;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent;
+    if (typeof play !== "function") return false;
+    return play.call(audio, kind, intensity);
+  }
 }

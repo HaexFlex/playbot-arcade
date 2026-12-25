@@ -2177,4 +2177,233 @@ export class SimAdapter {
     return this.getPhase13().provinces.find((p) => p.prov_id === pid) || null;
   }
 
+  // ================================================================
+  // Chunk 122 (Phase 14 — v14.0): Naturkatastrophen, Wetterextreme, Zivilschutz & Klimaanpassung
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-14-Exporte bereitstellt. */
+  hasPhase14() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_resilience") &&
+      this._hasPhase2Export("sim_dispatch_relief") &&
+      this._hasPhase2Export("sim_set_crisis_policy");
+  }
+
+  /**
+   * Zivilschutz-Infrastruktur in einer Provinz ausbauen (Phase-14-ABI sim_build_resilience).
+   * infraKind: 0 = levee (140), 1 = radar (125), 2 = shelter (160), 3 = reservoir (150). Stufen 0..3, Provinz-Cooldown 6.
+   * Rueckgabecodes: >= 1 neue Stufe, -1 Handle, -2 Provinz/Typ, -3 Staatskasse, -4 Cooldown, -5 Maximalstufe 3.
+   * Rueckgabe: { ok, code, level, provId, infraKind, phase14 }
+   */
+  buildResilience(provId, infraKind) {
+    const pid = Number(provId);
+    const kind = Number(infraKind);
+    const result = (code) => ({ ok: code >= 1, code, level: code >= 1 ? code : 0, provId: pid, infraKind: kind, phase14: this.getPhase14() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_resilience")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_build_resilience(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc >= 1) {
+      this._readState();
+      this._notify({ type: "resilience_built", provId: pid, infraKind: kind, level: rc });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Sofort-Einsatz / Wiederaufbau entsenden (Phase-14-ABI sim_dispatch_relief).
+   * reliefKind: 0 = emergency_rescue (120, 5 Takte, eigene Provinz), 1 = reconstruction (180, 8 Takte, eigene Provinz),
+   * 2 = pact_convoy (140, 6 Takte, eigene oder fremde Provinz). Nation-Cooldown 6.
+   * Rueckgabecodes: >= 0 Einsatz-id, -1 Handle, -2 Nation/Provinz/Eigentuemer/Typ, -3 Staatskasse, -4 Cooldown.
+   * Rueckgabe: { ok, code, id, nationId, provId, reliefKind, phase14 }
+   */
+  dispatchRelief(nationId, provId, reliefKind) {
+    const nid = Number(nationId);
+    const pid = Number(provId);
+    const kind = Number(reliefKind);
+    const result = (code) => ({ ok: code >= 0, code, id: code >= 0 ? code : -1, nationId: nid, provId: pid, reliefKind: kind, phase14: this.getPhase14() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_dispatch_relief")) return result(-1);
+    const n = this._nationCountP7();
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 2) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_dispatch_relief(this.handle, nid | 0, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc >= 0) {
+      this._readState();
+      this._notify({ type: "relief_dispatched", nationId: nid, provId: pid, reliefKind: kind, id: rc });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Zivilschutz- & Katastrophenpolitik einer Nation aendern (Phase-14-ABI sim_set_crisis_policy).
+   * policySlot: 0 = Katastrophenfonds, 1 = Bauvorschriften, 2 = Frühwarnung & Evakuierung, 3 = Internationale Krisenhilfe. mode: 0..3.
+   * Kosten 150 Staatskasse, 8 Takte Cooldown.
+   * Rueckgabecodes: 0 Erfolg, -1 Handle, -2 Nation/Slot/Mode, -3 Staatskasse, -4 Cooldown, -5 Modus bereits aktiv.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase14 }
+   */
+  setCrisisPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase14: this.getPhase14() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_crisis_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_crisis_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "crisis_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /** Liefert den Phase-14-Block aus metrics.phase14 (global, Nationen, Provinzen, Katastrophenherde, Einsätze). */
+  getPhase14() {
+    const p14 = this.metrics?.phase14;
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const HAZARDS = ["cyclone", "drought", "wildfire", "quake", "flood"];
+    const RELIEFS = ["emergency_rescue", "reconstruction", "pact_convoy"];
+    const emptyGlobal = {
+      active_disasters: 0, total_disasters_seen: 0, mean_hazard_risk: 0, mean_damage: 0,
+      mean_resilience: 0, active_relief_ops: 0, climate_hazard_multiplier: 1,
+    };
+    if (!p14 || typeof p14 !== "object") {
+      return { phase14: this.hasPhase14(), has_phase14: false, global: emptyGlobal, nations: [], provinces: [], hazards: [], relief_ops: [] };
+    }
+    const g = p14.global || {};
+    const normInfra = (inf) => ({
+      levee: Math.max(0, Math.round(num(inf?.levee))),
+      radar: Math.max(0, Math.round(num(inf?.radar))),
+      shelter: Math.max(0, Math.round(num(inf?.shelter))),
+      reservoir: Math.max(0, Math.round(num(inf?.reservoir))),
+    });
+    const nations = Array.isArray(p14.nations) ? p14.nations.map((n) => ({
+      nation_id: Math.round(num(n.nation_id)),
+      active_disasters: Math.max(0, Math.round(num(n.active_disasters))),
+      mean_hazard_risk: num(n.mean_hazard_risk),
+      mean_damage: num(n.mean_damage),
+      resilience_index: num(n.resilience_index),
+      relief_fund_spend: num(n.relief_fund_spend),
+      policies: Array.isArray(n.policies) && n.policies.length >= 4 ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Math.round(num(x, 1))))) : [1, 1, 1, 1],
+      policy_cooldown: Math.max(0, Math.round(num(n.policy_cooldown))),
+      relief_cooldown: Math.max(0, Math.round(num(n.relief_cooldown))),
+      infra: normInfra(n.infra),
+    })) : [];
+    const provinces = Array.isArray(p14.provinces) ? p14.provinces.map((p) => {
+      const ad = String(p.active_disaster || "none");
+      return {
+        prov_id: Math.round(num(p.prov_id)),
+        nation_id: Math.round(num(p.nation_id)),
+        hazard_risk: num(p.hazard_risk),
+        disaster_damage: num(p.disaster_damage),
+        resilience_index: num(p.resilience_index),
+        active_disaster: HAZARDS.includes(ad) ? ad : "none",
+        active_severity: num(p.active_severity),
+        infra: normInfra(p.infra),
+      };
+    }) : [];
+    const hazards = Array.isArray(p14.hazards) ? p14.hazards.map((h) => ({
+      id: Math.round(num(h.id)),
+      prov_id: Math.round(num(h.prov_id)),
+      nation_id: Math.round(num(h.nation_id)),
+      kind: HAZARDS.includes(String(h.kind)) ? String(h.kind) : "cyclone",
+      severity: num(h.severity),
+      ticks_left: Math.max(0, Math.round(num(h.ticks_left))),
+      damage_dealt: num(h.damage_dealt),
+    })) : [];
+    const relief_ops = Array.isArray(p14.relief_ops) ? p14.relief_ops.map((o) => ({
+      id: Math.round(num(o.id)),
+      nation_id: Math.round(num(o.nation_id)),
+      prov_id: Math.round(num(o.prov_id)),
+      kind: RELIEFS.includes(String(o.kind)) ? String(o.kind) : "emergency_rescue",
+      progress: num(o.progress),
+      ticks_left: Math.max(0, Math.round(num(o.ticks_left))),
+    })) : [];
+    return {
+      phase14: this.hasPhase14(),
+      has_phase14: Boolean(p14.has_phase14 ?? (nations.length > 0 || provinces.length > 0)),
+      global: {
+        active_disasters: Math.max(0, Math.round(num(g.active_disasters))),
+        total_disasters_seen: Math.max(0, Math.round(num(g.total_disasters_seen))),
+        mean_hazard_risk: num(g.mean_hazard_risk),
+        mean_damage: num(g.mean_damage),
+        mean_resilience: num(g.mean_resilience),
+        active_relief_ops: Math.max(0, Math.round(num(g.active_relief_ops))),
+        climate_hazard_multiplier: num(g.climate_hazard_multiplier, 1),
+      },
+      nations,
+      provinces,
+      hazards,
+      relief_ops,
+    };
+  }
+
+  /** Liefert den Phase-14-Krisenzustand einer einzelnen Nation (oder null). */
+  getNationCrisis(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase14().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  /** Liefert den Phase-14-Krisenzustand einer einzelnen Provinz (oder null). */
+  getProvinceCrisis(provId) {
+    const pid = Number(provId);
+    return this.getPhase14().provinces.find((p) => p.prov_id === pid) || null;
+  }
+
+  /**
+   * Phase-14-Ereigniserkennung für Audio-SFX (Vergleich mit dem vorherigen Aufruf):
+   * - disaster_strike: neuer Katastrophenherd (id) oder total_disasters_seen gestiegen
+   * - emergency_mobilized: neuer Einsatz (id) in relief_ops
+   * - reconstruction_complete: Wiederaufbau-Einsatz verschwunden, nachdem er >= 75 % bzw. <= 1 Resttakt erreicht hatte
+   * Rueckgabe: [{ type, provId, nationId, kind, intensity, tick }]
+   */
+  detectPhase14Events() {
+    const p14 = this.getPhase14();
+    const tick = Number(this.snapshot?.tick ?? this.metrics?.tick) || 0;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const cur = {
+      tick,
+      hazardIds: new Set(p14.hazards.map((h) => h.id)),
+      seen: p14.global.total_disasters_seen,
+      ops: new Map(p14.relief_ops.map((o) => [o.id, o])),
+    };
+    const prev = this._p14EventPrev;
+    const events = [];
+    if (prev && p14.has_phase14 && tick !== prev.tick) {
+      let fresh = 0;
+      for (const h of p14.hazards) {
+        if (!prev.hazardIds.has(h.id)) {
+          fresh++;
+          events.push({ type: "disaster_strike", provId: h.prov_id, nationId: h.nation_id, kind: h.kind, intensity: clamp01(Math.max(0.35, h.severity)), tick });
+        }
+      }
+      if (!fresh && cur.seen > prev.seen) {
+        events.push({ type: "disaster_strike", provId: -1, nationId: -1, kind: "unknown", intensity: 0.6, tick });
+      }
+      for (const o of p14.relief_ops) {
+        if (!prev.ops.has(o.id)) {
+          events.push({ type: "emergency_mobilized", provId: o.prov_id, nationId: o.nation_id, kind: o.kind, intensity: 0.8, tick });
+        }
+      }
+      for (const [id, o] of prev.ops) {
+        if (!cur.ops.has(id) && o.kind === "reconstruction" && (o.progress >= 75 || o.ticks_left <= 1)) {
+          events.push({ type: "reconstruction_complete", provId: o.prov_id, nationId: o.nation_id, kind: o.kind, intensity: 0.9, tick });
+        }
+      }
+    }
+    if (!prev || tick !== prev.tick) this._p14EventPrev = cur;
+    return events;
+  }
+
+  /** Setzt die Phase-14-Ereigniserkennung zurueck (z. B. nach Welt-Neuaufbau). */
+  resetPhase14Events() {
+    this._p14EventPrev = null;
+  }
 }

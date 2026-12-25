@@ -262,7 +262,7 @@ export class Phase10CultureEditor {
     return { payload, json };
   }
 
-  /** Strukturierter Epochen-Zusammenfassungs-Report fuer JSON, CSV & eigenstaendiges HTML (0 CDN, inkl. Phase-12-Demografie). */
+  /** Strukturierter Epochen-Zusammenfassungs-Report für JSON, CSV & eigenständiges HTML (0 CDN, inkl. Phase-12-Demografie). */
   buildEpochReport() {
     const sim = this.ui.sim;
     const snap = sim?.snapshot;
@@ -270,6 +270,19 @@ export class Phase10CultureEditor {
     const p12 = sim?.getPhase12 ? sim.getPhase12() : { has_phase12: false, global: {}, nations: [], provinces: [], migration_flows: [] };
     const p13 = sim?.getPhase13 ? sim.getPhase13() : { has_phase13: false, global: {}, nations: [], provinces: [], grid_lines: [], megaprojects: [] };
     const g13 = p13.global || {};
+    const p14 = sim?.getPhase14 ? sim.getPhase14() : { has_phase14: false, global: {}, nations: [], provinces: [], hazards: [], relief_ops: [] };
+    const g14 = p14.global || {};
+    const p14Nations = (p14.nations || []).map((n) => ({
+      nation_id: n.nation_id,
+      name: this._nationName(n.nation_id),
+      active_disasters: Number(n.active_disasters) || 0,
+      mean_hazard_risk: Number((Number(n.mean_hazard_risk) || 0).toFixed(4)),
+      mean_damage: Number((Number(n.mean_damage) || 0).toFixed(4)),
+      resilience_index: Number((Number(n.resilience_index) || 0).toFixed(4)),
+      relief_fund_spend: Number((Number(n.relief_fund_spend) || 0).toFixed(2)),
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
+      infra: { ...(n.infra || {}) },
+    }));
     const p13Nations = (p13.nations || []).map((n) => ({
       nation_id: n.nation_id,
       name: this._nationName(n.nation_id),
@@ -332,7 +345,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "13.0",
+      studio_version: "14.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -388,6 +401,21 @@ export class Phase10CultureEditor {
         nations: p13Nations,
         megaprojects: (p13.megaprojects || []).slice(0, 32),
       },
+      phase14_crisis: {
+        has_phase14: Boolean(p14.has_phase14 || p14Nations.length > 0),
+        global: {
+          active_disasters: Number(g14.active_disasters) || 0,
+          total_disasters_seen: Number(g14.total_disasters_seen) || 0,
+          mean_hazard_risk: Number((Number(g14.mean_hazard_risk) || 0).toFixed(4)),
+          mean_damage: Number((Number(g14.mean_damage) || 0).toFixed(4)),
+          mean_resilience: Number((Number(g14.mean_resilience) || 0).toFixed(4)),
+          active_relief_ops: Number(g14.active_relief_ops) || 0,
+          climate_hazard_multiplier: Number((Number(g14.climate_hazard_multiplier) || 1).toFixed(4)),
+        },
+        nations: p14Nations,
+        hazards: (p14.hazards || []).slice(0, 24),
+        relief_ops: (p14.relief_ops || []).slice(0, 16),
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
@@ -398,8 +426,10 @@ export class Phase10CultureEditor {
     const demoByNation = new Map((demo.nations || []).map((n) => [n.nation_id, n]));
     const energy = rep.phase13_energy || { global: {}, nations: [], megaprojects: [] };
     const energyByNation = new Map((energy.nations || []).map((n) => [n.nation_id, n]));
+    const crisis = rep.phase14_crisis || { global: {}, nations: [], hazards: [], relief_ops: [] };
+    const crisisByNation = new Map((crisis.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v13.0.json";
+    let filename = "inselkronik-epoch-report-v14.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
@@ -407,6 +437,7 @@ export class Phase10CultureEditor {
         "urban_share", "avg_life_expectancy", "net_migration", "social_tension", "active_strikes", "metropolis_count",
         "social_policies", "peasants_share", "artisans_share", "workers_share", "merchants_share", "elites_share",
         "energy_supply_mw", "energy_demand_mw", "grid_balance_mw", "clean_share", "emissions_mt", "blackout_risk", "completed_megaprojects", "energy_policies",
+        "crisis_active_disasters", "hazard_risk", "disaster_damage", "resilience_index", "relief_fund_spend", "crisis_policies",
       ].join(",");
       const rows = rep.nations.map((n) => {
         const d = demoByNation.get(n.nation_id);
@@ -440,19 +471,26 @@ export class Phase10CultureEditor {
           e13 ? e13.blackout_risk : 0,
           e13 ? e13.completed_megaprojects : 0,
           '"' + (e13?.policies || [1, 1, 1, 1]).join(";") + '"',
+          (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.active_disasters : 0; })(),
+          (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.mean_hazard_risk : 0; })(),
+          (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.mean_damage : 0; })(),
+          (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.resilience_index : 0; })(),
+          (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.relief_fund_spend : 0; })(),
+          '"' + ((crisisByNation.get(n.nation_id)?.policies) || [1, 1, 1, 1]).join(";") + '"',
         ].join(",");
       });
       const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v13.0 Epoch Report",
+        "# Inselkronik Studio v14.0 Epoch Report",
         "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
         "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
         "# phase13_energy: total_supply_mw=" + (energy.global?.total_supply_mw ?? 0) + ",total_demand_mw=" + (energy.global?.total_demand_mw ?? 0) + ",clean_share=" + (energy.global?.clean_share ?? 0) + ",total_emissions_mt=" + (energy.global?.total_emissions_mt ?? 0) + ",completed_megaprojects=" + (energy.global?.completed_megaprojects ?? 0),
+        "# phase14_crisis: active_disasters=" + (crisis.global?.active_disasters ?? 0) + ",total_disasters_seen=" + (crisis.global?.total_disasters_seen ?? 0) + ",mean_hazard_risk=" + (crisis.global?.mean_hazard_risk ?? 0) + ",mean_damage=" + (crisis.global?.mean_damage ?? 0) + ",mean_resilience=" + (crisis.global?.mean_resilience ?? 0) + ",climate_hazard_multiplier=" + (crisis.global?.climate_hazard_multiplier ?? 1),
         header,
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v13.0.csv";
+      filename = "inselkronik-epoch-report-v14.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -484,13 +522,16 @@ export class Phase10CultureEditor {
         const balSign = e13.grid_balance_mw > 0 ? "+" : "";
         return "<tr><td>" + esc(e13.name) + "</td><td>" + e13.energy_supply_mw.toFixed(0) + " / " + e13.energy_demand_mw.toFixed(0) + " MW (" + balSign + e13.grid_balance_mw.toFixed(0) + ")</td><td>" + Math.round(e13.clean_share * 100) + "% / " + e13.emissions_mt.toFixed(1) + " Mt / " + Math.round(e13.blackout_risk * 100) + "%</td><td>" + e13.completed_megaprojects + "</td><td>" + esc((e13.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>";
       }).join("");
+      const crisisRows = (crisis.nations || []).map((c14) =>
+        "<tr><td>" + esc(c14.name) + "</td><td>" + c14.active_disasters + "</td><td>" + Math.round(c14.mean_hazard_risk * 100) + "% / " + Math.round(c14.mean_damage * 100) + "% / " + Math.round(c14.resilience_index * 100) + "%</td><td>" + c14.relief_fund_spend.toFixed(0) + "</td><td>" + esc((c14.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>"
+      ).join("");
       const anomTxt = this._fmtAnomaly(rep.climate_anomaly, rep.lang);
       content = [
         "<!doctype html>",
         '<html lang="' + esc(rep.lang) + '">',
-        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v13.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
+        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v14.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
         "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2,h3{margin:18px 0 10px;}h1{margin-top:0;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;margin-bottom:18px;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
-        "<h1>Inselkronik Studio v13.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
+        "<h1>Inselkronik Studio v14.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
         '<div class="meta">' + esc(this._t("p10ReportMeta", { year: rep.year, tick: rep.tick, epoch: rep.epoch })) + "</div>",
         '<div class="kpis">',
         '<div class="kpi"><span>' + esc(this._t("p10ClimateAnomaly")) + "</span><b>" + anomTxt + "</b></div>",
@@ -523,10 +564,21 @@ export class Phase10CultureEditor {
         "</div>",
         "<h3>" + esc(this._t("p10ReportEnergyNations")) + "</h3>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColEnergy")) + "</th><th>" + esc(this._t("p10ReportColCleanCo2")) + "</th><th>" + esc(this._t("p10ReportColMegaprojects")) + "</th><th>" + esc(this._t("p10ReportColEnergyPol")) + "</th></tr></thead><tbody>" + energyRows + "</tbody></table>",
+        "<h2>" + esc(this._t("p10ReportCrisisTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p14KpiActive")) + "</span><b>" + (crisis.global?.active_disasters || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p14KpiSeen")) + "</span><b>" + (crisis.global?.total_disasters_seen || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p14KpiClimate")) + "</span><b>x" + (Number(crisis.global?.climate_hazard_multiplier) || 1).toFixed(2) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p14KpiGlobalRisk")) + "</span><b>" + Math.round((crisis.global?.mean_hazard_risk || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p14KpiGlobalDamage")) + "</span><b>" + Math.round((crisis.global?.mean_damage || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p14KpiGlobalResilience")) + "</span><b>" + Math.round((crisis.global?.mean_resilience || 0) * 100) + "%</b></div>",
+        "</div>",
+        "<h3>" + esc(this._t("p10ReportCrisisNations")) + "</h3>",
+        "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColCrisisActive")) + "</th><th>" + esc(this._t("p10ReportColCrisisRisk")) + "</th><th>" + esc(this._t("p10ReportColCrisisFund")) + "</th><th>" + esc(this._t("p10ReportColCrisisPol")) + "</th></tr></thead><tbody>" + crisisRows + "</tbody></table>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v13.0.html";
+      filename = "inselkronik-epoch-report-v14.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);

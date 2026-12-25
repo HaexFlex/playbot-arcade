@@ -110,6 +110,7 @@ uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (s
 uniform sampler2D uP11;             // Phase 11: 512x1 RGBA8: Finanzen, Seehandel, Technologiestufe, Reserve
 uniform sampler2D uP12;             // Phase 12: 512x1 RGBA8: Urbanisierung, Soziale Unruhe, Netto-Migration, Reserve
 uniform sampler2D uP13;             // Phase 13: 512x1 RGBA8: Energiebilanz, Emissionen, Netzstress, Reserve
+uniform sampler2D uP14;             // Phase 14: 512x1 RGBA8: Gefahrenrisiko, Katastrophenschaden, Resilienzindex, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -555,6 +556,25 @@ void main() {
       vec3 heat = ramp3(vec3(0.12, 0.34, 0.82), vec3(0.98, 0.86, 0.18), vec3(0.92, 0.08, 0.08), gv);
       float pulse = 0.5 + 0.5 * sin(uTime * 4.5);
       heat = mix(heat, vec3(1.0, 0.22, 0.12) * (0.85 + 0.45 * pulse), smoothstep(0.62, 1.0, gv) * (0.35 + 0.5 * pulse));
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 29) {
+      // 29: Phase 14 Gefahrenrisiko (ruhiges Schieferblau -> Bernstein -> intensives Alarm-Orange/Rot)
+      vec4 d14 = texelFetch(uP14, ivec2(int(min(pid, 511u)), 0), 0);
+      float hv = clamp(d14.x, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.30, 0.42, 0.60), vec3(0.96, 0.68, 0.14), vec3(0.96, 0.20, 0.06), hv);
+      if (hv > 0.8) heat = mix(heat, vec3(1.0, 0.08, 0.04), 0.5 * (hv - 0.8) / 0.2);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 30) {
+      // 30: Phase 14 Katastrophenschaden (unversehrtes Neutral-Gruen/Grau -> warmes Ocker -> tiefes Karmesin/Violett)
+      vec4 d14 = texelFetch(uP14, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.56, 0.66, 0.58), vec3(0.80, 0.56, 0.20), vec3(0.52, 0.03, 0.30), d14.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 31) {
+      // 31: Phase 14 Resilienzindex (warmes Rot/Ocker -> klares Tuerkis -> leuchtendes Smaragdgruen)
+      vec4 d14 = texelFetch(uP14, ivec2(int(min(pid, 511u)), 0), 0);
+      float rv = clamp(d14.z, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.84, 0.24, 0.12), vec3(0.12, 0.78, 0.76), vec3(0.06, 0.94, 0.36), rv);
+      if (rv > 0.8) heat = mix(heat, vec3(0.45, 1.0, 0.55), 0.35 * (rv - 0.8) / 0.2);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
     }
 
@@ -1835,6 +1855,248 @@ void main() {
   vec3 col = base * (0.75 + 0.35 * core) * flick + vec3(1.0) * pulse * (0.55 + 0.45 * core);
   float alpha = (0.70 + 0.25 * core) * (1.0 - smoothstep(0.85, 1.0, s)) + pulse * 0.2;
   if (vCol.a > 0.5) alpha *= 0.55;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 14: Katastrophenherde, Zivilschutz-Marker, Leuchtfeuer
+export const P14_OBJ_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;   // x, y, z, Rotation
+layout(location=4) in vec4 aInst1;   // sx, sy, sz, Code
+layout(location=5) in vec4 aInst2;   // Staerke/Fortschritt, Zusatz, Phase, Reserve
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out float vPart;
+out vec4 vInst1;
+out vec4 vData;
+void main() {
+  int part = int(aPart + 0.5);
+  int code = int(aInst1.w + 0.5);
+  bool keep = false;
+  if (code >= 0 && code <= 4) keep = part / 10 == code;
+  else if (code == 10) keep = part / 10 == 5;
+  else if (code == 11) keep = part / 10 == 6;
+  else if (code == 12) keep = part / 10 == 7;
+  else if (code == 13) keep = part / 10 == 8;
+  else if (code == 20) keep = part / 10 == 9;
+  vInst1 = aInst1; vData = aInst2; vPart = aPart;
+  if (!keep) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = aInst0.xyz; vNormal = vec3(0.0, 1.0, 0.0); vLocal = aPos; return; }
+  vec3 lp = aPos;
+  vec3 ln = aNormal;
+  float spin = 0.0;
+  if (part <= 4) spin = uTime * (0.9 + 0.8 * aInst2.x) + aInst2.z;          // Zyklon dreht
+  else if (part == 61) spin = uTime * 1.1 + aInst2.z;                        // Radarschuessel dreht
+  if (spin != 0.0) {
+    float c = cos(spin), s = sin(spin);
+    lp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+    ln = vec3(c * ln.x + s * ln.z, ln.y, -s * ln.x + c * ln.z);
+  }
+  if (part == 20 || part == 21) {
+    // Flammen flackern
+    float f = 0.85 + 0.15 * sin(uTime * 11.0 + aInst2.z * 3.0 + lp.x) + 0.08 * sin(uTime * 17.0 + lp.z * 2.0);
+    lp.y *= f;
+    lp.x *= 1.0 + 0.08 * sin(uTime * 13.0 + aInst2.z);
+  }
+  if (part == 23) {
+    // Rauch steigt auf
+    float rise = fract(uTime * 0.25 + aInst2.z * 0.37 + lp.y * 0.05);
+    lp.y += rise * 2.2;
+    lp.x += sin(uTime * 0.8 + lp.y) * 0.35;
+  }
+  vLocal = lp;
+  lp *= aInst1.xyz;
+  float rot = aInst0.w;
+  float c = cos(rot), s = sin(rot);
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 rn = normalize(vec3(c * ln.x + s * ln.z, ln.y, -s * ln.x + c * ln.z));
+  vec3 wp = rp + aInst0.xyz;
+  vWorld = wp; vNormal = rn;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P14_OBJ_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in float vPart;
+in vec4 vInst1;
+in vec4 vData;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlow;
+void main() {
+  int part = int(vPart + 0.5);
+  float sev = clamp(vData.x, 0.0, 1.0);
+  float ph = vData.z;
+  float r = length(vLocal.xz);
+  vec3 emis = vec3(0.0);
+  vec3 base = vec3(0.7);
+  float alpha = 1.0;
+  bool flatFx = false;
+  if (part <= 4) {
+    // Zyklon: kuehles Sturmblau/Weiss
+    flatFx = part != 3;
+    float band = 0.5 + 0.5 * sin(atan(vLocal.z, vLocal.x) * 3.0 + r * 1.2);
+    base = mix(vec3(0.30, 0.55, 0.92), vec3(0.92, 0.97, 1.0), band * 0.7);
+    if (part == 3) base = mix(vec3(0.55, 0.75, 0.98), vec3(0.95, 0.98, 1.0), clamp(vLocal.y / 8.4, 0.0, 1.0));
+    if (part == 4) base = vec3(0.85, 0.93, 1.0);
+    emis = base * (0.35 + 0.45 * sev);
+    alpha = part == 3 ? 0.55 : (0.75 + 0.2 * sev);
+    if (part == 4) alpha = 0.45 + 0.25 * (0.5 + 0.5 * sin(uTime * 2.0 + ph));
+  } else if (part >= 10 && part <= 12) {
+    // Duerre: gluehende Hitze-Scheibe, schimmernder Ocker-Halo
+    flatFx = true;
+    float shimmer = 0.5 + 0.5 * sin(uTime * 3.0 + r * 2.5 + ph);
+    base = mix(vec3(0.95, 0.62, 0.12), vec3(1.0, 0.86, 0.35), shimmer);
+    if (part == 10) base = mix(vec3(1.0, 0.78, 0.25), vec3(0.92, 0.48, 0.08), smoothstep(0.0, 4.2, r));
+    emis = base * (0.5 + 0.4 * sev + 0.2 * shimmer);
+    alpha = part == 10 ? (0.55 + 0.25 * sev) * (1.0 - 0.35 * smoothstep(2.5, 4.2, r)) : 0.7 + 0.25 * shimmer;
+    if (part == 12) alpha = 0.5 + 0.4 * shimmer;
+  } else if (part >= 20 && part <= 23) {
+    // Waldbrand: flackernde Glut/Flammen, dunkle Rauchsaeule
+    float fl = 0.5 + 0.5 * sin(uTime * 12.0 + ph * 2.0 + vLocal.y * 1.5);
+    if (part == 23) {
+      base = vec3(0.16, 0.15, 0.15);
+      alpha = 0.72 * (1.0 - 0.35 * clamp((vLocal.y - 4.6) / 8.0, 0.0, 1.0));
+    } else if (part == 22) {
+      flatFx = true;
+      base = vec3(1.0, 0.35, 0.05);
+      emis = vec3(1.0, 0.30, 0.04) * (0.8 + 0.5 * fl);
+      alpha = 0.8;
+    } else {
+      float h = clamp(vLocal.y / 5.0, 0.0, 1.0);
+      base = mix(vec3(1.0, 0.85, 0.25), vec3(1.0, 0.22, 0.04), h);
+      if (part == 21) base = mix(base, vec3(1.0, 0.45, 0.05), 0.4);
+      emis = base * (0.9 + 0.5 * fl) * (0.7 + 0.5 * sev);
+      alpha = 0.95;
+    }
+  } else if (part >= 30 && part <= 32) {
+    // Beben: pulsierende seismische Schockwellen, gezackte Bruchlinie
+    flatFx = true;
+    float pulse = 0.5 + 0.5 * sin(uTime * 5.0 - r * 1.5 + ph);
+    if (part == 32) {
+      base = vec3(0.85, 0.10, 0.18);
+      emis = vec3(0.9, 0.12, 0.15) * (0.6 + 0.6 * pulse);
+      alpha = 0.95;
+    } else {
+      base = mix(vec3(1.0, 0.68, 0.12), vec3(0.90, 0.18, 0.16), part == 31 ? 0.6 : 0.15);
+      emis = base * (0.4 + 0.7 * pulse);
+      alpha = (0.45 + 0.5 * pulse) * (0.7 + 0.3 * sev);
+    }
+  } else if (part >= 40 && part <= 42) {
+    // Flut: pulsierende konzentrische Wasser-Wellenringe, tiefes Cyanblau
+    flatFx = true;
+    float wave = 0.5 + 0.5 * sin(uTime * 3.2 - r * 1.8 + ph);
+    base = mix(vec3(0.02, 0.32, 0.62), vec3(0.10, 0.72, 0.90), wave);
+    emis = base * (0.35 + 0.4 * wave);
+    if (part == 42) alpha = 0.45 + 0.15 * sev;
+    else alpha = 0.55 + 0.4 * wave;
+  } else if (part >= 50 && part <= 51) {
+    // Deich: blauer Kuestenwall
+    base = part == 51 ? vec3(0.55, 0.78, 1.0) : vec3(0.12, 0.38, 0.88);
+    emis = vec3(0.05, 0.2, 0.6) * 0.35;
+  } else if (part >= 60 && part <= 62) {
+    // Radar: Mast, drehende Schuessel, Kuppel
+    base = part == 61 ? vec3(0.92, 0.95, 0.98) : (part == 62 ? vec3(0.70, 0.86, 0.95) : vec3(0.40, 0.44, 0.50));
+    if (part == 62) emis = vec3(0.3, 0.7, 0.9) * (0.3 + 0.3 * (0.5 + 0.5 * sin(uTime * 2.5 + ph)));
+    if (part == 61) emis = vec3(0.4, 0.6, 0.8) * 0.25;
+  } else if (part >= 70 && part <= 72) {
+    // Schutzraum: gruener Bunker mit Schild
+    base = part == 72 ? vec3(0.20, 0.90, 0.38) : (part == 71 ? vec3(0.30, 0.55, 0.34) : vec3(0.22, 0.46, 0.28));
+    if (part == 72) emis = vec3(0.15, 0.85, 0.3) * 0.55;
+  } else if (part >= 80 && part <= 82) {
+    // Speicher: tuerkises Becken
+    base = part == 82 ? vec3(0.08, 0.70, 0.72) : (part == 81 ? vec3(0.55, 0.85, 0.84) : vec3(0.16, 0.52, 0.56));
+    if (part == 82) { emis = vec3(0.05, 0.6, 0.65) * (0.4 + 0.15 * sin(uTime * 2.0 + ph)); flatFx = true; }
+  } else {
+    // Rettungs-Leuchtfeuer
+    float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + ph);
+    int kind = int(vData.y + 0.5);
+    vec3 kc = kind == 1 ? vec3(1.0, 1.0, 0.95) : (kind == 2 ? vec3(1.0, 0.80, 0.25) : vec3(0.15, 0.95, 0.55));
+    if (part == 90) {
+      base = kc;
+      float up = fract(vLocal.y * 0.18 - uTime * 0.6);
+      emis = kc * (0.7 + 0.6 * pulse) + vec3(1.0) * smoothstep(0.7, 1.0, up) * 0.6;
+      alpha = 0.55 + 0.3 * (1.0 - clamp(vLocal.y / 11.0, 0.0, 1.0));
+    } else {
+      flatFx = true;
+      base = kc;
+      emis = kc * (0.5 + 0.8 * pulse);
+      alpha = 0.35 + 0.55 * (part == 91 ? pulse : 1.0 - pulse);
+    }
+  }
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 col;
+  if (flatFx) {
+    col = base * 0.85 + emis;
+  } else {
+    float ndl = dot(n, uSunDir);
+    float diff = max(ndl, 0.0);
+    float wrap = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+    vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+    col = base * (hemi * 0.6 + uSunColor * mix(diff, wrap, 0.35) + 0.10) + emis;
+    col += base * uGlow * 0.12;
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.7);
+  fragColor = vec4(col, alpha);
+}
+`;
+
+// ---------------------------------------------------------------- Phase 14: Hilfskonvoi-Boegen
+export const P14_ARC_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs 0..1, z = Fortschritt 0..1, w = Art
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P14_ARC_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+void main() {
+  float s = abs(vUV.x);
+  float t = vUV.y;
+  float prog = clamp(vUV.z, 0.0, 1.0);
+  int kind = int(vUV.w + 0.5);
+  vec3 kc = kind == 1 ? vec3(0.96, 0.97, 1.0) : (kind == 2 ? vec3(1.0, 0.80, 0.22) : vec3(0.12, 0.92, 0.52));
+  float core = 1.0 - smoothstep(0.2, 0.95, s);
+  // wandernde Lichtpulse
+  float ph = fract(t * 5.0 - uTime * 0.7);
+  float pulse = smoothstep(0.6, 0.9, ph) * (1.0 - smoothstep(0.9, 1.0, ph));
+  // Fortschritt: erledigter Teil heller
+  float done = 1.0 - smoothstep(prog - 0.01, prog + 0.01, t);
+  vec3 col = kc * (0.7 + 0.35 * core) * (0.75 + 0.35 * done) + vec3(1.0) * pulse * (0.7 + 0.3 * core);
+  // Fortschrittsmarke
+  float mark = 1.0 - smoothstep(0.0, 0.035, abs(t - prog));
+  col += vec3(1.0) * mark * 0.8;
+  float alpha = (0.72 + 0.22 * core) * (1.0 - smoothstep(0.8, 1.0, s)) + pulse * 0.15;
   fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
 }
 `;
