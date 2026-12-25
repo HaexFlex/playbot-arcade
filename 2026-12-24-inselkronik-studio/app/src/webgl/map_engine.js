@@ -572,6 +572,17 @@ export class MapEngine {
     // Phase 6
     this.showConvoys = options.showConvoys !== false;
     this._p6 = null;
+    // Phase 7
+    this.weatherEffects = [];
+    this._weatherDirty = true;
+    this.monumentsP7 = [];
+    this.monumentP7Counts = null;
+    this._p7 = null;
+    this.p7Meshes = {};
+    this._p7Built = null;
+    this.autoOrbitEnabled = !!options.autoOrbit;
+    this.autoOrbitSpeed = isFinite(+options.autoOrbitSpeed) && options.autoOrbitSpeed !== undefined ? +options.autoOrbitSpeed : 0.18;
+    this.autoOrbitPaused = false;
     if (options.epoch !== undefined) { const ei = epochIndexOf(options.epoch); if (ei >= 0) this.epoch = EPOCH_IDS[ei]; }
     this._ovCache = null;
     this.sieges = [];
@@ -681,6 +692,7 @@ export class MapEngine {
     this.ribbons = { roads: null, tradeSea: null, tradeLand: null, wakes: null };
     this.strat = {};
     this._p6 = null; this.p6Meshes = {}; this.p6Wakes = null; // Phase 6: nach Context-Restore neu anlegen
+    this._p7 = null; this.p7Meshes = {}; this._p7Built = null; // Phase 7
     gl.polygonOffset(-1, -1);
   }
 
@@ -1324,6 +1336,11 @@ export class MapEngine {
       this.seasonAuto = ((Math.floor(frame.tick) % 4) + 4) % 4;
     }
     if (frame.season !== undefined) this.setSeason(frame.season);
+    // Phase 7
+    if (frame.weatherEffects !== undefined) this.setWeatherEffects(frame.weatherEffects);
+    else if (frame.weather_effects !== undefined) this.setWeatherEffects(frame.weather_effects);
+    if (frame.monuments !== undefined) this.setMonuments(frame.monuments);
+    if (frame.autoOrbit !== undefined) this.setAutoOrbit(frame.autoOrbit, frame.autoOrbitSpeed);
     if (frame.crises !== undefined) this.setProvinceCrises(frame.crises);
     if (frame.provinces && this.world) {
       const fp = frame.provinces;
@@ -1386,7 +1403,7 @@ export class MapEngine {
   getClouds() { return this.cloudsEnabled && QUALITY_PHASE3[this.quality].cloudLayer > 0; }
   getCloudsEnabled() { return this.cloudsEnabled; }
 
-  setMonuments(enabled) { this.monumentsEnabled = !!enabled; this._epochBuilt = null; return this; }
+  // setMonuments: Boolean = Phase-3-Stadtmonumente ein/aus; Array = Phase-7-3D-Monumente (siehe Phase 7 API)
 
   /**
    * Schlachten setzen. setBattles({ sieges, navalBattles }) oder setBattles(null) zum Loeschen.
@@ -1677,6 +1694,7 @@ export class MapEngine {
 
   /** 'auto' | 'spring' | 'summer' | 'autumn' | 'winter' | 0..3 */
   setSeason(season) {
+    if (!this._p7SeasonValid(season)) return this; // Phase 7: ungueltige Werte ignorieren
     const idx = seasonIndex(season);
     this.seasonMode = idx < 0 ? "auto" : SEASONS[idx];
     return this;
@@ -1860,6 +1878,7 @@ export class MapEngine {
     const pos = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     c.addEventListener("pointerdown", (e) => {
+      this._pauseAutoOrbit(); // Phase 7: manuelle Interaktion pausiert den Praesentations-Orbit
       if (e.button !== 0 && e.button !== 2) return;
       this._cancelFly();
       c.setPointerCapture(e.pointerId);
@@ -1876,6 +1895,7 @@ export class MapEngine {
       this._drag = { mode, x, y, sx: x, sy: y, moved: 0, id: e.pointerId };
     });
     c.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") this._pauseAutoOrbit(); // Phase 7
       const [x, y] = pos(e);
       if (this.brush.active) this._hoverPending = [x, y];
       if (this._brushStroke && this._brushStroke.id === e.pointerId) {
@@ -1918,6 +1938,7 @@ export class MapEngine {
     c.addEventListener("pointercancel", () => { this._drag = null; this._brushStroke = null; });
     c.addEventListener("pointerleave", () => { if (this.brush.active && !this._brushStroke) this.brushHit = null; });
     c.addEventListener("wheel", (e) => {
+      this._pauseAutoOrbit(); // Phase 7
       e.preventDefault();
       this._cancelFly();
       this.camera.zoom(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0024);
@@ -1963,6 +1984,8 @@ export class MapEngine {
 
     this._updateFly();
     if (this._fly && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFly();
+    if (this.keys && (this.keys.KeyQ || this.keys.KeyE)) this._pauseAutoOrbit();
+    this._updateAutoOrbit(dt); // Phase 7
     this.camera.update(dt, this.keys, this.cssH);
     const groundY = Math.max(0, this.heightAt(this.camera.target.x, this.camera.target.z)) * 0.75;
     this.camera.updateMatrices(this.cssW / this.cssH, groundY);
@@ -2041,6 +2064,7 @@ export class MapEngine {
     gl.uniform1i(pr.u.uSelRealm, this._selRealm());
     gl.uniform1i(pr.u.uNationHighlight, this.nationHighlight ? 1 : 0);
     gl.uniform1i(pr.u.uCrisisEnabled, this.crisisEnabled ? 1 : 0);
+    this._bindWeather(pr); // Phase 7
     // Phase 3
     const sl = this.getSnowline();
     const winterW = sl.winter;
@@ -2128,6 +2152,7 @@ export class MapEngine {
     for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper", "cart", "soldier", "banner"]) drawMesh(n);
     this._p6Init();
     for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
+    { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; } // Phase 7
 
     // 3b. Armee-Formationssockel (Phase 2)
     if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
@@ -2165,6 +2190,7 @@ export class MapEngine {
     gl.uniform1f(pr.u.uWaterDetail, this.lightingMood === "presentation" ? Q.waterDetail * 0.3 : Q.waterDetail);
     gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
     gl.uniform1f(pr.u.uSeason, this.seasonValue);
+    this._bindWeather(pr); // Phase 7
     gl.uniform1f(pr.u.uMoodSat, L.sat ?? 1.0);
     gl.bindVertexArray(this.oceanVAO);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -3291,6 +3317,261 @@ export class MapEngine {
     this._p6 = null;
   }
 
+
+  // ================================================================ Phase 7 API
+  // Jahreszeiten, Wetter-Atmosphaere, 3D-Monumente, Praesentations-Orbit
+  _p7Init() {
+    if (this._p7 && this._p7.gl === this.gl && this.p7Meshes && this.p7Meshes.grand_library && this.gl.isVertexArray(this.p7Meshes.grand_library.vao)) return;
+    const defs = {
+      grand_library: meshP7Library(), great_harbor: meshP7Harbor(), citadel: meshP7Citadel(), power_works: meshP7Power(), scaffold: meshP7Scaffold(),
+    };
+    this.p7Meshes = {};
+    for (const [k, d] of Object.entries(defs)) this.p7Meshes[k] = this._createInstancedMesh(d);
+    this._p7 = { gl: this.gl };
+    this._p7Built = null;
+  }
+
+  /** Phase 7: ungueltige Jahreszeiten ignorieren (bestehende Werte inkl. 'auto' bleiben unveraendert). */
+  _p7SeasonValid(v) {
+    if (v === null || v === "auto") return true;
+    if (typeof v === "number") return isFinite(v);
+    if (typeof v !== "string") return false;
+    const k = v.trim().toLowerCase();
+    if (k === "auto" || k in SEASON_ALIASES) return true;
+    return /^[+-]?\d+$/.test(k);
+  }
+
+  _weatherKindCode(k) {
+    if (typeof k === "number") return k >= 0 && k <= 3 && Number.isInteger(k) ? k + 1 : 0;
+    const s = String(k ?? "").trim().toLowerCase();
+    return { drought: 1, duerre: 1, storm_surge: 2, stormsurge: 2, sturmflut: 2, cold_snap: 3, coldsnap: 3, kaeltewelle: 3, bumper_harvest: 4, bumperharvest: 4, rekordernte: 4 }[s] || 0;
+  }
+
+  /**
+   * Wetter-Atmosphaere: Array von { kind, province_ids, intensity }.
+   * Leeres Array / null blendet alles aus; unbekannte Arten werden uebersprungen.
+   */
+  setWeatherEffects(events) {
+    const out = [];
+    if (Array.isArray(events)) {
+      for (const ev of events) {
+        if (!ev || typeof ev !== "object") continue;
+        const code = this._weatherKindCode(ev.kind);
+        if (!code) continue;
+        const ids = Array.isArray(ev.province_ids) ? ev.province_ids : (Array.isArray(ev.provinceIds) ? ev.provinceIds : []);
+        let inten = ev.intensity === undefined || ev.intensity === null ? 1 : +ev.intensity;
+        if (!isFinite(inten)) inten = 1;
+        inten = clamp(inten, 0, 1);
+        const pids = [];
+        for (const id of ids) { const n = Math.round(+id); if (isFinite(n) && n >= 0 && !pids.includes(n)) pids.push(n); }
+        if (!pids.length || inten <= 0) continue;
+        out.push({ kind: ["", "drought", "storm_surge", "cold_snap", "bumper_harvest"][code], code, province_ids: pids, intensity: inten });
+      }
+    }
+    this.weatherEffects = out;
+    this._weatherDirty = true;
+    return this;
+  }
+  getWeatherEffects() { return (this.weatherEffects || []).map((e) => ({ kind: e.kind, province_ids: e.province_ids.slice(), intensity: e.intensity })); }
+
+  _provinceAnchor(id) {
+    const w = this.world;
+    const p = w && w.provinces ? w.provinces[id] : null;
+    if (!p) return null;
+    const city = (w.cities || []).find((c) => c.province === id);
+    const x = city ? city.x : (p.centroid ? p.centroid[0] : (p.cx !== undefined ? p.cx - 127.5 : 0));
+    const z = city ? city.z : (p.centroid ? p.centroid[1] : (p.cy !== undefined ? p.cy - 127.5 : 0));
+    const rad = clamp(Math.sqrt(Math.max(1, p.area || 60) / Math.PI) * 1.15, 6, 26);
+    return { x, z, rad, p };
+  }
+
+  _uploadWeather() {
+    const list = [];
+    if (this.world) {
+      for (const ev of this.weatherEffects || []) {
+        for (const id of ev.province_ids) {
+          const a = this._provinceAnchor(id);
+          if (!a || list.length >= 32) continue;
+          list.push([a.x, a.z, ev.code, ev.intensity, a.rad]);
+        }
+      }
+    }
+    this._wxList = list;
+    this._weatherDirty = false;
+  }
+
+  _bindWeather(pr) {
+    if (this._weatherDirty || !this._wxList) this._uploadWeather();
+    const gl = this.gl, L = this._wxList;
+    if (!pr.u || pr.u.uWxCount === undefined) return;
+    gl.uniform1i(pr.u.uWxCount, L.length);
+    if (!L.length) return;
+    if (!this._wxVec) { this._wxVec = new Float32Array(32 * 4); this._wxRad = new Float32Array(32); }
+    for (let i = 0; i < L.length; i++) { this._wxVec.set(L[i].slice(0, 4), i * 4); this._wxRad[i] = L[i][4]; }
+    gl.uniform4fv(pr.u.uWx, this._wxVec);
+    gl.uniform1fv(pr.u.uWxR, this._wxRad);
+  }
+
+  _monumentKind(k) {
+    const names = ["grand_library", "great_harbor", "citadel", "power_works"];
+    if (typeof k === "number" && Number.isInteger(k) && k >= 0 && k <= 3) return names[k];
+    if (typeof k === "string") {
+      const s = k.trim().toLowerCase();
+      if (/^[0-3]$/.test(s)) return names[+s];
+      if (names.includes(s)) return s;
+    }
+    return null;
+  }
+
+  _parseColor(c) {
+    if (Array.isArray(c) && c.length >= 3) return [c[0], c[1], c[2]].map((v) => clamp(+v > 1 ? +v / 255 : +v, 0, 1));
+    if (typeof c === "string") {
+      const m = c.trim().match(/^#?([0-9a-f]{6})$/i);
+      if (m) { const n = parseInt(m[1], 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; }
+    }
+    return null;
+  }
+
+  /**
+   * Phase 7: 3D-Monumente als Array. Ein Boolean behaelt die Phase-3-Bedeutung
+   * (epochale Stadtmonumente ein/aus), damit die Studio-API kompatibel bleibt.
+   */
+  setMonuments(monuments) {
+    if (typeof monuments === "boolean" || typeof monuments === "number" || monuments === undefined) {
+      this.monumentsEnabled = !!monuments; this._epochBuilt = null; return this;
+    }
+    const out = [];
+    if (Array.isArray(monuments)) {
+      for (const m of monuments) {
+        if (!m || typeof m !== "object") continue;
+        const kind = this._monumentKind(m.kind);
+        const pid = Math.round(+(m.province_id ?? m.provinceId ?? m.province));
+        if (!kind || !isFinite(pid) || pid < 0) continue;
+        let prog = m.progress === undefined || m.progress === null ? (m.completed ? 1 : 0) : +m.progress;
+        if (!isFinite(prog)) prog = 0;
+        prog = clamp(prog, 0, 1);
+        const completed = m.completed === true || prog >= 1;
+        if (completed) prog = 1;
+        out.push({ province_id: pid, kind, progress: prog, completed, nation_color: m.nation_color ?? m.nationColor ?? null });
+      }
+    }
+    this.monumentsP7 = out;
+    this._p7Built = null;
+    return this;
+  }
+  getMonuments() { return (this.monumentsP7 || []).map((m) => ({ ...m })); }
+
+  _monumentSpot(m) {
+    const w = this.world;
+    const a = this._provinceAnchor(m.province_id);
+    if (!a) return null;
+    let x = a.x, z = a.z, rot = 0;
+    if (m.kind === "great_harbor") {
+      const ports = (w.ports || []).filter((pt) => w.cities[pt.city] && w.cities[pt.city].province === m.province_id);
+      if (ports.length) {
+        const pt = ports[0];
+        x = pt.x + pt.dx * 0.6; z = pt.z + pt.dz * 0.6;
+        rot = Math.atan2(pt.dx, pt.dz);
+      } else if (a.p.coastal) {
+        // kuestennahen Landpunkt in Richtung Meer suchen
+        let best = null;
+        for (let k = 0; k < 24; k++) {
+          const ang = k / 24 * Math.PI * 2;
+          for (let r = 2; r < a.rad * 1.4; r += 1.5) {
+            const px = a.x + Math.cos(ang) * r, pz = a.z + Math.sin(ang) * r;
+            if (this.heightAt(px, pz) <= 0.05) { const rr = Math.max(1, r - 2.2); best = [a.x + Math.cos(ang) * rr, a.z + Math.sin(ang) * rr, Math.atan2(Math.cos(ang), Math.sin(ang))]; break; }
+          }
+          if (best) break;
+        }
+        if (best) { x = best[0]; z = best[1]; rot = best[2]; }
+      }
+    }
+    let y = this.heightAt(x, z);
+    if (y < 0.05) {
+      // auf Land zurueckfallen
+      y = Math.max(0.05, this.heightAt(a.x, a.z)); x = a.x; z = a.z;
+    }
+    return { x, y, z, rot };
+  }
+
+  _buildMonumentsP7() {
+    this._p7Init();
+    const lists = { grand_library: [], great_harbor: [], citadel: [], power_works: [], scaffold: [] };
+    const S = 4.4; // deutlich groesser als normale Siedlungshaeuser (~0.8), aus der Vogelperspektive erkennbar // deutlich groesser als normale Siedlungshaeuser (~0.8)
+    for (const m of this.monumentsP7 || []) {
+      const s = this._monumentSpot(m);
+      if (!s) continue;
+      const hFrac = m.completed ? 1 : Math.max(0.10, m.progress);
+      const nc = this._parseColor(m.nation_color);
+      const cr = nc ? nc[0] : 0.5, cg = nc ? nc[1] : 0.5, cb = nc ? nc[2] : 0.5;
+      const glowFlag = m.completed ? 1 : 0;
+      lists[m.kind].push([s.x, s.y - 0.05, s.z, s.rot, S, S * hFrac, S, glowFlag, cr, cg, cb, nc ? 1 : 0]);
+      if (!m.completed) {
+        lists.scaffold.push([s.x, s.y - 0.05, s.z, s.rot, S * 1.08, S, S * 1.08, 0, 0.55, 0.40, 0.24, 1]);
+      }
+    }
+    for (const k of Object.keys(lists)) this._uploadInstances(this.p7Meshes[k], new Float32Array(lists[k].flat()));
+    this.monumentP7Counts = Object.fromEntries(Object.entries(lists).map(([k, v]) => [k, v.length]));
+    this._p7Built = this.world;
+  }
+
+  _drawMonumentsP7(ip) {
+    const res = { draws: 0, tris: 0, inst: 0 };
+    if (!this.monumentsP7 || !this.monumentsP7.length) { this.monumentP7Counts = null; return res; }
+    if (this._p7Built !== this.world || !this.p7Meshes) this._buildMonumentsP7();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const glow = mood === "dusk" ? 1.0 : mood === "golden" ? 0.75 : 0.18;
+    if (ip.u.uMonumentGlow) gl.uniform1f(ip.u.uMonumentGlow, glow);
+        for (const n of ["grand_library", "great_harbor", "citadel", "power_works", "scaffold"]) {
+      const m = this.p7Meshes[n];
+      if (!m || !m.instances) continue;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+    }
+    if (ip.u.uMonumentGlow) gl.uniform1f(ip.u.uMonumentGlow, 0);
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  /** Praesentations-Orbit: enabled boolean, speed in rad/s (Default 0.18). */
+  setAutoOrbit(enabled, speed) {
+    this.autoOrbitEnabled = !!enabled;
+    if (speed !== undefined && speed !== null && isFinite(+speed)) this.autoOrbitSpeed = +speed;
+    if (this.autoOrbitEnabled) this.autoOrbitPaused = false;
+    return this;
+  }
+  getAutoOrbit() {
+    return { enabled: !!this.autoOrbitEnabled, active: !!this.autoOrbitEnabled && !this.autoOrbitPaused, paused: !!this.autoOrbitPaused, speed: this.autoOrbitSpeed };
+  }
+  _pauseAutoOrbit() { if (this.autoOrbitEnabled) this.autoOrbitPaused = true; }
+
+  _updateAutoOrbit(dt) {
+    if (!this.autoOrbitEnabled || this.autoOrbitPaused) return;
+    if (this.camera.anim || this._fly) return;
+    const step = dt * this.autoOrbitSpeed;
+    this.camera.yaw += step;
+    this.camera.goal.yaw += step;
+  }
+
+  getPhase7Stats() {
+    return {
+      seasonIndex: this._seasonTarget(),
+      weatherCount: (this.weatherEffects || []).length,
+      monumentCount: (this.monumentsP7 || []).length,
+      autoOrbit: !!this.autoOrbitEnabled && !this.autoOrbitPaused,
+    };
+  }
+
+  _disposePhase7() {
+    const gl = this.gl;
+    for (const m of Object.values(this.p7Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    this.p7Meshes = {};
+    this._p7 = null;
+  }
+
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -3302,6 +3583,7 @@ export class MapEngine {
     this.strat = {};
     this._p5 = null;
     this._disposePhase6();
+    this._disposePhase7();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -3311,6 +3593,145 @@ export class MapEngine {
     if (this.cloudVAO) gl.deleteVertexArray(this.cloudVAO);
     this.meshes = {};
   }
+}
+
+// ============================ Phase 7: 3D-Monumente ============================
+function p7Dome(m, cx, cz, r, y, h, seg, part) {
+  // Kuppel aus horizontalen Ringen (Radius folgt Halbkugelprofil), klare Silhouette ohne Spiralmuster
+  const rings = 7;
+  const prof = (t) => [Math.cos(t * Math.PI / 2), Math.sin(t * Math.PI / 2)];
+  for (let j = 0; j < rings; j++) {
+    const [r0, h0] = prof(j / rings), [r1, h1] = prof((j + 1) / rings);
+    const y0 = y + h0 * h, y1 = y + h1 * h;
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2, am = (a0 + a1) / 2;
+      const n = [Math.cos(am), 0.6, Math.sin(am)];
+      const A = [cx + Math.cos(a0) * r * r0, y0, cz + Math.sin(a0) * r * r0], B = [cx + Math.cos(a1) * r * r0, y0, cz + Math.sin(a1) * r * r0];
+      const C = [cx + Math.cos(a1) * r * r1, y1, cz + Math.sin(a1) * r * r1], D = [cx + Math.cos(a0) * r * r1, y1, cz + Math.sin(a0) * r * r1];
+      if (r1 < 1e-4) m.tri(A, B, [cx, y1, cz], n, part);
+      else m.quad(A, B, C, D, n, part);
+    }
+  }
+}
+function meshP7Library() {
+  // Kuppel-Bibliothek: Stufenbasis, Kolonnade, Gebaelk, Tambour, grosse Kuppel mit Laterne
+  const m = new MeshBuilder();
+  m.box(-1.25, -0.1, -1.05, 1.25, 0.10, 1.05, 5);
+  m.box(-1.12, 0.10, -0.92, 1.12, 0.24, 0.92, 5);
+  m.box(-0.98, 0.24, -0.78, 0.98, 0.36, 0.78, 0);
+  for (let k = 0; k < 8; k++) {
+    const x = -0.84 + k * 0.24;
+    m.cylinder(x, 0.66, 0.065, 0.36, 1.12, 7, 4);
+    m.cylinder(x, -0.66, 0.065, 0.36, 1.12, 7, 4);
+  }
+  for (const x of [-0.86, 0.86]) for (const z of [-0.3, 0.0, 0.3]) m.cylinder(x, z, 0.065, 0.36, 1.12, 7, 4);
+  m.box(-0.62, 0.36, -0.5, 0.62, 1.05, 0.5, 0); // Cella
+  m.box(-1.0, 1.12, -0.8, 1.0, 1.30, 0.8, 0);   // Gebaelk
+  m.gableRoof(-1.0, 1.0, 0.42, 0.8, 1.30, 0.22, 1);
+  m.cylinder(0, 0, 0.62, 1.30, 1.62, 16, 0);
+  p7Dome(m, 0, 0, 0.66, 1.62, 0.62, 16, 7);
+  m.cylinder(0, 0, 0.14, 2.20, 2.40, 8, 7);
+  m.cylinder(0, 0, 0.05, 2.40, 2.62, 6, 2);
+  return m.data();
+}
+function meshP7Harbor() {
+  // Grosser Hafen: Mole/Pier, gestufter monumentaler Leuchtturm, Leuchtfeuer
+  const m = new MeshBuilder();
+  m.box(-0.42, -0.25, -0.6, 0.42, 0.12, 2.3, 5);
+  m.box(-0.5, 0.12, 2.1, 0.5, 0.3, 2.35, 5);
+  m.cylinder(0, 0, 0.78, 0.0, 0.26, 12, 5);
+  m.cylinder(0, 0, 0.62, 0.26, 0.46, 12, 5);
+  m.cylinder(0, 0, 0.46, 0.46, 1.55, 12, 4);
+  m.cylinder(0, 0, 0.40, 1.55, 1.70, 12, 2);
+  m.cylinder(0, 0, 0.34, 1.70, 2.55, 12, 4);
+  m.cylinder(0, 0, 0.30, 2.55, 2.68, 12, 2);
+  m.cylinder(0, 0, 0.25, 2.68, 3.25, 12, 0);
+  m.cylinder(0, 0, 0.36, 3.25, 3.36, 12, 5);
+  m.cylinder(0, 0, 0.26, 3.36, 3.78, 8, 7);   // Laterne
+  m.cylinder(0, 0, 0.34, 3.78, 3.88, 8, 2);
+  m.pyramid(-0.32, 0.32, -0.32, 0.32, 3.88, 0.42, 1);
+  // Molenfeuer am Pierende
+  m.cylinder(0, 2.0, 0.13, 0.12, 0.75, 8, 4);
+  m.cylinder(0, 2.0, 0.10, 0.75, 0.92, 6, 7);
+  return m.data();
+}
+function meshP7Citadel() {
+  // Zitadelle: Ringmauer mit Zinnen, hoher Bergfried, vier Eckbastionen
+  const m = new MeshBuilder();
+  const W = 1.15;
+  m.box(-W, -0.1, -W, W, 0.85, -W + 0.22, 5);
+  m.box(-W, -0.1, W - 0.22, W, 0.85, W, 5);
+  m.box(-W, -0.1, -W, -W + 0.22, 0.85, W, 5);
+  m.box(W - 0.22, -0.1, -W, W, 0.85, W, 5);
+  for (let k = 0; k < 6; k++) {
+    const t = -W + 0.36 + k * 0.33;
+    for (const s of [-1, 1]) {
+      m.box(t, 0.85, s * W - 0.11, t + 0.17, 1.05, s * W + 0.11, 5);
+      m.box(s * W - 0.11, 0.85, t, s * W + 0.11, 1.05, t + 0.17, 5);
+    }
+  }
+  for (const [x, z] of [[-W, -W], [W, -W], [-W, W], [W, W]]) {
+    m.cylinder(x, z, 0.36, -0.1, 1.55, 10, 5);
+    for (let k = 0; k < 6; k++) {
+      const a = k / 6 * Math.PI * 2;
+      m.box(x + Math.cos(a) * 0.30 - 0.07, 1.55, z + Math.sin(a) * 0.30 - 0.07, x + Math.cos(a) * 0.30 + 0.07, 1.75, z + Math.sin(a) * 0.30 + 0.07, 5);
+    }
+    m.cylinder(x, z, 0.30, 1.55, 1.62, 10, 5);
+    m.pyramid(-0.34 + x, 0.34 + x, -0.34 + z, 0.34 + z, 1.62, 0.42, 1);
+  }
+  m.box(-0.52, 0, -0.52, 0.52, 2.45, 0.52, 5);
+  m.box(-0.62, 2.45, -0.62, 0.62, 2.66, 0.62, 5);
+  for (let k = 0; k < 4; k++) {
+    const t = -0.62 + k * 0.34;
+    m.box(t, 2.66, -0.62, t + 0.18, 2.88, -0.50, 5);
+    m.box(t, 2.66, 0.50, t + 0.18, 2.88, 0.62, 5);
+    m.box(-0.62, 2.66, t, -0.50, 2.88, t + 0.18, 5);
+    m.box(0.50, 2.66, t, 0.62, 2.88, t + 0.18, 5);
+  }
+  m.pyramid(-0.6, 0.6, -0.6, 0.6, 2.66, 0.7, 1);
+  m.box(0.02, 3.3, 0.0, 0.05, 3.95, 0.03, 3);
+  m.quad([0.05, 3.62, 0.015], [0.62, 3.66, 0.015], [0.62, 3.92, 0.015], [0.05, 3.94, 0.015], [0, 0, 1], 6);
+  return m.data();
+}
+function meshP7Power() {
+  // Industriekraftwerk: monumentale Turbinenhalle mit Sheddach und zwei Kuehl-/Rauchtuerme
+  const m = new MeshBuilder();
+  m.box(-1.35, -0.1, -0.95, 1.35, 0.08, 0.95, 5);
+  m.box(-1.2, 0.08, -0.55, 0.55, 1.05, 0.75, 0);
+  for (let k = 0; k < 4; k++) {
+    const x0 = -1.2 + k * 0.4375, x1 = x0 + 0.4375;
+    m.quad([x1, 1.05, -0.55], [x1, 1.05, 0.75], [x0 + 0.1, 1.38, 0.75], [x0 + 0.1, 1.38, -0.55], [0.7, 0.7, 0], 2);
+    m.quad([x0, 1.05, 0.75], [x0, 1.05, -0.55], [x0 + 0.1, 1.38, -0.55], [x0 + 0.1, 1.38, 0.75], [-1, 0.2, 0], 3);
+  }
+  m.box(-1.2, 0.35, 0.75, 0.55, 0.75, 0.78, 3); // Fensterband
+  for (const x of [0.82, 1.2]) {
+    m.cylinder(x, -0.35, 0.27, 0.0, 0.5, 12, 5);
+    // hyperbolischer Turm grob: unten weit, Taille, oben etwas weiter
+    m.cylinder(x, -0.35, 0.25, 0.5, 1.3, 12, 4);
+    m.cylinder(x, -0.35, 0.19, 1.3, 2.1, 12, 4);
+    m.cylinder(x, -0.35, 0.21, 2.1, 2.75, 12, 4);
+    m.cylinder(x, -0.35, 0.23, 2.75, 2.88, 12, 2);
+  }
+  m.box(-0.3, 1.38, -0.1, -0.05, 1.5, 0.15, 7);
+  return m.data();
+}
+function meshP7Scaffold() {
+  // Baugeruest: Holzstaender, Querriegel, Plattformen um das Monument
+  const m = new MeshBuilder();
+  const R = 1.42, H = 2.75;
+  const posts = [];
+  for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2 + Math.PI / 8; posts.push([Math.cos(a) * R, Math.sin(a) * R]); }
+  for (const [x, z] of posts) m.box(x - 0.06, -0.05, z - 0.06, x + 0.06, H, z + 0.06, 3);
+  for (const y of [0.85, 1.7, 2.62]) {
+    for (let k = 0; k < 8; k++) {
+      const [x0, z0] = posts[k], [x1, z1] = posts[(k + 1) % 8];
+      const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), nx = -dz / l * 0.035, nz = dx / l * 0.035;
+      m.quad([x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz], [x1 + nx, y + 0.07, z1 + nz], [x0 + nx, y + 0.07, z0 + nz], [nx, 0, nz], 3);
+      m.quad([x1 - nx, y, z1 - nz], [x0 - nx, y, z0 - nz], [x0 - nx, y + 0.07, z0 - nz], [x1 - nx, y + 0.07, z1 - nz], [-nx, 0, -nz], 3);
+      m.quad([x0 - nx, y + 0.07, z0 - nz], [x1 - nx, y + 0.07, z1 - nz], [x1 + nx, y + 0.07, z1 + nz], [x0 + nx, y + 0.07, z0 + nz], [0, 1, 0], 3);
+    }
+  }
+  return m.data();
 }
 
 export { VSCALE };

@@ -82,6 +82,20 @@ export const SANDBOX_EVENT_TARGET = Object.freeze({ 0: "province", 1: "province"
 export const FISCAL_KEYS = Object.freeze(["tax_income", "tariff_income", "army_upkeep", "admin_upkeep", "infra_upkeep", "debt_interest", "net_balance"]);
 export const FACTION_KEYS = Object.freeze(["agrarian", "mercantile", "military", "scholars"]);
 export const FACTION_ACTIONS = Object.freeze({ subsidize: 0, charter: 1, crackdown: 2 });
+// ------------------------------------------------------------- Chunk 96: Phase 7 Jahreszeiten, Klima, Handelspolitik & Monumente
+export const SEASON_KEYS = Object.freeze(["spring", "summer", "autumn", "winter"]);
+export const SEASON_EFFECTS = Object.freeze([
+  Object.freeze({ agriculture: 1.0, sea_trade: 1.0 }),
+  Object.freeze({ agriculture: 1.05, sea_trade: 1.0 }),
+  Object.freeze({ agriculture: 1.12, sea_trade: 1.0 }),
+  Object.freeze({ agriculture: 0.86, sea_trade: 0.85 }),
+]);
+export const CLIMATE_EVENT_KEYS = Object.freeze(["drought", "storm_surge", "cold_snap", "bumper_harvest"]);
+export const TRADE_POLICY_KEYS = Object.freeze(["standard", "free_trade", "embargo"]);
+export const MONUMENT_KEYS = Object.freeze(["grand_library", "great_harbor", "citadel", "power_works"]);
+export const MONUMENT_COSTS = Object.freeze({ grand_library: 480, great_harbor: 520, citadel: 560, power_works: 620 });
+export const MONUMENT_BUILD_TICKS = 10;
+export const MONUMENT_MAX_PER_NATION = 4;
 
 const fin = (v, d = 0) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d);
 
@@ -903,6 +917,174 @@ export class SimAdapter {
       avg_forest_cover: Number(eco.avg_forest_cover) || 0,
       depleted_provinces: Number(eco.depleted_provinces) || 0,
       top_depleted: Array.isArray(eco.top_depleted) ? eco.top_depleted.map((d) => ({ ...d })) : [],
+    };
+  }
+
+  // ------------------------------------------------------------- Chunk 96: Phase 7 (Weltarchitekt WASM)
+  hasPhase7() {
+    return this._hasPhase2Export("sim_set_trade_policy") && this._hasPhase2Export("sim_commission_monument");
+  }
+
+  _nationCountP7() {
+    const rows = this.metrics?.nations_summary;
+    if (Array.isArray(rows) && rows.length) return rows.length;
+    return Array.isArray(this.snapshot?.nations) ? this.snapshot.nations.length : 0;
+  }
+
+  /**
+   * Bilaterale Handelspolitik setzen (Phase-7-ABI sim_set_trade_policy).
+   * policyKind: 0..2 oder "standard" | "free_trade" | "embargo".
+   * Rueckgabe: { ok, code, nationA, nationB, policyKind, policy }
+   * code: 0 = OK, -1 = ungueltiges Handle/Export, -2 = ungueltige oder identische Nation, -3 = ungueltige policy_kind.
+   */
+  setTradePolicy(nationA, nationB, policyKind) {
+    const a = Number(nationA);
+    const b = Number(nationB);
+    const k = typeof policyKind === "string" ? TRADE_POLICY_KEYS.indexOf(policyKind) : Number(policyKind);
+    const result = (code) => ({
+      ok: code === 0, code, nationA: a, nationB: b, policyKind: k,
+      policy: TRADE_POLICY_KEYS[k] || null,
+    });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_trade_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a === b || (n > 0 && (a >= n || b >= n))) return result(-2);
+    if (!Number.isInteger(k) || k < 0 || k > 2) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_set_trade_policy(this.handle, a >>> 0, b >>> 0, k >>> 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "trade_policy", nationA: a, nationB: b, policyKind: k });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Monument in einer eigenen Provinz in Auftrag geben (Phase-7-ABI sim_commission_monument).
+   * monumentKind: 0..3 oder "grand_library" | "great_harbor" | "citadel" | "power_works".
+   * Rueckgabe: { ok, code, nationId, provinceId, monumentKind, kind, cost }
+   * code: 0 = OK, -1 = ungueltiges Handle/Export, -2 = ungueltige Nation/Provinz oder fremde Provinz,
+   * -3 = ungueltige monument_kind, -4 = Provinz belegt, Typ bereits vorhanden, Nationslimit oder zu wenig Schatz.
+   */
+  commissionMonument(nationId, provinceId, monumentKind) {
+    const nid = Number(nationId);
+    const pid = Number(provinceId);
+    const k = typeof monumentKind === "string" ? MONUMENT_KEYS.indexOf(monumentKind) : Number(monumentKind);
+    const result = (code) => ({
+      ok: code === 0, code, nationId: nid, provinceId: pid, monumentKind: k,
+      kind: MONUMENT_KEYS[k] || null,
+      cost: MONUMENT_KEYS[k] ? MONUMENT_COSTS[MONUMENT_KEYS[k]] : null,
+    });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_commission_monument")) return result(-1);
+    const n = this._nationCountP7();
+    const provCount = Array.isArray(this.snapshot?.provinces) ? this.snapshot.provinces.length : 0;
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (provCount > 0 && this.snapshot.provinces[pid].owner !== nid) return result(-2);
+    if (!Number.isInteger(k) || k < 0 || k > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_commission_monument(this.handle, nid >>> 0, pid >>> 0, k >>> 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "monument", nationId: nid, provinceId: pid, monumentKind: k });
+    }
+    return result(rc);
+  }
+
+  /** Jahreszeit & aktive Naturereignisse (metrics.season_index / season_name / climate_events). */
+  getClimateSummary() {
+    const m = this.metrics || {};
+    const tick = Number(this.snapshot?.tick ?? m.tick ?? 0) || 0;
+    let idx = Number(m.season_index);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 3) {
+      const byName = SEASON_KEYS.indexOf(String(m.season_name || ""));
+      idx = byName >= 0 ? byName : ((tick % 4) + 4) % 4;
+    }
+    const events = Array.isArray(m.climate_events) ? m.climate_events : [];
+    const climate_events = events.filter((e) => e && typeof e === "object").map((e) => ({
+      id: Number(e.id) || 0,
+      kind: CLIMATE_EVENT_KEYS.includes(e.kind) ? e.kind : String(e.kind || ""),
+      province_ids: Array.isArray(e.province_ids) ? e.province_ids.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0) : [],
+      intensity: Number.isFinite(Number(e.intensity)) ? Number(e.intensity) : 0,
+      ticks_remaining: Number(e.ticks_remaining) || 0,
+    }));
+    const eff = SEASON_EFFECTS[idx];
+    return {
+      phase7: this.hasPhase7(),
+      season_index: idx,
+      season: SEASON_KEYS[idx],
+      agriculture: eff.agriculture,
+      sea_trade: eff.sea_trade,
+      climate_events,
+    };
+  }
+
+  /** Aktive bilaterale Handelsvertraege/Embargos (nur nicht-standard Eintraege). */
+  getTradeAgreements() {
+    const list = Array.isArray(this.metrics?.trade_agreements) ? this.metrics.trade_agreements : [];
+    return list.filter((t) => t && typeof t === "object").map((t) => ({
+      nation_a: Number(t.nation_a), nation_b: Number(t.nation_b), policy: String(t.policy || "standard"),
+    }));
+  }
+
+  /** Handelspolitik zwischen zwei Nationen ("standard", falls kein Eintrag). */
+  getTradePolicy(nationA, nationB) {
+    const a = Math.min(Number(nationA), Number(nationB));
+    const b = Math.max(Number(nationA), Number(nationB));
+    const hit = this.getTradeAgreements().find((t) => t.nation_a === a && t.nation_b === b);
+    return hit ? hit.policy : "standard";
+  }
+
+  /** Monumente (im Bau und fertig), optional nach Nation gefiltert. */
+  getMonuments(nationId = null) {
+    const list = Array.isArray(this.metrics?.monuments) ? this.metrics.monuments : [];
+    return list.filter((x) => x && typeof x === "object")
+      .filter((x) => nationId === null || nationId === undefined || Number(x.nation_id) === Number(nationId))
+      .map((x) => ({
+        id: Number(x.id) || 0,
+        nation_id: Number(x.nation_id),
+        province_id: Number(x.province_id),
+        kind: String(x.kind || ""),
+        progress: Math.max(0, Math.min(1, Number(x.progress) || 0)),
+        completed: Boolean(x.completed),
+      }));
+  }
+
+  /** Phase-7-Nationswerte aus metrics_json.nations_summary (Fallbacks fuer aeltere WASM). */
+  getNationPhase7Stats(nationId) {
+    const rows = Array.isArray(this.metrics?.nations_summary) ? this.metrics.nations_summary : [];
+    const row = rows.find((n) => Number(n.id) === Number(nationId)) || null;
+    const num = (v, fb) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : fb);
+    return {
+      nation_id: Number(nationId),
+      currency_strength: num(row?.currency_strength, 1),
+      inflation_rate: num(row?.inflation_rate, num(row?.inflation, 0)),
+      literacy_rate: num(row?.literacy_rate, 0),
+      cultural_pull: num(row?.cultural_pull, 0),
+      treasury: num(row?.treasury, 0),
+      credit_rating: row?.credit_rating ? String(row.credit_rating) : "",
+    };
+  }
+
+  /**
+   * Phase-7-Provinzwerte. province_detail_json fuehrt keine eigenen Phase-7-Felder;
+   * literacy_rate / cultural_pull / currency_strength / inflation_rate stammen daher von der Besitzernation,
+   * ergaenzt um das Monument der Provinz (falls vorhanden).
+   */
+  getProvincePhase7Stats(provinceId) {
+    const pid = Number(provinceId);
+    const detail = this.getProvinceDetail ? this.getProvinceDetail(pid) : null;
+    const owner = detail && detail.owner !== undefined ? Number(detail.owner) : Number(this.snapshot?.provinces?.[pid]?.owner ?? -1);
+    const nat = this.getNationPhase7Stats(owner);
+    const monument = this.getMonuments().find((x) => x.province_id === pid) || null;
+    const pick = (key) => (detail && detail[key] !== undefined && Number.isFinite(Number(detail[key])) ? Number(detail[key]) : nat[key]);
+    return {
+      province_id: pid,
+      owner,
+      literacy_rate: pick("literacy_rate"),
+      cultural_pull: pick("cultural_pull"),
+      currency_strength: pick("currency_strength"),
+      inflation_rate: pick("inflation_rate"),
+      monument,
     };
   }
 

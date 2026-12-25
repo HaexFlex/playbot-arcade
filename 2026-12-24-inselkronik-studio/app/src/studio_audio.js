@@ -1,16 +1,25 @@
-// studio_audio.js — Inselkronik Studio Phase 5: prozedurale Epochen-Soundscape & UI-SFX
-// Baut auf Phase 3 auf (rueckwaertskompatibel) und ergaenzt Blockade-, Frontlinien- und Migrations-Stems
-// sowie 5 neue SFX (blockadeImposed, blockadeLifted, famineAlert, epochAdvance, bookmarkSaved).
+// studio_audio.js — Inselkronik Studio Phase 7: prozedurale Epochen-Soundscape & UI-SFX
+// Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
+// sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
+// (setEpoch) und 4 Ereignis-Signale (monument_complete, trade_treaty, embargo, fiscal_crisis; playEvent).
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
 const SFX_TYPES_P3 = ["click", "selectProvince", "lawEnacted", "diplomacy", "warDeclared", "peaceTreaty", "districtBuilt", "crisisAlert"];
 const SFX_TYPES_P5 = ["blockadeImposed", "blockadeLifted", "famineAlert", "epochAdvance", "bookmarkSaved"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5);
+const SFX_TYPES_P7 = ["monument_complete", "trade_treaty", "embargo", "fiscal_crisis"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7);
+const WEATHER_TYPES = ["none", "drought", "storm_surge", "cold_snap", "bumper_harvest"];
+const EPOCH_NAMES = ["antike", "mittelalter", "industrie", "moderne"];
+const WEATHER_ALIASES = { none: "none", clear: "none", off: "none", "": "none", drought: "drought", duerre: "drought",
+  storm_surge: "storm_surge", stormsurge: "storm_surge", storm: "storm_surge", sturmflut: "storm_surge",
+  cold_snap: "cold_snap", coldsnap: "cold_snap", cold: "cold_snap", kaeltewelle: "cold_snap",
+  bumper_harvest: "bumper_harvest", bumperharvest: "bumper_harvest", harvest: "bumper_harvest", rekordernte: "bumper_harvest" };
+const EPOCH_ALIASES = { antike: 0, antiquity: 0, ancient: 0, mittelalter: 1, medieval: 1, industrie: 2, industrial: 2, moderne: 3, modern: 3 };
 const SEASON_NAMES = { spring: 0, summer: 1, autumn: 2, fall: 2, winter: 3, fruehling: 0, sommer: 1, herbst: 2 };
 // Pentatonik D (D, E, G, A, B) ueber zwei Oktaven, sparsame Holz-/Streicher-Impulse
 const PENTA = [293.66, 329.63, 392.0, 440.0, 493.88, 587.33, 659.25, 783.99];
-const LIMIT_CEIL = 0.8; // harte Obergrenze der Saettigung (< 0.891)
+const LIMIT_CEIL = 0.56; // Phase 7: harte Obergrenze der Saettigung; Ausgang <= 0.56 * tanh(1/0.56) = 0.5294 (-5.52 dBFS) < 0.5957 (-4.5 dBFS)
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fin = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -24,6 +33,24 @@ function seasonIndex(v) {
     if (Number.isFinite(n)) return ((Math.round(n) % 4) + 4) % 4;
   }
   return 0;
+}
+
+function weatherKind(v) {
+  if (typeof v === "number" && Number.isFinite(v)) { const i = Math.round(v); return i >= 0 && i < WEATHER_TYPES.length ? WEATHER_TYPES[i] : null; }
+  if (typeof v !== "string") return null;
+  const k = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return k in WEATHER_ALIASES ? WEATHER_ALIASES[k] : null;
+}
+
+function epochIndexOf(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return clamp(Math.round(v), 0, 3);
+  if (typeof v === "string") {
+    const k = v.trim().toLowerCase();
+    if (k in EPOCH_ALIASES) return EPOCH_ALIASES[k];
+    const n = parseFloat(k);
+    if (Number.isFinite(n)) return clamp(Math.round(n), 0, 3);
+  }
+  return null;
 }
 
 // 0..1 fuer Anteile; Werte > 1 werden als Prozent (0..100) gelesen
@@ -59,6 +86,10 @@ export class StudioAudio {
     this._tension = 0;
     this._era = 0.1;
     this._createdContexts = 0;
+    // Phase 7
+    this._weather = "none";
+    this._weatherIntensity = 0;
+    this._epoch = null; // null = nicht gesetzt -> Epochen-Faerbung aus avgTech abgeleitet
   }
 
   // ---------- Steuerung ----------
@@ -125,7 +156,65 @@ export class StudioAudio {
       offline: this._offline,
       activeSfx: this._voices,
       sim: { ...this._sim },
+      season: this._sim.season,
+      weather: this._weather,
+      weatherIntensity: this._weatherIntensity,
+      epoch: this._epoch,
     };
+  }
+
+  // ---------- Phase 7: Jahreszeit, Wetter, Epoche, Ereignisse ----------
+  // setSeason(0..3 | "spring".."winter" | "fruehling".."herbst"): gleicher Zustand wie updateFromSim({ season })
+  setSeason(season) {
+    if (this._disposed) return this._sim.season;
+    if (season === undefined || season === null) return this._sim.season;
+    if (typeof season !== "number" && typeof season !== "string") return this._sim.season;
+    if (typeof season === "number" && !Number.isFinite(season)) return this._sim.season;
+    this._sim = { ...this._sim, season: seasonIndex(season) };
+    this._applySoon();
+    return this._sim.season;
+  }
+
+  getSeason() { return this._sim.season; }
+
+  // setWeather(kind, intensity = 1): kind aus WEATHER_TYPES (tolerant), intensity 0..1 geklemmt
+  setWeather(kind, intensity = 1) {
+    if (this._disposed) return this._weather;
+    const k = weatherKind(kind);
+    if (k === null) return this._weather;
+    let it = typeof intensity === "number" && Number.isFinite(intensity) ? clamp(intensity, 0, 1) : 1;
+    this._weather = k;
+    this._weatherIntensity = k === "none" ? 0 : it;
+    this._applySoon();
+    return this._weather;
+  }
+
+  getWeather() { return { kind: this._weather, intensity: this._weatherIntensity }; }
+
+  // setEpoch(0..3 | Name): 0 Antike, 1 Mittelalter, 2 Industrie, 3 Moderne
+  setEpoch(epoch) {
+    if (this._disposed) return this._epoch;
+    const e = epochIndexOf(epoch);
+    if (e === null) return this._epoch;
+    this._epoch = e;
+    this._applySoon();
+    return this._epoch;
+  }
+
+  getEpoch() { return this._epoch; }
+
+  // playEvent(kind): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx
+  playEvent(kind) { return this.playSfx(kind); }
+
+  _applySoon() {
+    if (!this.ctx || !this._nodes) return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastUpdate < 0.1 && !this._offline) {
+      if (!this._pending) this._pending = setTimeout(() => { this._pending = null; this._lastUpdate = this.ctx ? this.ctx.currentTime : 0; this._applyAmbience(false); }, 100);
+      return;
+    }
+    this._lastUpdate = now;
+    this._applyAmbience(false);
   }
 
   dispose() {
@@ -322,8 +411,138 @@ export class StudioAudio {
     lfo(0.045, 0.015, migGain.gain);
     lfo(0.037, 400, migWindF.frequency);
 
+    // ---- Phase 7 ----
+    // Jahreszeiten-Faerbung: leiser Zusatzklang je Jahreszeit (Fruehling: heller Flageolett-Schimmer,
+    // Sommer: warme Terz, Herbst: Quinte mit leichtem Tremolo, Winter: kuehler hoher Luftton)
+    const seasonBus = mk(ctx.createGain()); seasonBus.gain.value = 1; seasonBus.connect(ambBus);
+    const seasonG = [];
+    const seasonVoice = (parts, lpFreq) => {
+      const f = mk(ctx.createBiquadFilter()); f.type = "lowpass"; f.frequency.value = lpFreq; f.Q.value = 0.6;
+      const g = mk(ctx.createGain()); g.gain.value = 0;
+      f.connect(g); g.connect(seasonBus);
+      for (const [freq, type, lvl, det] of parts) {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = det || 0;
+        const og = mk(ctx.createGain()); og.gain.value = lvl;
+        o.connect(og); og.connect(f);
+        try { o.start(0); } catch (e) {} sources.push(o);
+      }
+      seasonG.push(g);
+      return g;
+    };
+    seasonVoice([[1318.5, "sine", 0.5, 0], [1174.66, "sine", 0.25, 4]], 4000);          // Fruehling
+    seasonVoice([[369.99, "triangle", 0.45, -3], [440.0, "sine", 0.3, 3]], 1600);       // Sommer
+    const autG = seasonVoice([[293.66, "triangle", 0.5, 0], [440.0, "triangle", 0.3, 5]], 1100); // Herbst
+    const winAir = ctx.createBufferSource(); winAir.buffer = buf; winAir.loop = true;
+    const winAirF = mk(ctx.createBiquadFilter()); winAirF.type = "highpass"; winAirF.frequency.value = 3200; winAirF.Q.value = 0.7;
+    const winG = mk(ctx.createGain()); winG.gain.value = 0;
+    winAir.connect(winAirF); winAirF.connect(winG); winG.connect(seasonBus);
+    try { winAir.start(0); } catch (e) {} sources.push(winAir);
+    seasonG.push(winG);
+    const autTrem = ctx.createOscillator(); autTrem.type = "sine"; autTrem.frequency.value = 0.35;
+    const autTremG = mk(ctx.createGain()); autTremG.gain.value = 0;
+    autTrem.connect(autTremG); autTremG.connect(autG.gain);
+    try { autTrem.start(0); } catch (e) {} sources.push(autTrem);
+
+    // Wetter-Bett: je Wetterart ein eigener Zweig mit eigenem Gain (weich ueberblendet)
+    const weatherBus = mk(ctx.createGain()); weatherBus.gain.value = 1; weatherBus.connect(ambBus);
+    const wBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(weatherBus); return g; };
+    const wNoise = (g, type, freq, q) => {
+      const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
+      const f = mk(ctx.createBiquadFilter()); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      s.connect(f); f.connect(g);
+      try { s.start(0); } catch (e) {} sources.push(s);
+      return f;
+    };
+    const wOsc = (g, freq, type, lvl, det) => {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = det || 0;
+      const og = mk(ctx.createGain()); og.gain.value = lvl;
+      o.connect(og); og.connect(g);
+      try { o.start(0); } catch (e) {} sources.push(o);
+      return o;
+    };
+    // Duerre: trockener, warmer Schimmer (hohe, leicht schwebende Sinus-Terzen + feines trockenes Rauschen)
+    const droughtG = wBranch();
+    wOsc(droughtG, 1760.0, "sine", 0.35, 0); wOsc(droughtG, 2217.46, "sine", 0.18, 6); wOsc(droughtG, 2637.0, "sine", 0.10, -5);
+    const droughtNF = wNoise(droughtG, "bandpass", 4200, 1.2);
+    const droughtTrem = ctx.createOscillator(); droughtTrem.type = "sine"; droughtTrem.frequency.value = 0.21;
+    const droughtTremG = mk(ctx.createGain()); droughtTremG.gain.value = 0;
+    droughtTrem.connect(droughtTremG); droughtTremG.connect(droughtG.gain);
+    try { droughtTrem.start(0); } catch (e) {} sources.push(droughtTrem);
+    // Sturmflut: gefiltertes Sturm-/Regenrauschen, boeig moduliert, mit tiefem Grollen
+    const stormG = wBranch();
+    const stormF = wNoise(stormG, "lowpass", 900, 0.8);
+    const stormRainG = mk(ctx.createGain()); stormRainG.gain.value = 0.35; stormRainG.connect(stormG);
+    const stormRain = ctx.createBufferSource(); stormRain.buffer = buf; stormRain.loop = true;
+    const stormRainF = mk(ctx.createBiquadFilter()); stormRainF.type = "bandpass"; stormRainF.frequency.value = 3000; stormRainF.Q.value = 0.6;
+    stormRain.connect(stormRainF); stormRainF.connect(stormRainG);
+    try { stormRain.start(0); } catch (e) {} sources.push(stormRain);
+    wOsc(stormG, 48.0, "sine", 0.5, 0);
+    const gustLfo = ctx.createOscillator(); gustLfo.type = "sine"; gustLfo.frequency.value = 0.13;
+    const gustLfoG = mk(ctx.createGain()); gustLfoG.gain.value = 0;
+    gustLfo.connect(gustLfoG); gustLfoG.connect(stormG.gain);
+    const gustLfo2 = ctx.createOscillator(); gustLfo2.type = "sine"; gustLfo2.frequency.value = 0.071;
+    const gustLfo2G = mk(ctx.createGain()); gustLfo2G.gain.value = 350;
+    gustLfo2.connect(gustLfo2G); gustLfo2G.connect(stormF.frequency);
+    for (const o of [gustLfo, gustLfo2]) { try { o.start(0); } catch (e) {} sources.push(o); }
+    // Kaeltewelle: kuehler, hoher Wind (Bandpass ~2 kHz), langsam wandernd
+    const coldG = wBranch();
+    const coldF = wNoise(coldG, "bandpass", 2100, 1.4);
+    wNoise(coldG, "highpass", 5000, 0.7);
+    lfo(0.06, 500, coldF.frequency);
+    const coldLfo = ctx.createOscillator(); coldLfo.type = "sine"; coldLfo.frequency.value = 0.09;
+    const coldLfoG = mk(ctx.createGain()); coldLfoG.gain.value = 0;
+    coldLfo.connect(coldLfoG); coldLfoG.connect(coldG.gain);
+    try { coldLfo.start(0); } catch (e) {} sources.push(coldLfo);
+    // Rekordernte: weiche, warme Brise (tiefes Bandrauschen) + ruhiger Dur-Schimmer
+    const harvestG = wBranch();
+    const harvF = wNoise(harvestG, "bandpass", 650, 0.6);
+    wOsc(harvestG, 587.33, "sine", 0.22, 0); wOsc(harvestG, 739.99, "sine", 0.14, 3); wOsc(harvestG, 880.0, "sine", 0.10, -3);
+    lfo(0.05, 180, harvF.frequency);
+
+    // Epochen-Klangfarbe: vier leise Faerbungs-Stimmen, ueberblendet nach Epoche
+    const epochBus = mk(ctx.createGain()); epochBus.gain.value = 1; epochBus.connect(ambBus);
+    const epochG = [];
+    const eBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(epochBus); epochG.push(g); return g; };
+    // 0 Antike: warmer Flageolett-/Floeten-Oberton (D5/A5 Sinus, langsam atmend)
+    const ep0 = eBranch();
+    wOsc(ep0, 587.33, "sine", 0.5, 0); wOsc(ep0, 880.0, "sine", 0.22, 3); wOsc(ep0, 1174.66, "sine", 0.12, 0);
+    lfo(0.07, 0.0, ep0.gain);
+    // 1 Mittelalter: offene Quinten/Laute (D3/A3/D4 Saegezahn, dunkel gefiltert)
+    const ep1 = eBranch();
+    const ep1F = mk(ctx.createBiquadFilter()); ep1F.type = "lowpass"; ep1F.frequency.value = 900; ep1F.Q.value = 0.7;
+    ep1F.connect(ep1);
+    for (const [fr, lv, dt] of [[146.83, 0.45, -4], [220.0, 0.35, 4], [293.66, 0.2, 0]]) {
+      const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = fr; o.detune.value = dt;
+      const og = mk(ctx.createGain()); og.gain.value = lv; o.connect(og); og.connect(ep1F);
+      try { o.start(0); } catch (e) {} sources.push(o);
+    }
+    // 2 Industrie: rhythmisch-metallische Akzente (inharmonische Teiltoene, Puls ~2.2 Hz)
+    const ep2 = eBranch();
+    const ep2F = mk(ctx.createBiquadFilter()); ep2F.type = "bandpass"; ep2F.frequency.value = 1300; ep2F.Q.value = 1.1;
+    ep2F.connect(ep2);
+    for (const [fr, lv] of [[523.25, 0.3], [1463.0, 0.18], [2793.8, 0.08]]) {
+      const o = ctx.createOscillator(); o.type = "square"; o.frequency.value = fr;
+      const og = mk(ctx.createGain()); og.gain.value = lv; o.connect(og); og.connect(ep2F);
+      try { o.start(0); } catch (e) {} sources.push(o);
+    }
+    const ep2Pulse = ctx.createOscillator(); ep2Pulse.type = "sine"; ep2Pulse.frequency.value = 2.2;
+    const ep2PulseG = mk(ctx.createGain()); ep2PulseG.gain.value = 0;
+    ep2Pulse.connect(ep2PulseG); ep2PulseG.connect(ep2.gain);
+    try { ep2Pulse.start(0); } catch (e) {} sources.push(ep2Pulse);
+    // 3 Moderne: weiches Synth-Pad (D3/F3/A3/E4, verstimmt, warmer Tiefpass)
+    const ep3 = eBranch();
+    const ep3F = mk(ctx.createBiquadFilter()); ep3F.type = "lowpass"; ep3F.frequency.value = 1100; ep3F.Q.value = 0.5;
+    ep3F.connect(ep3);
+    for (const [fr, lv, dt] of [[146.83, 0.35, -6], [174.61, 0.25, 5], [220.0, 0.3, -3], [329.63, 0.18, 7]]) {
+      const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = fr; o.detune.value = dt;
+      const og = mk(ctx.createGain()); og.gain.value = lv; o.connect(og); og.connect(ep3F);
+      try { o.start(0); } catch (e) {} sources.push(o);
+    }
+    lfo(0.04, 250, ep3F.frequency);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
-      hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain };
+      hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
+      seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG };
     this._applyAmbience(true);
   }
 
@@ -362,6 +581,19 @@ export class StudioAudio {
       supplyStress: s.supplyStress === undefined ? p.supplyStress : unit(s.supplyStress, p.supplyStress),
       migrationVolume: s.migrationVolume === undefined ? p.migrationVolume : unit(s.migrationVolume, p.migrationVolume),
     };
+    // Phase 7 (optional): weather / weatherIntensity / epoch; fehlend oder ungueltig = letzter Wert
+    if (s.weather !== undefined && s.weather !== null) {
+      const k = weatherKind(s.weather);
+      if (k !== null) { this._weather = k; if (k === "none") this._weatherIntensity = 0; else if (this._weatherIntensity === 0 && s.weatherIntensity === undefined) this._weatherIntensity = 1; }
+    }
+    if (s.weatherIntensity !== undefined && s.weatherIntensity !== null) {
+      const it = s.weatherIntensity;
+      if (typeof it === "number" && Number.isFinite(it) && this._weather !== "none") this._weatherIntensity = clamp(it, 0, 1);
+    }
+    if (s.epoch !== undefined && s.epoch !== null) {
+      const e = epochIndexOf(s.epoch);
+      if (e !== null) this._epoch = e;
+    }
     this._sim = next;
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -417,6 +649,41 @@ export class StudioAudio {
     set(n.frontPulse.frequency, 0.7 + 0.3 * s.supplyStress);
     const migv = s.migrationVolume;
     set(n.migGain.gain, 0.08 * Math.sqrt(migv), initial ? 0.01 : 1.5);
+
+    // ---- Phase 7 ----
+    const tc7 = initial ? 0.01 : 1.2;
+    // Jahreszeiten-Faerbung (Zusatz zu den bestehenden Ozean-/Wind-Aenderungen)
+    const seasonLvl = [0.016, 0.018, 0.016, 0.014];
+    for (let i = 0; i < 4; i++) set(n.seasonG[i].gain, s.season === i ? seasonLvl[i] : 0, tc7);
+    set(n.autTremG.gain, s.season === 2 ? 0.006 : 0, tc7);
+    // Saisonale Filterfaerbung des Betts: Fruehling etwas heller, Herbst/Winter waermer/dunkler
+    const seasonTilt = [1.08, 1.0, 0.9, 0.82][s.season] || 1;
+    set(n.bedFilter.frequency, (380 + 900 * era) * seasonTilt);
+    // Wetter-Bett
+    const wi = this._weather === "none" ? 0 : clamp(this._weatherIntensity, 0, 1);
+    const wk = this._weather;
+    const storm = wk === "storm_surge" ? wi : 0, cold = wk === "cold_snap" ? wi : 0;
+    const drought = wk === "drought" ? wi : 0, harvest = wk === "bumper_harvest" ? wi : 0;
+    set(n.stormG.gain, 0.11 * storm, tc7);
+    set(n.gustLfoG.gain, 0.04 * storm, tc7);
+    set(n.coldG.gain, 0.09 * cold, tc7);
+    set(n.coldLfoG.gain, 0.03 * cold, tc7);
+    set(n.droughtG.gain, 0.035 * drought, tc7);
+    set(n.droughtTremG.gain, 0.012 * drought, tc7);
+    set(n.harvestG.gain, 0.07 * harvest, tc7);
+    // Epochen-Klangfarbe: explizit (setEpoch / updateFromSim epoch) oder aus avgTech abgeleitet (dezent)
+    let w4;
+    if (this._epoch === null) {
+      const x = clamp(era, 0, 1) * 3;
+      w4 = [0, 1, 2, 3].map((i) => Math.max(0, 1 - Math.abs(x - i)));
+      w4 = w4.map((v) => v * 0.6);
+    } else {
+      w4 = [0, 1, 2, 3].map((i) => (i === this._epoch ? 1 : 0));
+    }
+    this._epochW = w4;
+    const epochLvl = [0.022, 0.03, 0.02, 0.03];
+    for (let i = 0; i < 4; i++) set(n.epochG[i].gain, epochLvl[i] * w4[i], initial ? 0.01 : 1.6);
+    set(n.ep2PulseG.gain, 0.012 * w4[2], initial ? 0.01 : 1.6);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -455,10 +722,16 @@ export class StudioAudio {
     const era = this._era, s = this._sim;
     // Fruehe Epochen: sparsame pentatonische Holz-Impulse (etwa alle 6-9 s)
     const early = 1 - era;
+    const ew = this._epochW || [0, 0, 0, 0];
     if (this._rand() < 0.22 * (0.35 + 0.65 * early)) {
       const f = PENTA[Math.floor(this._rand() * PENTA.length)];
-      this._pluck(f, t + this._rand() * 0.8, 0.05 + 0.03 * early, 1.6 + this._rand());
+      // Phase 7: Antike = weiche Zupf-/Floeten-Impulse, Mittelalter = Zupfimpuls mit Quinte (Laute)
+      const tt = t + this._rand() * 0.8, pk = 0.05 + 0.03 * early;
+      this._pluck(f, tt, pk, 1.6 + this._rand());
+      if (ew[1] > 0.5 && this._rand() < 0.6) this._pluck(f * 1.5 > 900 ? f * 0.75 : f * 1.5, tt + 0.04, pk * 0.6, 1.4);
     }
+    // Phase 7 Industrie: zusaetzlicher leiser metallischer Akzent im Takt
+    if (ew[2] > 0.3 && this._step % 2 === 0 && this._rand() < 0.5 * ew[2]) this._metal(t + this._rand() * 0.4, 0.018 * ew[2]);
     // Handel/Hafen: leiser Glocken-/Uhrwerk-Tick bei hohem Tech & Handel
     const market = clamp(0.6 * era + 0.4 * s.tradeVolume, 0, 1);
     if (market > 0.25 && this._step % 2 === 0 && this._rand() < 0.5 * market) {
@@ -523,6 +796,19 @@ export class StudioAudio {
     o.connect(g); g.connect(n.ambBus);
     o.start(t); const end = t + 0.15; o.stop(end);
     o.onended = () => { for (const x of [o, g]) { try { x.disconnect(); } catch (e) {} } };
+  }
+
+  _metal(t, peak) {
+    const ctx = this.ctx, n = this._nodes;
+    const o = ctx.createOscillator(); o.type = "square"; o.frequency.value = 1318.5;
+    const o2 = ctx.createOscillator(); o2.type = "sine"; o2.frequency.value = 1318.5 * 2.76;
+    const fl = ctx.createBiquadFilter(); fl.type = "bandpass"; fl.frequency.value = 2400; fl.Q.value = 3;
+    const g = ctx.createGain();
+    this._env(g, t, peak, 0.002, 0.18);
+    o.connect(fl); o2.connect(fl); fl.connect(g); g.connect(n.ambBus);
+    o.start(t); o2.start(t);
+    const end = t + 0.22; o.stop(end); o2.stop(end);
+    o.onended = () => { for (const x of [o, o2, fl, g]) { try { x.disconnect(); } catch (e) {} } };
   }
 
   _drum(t, peak) {
@@ -677,6 +963,45 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 7 ----
+  _sfx_monument_complete(t, done) {
+    // wuerdige kurze Fanfare: Dreiklang aufsteigend D4-F#4-A4, Schlussklang D5 mit Quinte
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 0.35, peak: 0.09, attack: 0.02, type: "triangle", lp: 2000 }),
+      this._tone(t + 0.16, { f: 369.99, dur: 0.35, peak: 0.09, attack: 0.02, type: "triangle", lp: 2100 }),
+      this._tone(t + 0.32, { f: 440.0, dur: 0.4, peak: 0.09, attack: 0.02, type: "triangle", lp: 2200 }),
+      this._tone(t + 0.5, { f: 587.33, dur: 1.3, peak: 0.10, attack: 0.03, type: "triangle", lp: 2400 }),
+      this._tone(t + 0.5, { f: 880.0, dur: 1.2, peak: 0.05, attack: 0.04 }),
+      this._tone(t + 0.5, { f: 146.83, dur: 1.3, peak: 0.06, attack: 0.05 }),
+    ], done);
+  }
+  _sfx_trade_treaty(t, done) {
+    // warmer Zweiklang: grosse Terz D4 -> F#4, weich anschwellend
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 0.7, peak: 0.09, attack: 0.06, type: "triangle", lp: 1400 }),
+      this._tone(t + 0.22, { f: 369.99, dur: 0.9, peak: 0.09, attack: 0.06, type: "triangle", lp: 1500 }),
+      this._tone(t + 0.22, { f: 587.33, dur: 0.8, peak: 0.03, attack: 0.08 }),
+    ], done);
+  }
+  _sfx_embargo(t, done) {
+    // gedaempfter tiefer Impuls, kurz und trocken
+    this._finish([
+      this._tone(t, { f: 82.41, f2: 61.74, dur: 0.7, peak: 0.20, attack: 0.012, glide: 0.35, lp: 260, type: "triangle" }),
+      this._noiseHit(t, { f: 180, q: 0.7, dur: 0.18, peak: 0.14, type: "lowpass" }),
+      this._tone(t + 0.02, { f: 123.47, dur: 0.5, peak: 0.05, attack: 0.02, type: "triangle", lp: 300 }),
+    ], done);
+  }
+  _sfx_fiscal_crisis(t, done) {
+    // subtiler Warnakkord: kleine Sekunde / Tritonus-Reibung, zweimal leise pochend
+    this._finish([
+      this._tone(t, { f: 311.13, dur: 0.45, peak: 0.07, attack: 0.04, type: "triangle", lp: 1300 }),
+      this._tone(t, { f: 329.63, dur: 0.45, peak: 0.06, attack: 0.04, type: "triangle", lp: 1300 }),
+      this._tone(t, { f: 440.0, dur: 0.45, peak: 0.04, attack: 0.04, type: "sine" }),
+      this._tone(t + 0.4, { f: 293.66, dur: 0.8, peak: 0.07, attack: 0.04, type: "triangle", lp: 1200 }),
+      this._tone(t + 0.4, { f: 311.13, dur: 0.8, peak: 0.06, attack: 0.04, type: "triangle", lp: 1200 }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -686,5 +1011,11 @@ export class StudioAudio {
 }
 
 StudioAudio.SFX_TYPES = SFX_TYPES.slice();
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5 };
+StudioAudio.SFX_TYPES_P3 = SFX_TYPES_P3.slice();
+StudioAudio.SFX_TYPES_P5 = SFX_TYPES_P5.slice();
+StudioAudio.SFX_TYPES_P7 = SFX_TYPES_P7.slice();
+StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
+StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
+StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

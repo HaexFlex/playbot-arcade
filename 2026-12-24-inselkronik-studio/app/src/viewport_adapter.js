@@ -497,6 +497,14 @@ export class ViewportAdapter {
     this._brushStrokes = 0;
     this._brushCallbacks = new Set();
     this._lastBrushStroke = null;
+
+    // Chunk 97: Phase-7 Grafik (Jahreszeit aus Simulation, Wetter-Atmosphaere, 3D-Monumente, Praesentations-Orbit)
+    this._phase7Sim = null;
+    this._phase7Weather = [];
+    this._phase7Monuments = [];
+    this._autoOrbit = false;
+    this._autoOrbitSpeed = null;
+    this._phase7SyncCount = 0;
   }
 
   mount(canvas, callbacks = {}) {
@@ -690,6 +698,8 @@ export class ViewportAdapter {
     if (this.engine) {
       this.engine.loadWorld(this.world, geoChanged);
       this._pushFrame(snap);
+      // Chunk 97: nach jedem Snapshot (Laden, Takt, Szenario, Reset) Phase-7-Grafik aus der Simulation nachziehen
+      if (this._phase7Sim) this.syncPhase7Graphics();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -1554,6 +1564,132 @@ export class ViewportAdapter {
         estH: c.capital ? 20 : 17,
       });
     }
+  }
+
+  // ------------------------------------------------------------------ Chunk 97: Kartenwerk Phase 7 (Jahreszeiten, Wetter, 3D-Monumente, Orbit)
+  hasPhase7Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setWeatherEffects === "function" && typeof e.getPhase7Stats === "function" && typeof e.setAutoOrbit === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot die Phase-7-Grafik automatisch. */
+  bindPhase7Sim(sim) {
+    this._phase7Sim = sim || null;
+    return this.syncPhase7Graphics();
+  }
+
+  /**
+   * Jahreszeit, Wetter-Ereignisse und 3D-Monumente aus der Phase-7-Simulation an die Karte uebertragen.
+   * Jahreszeit: manuelle Auswahl (gfxSeasonSelect / ?season=) bleibt erhalten; im Modus "auto" folgt die Karte
+   * der Simulations-Jahreszeit (season_index), waehrend der Modus "auto" bleibt (UI-Auswahl unveraendert).
+   */
+  syncPhase7Graphics(sim) {
+    if (sim) this._phase7Sim = sim;
+    const src = this._phase7Sim;
+    if (!src) return this.getPhase7GraphicsState();
+    const e = this.engine;
+    // 1. Jahreszeit
+    if (typeof src.getClimateSummary === "function") {
+      const climate = src.getClimateSummary() || {};
+      const idx = Number(climate.season_index);
+      const mode = this._seasonMode || "auto";
+      if (mode === "auto" && Number.isInteger(idx) && idx >= 0 && idx <= 3) {
+        if (e && typeof e.setSeason === "function") {
+          e.setSeason("auto");
+          // Auto-Jahreszeit der Engine = Simulations-Jahreszeit (statt nur tick % 4)
+          e.seasonAuto = idx;
+        }
+        this._simSeasonIndex = idx;
+        this._syncAutoSnowline();
+      }
+      // 2. Wetter-Atmosphaere
+      const events = Array.isArray(climate.climate_events) ? climate.climate_events : [];
+      this.setWeatherEffects(events.map((ev) => ({
+        kind: ev.kind,
+        province_ids: Array.isArray(ev.province_ids) ? ev.province_ids.slice() : [],
+        intensity: Number.isFinite(Number(ev.intensity)) ? Number(ev.intensity) : 1,
+      })));
+    }
+    // 3. 3D-Monumente (im Bau und fertig), Nationsfarbe aus dem Snapshot
+    if (typeof src.getMonuments === "function") {
+      const nations = Array.isArray(src.snapshot?.nations) ? src.snapshot.nations : [];
+      const list = src.getMonuments() || [];
+      this.setPhase7Monuments(list.map((m) => {
+        const nat = nations.find((n) => Number(n.id) === Number(m.nation_id));
+        return {
+          province_id: m.province_id,
+          kind: m.kind,
+          progress: m.progress,
+          completed: Boolean(m.completed),
+          nation_id: m.nation_id,
+          nation_color: nat && nat.color ? (Array.isArray(nat.color) ? nat.color.slice() : nat.color) : null,
+        };
+      }));
+    }
+    this._phase7SyncCount++;
+    return this.getPhase7GraphicsState();
+  }
+
+  setWeatherEffects(events) {
+    this._phase7Weather = Array.isArray(events) ? events.map((x) => ({ ...x })) : [];
+    if (this.engine && typeof this.engine.setWeatherEffects === "function") this.engine.setWeatherEffects(Array.isArray(events) ? events : null);
+    return this.getWeatherEffects();
+  }
+
+  getWeatherEffects() {
+    if (this.engine && typeof this.engine.getWeatherEffects === "function") return this.engine.getWeatherEffects();
+    return this._phase7Weather.map((x) => ({ ...x }));
+  }
+
+  /** Phase-7-Monumentliste setzen (Array). Die Phase-3-Bedeutung von setMonuments(boolean) bleibt unveraendert. */
+  setPhase7Monuments(list) {
+    this._phase7Monuments = Array.isArray(list) ? list.map((x) => ({ ...x })) : [];
+    if (this.engine && typeof this.engine.setMonuments === "function") this.engine.setMonuments(Array.isArray(list) ? list : null);
+    return this.getPhase7Monuments();
+  }
+
+  getPhase7Monuments() {
+    if (this.engine && typeof this.engine.getMonuments === "function") return this.engine.getMonuments();
+    return this._phase7Monuments.map((x) => ({ ...x }));
+  }
+
+  /** Praesentations-Orbit: setAutoOrbit(true[, speed]) / setAutoOrbit(false). */
+  setAutoOrbit(enabled, speed) {
+    this._autoOrbit = Boolean(enabled);
+    if (speed !== undefined && speed !== null && Number.isFinite(Number(speed))) this._autoOrbitSpeed = Number(speed);
+    if (this.engine && typeof this.engine.setAutoOrbit === "function") {
+      if (this._autoOrbitSpeed !== null) this.engine.setAutoOrbit(this._autoOrbit, this._autoOrbitSpeed);
+      else this.engine.setAutoOrbit(this._autoOrbit);
+    }
+    return this.getAutoOrbit();
+  }
+
+  toggleAutoOrbit() {
+    return this.setAutoOrbit(!this.getAutoOrbit().enabled);
+  }
+
+  getAutoOrbit() {
+    if (this.engine && typeof this.engine.getAutoOrbit === "function") return this.engine.getAutoOrbit();
+    return { enabled: Boolean(this._autoOrbit), active: Boolean(this._autoOrbit), paused: false, speed: this._autoOrbitSpeed ?? 0.18 };
+  }
+
+  getPhase7Stats() {
+    if (this.engine && typeof this.engine.getPhase7Stats === "function") return this.engine.getPhase7Stats();
+    return { seasonIndex: this.getSeason().index, weatherCount: this._phase7Weather.length, monumentCount: this._phase7Monuments.length, autoOrbit: Boolean(this._autoOrbit) };
+  }
+
+  getPhase7GraphicsState() {
+    return {
+      phase7Graphics: this.hasPhase7Graphics(),
+      seasonMode: this._seasonMode || "auto",
+      season: this.getSeason(),
+      simSeasonIndex: this._simSeasonIndex ?? null,
+      weather: this.getWeatherEffects(),
+      monuments: this.getPhase7Monuments(),
+      autoOrbit: this.getAutoOrbit(),
+      stats: this.getPhase7Stats(),
+      syncCount: this._phase7SyncCount,
+    };
   }
 
   _updateLabels3D() {

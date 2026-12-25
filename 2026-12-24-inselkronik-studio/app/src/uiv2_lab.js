@@ -1,4 +1,4 @@
-// uiv2_lab.js — Chunk 80: Inselkronik Studio v6.0 UI-v2 & Deterministisches A/B-Politik-Batch-Labor
+// uiv2_lab.js — Chunk 80/98: Inselkronik Studio v7.0 UI-v2/UI-v3 & Deterministisches A/B-Politik-Batch-Labor
 // Module:
 //   1) Benutzer-Workspace-Presets (localStorage: speichern, anwenden, umbenennen, löschen)
 //   2) UI-Dichte (compact / normal / spacious) & Schriftgrösse (90 / 100 / 110 / 115 %)
@@ -6,6 +6,20 @@
 //   4) Deterministisches A/B-Politik-Batch-Labor auf isolierten WASM-Instanzen + SVG-Vergleich + Übernehmen
 
 export const UIV2_DENSITIES = ["compact", "normal", "spacious"];
+
+export const PANEL_CATALOG = [
+  { id: "leftPanel", labelKey: "uiv3PanelParams" },
+  { id: "viewport", labelKey: "uiv3PanelViewport" },
+  { id: "rightPanel", labelKey: "uiv3PanelInspectors" },
+];
+
+export const ACCENT_THEME_PRESETS = [
+  { id: "amber", labelKey: "uiv3ThemeAmber", hex: "#e7b94c" },
+  { id: "terracotta", labelKey: "uiv3ThemeTerracotta", hex: "#e07a5f" },
+  { id: "ocean", labelKey: "uiv3ThemeOcean", hex: "#4da6ff" },
+  { id: "emerald", labelKey: "uiv3ThemeEmerald", hex: "#38b87c" },
+  { id: "slate", labelKey: "uiv3ThemeSlate", hex: "#9aa8c2" },
+];
 export const UIV2_FONT_SCALES = ["90", "100", "110", "115"];
 export const AB_HORIZONS = [20, 40, 80];
 
@@ -42,6 +56,8 @@ export const AB_METRICS = [
 const LS_APPEARANCE = "inselkronik-studio-uiv2-appearance";
 const LS_KPIS = "inselkronik-studio-uiv2-kpis";
 const LS_PRESETS = "inselkronik-studio-uiv2-presets";
+const LS_PANEL_ORDER = "inselkronik-studio-uiv3-panel-order";
+const LS_THEME = "inselkronik-studio-uiv3-theme";
 
 const lsGet = (k, d = null) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
@@ -52,6 +68,32 @@ function defaultKpiState() {
   const visible = {};
   for (const k of KPI_CATALOG) visible[k.id] = k.defaultOn;
   return { order, visible };
+}
+
+function defaultPanelOrder() {
+  return PANEL_CATALOG.map((p) => p.id);
+}
+
+function defaultThemeState() {
+  return { preset: "amber", customAccent: "#e7b94c" };
+}
+
+function normalizeHex(hex) {
+  const s = String(hex || "").trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+    return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
+  }
+  return null;
+}
+
+function hexToRgb(hex) {
+  const h = normalizeHex(hex) || "#e7b94c";
+  return [
+    parseInt(h.slice(1, 3), 16),
+    parseInt(h.slice(3, 5), 16),
+    parseInt(h.slice(5, 7), 16),
+  ];
 }
 
 function extractMetricsFromSim(sim) {
@@ -83,9 +125,12 @@ export class UiV2Lab {
     this.sim = ui.sim;
     this.appearance = this._loadAppearance();
     this.kpiConfig = this._loadKpiConfig();
+    this.panelOrder = this._loadPanelOrder();
+    this.theme = this._loadTheme();
     this.userPresets = this._loadUserPresets();
     this.configOpen = false;
     this.renamingPresetId = null;
+    this.workspaceStatus = null;
 
     this.ab = {
       horizon: 40,
@@ -161,6 +206,42 @@ export class UiV2Lab {
     lsSet(LS_PRESETS, JSON.stringify(this.userPresets));
   }
 
+  _loadPanelOrder() {
+    const def = defaultPanelOrder();
+    try {
+      const p = JSON.parse(lsGet(LS_PANEL_ORDER, "null"));
+      if (Array.isArray(p)) {
+        const known = new Set(def);
+        const order = p.filter((id) => known.has(id));
+        for (const id of def) if (!order.includes(id)) order.push(id);
+        return order;
+      }
+    } catch { /* ignore */ }
+    return def;
+  }
+
+  _savePanelOrder() {
+    lsSet(LS_PANEL_ORDER, JSON.stringify(this.panelOrder));
+  }
+
+  _loadTheme() {
+    const def = defaultThemeState();
+    try {
+      const p = JSON.parse(lsGet(LS_THEME, "null"));
+      if (p && typeof p === "object") {
+        const validPreset = p.preset === "custom" || ACCENT_THEME_PRESETS.some((x) => x.id === p.preset);
+        const preset = validPreset ? p.preset : def.preset;
+        const customAccent = normalizeHex(p.customAccent) || def.customAccent;
+        return { preset, customAccent };
+      }
+    } catch { /* ignore */ }
+    return def;
+  }
+
+  _saveTheme() {
+    lsSet(LS_THEME, JSON.stringify(this.theme));
+  }
+
   // ------------------------------------------------------------------ Formatting
   fmtMetricValue(val, fmt) {
     const n = Number(val) || 0;
@@ -195,6 +276,8 @@ export class UiV2Lab {
     this._mounted = true;
 
     this.applyAppearance();
+    this.applyTheme();
+    this.applyPanelOrder();
 
     // 1. Konfigurierbare Top-KPI-Leiste direkt unter .topbar
     const topbar = document.querySelector(".topbar");
@@ -313,11 +396,274 @@ export class UiV2Lab {
   // ------------------------------------------------------------------ Top KPI Bar
   setKpiVisible(id, on) {
     if (!KPI_CATALOG.some((k) => k.id === id)) return false;
-    this.kpiConfig.visible[id] = Boolean(on);
+    const want = Boolean(on);
+    if (!want && this.kpiConfig.visible[id]) {
+      const activeCount = this.kpiConfig.order.filter((k) => this.kpiConfig.visible[k]).length;
+      if (activeCount <= 1) {
+        this.ui.showToast?.(this.t("uiv3KpiMinOne"));
+        if (this.configOpen) this.renderConfigModal();
+        return false;
+      }
+    }
+    this.kpiConfig.visible[id] = want;
     this._saveKpiConfig();
     this.renderTopKpiBar();
     if (this.configOpen) this.renderConfigModal();
     return true;
+  }
+
+  // ------------------------------------------------------------------ UI-v3: Panel Order
+  applyPanelOrder() {
+    const ws = document.querySelector(".workspace");
+    if (!ws) return;
+    const els = {
+      leftPanel: document.getElementById("leftPanel"),
+      viewport: ws.querySelector(".viewport-wrap"),
+      rightPanel: document.getElementById("rightPanel"),
+    };
+    const splitLeft = document.getElementById("splitLeft");
+    const splitRight = document.getElementById("splitRight");
+    if (!els.leftPanel || !els.viewport || !els.rightPanel) return;
+
+    const ordered = this.panelOrder.map((id) => els[id]).filter(Boolean);
+    if (ordered.length === 3) {
+      ws.appendChild(ordered[0]);
+      if (splitLeft) ws.appendChild(splitLeft);
+      ws.appendChild(ordered[1]);
+      if (splitRight) ws.appendChild(splitRight);
+      ws.appendChild(ordered[2]);
+      ws.dataset.panelOrder = this.panelOrder.join(",");
+      requestAnimationFrame(() => this.ui.viewport?.resize?.());
+    }
+  }
+
+  movePanel(id, delta) {
+    const idx = this.panelOrder.indexOf(id);
+    if (idx < 0) return false;
+    const next = idx + delta;
+    if (next < 0 || next >= this.panelOrder.length) return false;
+    const arr = [...this.panelOrder];
+    const [item] = arr.splice(idx, 1);
+    arr.splice(next, 0, item);
+    this.panelOrder = arr;
+    this._savePanelOrder();
+    this.applyPanelOrder();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  resetPanelOrder() {
+    this.panelOrder = defaultPanelOrder();
+    this._savePanelOrder();
+    this.applyPanelOrder();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ UI-v3: Custom Accent Themes
+  getEffectiveAccentHex() {
+    if (this.theme.preset !== "custom") {
+      const p = ACCENT_THEME_PRESETS.find((x) => x.id === this.theme.preset);
+      if (p) return p.hex;
+    }
+    return normalizeHex(this.theme.customAccent) || "#e7b94c";
+  }
+
+  applyTheme() {
+    const hex = this.getEffectiveAccentHex();
+    const [r, g, b] = hexToRgb(hex);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const contrast = lum > 0.55 ? "#111824" : "#f8fafc";
+    const root = document.documentElement;
+    root.style.setProperty("--accent", hex);
+    root.style.setProperty("--accent-dim", `rgba(${r}, ${g}, ${b}, 0.16)`);
+    root.style.setProperty("--accent-border", `rgba(${r}, ${g}, ${b}, 0.55)`);
+    root.style.setProperty("--accent-glow", `rgba(${r}, ${g}, ${b}, 0.28)`);
+    root.style.setProperty("--accent-contrast", contrast);
+    root.dataset.accentTheme = this.theme.preset;
+    root.dataset.accentHex = hex;
+  }
+
+  setThemePreset(presetId) {
+    const p = ACCENT_THEME_PRESETS.find((x) => x.id === presetId);
+    if (!p) return false;
+    this.theme = { preset: p.id, customAccent: p.hex };
+    this._saveTheme();
+    this.applyTheme();
+    if (this.configOpen) this.renderConfigModal();
+    return true;
+  }
+
+  setCustomAccent(hex) {
+    const norm = normalizeHex(hex);
+    if (!norm) return false;
+    this.theme = { preset: "custom", customAccent: norm };
+    this._saveTheme();
+    this.applyTheme();
+    const hexEl = document.getElementById("uiv3CustomAccentHex");
+    if (hexEl) hexEl.textContent = norm.toUpperCase();
+    document.querySelectorAll("[data-theme-preset]").forEach((b) => b.classList.remove("active"));
+    document.getElementById("uiv3CustomAccentWrap")?.classList.add("active");
+    return true;
+  }
+
+  // ------------------------------------------------------------------ UI-v3: Workspace JSON Export / Import / Reset
+  exportWorkspaceConfig() {
+    const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
+    return {
+      schema: "inselkronik-workspace-v3",
+      version: "7.0",
+      exportedAt: new Date().toISOString(),
+      kpiOrder: [...this.kpiConfig.order],
+      kpiHidden,
+      panelOrder: [...this.panelOrder],
+      themePreset: this.theme.preset,
+      customAccent: this.getEffectiveAccentHex(),
+      density: this.appearance.density,
+      fontScale: this.appearance.fontScale,
+      layout: {
+        leftWidth: this.ui.layout.leftWidth,
+        rightWidth: this.ui.layout.rightWidth,
+        leftCollapsed: Boolean(this.ui.layout.leftCollapsed),
+        rightCollapsed: Boolean(this.ui.layout.rightCollapsed),
+        bottomCollapsed: Boolean(this.ui.layout.bottomCollapsed),
+        layoutPreset: this.ui.layout.layoutPreset || "custom",
+      },
+    };
+  }
+
+  downloadWorkspaceConfig() {
+    const payload = this.exportWorkspaceConfig();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "inselkronik-workspace-v7.0.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.workspaceStatus = { key: "uiv3StatusExported", kind: "ok" };
+    this._updateWorkspaceStatusDom();
+    this.ui.showToast?.(this.t("uiv3StatusExported"));
+    return payload;
+  }
+
+  importWorkspaceConfig(raw) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try { data = JSON.parse(raw); } catch {
+        this.workspaceStatus = { key: "uiv3StatusImportError", kind: "err" };
+        this._updateWorkspaceStatusDom();
+        return { ok: false, error: "invalid_json" };
+      }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      this.workspaceStatus = { key: "uiv3StatusImportError", kind: "err" };
+      this._updateWorkspaceStatusDom();
+      return { ok: false, error: "invalid_object" };
+    }
+    const hasKnownField = ["kpiOrder", "kpiHidden", "panelOrder", "themePreset", "customAccent", "density", "fontScale", "layout"].some((k) => k in data);
+    if (!hasKnownField) {
+      this.workspaceStatus = { key: "uiv3StatusImportError", kind: "err" };
+      this._updateWorkspaceStatusDom();
+      return { ok: false, error: "no_workspace_fields" };
+    }
+
+    // KPIs
+    if (Array.isArray(data.kpiOrder) || Array.isArray(data.kpiHidden)) {
+      const known = new Set(KPI_CATALOG.map((k) => k.id));
+      const order = Array.isArray(data.kpiOrder) ? data.kpiOrder.filter((id) => known.has(id)) : [...this.kpiConfig.order];
+      for (const k of KPI_CATALOG) if (!order.includes(k.id)) order.push(k.id);
+      const hiddenSet = new Set(Array.isArray(data.kpiHidden) ? data.kpiHidden.filter((id) => known.has(id)) : []);
+      const visible = {};
+      for (const k of KPI_CATALOG) {
+        visible[k.id] = Array.isArray(data.kpiHidden) ? !hiddenSet.has(k.id) : Boolean(this.kpiConfig.visible[k.id]);
+      }
+      if (!order.some((id) => visible[id])) visible[order[0]] = true;
+      this.kpiConfig = { order, visible };
+      this._saveKpiConfig();
+      this.renderTopKpiBar();
+    }
+
+    // Panel Order
+    if (Array.isArray(data.panelOrder)) {
+      const def = defaultPanelOrder();
+      const known = new Set(def);
+      const order = data.panelOrder.filter((id) => known.has(id));
+      for (const id of def) if (!order.includes(id)) order.push(id);
+      this.panelOrder = order;
+      this._savePanelOrder();
+      this.applyPanelOrder();
+    }
+
+    // Theme
+    if (typeof data.themePreset === "string" || typeof data.customAccent === "string") {
+      const validPreset = data.themePreset === "custom" || ACCENT_THEME_PRESETS.some((x) => x.id === data.themePreset);
+      const preset = validPreset ? data.themePreset : (normalizeHex(data.customAccent) ? "custom" : this.theme.preset);
+      const customAccent = normalizeHex(data.customAccent) || this.theme.customAccent;
+      this.theme = { preset, customAccent };
+      this._saveTheme();
+      this.applyTheme();
+    }
+
+    // Density & Font Scale
+    if (UIV2_DENSITIES.includes(data.density)) this.appearance.density = data.density;
+    if (UIV2_FONT_SCALES.includes(String(data.fontScale))) this.appearance.fontScale = String(data.fontScale);
+    this._saveAppearance();
+    this.applyAppearance();
+
+    // Layout
+    if (data.layout && typeof data.layout === "object") {
+      this.ui.layout = {
+        ...this.ui.layout,
+        leftWidth: Number(data.layout.leftWidth) || this.ui.layout.leftWidth,
+        rightWidth: Number(data.layout.rightWidth) || this.ui.layout.rightWidth,
+        leftCollapsed: data.layout.leftCollapsed !== undefined ? Boolean(data.layout.leftCollapsed) : this.ui.layout.leftCollapsed,
+        rightCollapsed: data.layout.rightCollapsed !== undefined ? Boolean(data.layout.rightCollapsed) : this.ui.layout.rightCollapsed,
+        bottomCollapsed: data.layout.bottomCollapsed !== undefined ? Boolean(data.layout.bottomCollapsed) : this.ui.layout.bottomCollapsed,
+        layoutPreset: data.layout.layoutPreset || this.ui.layout.layoutPreset || "custom",
+      };
+      this.ui._saveLayout?.();
+      this.ui.applyLayout?.();
+    }
+
+    this.workspaceStatus = { key: "uiv3StatusImported", kind: "ok" };
+    if (this.configOpen) this.renderConfigModal();
+    this.ui.showToast?.(this.t("uiv3StatusImported"));
+    return { ok: true };
+  }
+
+  resetWorkspace() {
+    this.kpiConfig = defaultKpiState();
+    this._saveKpiConfig();
+    this.panelOrder = defaultPanelOrder();
+    this._savePanelOrder();
+    this.theme = defaultThemeState();
+    this._saveTheme();
+    this.appearance = { density: "normal", fontScale: "100" };
+    this._saveAppearance();
+    this.applyAppearance();
+    this.applyTheme();
+    this.applyPanelOrder();
+    this.renderTopKpiBar();
+    this.ui.applyLayoutPreset?.("classic");
+    this.workspaceStatus = { key: "uiv3StatusReset", kind: "ok" };
+    if (this.configOpen) this.renderConfigModal();
+    this.ui.showToast?.(this.t("uiv3StatusReset"));
+    return true;
+  }
+
+  _updateWorkspaceStatusDom() {
+    const el = document.getElementById("uiv3WorkspaceStatus");
+    if (!el) return;
+    if (!this.workspaceStatus) {
+      el.textContent = "";
+      el.className = "uiv3-status";
+      return;
+    }
+    el.textContent = this.t(this.workspaceStatus.key);
+    el.className = "uiv3-status " + this.workspaceStatus.kind;
   }
 
   moveKpi(id, delta) {
@@ -382,6 +728,9 @@ export class UiV2Lab {
       fontScale: this.appearance.fontScale,
       kpiOrder: [...this.kpiConfig.order],
       kpiVisible: { ...this.kpiConfig.visible },
+      panelOrder: [...this.panelOrder],
+      themePreset: this.theme.preset,
+      customAccent: this.getEffectiveAccentHex(),
       mood: this.ui.phase4?.mood || "day",
       flowsVisible: Boolean(this.ui.phase4?.flowsVisible ?? true),
       minimapCollapsed: Boolean(this.ui.phase4?.minimap?.collapsed ?? false),
@@ -444,6 +793,24 @@ export class UiV2Lab {
       this.renderTopKpiBar();
     }
 
+    if (Array.isArray(st.panelOrder)) {
+      const def = defaultPanelOrder();
+      const known = new Set(def);
+      const order = st.panelOrder.filter((k) => known.has(k));
+      for (const k of def) if (!order.includes(k)) order.push(k);
+      this.panelOrder = order;
+      this._savePanelOrder();
+      this.applyPanelOrder();
+    }
+    if (st.themePreset || st.customAccent) {
+      const validPreset = st.themePreset === "custom" || ACCENT_THEME_PRESETS.some((x) => x.id === st.themePreset);
+      this.theme = {
+        preset: validPreset ? st.themePreset : "custom",
+        customAccent: normalizeHex(st.customAccent) || this.theme.customAccent,
+      };
+      this._saveTheme();
+      this.applyTheme();
+    }
     if (this.ui.phase4) {
       if (st.mood) this.ui.phase4.setMood(st.mood);
       if (st.flowsVisible !== undefined) this.ui.phase4.setFlowsVisible(Boolean(st.flowsVisible));
@@ -583,6 +950,61 @@ export class UiV2Lab {
         '</div>' +
         '<p class="uiv2-card-hint">' + esc(this.t("uiv2KpiHint")) + '</p>' +
         '<div id="uiv2KpiConfigList" class="uiv2-kpi-list">' + kpiRowsHtml + '</div>' +
+      '</section>' +
+      // Spalte 4 (UI-v3): Panel-Reihenfolge
+      '<section class="uiv2-card" id="uiv3PanelOrderSection">' +
+        '<div class="uiv2-card-head">' +
+          '<h3 class="uiv2-card-title">' + esc(this.t("uiv3PanelTitle")) + '</h3>' +
+          '<button id="uiv3PanelResetBtn" type="button" class="btn ghost sm">' + esc(this.t("uiv2ResetDefault")) + '</button>' +
+        '</div>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv3PanelHint")) + '</p>' +
+        '<div id="uiv3PanelOrderList" class="uiv2-kpi-list uiv3-panel-list">' +
+          this.panelOrder.map((id, idx) => {
+            const spec = PANEL_CATALOG.find((p) => p.id === id);
+            if (!spec) return "";
+            const disUp = idx === 0 ? " disabled" : "";
+            const disDown = idx === this.panelOrder.length - 1 ? " disabled" : "";
+            return '<div class="uiv2-kpi-row" data-panel-cfg-id="' + id + '">' +
+              '<span class="uiv3-panel-name">' + (idx + 1) + '. ' + esc(this.t(spec.labelKey)) + '</span>' +
+              '<div class="uiv2-kpi-move">' +
+                '<button type="button" class="btn icon sm" data-panel-up="' + id + '"' + disUp + ' title="' + esc(this.t("uiv2MoveUp")) + '">&uarr;</button>' +
+                '<button type="button" class="btn icon sm" data-panel-down="' + id + '"' + disDown + ' title="' + esc(this.t("uiv2MoveDown")) + '">&darr;</button>' +
+              '</div>' +
+            '</div>';
+          }).join("") +
+        '</div>' +
+      '</section>' +
+      // Spalte 5 (UI-v3): Akzent-Farbthema
+      '<section class="uiv2-card" id="uiv3ThemeSection">' +
+        '<h3 class="uiv2-card-title">' + esc(this.t("uiv3ThemeTitle")) + '</h3>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv3ThemeHint")) + '</p>' +
+        '<div class="uiv3-theme-grid" id="uiv3ThemePresets">' +
+          ACCENT_THEME_PRESETS.map((p) =>
+            '<button type="button" class="btn sm uiv3-theme-btn' + (this.theme.preset === p.id ? " active" : "") + '" data-theme-preset="' + p.id + '">' +
+              '<span class="uiv3-swatch" style="background:' + p.hex + '"></span>' +
+              '<span>' + esc(this.t(p.labelKey)) + '</span>' +
+            '</button>'
+          ).join("") +
+        '</div>' +
+        '<label class="uiv3-custom-color' + (this.theme.preset === "custom" ? " active" : "") + '" id="uiv3CustomAccentWrap">' +
+          '<span>' + esc(this.t("uiv3ThemeCustom")) + '</span>' +
+          '<input id="uiv3CustomAccentInput" type="color" value="' + esc(this.getEffectiveAccentHex()) + '">' +
+          '<code id="uiv3CustomAccentHex">' + esc(this.getEffectiveAccentHex().toUpperCase()) + '</code>' +
+        '</label>' +
+      '</section>' +
+      // Spalte 6 (UI-v3): Workspace JSON Import / Export & Reset
+      '<section class="uiv2-card" id="uiv3WorkspaceIoSection">' +
+        '<h3 class="uiv2-card-title">' + esc(this.t("uiv3WorkspaceIoTitle")) + '</h3>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv3WorkspaceIoHint")) + '</p>' +
+        '<div class="uiv3-io-actions">' +
+          '<button id="uiv3ExportWorkspaceBtn" type="button" class="btn primary sm">' + esc(this.t("uiv3ExportBtn")) + '</button>' +
+          '<button id="uiv3ImportWorkspaceBtn" type="button" class="btn sm">' + esc(this.t("uiv3ImportBtn")) + '</button>' +
+          '<input id="uiv3ImportWorkspaceInput" type="file" accept=".json,application/json" hidden>' +
+          '<button id="uiv3ResetWorkspaceBtn" type="button" class="btn ghost sm uiv2-danger">' + esc(this.t("uiv3ResetWorkspaceBtn")) + '</button>' +
+        '</div>' +
+        '<div id="uiv3WorkspaceStatus" class="uiv3-status' + (this.workspaceStatus ? " " + this.workspaceStatus.kind : "") + '" role="status">' +
+          (this.workspaceStatus ? esc(this.t(this.workspaceStatus.key)) : "") +
+        '</div>' +
       '</section>';
 
     // Bind events
@@ -633,6 +1055,39 @@ export class UiV2Lab {
     host.querySelectorAll("[data-kpi-down]").forEach((b) =>
       b.addEventListener("click", () => this.moveKpi(b.dataset.kpiDown, 1)));
     host.querySelector("#uiv2KpiResetBtn")?.addEventListener("click", () => this.resetKpis());
+
+    // UI-v3: Panel Order
+    host.querySelectorAll("[data-panel-up]").forEach((b) =>
+      b.addEventListener("click", () => this.movePanel(b.dataset.panelUp, -1)));
+    host.querySelectorAll("[data-panel-down]").forEach((b) =>
+      b.addEventListener("click", () => this.movePanel(b.dataset.panelDown, 1)));
+    host.querySelector("#uiv3PanelResetBtn")?.addEventListener("click", () => this.resetPanelOrder());
+
+    // UI-v3: Accent Theme Presets & Custom Color Picker
+    host.querySelectorAll("[data-theme-preset]").forEach((b) =>
+      b.addEventListener("click", () => this.setThemePreset(b.dataset.themePreset)));
+    const colorInp = host.querySelector("#uiv3CustomAccentInput");
+    colorInp?.addEventListener("input", () => this.setCustomAccent(colorInp.value));
+    colorInp?.addEventListener("change", () => this.setCustomAccent(colorInp.value));
+
+    // UI-v3: Workspace JSON Export / Import / Reset
+    host.querySelector("#uiv3ExportWorkspaceBtn")?.addEventListener("click", () => this.downloadWorkspaceConfig());
+    const impInput = host.querySelector("#uiv3ImportWorkspaceInput");
+    host.querySelector("#uiv3ImportWorkspaceBtn")?.addEventListener("click", () => impInput?.click());
+    impInput?.addEventListener("change", async () => {
+      const f = impInput.files?.[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        this.importWorkspaceConfig(text);
+      } catch {
+        this.workspaceStatus = { key: "uiv3StatusImportError", kind: "err" };
+        this._updateWorkspaceStatusDom();
+      } finally {
+        impInput.value = "";
+      }
+    });
+    host.querySelector("#uiv3ResetWorkspaceBtn")?.addEventListener("click", () => this.resetWorkspace());
   }
 
   // ------------------------------------------------------------------ A/B Policy Batch Lab

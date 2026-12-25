@@ -148,6 +148,11 @@ export class Phase4UI {
       lsSet(LS_TOOLS, this.toolsCollapsed ? "1" : "0");
       document.getElementById("p4ToolsDock")?.classList.toggle("collapsed", this.toolsCollapsed);
       document.getElementById("p4ToolsToggle")?.setAttribute("aria-expanded", String(!this.toolsCollapsed));
+      if (!this.toolsCollapsed && window.innerWidth <= 760 && this.ui?.gfx && !this.ui.gfx.collapsed) {
+        this.ui.gfx.collapsed = true;
+        try { localStorage.setItem("iks3-gfx-collapsed", "1"); } catch {}
+        this.ui._syncGraphicsControls?.();
+      }
     });
     document.getElementById("p4FlowsChk")?.addEventListener("change", (e) => this.setFlowsVisible(e.target.checked));
     document.getElementById("p6ConvoysChk")?.addEventListener("change", (e) => this.setConvoysVisible(e.target.checked));
@@ -597,7 +602,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v6.0 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v7.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,

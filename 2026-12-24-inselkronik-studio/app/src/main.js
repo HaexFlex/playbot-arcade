@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v6.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v7.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -9,6 +9,23 @@ const consoleErrors = [];
 window.__errors = consoleErrors;
 window.addEventListener("error", (e) => consoleErrors.push("error: " + e.message));
 window.addEventListener("unhandledrejection", (e) => consoleErrors.push("rejection: " + (e.reason?.message || e.reason)));
+
+// Chunk 96: Klangwerk Phase-7 — Jahreszeit, Wetter & Epoche nach jedem Snapshot/Takt setzen (defensiv).
+function syncPhase7Audio(ui, audio) {
+  if (ui && typeof ui.syncPhase7Audio === "function") { ui.syncPhase7Audio(); return; }
+  const sim = ui?.sim;
+  if (!sim || typeof sim.getClimateSummary !== "function") return;
+  const climate = sim.getClimateSummary();
+  if (typeof audio.setSeason === "function") audio.setSeason(climate.season_index);
+  if (typeof audio.setWeather === "function") {
+    const events = climate.climate_events || [];
+    const primary = events.length ? events.reduce((b, e) => (e.intensity > b.intensity ? e : b), events[0]) : null;
+    audio.setWeather(primary ? primary.kind : "none", primary ? primary.intensity : 0);
+  }
+  if (typeof audio.setEpoch === "function" && ui.viewport && typeof ui.viewport.getEpochIndex === "function") {
+    audio.setEpoch(ui.viewport.getEpochIndex());
+  }
+}
 
 async function boot() {
   const [schemaResp, scenariosResp] = await Promise.all([
@@ -50,6 +67,8 @@ async function boot() {
   });
 
   viewport.setLanguage(ui.lang);
+  // Chunk 97: Kartenwerk Phase-7 — Jahreszeit, Wetter-Atmosphaere & 3D-Monumente aus der Simulation an die Karte
+  viewport.bindPhase7Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -75,6 +94,7 @@ async function boot() {
     viewport.loadSnapshot(sim.snapshot);
     viewport.syncBattlesFromMetrics(sim.metrics, sim.snapshot);
     ui.updateLiveViews();
+        syncPhase7Audio(ui, audio);
   };
 
   function loop(now) {
@@ -90,6 +110,7 @@ async function boot() {
         viewport.loadSnapshot(sim.snapshot);
         viewport.syncBattlesFromMetrics(sim.metrics, sim.snapshot);
         ui.updateLiveViews();
+        syncPhase7Audio(ui, audio);
       }
     }
     requestAnimationFrame(loop);

@@ -106,6 +106,54 @@ uniform vec3 uBrush;                // x, z, Radius (Welt)
 uniform vec3 uBrushColor;
 uniform float uMoodSat;             // Phase 4: Saettigung der Lichtstimmung (1 = unveraendert)
 
+// Phase 7: Wetter-Atmosphaere je Provinz (x, z, Art 1 Duerrre.., Staerke) + Wirkradius
+#define MAX_WX 32
+uniform int uWxCount;
+uniform vec4 uWx[MAX_WX];
+uniform float uWxR[MAX_WX];
+vec3 phase7Weather(vec3 lit, vec2 p, bool sea) {
+  for (int i = 0; i < MAX_WX; i++) {
+    if (i >= uWxCount) break;
+    vec4 w = uWx[i];
+    float rad = max(uWxR[i], 3.0);
+    vec2 d = p - w.xy;
+    float dist = length(d);
+    float fall = 1.0 - smoothstep(rad * 0.70, rad * 1.12, dist);
+    if (fall <= 0.001) continue;
+    float inten = clamp(w.w, 0.0, 1.0) * fall;
+    int kind = int(w.z + 0.5);
+    if (kind == 2) {
+      // Sturmflut: dunkle, rotierende Boeen-Schatten und wandernde Sturmringe
+      float ang = atan(d.y, d.x);
+      float swirl = 0.5 + 0.5 * sin(ang * 3.0 + dist * 0.42 - uTime * 1.3);
+      float rings = 0.5 + 0.5 * sin(dist * 1.05 - uTime * 2.6);
+      float band = smoothstep(0.30, 0.80, swirl) * (0.45 + 0.55 * rings);
+      lit = mix(lit, lit * vec3(0.34, 0.40, 0.54) + vec3(0.02, 0.03, 0.05), inten * (0.42 + 0.40 * band));
+      float ringLine = 1.0 - smoothstep(0.0, 0.9, abs(dist - rad * (0.35 + 0.55 * fract(uTime * 0.25))));
+      lit = mix(lit, vec3(0.20, 0.24, 0.32), inten * ringLine * 0.45);
+    } else if (sea) {
+      continue;
+    } else if (kind == 1) {
+      // Duerre: warmer gold-bernsteinfarbener Hitzeschimmer
+      float shim = 0.5 + 0.5 * sin(p.x * 1.6 + sin(p.y * 0.9 + uTime * 1.7) * 2.0 + uTime * 2.4);
+      lit = mix(lit, vec3(0.93, 0.68, 0.24), inten * (0.46 + 0.14 * shim));
+      lit += vec3(0.10, 0.06, 0.01) * inten * shim;
+    } else if (kind == 3) {
+      // Kaeltewelle: blasser eisblauer Frostschleier mit kristallinem Ring
+      float cry = smoothstep(0.62, 0.96, abs(sin(p.x * 2.2 + p.y * 0.7) * sin(p.y * 2.2 - p.x * 0.5)));
+      float ring = 1.0 - smoothstep(0.0, 1.3, abs(dist - rad * 0.66));
+      lit = mix(lit, vec3(0.74, 0.87, 0.98), inten * (0.50 + 0.18 * cry));
+      lit = mix(lit, vec3(0.90, 0.97, 1.0), inten * ring * 0.55);
+    } else if (kind == 4) {
+      // Rekordernte: sanfter warm gold-gruener Glanz
+      float sheen = 0.5 + 0.5 * sin((p.x - p.y) * 0.55 - uTime * 1.1);
+      lit = mix(lit, vec3(0.74, 0.80, 0.30), inten * (0.42 + 0.10 * sheen));
+      lit += vec3(0.06, 0.06, 0.01) * inten * sheen;
+    }
+  }
+  return lit;
+}
+
 ${COMMON}
 
 // Mischt vier Saisonwerte stetig entlang uSeason (zyklisch Winter -> Frühling).
@@ -269,13 +317,16 @@ void main() {
     col = mix(col, rock * (0.85 + 0.3 * nvar), rockiness);
     // Phase 2: saisonale Gelände-Tönung (sanft) und saisonale Schneegrenze
     float forestM = smoothstep(0.46, 0.66, moist) * (1.0 - smoothstep(6.0, 8.5, h));
-    vec3 sTint = seasonMix3(vec3(0.95, 1.07, 0.90), vec3(1.05, 1.03, 0.90), vec3(1.10, 0.98, 0.78), vec3(0.94, 0.97, 1.02));
+    // Phase 7: deutlichere, aber geschmackvolle Saison-Toenung (Fruehling frisch-gruen, Sommer satt, Herbst warm-ocker, Winter kuehl)
+    vec3 sTint = seasonMix3(vec3(0.84, 1.18, 0.78), vec3(1.04, 1.05, 0.90), vec3(1.24, 0.94, 0.56), vec3(0.84, 0.91, 1.08));
     col *= sTint;
     float autumn = seasonMix1(0.0, 0.0, 1.0, 0.0);
     vec3 autumnLeaf = mix(vec3(0.80, 0.50, 0.17), vec3(0.70, 0.33, 0.12), nvar);
-    col = mix(col, autumnLeaf, autumn * 0.52 * (0.40 + 0.60 * forestM) * (1.0 - smoothstep(8.0, 11.0, h)));
+    col = mix(col, autumnLeaf, autumn * 0.64 * (0.45 + 0.55 * forestM) * (1.0 - smoothstep(8.0, 11.0, h)));
     float winter = seasonMix1(0.0, 0.0, 0.0, 1.0);
-    col = mix(col, vec3(0.64, 0.66, 0.64), winter * 0.26 * (1.0 - smoothstep(5.0, 9.0, h)));
+    col = mix(col, vec3(0.66, 0.69, 0.70), winter * 0.30 * (1.0 - smoothstep(5.0, 9.0, h)));
+    float spring = seasonMix1(1.0, 0.0, 0.0, 0.0);
+    col = mix(col, vec3(0.46, 0.74, 0.30), spring * 0.22 * (1.0 - smoothstep(5.0, 8.5, h)));
     // Phase 3 (H1): Schneegrenze in Hoeheneinheiten, weiche Uebergaenge nach Hoehe, Breite (Norden = -z) und Jahreszeit
     float snowLine = uSnowlineH + (nvar - 0.5) * 1.4 - slope * 1.6;
     float latN = clamp(-vWorld.z / 128.0, -1.0, 1.0);
@@ -392,6 +443,8 @@ void main() {
       lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.80);
     }
 
+    // Phase 7: Wetter-Atmosphaere vor den Grenzen, damit Grenzen lesbar bleiben
+    if (uWxCount > 0) lit = phase7Weather(lit, vWorld.xz, false);
     int mark = int(pid) == uSelProv ? uSelProv : (int(pid) == uHoverProv ? uHoverProv : -1);
     vec3 b = borders(cell, pid, mark);
     float provA = b.x * (uOverlay == 0 ? 0.32 : 0.48);
@@ -563,6 +616,29 @@ uniform vec3 uShallowColor;
 uniform float uWaterDetail; // Phase 2: 0 = einfache Wellen (low) .. 1 = volle Details (ultra)
 uniform float uCloudShadowStrength;
 uniform float uSeason;
+uniform int uWxCount;
+uniform vec4 uWx[32];
+uniform float uWxR[32];
+
+vec3 phase7WeatherSea(vec3 lit, vec2 p) {
+  for (int i = 0; i < 32; i++) {
+    if (i >= uWxCount) break;
+    vec4 w = uWx[i];
+    if (int(w.z + 0.5) != 2) continue;
+    float rad = max(uWxR[i], 3.0) * 1.35;
+    vec2 d = p - w.xy;
+    float dist = length(d);
+    float fall = 1.0 - smoothstep(rad * 0.55, rad * 1.1, dist);
+    if (fall <= 0.001) continue;
+    float inten = clamp(w.w, 0.0, 1.0) * fall;
+    float ang = atan(d.y, d.x);
+    float swirl = 0.5 + 0.5 * sin(ang * 3.0 + dist * 0.42 - uTime * 1.3);
+    float rings = 0.5 + 0.5 * sin(dist * 1.05 - uTime * 2.6);
+    lit = mix(lit, lit * vec3(0.36, 0.42, 0.56), inten * (0.45 + 0.40 * swirl * rings));
+  }
+  return lit;
+}
+
 ${COMMON}
 
 float heightB(vec2 xz) {
@@ -635,7 +711,8 @@ void main() {
   col += uSunColor * (spec * mix(0.7, 1.0, uWaterDetail) + sparkle * 0.24 * sparkleAmt);
   // Phase 2: Winter lässt das Meer etwas kühler wirken
   float winterSea = clamp(1.0 - abs(mod(uSeason, 4.0) - 3.0), 0.0, 1.0);
-  col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.90, 0.97, 1.08), winterSea * 0.22);
+  // Phase 7: Winter macht das Meer spuerbar kuehler
+  col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.76, 0.93, 1.20), winterSea * 0.50);
   col *= 0.88 + 0.18 * max(dot(n, uSunDir), 0.0);
 
   // Küstenschaum (unterdrückt am äusseren Kartenrand)
@@ -664,6 +741,7 @@ void main() {
   float cl = fbm(cuv) * 0.7 + fbm(cuv * 2.3 + 11.0) * 0.3;
   col *= 1.0 - smoothstep(0.50, 0.68, cl) * uCloudAmount * 0.38 * uCloudShadowStrength;
 
+  if (uWxCount > 0) col = phase7WeatherSea(col, p); // Phase 7: Sturmflut ueber See
   float fog = 1.0 - exp(-camDist * uFogDensity);
   col = mix(col, uFogColor, fog * 0.9);
   float edge = length(p);
@@ -802,6 +880,7 @@ uniform vec3 uRoofColor;
 uniform vec3 uAccentColor;
 uniform int uOverlay;
 uniform float uCityGlow; // Phase 4: warm leuchtende Stadt-/Hafen-Akzente (Daemmerung)
+uniform float uMonumentGlow; // Phase 7: warmer Glanz fertiger Monumente (nur beim Monument-Draw > 0)
 void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
@@ -826,6 +905,7 @@ void main() {
     float win = step(0.55, fract(vWorld.x * 2.7 + vWorld.z * 1.9 + vWorld.y * 3.1));
     col += vec3(1.0, 0.66, 0.30) * uCityGlow * (part == 2 ? 0.55 : 0.16 + 0.30 * win * (1.0 - max(n.y, 0.0)));
   }
+  if (part == 7 && vInst1.w > 0.5) col = mix(col, vColor.rgb, 0.35) + vColor.rgb * (0.08 + 0.42 * uMonumentGlow); // Phase 7: Monument-Glanz (nur fertig)
   if (uOverlay == 3) col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.9, 0.95, 1.05), 0.45);
   float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
   col = mix(col, uFogColor, fog * 0.85);

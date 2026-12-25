@@ -8,6 +8,7 @@ import { Phase5Timeline } from "./phase5_timeline.js";
 import { Phase6Ledger } from "./phase6_ledger.js";
 import { Phase6ScenarioHub } from "./phase6_scenarios.js";
 import { Phase6Politics } from "./phase6_politics.js";
+import { Phase7World } from "./phase7_world.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -276,6 +277,7 @@ export class StudioUI {
     this.phase4 = new Phase4UI(this);
     this.phase4.mount();
     this.uiv2 = new UiV2Lab(this);
+    this.uiv3 = this.uiv2;
     this.uiv2.mount();
     this.phase5 = new Phase5Timeline(this);
     this.phase5.mount();
@@ -284,6 +286,7 @@ export class StudioUI {
     this.phase6Scenarios = new Phase6ScenarioHub(this);
     this.phase6Scenarios.mount();
     this.phase6Politics = new Phase6Politics(this);
+    this.phase7World = new Phase7World(this);
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -568,6 +571,12 @@ export class StudioUI {
     document.getElementById("gfxToggleBtn")?.addEventListener("click", () => {
       this.gfx.collapsed = !this.gfx.collapsed;
       try { localStorage.setItem("iks3-gfx-collapsed", this.gfx.collapsed ? "1" : "0"); } catch { /* ignore */ }
+      if (!this.gfx.collapsed && window.innerWidth <= 760 && this.phase4 && !this.phase4.toolsCollapsed) {
+        this.phase4.toolsCollapsed = true;
+        try { localStorage.setItem("inselkronik-studio-p4-tools", "1"); } catch { /* ignore */ }
+        document.getElementById("p4ToolsDock")?.classList.add("collapsed");
+        document.getElementById("p4ToolsToggle")?.setAttribute("aria-expanded", "false");
+      }
       this._syncGraphicsControls();
     });
     document.querySelectorAll("#gfxQualitySeg [data-quality]").forEach((b) => b.addEventListener("click", () => {
@@ -618,6 +627,12 @@ export class StudioUI {
     });
     document.getElementById("gfxMonumentsChk")?.addEventListener("change", (e) => {
       vp.setMonuments?.(e.target.checked);
+      this._syncGraphicsControls();
+    });
+    // Chunk 97: Praesentations-Orbit (Kartenwerk Phase 7 setAutoOrbit)
+    document.getElementById("gfxAutoOrbitChk")?.addEventListener("change", (e) => {
+      vp.setAutoOrbit?.(e.target.checked);
+      this.audio?.playSfx("click");
       this._syncGraphicsControls();
     });
     document.getElementById("gfxBattlesChk")?.addEventListener("change", (e) => {
@@ -684,6 +699,7 @@ export class StudioUI {
     if (q.has("crisis")) vp.setCrisisVisible?.(q.get("crisis") !== "0");
     if (q.has("tradePulses")) vp.setTradePulses?.(q.get("tradePulses"));
     if (q.has("gfx")) this.gfx.collapsed = q.get("gfx") === "0";
+    if (q.has("orbit")) vp.setAutoOrbit?.(q.get("orbit") !== "0", q.has("orbitSpeed") ? Number(q.get("orbitSpeed")) : undefined);
   }
 
   _seasonName(id) {
@@ -753,6 +769,18 @@ export class StudioUI {
 
     const monChk = document.getElementById("gfxMonumentsChk");
     if (monChk) monChk.checked = vp.getMonuments ? vp.getMonuments() : true;
+
+    // Chunk 97: Praesentations-Orbit (Checkbox folgt dem Engine-Zustand "enabled")
+    const orbitChk = document.getElementById("gfxAutoOrbitChk");
+    if (orbitChk && vp.getAutoOrbit) {
+      const orb = vp.getAutoOrbit();
+      orbitChk.checked = !!orb.enabled;
+      const dockEl = document.getElementById("gfxDock");
+      if (dockEl) {
+        dockEl.dataset.autoOrbit = orb.enabled ? "1" : "0";
+        dockEl.dataset.autoOrbitActive = orb.active ? "1" : "0";
+      }
+    }
 
     const batChk = document.getElementById("gfxBattlesChk");
     const batState = vp.getBattles?.();
@@ -924,7 +952,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v6.0 Scenario",
+        description: "Inselkronik Studio v7.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1054,6 +1082,8 @@ export class StudioUI {
       this.viewport.rendererMode === "webgl2" ? this.t("rendererWebgl") : this.t("renderer2d");
     this._syncViewportButtons();
     document.getElementById("gfxToggleBtn")?.setAttribute("title", this.t("gfxExpand"));
+    document.getElementById("gfxAutoOrbitWrap")?.setAttribute("title", this.t("gfxAutoOrbitTip"));
+    document.getElementById("gfxAutoOrbitChk")?.setAttribute("aria-label", this.t("gfxAutoOrbit"));
     // Chunk 69
     document.getElementById("quickSearchBtn")?.setAttribute("title", this.t("qsTriggerTip"));
     document.getElementById("shortcutsBtn")?.setAttribute("title", this.t("scBtnTip"));
@@ -1195,6 +1225,53 @@ export class StudioUI {
     this.phase6?.onWorldReloaded();
   }
 
+  /** Chunk 96: Klangwerk Phase-7 — Jahreszeit, Wetter & Epoche an das Audio-Modul, Ereignis-Signale per Flankenerkennung. */
+  syncPhase7Audio() {
+    const audio = this.audio;
+    const sim = this.sim;
+    if (!audio || !sim || !sim.getClimateSummary) return;
+    const climate = sim.getClimateSummary();
+    if (typeof audio.setSeason === "function") audio.setSeason(climate.season_index);
+    if (typeof audio.setWeather === "function") {
+      const events = climate.climate_events || [];
+      if (events.length) {
+        const primary = events.reduce((best, e) => (Number(e.intensity) > Number(best.intensity) ? e : best), events[0]);
+        audio.setWeather(primary.kind, Number(primary.intensity) || 0);
+      } else {
+        audio.setWeather("none", 0);
+      }
+    }
+    if (typeof audio.setEpoch === "function") {
+      let ep = null;
+      if (this.viewport && typeof this.viewport.getEpochIndex === "function") ep = this.viewport.getEpochIndex();
+      if (!Number.isInteger(ep)) {
+        const eps = (sim.snapshot?.nations || []).map((n) => Number(n.epoch) || 0);
+        ep = eps.length ? Math.max(...eps) : 0;
+      }
+      audio.setEpoch(Math.max(0, Math.min(3, ep)));
+    }
+    const play = (kind) => { if (typeof audio.playEvent === "function") audio.playEvent(kind); };
+    // Monument-Fertigstellung: Uebergang completed false -> true
+    const mons = sim.getMonuments ? sim.getMonuments() : [];
+    const done = new Set(mons.filter((x) => x.completed).map((x) => x.id));
+    if (this._p7DoneMonuments) {
+      for (const id of done) if (!this._p7DoneMonuments.has(id)) { play("monument_complete"); break; }
+    }
+    this._p7DoneMonuments = done;
+    // Staatsbankrott: neue Nation mit Rating CCC oder neuer sovereign_default-Eintrag in der Historie
+    const rows = sim.metrics?.nations_summary || [];
+    const bankrupt = new Set(rows.filter((n) => String(n.credit_rating || "") === "CCC").map((n) => Number(n.id)));
+    const hist = sim.getHistoryJson ? sim.getHistoryJson() : [];
+    const defaults = Array.isArray(hist) ? hist.filter((h) => h && h.major_event === "sovereign_default").length : 0;
+    if (this._p7Bankrupt) {
+      let fresh = defaults > this._p7Defaults;
+      for (const id of bankrupt) if (!this._p7Bankrupt.has(id)) fresh = true;
+      if (fresh) play("fiscal_crisis");
+    }
+    this._p7Bankrupt = bankrupt;
+    this._p7Defaults = defaults;
+  }
+
   updateLiveViews() {
     const s = this.sim.snapshot;
     const m = this.sim.metrics;
@@ -1217,6 +1294,9 @@ export class StudioUI {
     this.renderDiplomacyTab();
     this.renderComparePane();
     this.syncAudioFromSim();
+    this.syncPhase7Audio();
+    // Chunk 97: Phase-7-Grafik (auch bei Monument-Auftrag, der keinen neuen Snapshot laedt)
+    if (this.viewport && typeof this.viewport.syncPhase7Graphics === "function") this.viewport.syncPhase7Graphics(this.sim);
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1675,6 +1755,7 @@ export class StudioUI {
       this._chartCard("nUnrest", this.t("unrestLabel"), legendFor("unrest")) +
       this._activeNationPanelHtml() +
       (this.phase6Politics ? this.phase6Politics.nationsPoliticsHtml() : "") +
+      (this.phase7World ? this.phase7World.nationsHtml() : "") +
       (this.phase4 ? this.phase4.nationsInspectorHtml() : "") +
       this._p5NationsHtml();
     this.phase4?.bindTradeInspector(host);
@@ -1682,6 +1763,7 @@ export class StudioUI {
     this._drawCharts(host);
     this._bindActiveNationPanel(host);
     this.phase6Politics?.bindNationsPolitics(host);
+    this.phase7World?.bindNations(host);
   }
 
   renderEconomyTab() {
@@ -2086,11 +2168,13 @@ export class StudioUI {
         : '<div class="empty-note sm">' + this.t("worldNoUnits") + '</div>') +
       '<div class="sec-head">' + this.t("chronicleHeader") + '</div>' +
       '<div class="mode-pills chron-filters" id="chronicleFilters">' + cbtn("all", "chronicleFilterAll") + cbtn("world", "chronicleFilterWorld") + cbtn("system", "chronicleFilterSystem") + '</div>' +
-      '<div class="chron-entries" id="worldChronicle">' + (chronRows || '<div class="empty-note sm">' + this.t("chronicleNone") + '</div>') + '</div>';
+      '<div class="chron-entries" id="worldChronicle">' + (chronRows || '<div class="empty-note sm">' + this.t("chronicleNone") + '</div>') + '</div>' +
+      (this.phase7World ? this.phase7World.climateHtml() : "");
 
     host.querySelectorAll("[data-chron-filter]").forEach((b) => {
       b.addEventListener("click", () => { this.chronicleFilter = b.dataset.chronFilter; this.renderWorldTab(); });
     });
+    this.phase7World?.bindClimate(host);
   }
 
   // ================================================================ Chunk 67: Phase-2 (Provinz-Details, Gesetze, Forschung, Diplomatie, Güterbilanz)
@@ -2617,6 +2701,14 @@ export class StudioUI {
     if (this._isEditableTarget(e.target) || mod || e.altKey) return;
     if (k === "?") { e.preventDefault(); e.stopPropagation(); this.openShortcuts(); }
     else if (k === "/") { e.preventDefault(); e.stopPropagation(); this.openQuickSearch(); }
+    else if (k === "o" || k === "O") {
+      // Chunk 97: Praesentations-Orbit umschalten (Taste O)
+      if (this.viewport && typeof this.viewport.toggleAutoOrbit === "function") {
+        e.preventDefault();
+        this.viewport.toggleAutoOrbit();
+        this._syncGraphicsControls();
+      }
+    }
   }
 
   // ---------------------------------------------------------------- Schnellsuche
