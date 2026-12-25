@@ -1,4 +1,4 @@
-// uiv2_lab.js — Chunk 80/98: Inselkronik Studio v7.0 UI-v2/UI-v3 & Deterministisches A/B-Politik-Batch-Labor
+// uiv2_lab.js — Chunk 80/98: Inselkronik Studio v8.0 UI-v2/UI-v3 & Deterministisches A/B-Politik-Batch-Labor
 // Module:
 //   1) Benutzer-Workspace-Presets (localStorage: speichern, anwenden, umbenennen, löschen)
 //   2) UI-Dichte (compact / normal / spacious) & Schriftgrösse (90 / 100 / 110 / 115 %)
@@ -58,6 +58,16 @@ const LS_KPIS = "inselkronik-studio-uiv2-kpis";
 const LS_PRESETS = "inselkronik-studio-uiv2-presets";
 const LS_PANEL_ORDER = "inselkronik-studio-uiv3-panel-order";
 const LS_THEME = "inselkronik-studio-uiv3-theme";
+const LS_WORKSTATION = "inselkronik-studio-uiv4-workstation-preset";
+
+// Chunk 102 (UI-v4): Workstation-Layout-Presets
+export const WORKSTATION_PRESETS = {
+  economist: { leftWidth: 240, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "economy", minimapCollapsed: null, kpiVisible: true },
+  geographer: { leftWidth: 300, rightWidth: 320, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "province", minimapCollapsed: false, kpiVisible: true },
+  cinema: { leftWidth: 300, rightWidth: 300, leftCollapsed: true, rightCollapsed: true, bottomCollapsed: true, timelineOpen: false, inspectorTab: null, minimapCollapsed: null, kpiVisible: false },
+  full: { leftWidth: 300, rightWidth: 340, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: null, minimapCollapsed: false, kpiVisible: true },
+};
+export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
 const lsGet = (k, d = null) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
@@ -131,6 +141,7 @@ export class UiV2Lab {
     this.configOpen = false;
     this.renamingPresetId = null;
     this.workspaceStatus = null;
+    this.workstationPreset = this._loadWorkstationPreset();
 
     this.ab = {
       horizon: 40,
@@ -240,6 +251,11 @@ export class UiV2Lab {
 
   _saveTheme() {
     lsSet(LS_THEME, JSON.stringify(this.theme));
+  }
+
+  _loadWorkstationPreset() {
+    const v = lsGet(LS_WORKSTATION, null);
+    return WORKSTATION_PRESET_IDS.includes(v) ? v : null;
   }
 
   // ------------------------------------------------------------------ Formatting
@@ -358,9 +374,71 @@ export class UiV2Lab {
       });
     }
 
+    // 5. UI-v4: Workstation-Layout-Preset Schnellwahl in der Topbar
+    this._mountWorkstationSelect();
+
     this.renderStaticText();
     this.renderTopKpiBar();
     this.renderLabTab();
+    if (this.workstationPreset) this.applyWorkstationPreset(this.workstationPreset, { persist: false, silent: true });
+  }
+
+  // ------------------------------------------------------------------ UI-v4: Workstation-Layout-Presets
+  _mountWorkstationSelect() {
+    const rightTools = document.querySelector(".topbar .right-tools");
+    if (!rightTools || document.getElementById("workstationPresetSelect")) return;
+    const sel = document.createElement("select");
+    sel.id = "workstationPresetSelect";
+    sel.className = "tb-select layout-select workstation-select";
+    sel.innerHTML = '<option value="" data-uiv4-ws="uiv4WsNone"></option>' +
+      WORKSTATION_PRESET_IDS.map((id) => '<option value="' + id + '" data-uiv4-ws="uiv4Ws_' + id + '"></option>').join("");
+    const anchor = document.getElementById("layoutPresetSelect");
+    if (anchor && anchor.parentElement === rightTools) anchor.insertAdjacentElement("afterend", sel);
+    else rightTools.appendChild(sel);
+    sel.addEventListener("change", () => {
+      if (sel.value) this.applyWorkstationPreset(sel.value);
+      else { this.workstationPreset = null; lsSet(LS_WORKSTATION, ""); this._syncWorkstationControls(); }
+    });
+  }
+
+  _syncWorkstationControls() {
+    const id = this.workstationPreset || "";
+    const sel = document.getElementById("workstationPresetSelect");
+    if (sel) { sel.value = id; sel.dataset.preset = id || "none"; }
+    document.querySelectorAll("[data-uiv4-preset]").forEach((b) => {
+      const on = b.dataset.uiv4Preset === id;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    document.documentElement.dataset.workstation = id || "none";
+  }
+
+  getWorkstationPreset() { return this.workstationPreset; }
+
+  applyWorkstationPreset(id, opts = {}) {
+    const p = WORKSTATION_PRESETS[id];
+    if (!p) return false;
+    const ui = this.ui;
+    ui.layout = {
+      ...ui.layout,
+      leftWidth: p.leftWidth, rightWidth: p.rightWidth,
+      leftCollapsed: p.leftCollapsed, rightCollapsed: p.rightCollapsed, bottomCollapsed: p.bottomCollapsed,
+      layoutPreset: "custom",
+    };
+    ui._saveLayout?.();
+    ui.applyLayout?.();
+    if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
+    if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
+    if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
+    const kpi = document.getElementById("topKpiBar");
+    if (kpi) kpi.hidden = !p.kpiVisible;
+    this.workstationPreset = id;
+    if (opts.persist !== false) lsSet(LS_WORKSTATION, id);
+    this._syncWorkstationControls();
+    ui.viewport?.resize?.();
+    if (!opts.silent) ui.showToast?.(this.t("uiv4WsApplied").replace("{name}", this.t("uiv4Ws_" + id)));
+    if (this.configOpen && !opts.silent) this.renderConfigModal();
+    return true;
   }
 
   // ------------------------------------------------------------------ Appearance
@@ -512,7 +590,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "7.0",
+      version: "8.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -529,6 +607,7 @@ export class UiV2Lab {
         bottomCollapsed: Boolean(this.ui.layout.bottomCollapsed),
         layoutPreset: this.ui.layout.layoutPreset || "custom",
       },
+      workstationPreset: this.workstationPreset || null,
     };
   }
 
@@ -538,7 +617,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v7.0.json";
+    a.download = "inselkronik-workspace-v8.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -628,6 +707,16 @@ export class UiV2Lab {
       this.ui.applyLayout?.();
     }
 
+    // UI-v4: Workstation-Layout-Preset
+    const wsIn = data.workstationPreset !== undefined ? data.workstationPreset : data.layout?.workstationPreset;
+    if (WORKSTATION_PRESET_IDS.includes(wsIn)) {
+      this.applyWorkstationPreset(wsIn, { silent: true });
+    } else if (wsIn === null) {
+      this.workstationPreset = null;
+      lsSet(LS_WORKSTATION, "");
+      this._syncWorkstationControls();
+    }
+
     this.workspaceStatus = { key: "uiv3StatusImported", kind: "ok" };
     if (this.configOpen) this.renderConfigModal();
     this.ui.showToast?.(this.t("uiv3StatusImported"));
@@ -648,6 +737,11 @@ export class UiV2Lab {
     this.applyPanelOrder();
     this.renderTopKpiBar();
     this.ui.applyLayoutPreset?.("classic");
+    this.workstationPreset = null;
+    lsSet(LS_WORKSTATION, "");
+    const kpiBar = document.getElementById("topKpiBar");
+    if (kpiBar) kpiBar.hidden = false;
+    this._syncWorkstationControls();
     this.workspaceStatus = { key: "uiv3StatusReset", kind: "ok" };
     if (this.configOpen) this.renderConfigModal();
     this.ui.showToast?.(this.t("uiv3StatusReset"));
@@ -992,6 +1086,19 @@ export class UiV2Lab {
           '<code id="uiv3CustomAccentHex">' + esc(this.getEffectiveAccentHex().toUpperCase()) + '</code>' +
         '</label>' +
       '</section>' +
+      // Spalte 7 (UI-v4): Workstation-Layout-Presets
+      '<section class="uiv2-card" id="uiv4WorkstationSection">' +
+        '<h3 class="uiv2-card-title">' + esc(this.t("uiv4WsTitle")) + '</h3>' +
+        '<p class="uiv2-card-hint">' + esc(this.t("uiv4WsHint")) + '</p>' +
+        '<div class="uiv4-ws-grid" id="uiv4WorkstationPresets">' +
+          WORKSTATION_PRESET_IDS.map((id) =>
+            '<button type="button" class="btn sm uiv4-ws-btn' + (this.workstationPreset === id ? " active" : "") + '" data-uiv4-preset="' + id + '" aria-pressed="' + (this.workstationPreset === id) + '">' +
+              '<span class="uiv4-ws-name">' + esc(this.t("uiv4Ws_" + id)) + '</span>' +
+              '<span class="uiv4-ws-desc">' + esc(this.t("uiv4WsDesc_" + id)) + '</span>' +
+            '</button>'
+          ).join("") +
+        '</div>' +
+      '</section>' +
       // Spalte 6 (UI-v3): Workspace JSON Import / Export & Reset
       '<section class="uiv2-card" id="uiv3WorkspaceIoSection">' +
         '<h3 class="uiv2-card-title">' + esc(this.t("uiv3WorkspaceIoTitle")) + '</h3>' +
@@ -1069,6 +1176,8 @@ export class UiV2Lab {
     const colorInp = host.querySelector("#uiv3CustomAccentInput");
     colorInp?.addEventListener("input", () => this.setCustomAccent(colorInp.value));
     colorInp?.addEventListener("change", () => this.setCustomAccent(colorInp.value));
+
+    host.querySelectorAll("[data-uiv4-preset]").forEach((b) => b.addEventListener("click", () => this.applyWorkstationPreset(b.dataset.uiv4Preset)));
 
     // UI-v3: Workspace JSON Export / Import / Reset
     host.querySelector("#uiv3ExportWorkspaceBtn")?.addEventListener("click", () => this.downloadWorkspaceConfig());
@@ -1350,6 +1459,10 @@ export class UiV2Lab {
     if (cfgBtn) cfgBtn.title = this.t("uiv2ConfigBtnTip");
     const bar = document.getElementById("topKpiBar");
     if (bar) bar.setAttribute("aria-label", this.t("uiv2KpiTitle"));
+    document.querySelectorAll("[data-uiv4-ws]").forEach((o) => { o.textContent = this.t(o.dataset.uiv4Ws); });
+    const wsSel = document.getElementById("workstationPresetSelect");
+    if (wsSel) { wsSel.title = this.t("uiv4WsTitle"); wsSel.setAttribute("aria-label", this.t("uiv4WsTitle")); }
+    this._syncWorkstationControls();
     this.renderTopKpiBar();
     if (this.configOpen) this.renderConfigModal();
     if (this.ui.activeInspectorTab === "lab") this.renderLabTab();

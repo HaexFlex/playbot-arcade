@@ -2,13 +2,19 @@
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
 // (setEpoch) und 4 Ereignis-Signale (monument_complete, trade_treaty, embargo, fiscal_crisis; playEvent).
+// Phase 8 ergaenzt Infrastruktur- und Stadt-Klangschichten (setInfrastructureActivity: Eisenbahn-Puls,
+// Stadt-Atmosphaere, Industrie-Unterton), zoom-abhaengige Klangtiefe (setCameraZoom) und 3 Ereignis-Signale
+// (rail_complete, supply_bottleneck, labor_crisis). Ohne Phase-8-Aufrufe klingt das Modul wie Phase 7.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
 const SFX_TYPES_P3 = ["click", "selectProvince", "lawEnacted", "diplomacy", "warDeclared", "peaceTreaty", "districtBuilt", "crisisAlert"];
 const SFX_TYPES_P5 = ["blockadeImposed", "blockadeLifted", "famineAlert", "epochAdvance", "bookmarkSaved"];
 const SFX_TYPES_P7 = ["monument_complete", "trade_treaty", "embargo", "fiscal_crisis"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7);
+const SFX_TYPES_P8 = ["rail_complete", "supply_bottleneck", "labor_crisis"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8);
+const INFRA_KEYS = ["railRatio", "cityDensity", "industrialUtilization"];
+const RAIL_THRESHOLD = 0.15;
 const WEATHER_TYPES = ["none", "drought", "storm_surge", "cold_snap", "bumper_harvest"];
 const EPOCH_NAMES = ["antike", "mittelalter", "industrie", "moderne"];
 const WEATHER_ALIASES = { none: "none", clear: "none", off: "none", "": "none", drought: "drought", duerre: "drought",
@@ -90,7 +96,42 @@ export class StudioAudio {
     this._weather = "none";
     this._weatherIntensity = 0;
     this._epoch = null; // null = nicht gesetzt -> Epochen-Faerbung aus avgTech abgeleitet
+    // Phase 8
+    this._infra = { railRatio: 0, cityDensity: 0, industrialUtilization: 0 };
+    this._camZoom = null; // null = nicht gesetzt -> Klangtiefe folgt updateFromSim({ zoom })
   }
+
+  // ---------- Phase 8: Infrastruktur, Stadt, Kamera-Zoom ----------
+  // setInfrastructureActivity({ railRatio, cityDensity, industrialUtilization }): alle optional, 0..1 geklemmt;
+  // fehlend, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setInfrastructureActivity(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._infra };
+      for (const k of INFRA_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) next[k] = clamp(v, 0, 1);
+      }
+      this._infra = next;
+      this._applySoon();
+    }
+    return this.getInfrastructureActivity();
+  }
+
+  getInfrastructureActivity() { return { ...this._infra }; }
+
+  // setCameraZoom(normZoom): 0.0 = nah an Stadt/Provinz, 1.0 = weite Insel-Uebersicht, geklemmt.
+  // Ungueltige Werte werden ignoriert. Gibt den wirksamen Wert zurueck.
+  setCameraZoom(normZoom) {
+    if (!this._disposed && typeof normZoom === "number" && Number.isFinite(normZoom)) {
+      this._camZoom = clamp(normZoom, 0, 1);
+      this._applySoon();
+    }
+    return this.getCameraZoom();
+  }
+
+  // Wirksamer Kamera-Zoom 0..1 (0 nah, 1 weit): explizit gesetzt, sonst aus updateFromSim({ zoom }) abgeleitet
+  // (dort gilt die Studio-Konvention 1.2 weit .. 12 nah bzw. 0..1 mit 0 = weit).
+  getCameraZoom() { return this._camZoom === null ? this._sim.far : this._camZoom; }
 
   // ---------- Steuerung ----------
   isMuted() { return this._muted; }
@@ -160,6 +201,9 @@ export class StudioAudio {
       weather: this._weather,
       weatherIntensity: this._weatherIntensity,
       epoch: this._epoch,
+      infrastructure: { ...this._infra },
+      cameraZoom: this.getCameraZoom(),
+      cameraZoomExplicit: this._camZoom !== null,
     };
   }
 
@@ -540,9 +584,71 @@ export class StudioAudio {
     }
     lfo(0.04, 250, ep3F.frequency);
 
+    // ---- Phase 8 ----
+    // Zoom-Busse: ohne setCameraZoom beide 1 (Phase-7-Klang unveraendert). Mit setCameraZoom:
+    // nah = lokale Details klarer, Wind/Meer/Epoche etwas leiser; weit = umgekehrt.
+    const farBus = mk(ctx.createGain()); farBus.gain.value = 1; farBus.connect(ambBus);   // Ozean, Wind, Epochen-Flaeche
+    const nearBus = mk(ctx.createGain()); nearBus.gain.value = 1; nearBus.connect(ambBus); // Infrastruktur/Stadt
+    ocean.g.disconnect(); ocean.g.connect(farBus);
+    wind.g.disconnect(); wind.g.connect(farBus);
+    epochBus.disconnect(); epochBus.connect(farBus);
+    const nBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(nearBus); return g; };
+    const nNoise = (dst, type, freq, q, lvl) => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const f = mk(ctx.createBiquadFilter()); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = mk(ctx.createGain()); g.gain.value = lvl;
+      src.connect(f); f.connect(g); g.connect(dst);
+      try { src.start(0); } catch (e) {} sources.push(src);
+      return f;
+    };
+    const nOsc = (dst, freq, type, lvl, det) => {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = det || 0;
+      const g = mk(ctx.createGain()); g.gain.value = lvl;
+      o.connect(g); g.connect(dst);
+      try { o.start(0); } catch (e) {} sources.push(o);
+      return o;
+    };
+    // Eisenbahn-Puls: tiefpassgefiltertes Gleis-Murmeln (tiefes Rauschen + dumpfer Ton) und leiser Dampf-Hauch,
+    // rhythmisch mit ~1.4 Hz (Radschlag-Paare) moduliert
+    const railG = nBranch();
+    const railF = mk(ctx.createBiquadFilter()); railF.type = "lowpass"; railF.frequency.value = 260; railF.Q.value = 0.7;
+    railF.connect(railG);
+    nNoise(railF, "lowpass", 180, 0.8, 0.9);
+    nOsc(railF, 55.0, "triangle", 0.35, 0);
+    nNoise(railG, "bandpass", 2400, 1.0, 0.05); // Dampf-Hauch, sehr leise
+    const railPulse = ctx.createOscillator(); railPulse.type = "sine"; railPulse.frequency.value = 1.4;
+    const railPulseG = mk(ctx.createGain()); railPulseG.gain.value = 0;
+    railPulse.connect(railPulseG); railPulseG.connect(railG.gain);
+    const railPulse2 = ctx.createOscillator(); railPulse2.type = "sine"; railPulse2.frequency.value = 2.8;
+    const railPulse2G = mk(ctx.createGain()); railPulse2G.gain.value = 0;
+    railPulse2.connect(railPulse2G); railPulse2G.connect(railG.gain);
+    for (const o of [railPulse, railPulse2]) { try { o.start(0); } catch (e) {} sources.push(o); }
+    // Stadt-Atmosphaere: warmes, bandgefiltertes Markt-/Alltags-Rauschen, langsam atmend
+    const cityG = nBranch();
+    const cityF = nNoise(cityG, "bandpass", 750, 0.7, 1.0);
+    nNoise(cityG, "bandpass", 1600, 1.2, 0.25);
+    lfo(0.07, 160, cityF.frequency);
+    const citySwell = ctx.createOscillator(); citySwell.type = "sine"; citySwell.frequency.value = 0.11;
+    const citySwellG = mk(ctx.createGain()); citySwellG.gain.value = 0;
+    citySwell.connect(citySwellG); citySwellG.connect(cityG.gain);
+    try { citySwell.start(0); } catch (e) {} sources.push(citySwell);
+    // Industrie-Unterton: weiches Werkstatt-/Maschinen-Brummen (A1/A2/E2, tiefpassgefiltert), langsamer Maschinentakt
+    const indG = nBranch();
+    const indF = mk(ctx.createBiquadFilter()); indF.type = "lowpass"; indF.frequency.value = 240; indF.Q.value = 0.8;
+    indF.connect(indG);
+    nOsc(indF, 55.0, "triangle", 0.5, 0);
+    nOsc(indF, 110.0, "sawtooth", 0.18, 6);
+    nOsc(indF, 82.41, "sine", 0.25, -4);
+    nNoise(indF, "bandpass", 320, 1.5, 0.3);
+    const indPulse = ctx.createOscillator(); indPulse.type = "sine"; indPulse.frequency.value = 0.9;
+    const indPulseG = mk(ctx.createGain()); indPulseG.gain.value = 0;
+    indPulse.connect(indPulseG); indPulseG.connect(indG.gain);
+    try { indPulse.start(0); } catch (e) {} sources.push(indPulse);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
-      seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG };
+      seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG,
+      farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG };
     this._applyAmbience(true);
   }
 
@@ -595,6 +701,12 @@ export class StudioAudio {
       if (e !== null) this._epoch = e;
     }
     this._sim = next;
+    // Phase 8 (optional): railRatio / cityDensity / industrialUtilization und cameraZoom (0 nah .. 1 weit)
+    for (const k of INFRA_KEYS) {
+      const v = s[k];
+      if (typeof v === "number" && Number.isFinite(v)) this._infra = { ...this._infra, [k]: clamp(v, 0, 1) };
+    }
+    if (typeof s.cameraZoom === "number" && Number.isFinite(s.cameraZoom)) this._camZoom = clamp(s.cameraZoom, 0, 1);
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
     const now = this.ctx.currentTime;
@@ -684,6 +796,27 @@ export class StudioAudio {
     const epochLvl = [0.022, 0.03, 0.02, 0.03];
     for (let i = 0; i < 4; i++) set(n.epochG[i].gain, epochLvl[i] * w4[i], initial ? 0.01 : 1.6);
     set(n.ep2PulseG.gain, 0.012 * w4[2], initial ? 0.01 : 1.6);
+
+    // ---- Phase 8 ----
+    const tc8 = initial ? 0.01 : 1.0;
+    const cam = this.getCameraZoom(); // 0 nah .. 1 weit
+    const explicit = this._camZoom !== null;
+    set(n.farBus.gain, explicit ? 0.8 + 0.2 * cam : 1, tc8);
+    set(n.nearBus.gain, explicit ? 1.2 - 0.7 * cam : 1.2 - 0.2 * cam, tc8);
+    const inf = this._infra;
+    const railAmt = inf.railRatio > RAIL_THRESHOLD ? (inf.railRatio - RAIL_THRESHOLD) / (1 - RAIL_THRESHOLD) : 0;
+    const railLvl = 0.05 * Math.pow(railAmt, 0.8);
+    set(n.railG.gain, railLvl, tc8);
+    set(n.railPulseG.gain, railLvl * 0.55, tc8);
+    set(n.railPulse2G.gain, railLvl * 0.2, tc8);
+    const cityLvl = 0.045 * Math.pow(inf.cityDensity, 1.5);
+    set(n.cityG.gain, cityLvl, tc8);
+    set(n.citySwellG.gain, cityLvl * 0.3, tc8);
+    // Industrie gewichtet auf Industrie- und Moderne-Epoche (2..3)
+    const indW = clamp(0.1 * w4[1] + w4[2] + w4[3], 0, 1); // Mittelalter nur ganz leicht, Antike kaum
+    const indLvl = 0.045 * inf.industrialUtilization * (0.12 + 0.88 * indW);
+    set(n.indG.gain, indLvl, tc8);
+    set(n.indPulseG.gain, indLvl * 0.35, tc8);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1002,6 +1135,35 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 8 ----
+  _sfx_rail_complete(t, done) {
+    // kurzes, helles metallisch-warmes Aufwaerts-Intervall (Quinte A4 -> E5) mit leisem metallischem Schimmer
+    this._finish([
+      this._tone(t, { f: 440.0, dur: 0.35, peak: 0.08, attack: 0.008, type: "triangle", lp: 2600 }),
+      this._tone(t + 0.14, { f: 659.25, dur: 0.7, peak: 0.08, attack: 0.008, type: "triangle", lp: 3000 }),
+      this._tone(t + 0.14, { f: 659.25 * 2.76, dur: 0.3, peak: 0.012, attack: 0.003 }),
+      this._tone(t, { f: 880.0, dur: 0.25, peak: 0.02, attack: 0.004 }),
+      this._noiseHit(t, { f: 3200, q: 2.5, dur: 0.06, peak: 0.05 }),
+    ], done);
+  }
+  _sfx_supply_bottleneck(t, done) {
+    // kurzer, trockener gedaempfter Doppelimpuls
+    this._finish([
+      this._tone(t, { f: 196.0, f2: 150.0, dur: 0.12, peak: 0.13, attack: 0.004, glide: 0.08, type: "triangle", lp: 520 }),
+      this._noiseHit(t, { f: 420, q: 1.0, dur: 0.07, peak: 0.07, type: "lowpass" }),
+      this._tone(t + 0.17, { f: 185.0, f2: 140.0, dur: 0.14, peak: 0.11, attack: 0.004, glide: 0.08, type: "triangle", lp: 480 }),
+      this._noiseHit(t + 0.17, { f: 380, q: 1.0, dur: 0.07, peak: 0.06, type: "lowpass" }),
+    ], done);
+  }
+  _sfx_labor_crisis(t, done) {
+    // ruhiger, tiefer Moll-Hinweis: D3 mit kleiner Terz F3, weich anschwellend, dann A2
+    this._finish([
+      this._tone(t, { f: 146.83, dur: 1.1, peak: 0.09, attack: 0.12, type: "triangle", lp: 700 }),
+      this._tone(t + 0.1, { f: 174.61, dur: 1.0, peak: 0.07, attack: 0.14, type: "triangle", lp: 700 }),
+      this._tone(t + 0.55, { f: 110.0, dur: 1.2, peak: 0.08, attack: 0.18, type: "sine" }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1014,8 +1176,9 @@ StudioAudio.SFX_TYPES = SFX_TYPES.slice();
 StudioAudio.SFX_TYPES_P3 = SFX_TYPES_P3.slice();
 StudioAudio.SFX_TYPES_P5 = SFX_TYPES_P5.slice();
 StudioAudio.SFX_TYPES_P7 = SFX_TYPES_P7.slice();
+StudioAudio.SFX_TYPES_P8 = SFX_TYPES_P8.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

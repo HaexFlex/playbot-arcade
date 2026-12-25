@@ -505,6 +505,12 @@ export class ViewportAdapter {
     this._autoOrbit = false;
     this._autoOrbitSpeed = null;
     this._phase7SyncCount = 0;
+
+    // Chunk 101: Phase-8 Grafik (3D-Infrastruktur, Stadtstufen, Analyse-Overlays, Fokus-Kamera)
+    this._phase8Sim = null;
+    this._phase8SyncCount = 0;
+    this._phase8InfraVisible = true;
+    this._phase8Overlay = { infrastructure: [], unemployment: [], supply_bottleneck: [] };
   }
 
   mount(canvas, callbacks = {}) {
@@ -700,6 +706,7 @@ export class ViewportAdapter {
       this._pushFrame(snap);
       // Chunk 97: nach jedem Snapshot (Laden, Takt, Szenario, Reset) Phase-7-Grafik aus der Simulation nachziehen
       if (this._phase7Sim) this.syncPhase7Graphics();
+      if (this._phase8Sim) this.syncPhase8Graphics();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -788,6 +795,8 @@ export class ViewportAdapter {
    * Liefert die fokussierte Provinz oder null.
    */
   focusProvince(provId, opts = {}) {
+    // Chunk 101: Zahl als zweites Argument = Phase-8-Fokusfahrt (kubisches Ease-in-out, Dauer in ms)
+    if (typeof opts === "number") return this.focusProvinceSmooth(provId, opts);
     const select = opts.select ?? true;
     const p = this.findProvince(provId);
     if (!p) return null;
@@ -1867,4 +1876,179 @@ export class ViewportAdapter {
     ctx.drawImage(this.offscreen, 0, 0);
     ctx.restore();
   }
+
+  // ------------------------------------------------------------------ Chunk 101: Kartenwerk Phase 8 (Infrastruktur, Stadtstufen, Overlays, Fokus-Kamera)
+  hasPhase8Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setInfrastructure === "function" && typeof e.setCityTiers === "function" && typeof e.getPhase8Stats === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot die Phase-8-Grafik automatisch. */
+  bindPhase8Sim(sim) {
+    this._phase8Sim = sim || null;
+    return this.syncPhase8Graphics();
+  }
+
+  _phase8OwnerOf(p) {
+    const o = Number(p?.owner);
+    return Number.isInteger(o) && o >= 0 && o !== 65535 ? o : -1;
+  }
+
+  /**
+   * Phase-8-Daten aus der Simulation an die Karte uebertragen:
+   * 3D-Netz (Kanten mit Stufe >= 1, Hubs = Provinzen mit Infrastruktur), Stadtstufen je Provinz,
+   * Overlay-Werte je Provinz (Infrastruktur 0..3, Arbeitslosigkeit der Besitzernation, Lieferengpass 1 - supply_efficiency).
+   */
+  syncPhase8Graphics(sim) {
+    if (sim) this._phase8Sim = sim;
+    const src = this._phase8Sim;
+    if (!src || typeof src.getInfrastructure !== "function") return this.getPhase8GraphicsState();
+    const snap = src.snapshot || this.snapshot;
+    const provs = Array.isArray(snap?.provinces) ? snap.provinces : [];
+    const nations = Array.isArray(snap?.nations) ? snap.nations : [];
+    const infra = src.getInfrastructure() || { provinces: [], edges: [] };
+    const chains = typeof src.getSupplyChains === "function" ? src.getSupplyChains() : [];
+    const demo = typeof src.getDemographics === "function" ? src.getDemographics() : { world: {}, nations: [] };
+    const summary = Array.isArray(src.metrics?.nations_summary) ? src.metrics.nations_summary : [];
+
+    const infraById = new Map();
+    for (const r of infra.provinces || []) infraById.set(Number(r.id), r);
+    const chainByNation = new Map();
+    for (const c of chains || []) chainByNation.set(Number(c.nation_id), c);
+    const demoByNation = new Map();
+    for (const d of demo.nations || []) demoByNation.set(Number(d.nation_id), d);
+    const epochByNation = new Map();
+    for (const n of summary) epochByNation.set(Number(n.id), Number(n.epoch));
+    const worldUnemp = Number(demo.world?.unemployment_rate) || 0;
+
+    const n = provs.length;
+    const ovInfra = new Array(n).fill(0);
+    const ovUnemp = new Array(n).fill(worldUnemp);
+    const ovBottle = new Array(n).fill(0);
+    const cities = [];
+    const hubs = [];
+    for (let i = 0; i < n; i++) {
+      const p = provs[i];
+      const pid = Number(p.id ?? i);
+      const row = infraById.get(pid) || null;
+      const owner = this._phase8OwnerOf(p);
+      const lvl = row ? Math.max(0, Math.min(3, Number(row.level) || 0)) : 0;
+      ovInfra[i] = lvl;
+      const dn = demoByNation.get(owner);
+      if (dn) ovUnemp[i] = Number(dn.unemployment_rate) || 0;
+      const ch = chainByNation.get(owner);
+      if (ch) {
+        const eff = Number(ch.supply_efficiency);
+        const util = Number(ch.industrial_utilization);
+        const base = Number.isFinite(eff) ? eff : (Number.isFinite(util) ? util : 1);
+        ovBottle[i] = Math.max(0, Math.min(1, 1 - base));
+      }
+      const tier = row ? Math.max(0, Math.min(3, Math.round(Number(row.city_tier) || 0))) : Math.max(0, Math.min(3, Number(p.cityLevel) || 0));
+      const nat = owner >= 0 ? nations.find((x) => Number(x.id) === owner) : null;
+      let ep = epochByNation.get(owner);
+      if (!Number.isInteger(ep) || ep < 0 || ep > 3) ep = this.getEpochIndex();
+      cities.push({
+        provinceId: pid,
+        tier,
+        epoch: ep,
+        industrialUtilization: ch ? Math.max(0, Math.min(1, Number(ch.industrial_utilization) || 0)) : 0,
+        nationColor: nat && Array.isArray(nat.color) ? nat.color.slice() : null,
+      });
+      if (lvl >= 1) hubs.push({ provinceId: pid, level: lvl });
+    }
+    const edges = (infra.edges || []).filter((e) => Number(e.level) >= 1).map((e) => ({ a: Number(e.a), b: Number(e.b), level: Number(e.level), traffic: Number(e.traffic) || 0 }));
+
+    this._phase8Overlay = { infrastructure: ovInfra, unemployment: ovUnemp, supply_bottleneck: ovBottle };
+    this.setInfrastructure(edges, hubs);
+    this.setCityTiers(cities);
+    const e = this.engine;
+    if (e && typeof e.updateFrame === "function") {
+      e.updateFrame({ infrastructure: ovInfra, unemployment: ovUnemp, supply_bottleneck: ovBottle });
+    }
+    this._phase8SyncCount++;
+    return this.getPhase8GraphicsState();
+  }
+
+  setInfrastructure(edges, hubs) {
+    this._phase8Edges = Array.isArray(edges) ? edges.map((x) => ({ ...x })) : [];
+    this._phase8Hubs = Array.isArray(hubs) ? hubs.map((x) => (x && typeof x === "object" ? { ...x } : x)) : [];
+    if (this.engine && typeof this.engine.setInfrastructure === "function") this.engine.setInfrastructure(edges, hubs);
+    return this.getInfrastructure();
+  }
+
+  getInfrastructure() {
+    if (this.engine && typeof this.engine.getInfrastructure === "function") return this.engine.getInfrastructure();
+    return { edges: (this._phase8Edges || []).slice(), hubs: (this._phase8Hubs || []).slice(), visible: this._phase8InfraVisible !== false };
+  }
+
+  setInfrastructureVisible(visible) {
+    this._phase8InfraVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setInfrastructureVisible === "function") this.engine.setInfrastructureVisible(this._phase8InfraVisible);
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this.getInfrastructureVisible();
+  }
+
+  getInfrastructureVisible() {
+    if (this.engine && typeof this.engine.getInfrastructureVisible === "function") return Boolean(this.engine.getInfrastructureVisible());
+    return this._phase8InfraVisible !== false;
+  }
+
+  setCityTiers(cities) {
+    this._phase8Cities = Array.isArray(cities) ? cities.map((x) => ({ ...x })) : [];
+    if (this.engine && typeof this.engine.setCityTiers === "function") this.engine.setCityTiers(cities);
+    return this.getCityTiers();
+  }
+
+  getCityTiers() {
+    if (this.engine && typeof this.engine.getCityTiers === "function") return this.engine.getCityTiers();
+    return (this._phase8Cities || []).slice();
+  }
+
+  getPhase8OverlayData() {
+    const o = this._phase8Overlay || { infrastructure: [], unemployment: [], supply_bottleneck: [] };
+    return { infrastructure: o.infrastructure.slice(), unemployment: o.unemployment.slice(), supply_bottleneck: o.supply_bottleneck.slice() };
+  }
+
+  /** Sanfte Phase-8-Kamerafahrt (kubisches Ease-in-out) auf eine Provinz; waehlt die Provinz aus. */
+  focusProvinceSmooth(provId, durationMs = 700) {
+    const p = this.findProvince(provId);
+    if (!p) return null;
+    const dur = Number.isFinite(Number(durationMs)) ? Math.max(0, Number(durationMs)) : 700;
+    this.cameraPreset = "focus";
+    this._userAdjustedCamera = true;
+    if (this.engine && typeof this.engine.focusProvince === "function") {
+      this.engine.focusProvince(p.id, dur);
+    } else if (!this.engine) {
+      this.cam = { x: Number(p.cx), y: Number(p.cy), zoom: Math.max(this.cam.zoom, 6.5) };
+    }
+    this.focusedProv = p.id;
+    this.selectedProv = p.id;
+    if (this.engine) this.engine.selectProvince(p.id, false);
+    this.callbacks.onSelectProvince?.(p.id);
+    if (!this.engine) this.render();
+    return p;
+  }
+
+  isFocusActive() {
+    if (this.engine && typeof this.engine.isFocusActive === "function") return Boolean(this.engine.isFocusActive());
+    return false;
+  }
+
+  getPhase8Stats() {
+    if (this.engine && typeof this.engine.getPhase8Stats === "function") return this.engine.getPhase8Stats();
+    return { edgeCount: (this._phase8Edges || []).length, hubCount: (this._phase8Hubs || []).length, vehicleCount: 0, infrastructureVisible: this._phase8InfraVisible !== false, cityTierCount: (this._phase8Cities || []).length, smokeParticleCount: 0, focusActive: false };
+  }
+
+  getPhase8GraphicsState() {
+    return {
+      phase8Graphics: this.hasPhase8Graphics(),
+      infrastructure: this.getInfrastructure(),
+      infrastructureVisible: this.getInfrastructureVisible(),
+      cityTiers: this.getCityTiers(),
+      overlays: this.getPhase8OverlayData(),
+      stats: this.getPhase8Stats(),
+      syncCount: this._phase8SyncCount,
+    };
+  }
+
 }

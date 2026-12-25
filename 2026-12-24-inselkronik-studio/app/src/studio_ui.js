@@ -9,6 +9,7 @@ import { Phase6Ledger } from "./phase6_ledger.js";
 import { Phase6ScenarioHub } from "./phase6_scenarios.js";
 import { Phase6Politics } from "./phase6_politics.js";
 import { Phase7World } from "./phase7_world.js";
+import { Phase8Economy } from "./phase8_economy.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -287,6 +288,7 @@ export class StudioUI {
     this.phase6Scenarios.mount();
     this.phase6Politics = new Phase6Politics(this);
     this.phase7World = new Phase7World(this);
+    this.phase8Economy = new Phase8Economy(this);
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -952,7 +954,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v7.0 Scenario",
+        description: "Inselkronik Studio v8.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1067,6 +1069,10 @@ export class StudioUI {
     document.documentElement.lang = this.lang;
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
+    });
+    // Chunk 101: Tooltips (Legende) der Phase-8-Karten-Layer
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.setAttribute("title", this.t(el.dataset.i18nTitle));
     });
     document.getElementById("paramSearch").placeholder = this.t("searchParams");
     document.querySelector(".restore-toggle")?.setAttribute("title", this.t("restoreProgress"));
@@ -1272,6 +1278,99 @@ export class StudioUI {
     this._p7Defaults = defaults;
   }
 
+  /**
+   * Chunk 102: Klangwerk Phase-8 — Infrastruktur-/Stadt-/Industrie-Klangschichten aus dem echten Phase-8-WASM-Zustand,
+   * Zoom-Klangtiefe und Ereignis-Signale (rail_complete, supply_bottleneck, labor_crisis) per Flankenerkennung
+   * mit Abklingzeit, damit kein Signal bei jedem Takt erneut ausgeloest wird.
+   */
+  syncPhase8Audio() {
+    const audio = this.audio;
+    const sim = this.sim;
+    if (!audio || !sim || typeof sim.getInfrastructure !== "function") return null;
+    const infra = sim.getInfrastructure();
+    const chains = typeof sim.getSupplyChains === "function" ? sim.getSupplyChains() : [];
+    const demo = typeof sim.getDemographics === "function" ? sim.getDemographics() : { nations: [] };
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    const tierById = new Map((infra.provinces || []).map((p) => [Number(p.id), Number(p.city_tier) || 0]));
+    let urbanPop = 0, totalPop = 0;
+    for (const p of sim.snapshot?.provinces || []) {
+      const pop = Math.max(0, Number(p.pop) || 0);
+      totalPop += pop;
+      const tier = tierById.has(Number(p.id)) ? tierById.get(Number(p.id)) : (p.hasCity ? 1 : 0);
+      if (tier >= 1) urbanPop += pop;
+    }
+    const activity = {
+      railRatio: clamp01(infra.rail_ratio),
+      cityDensity: totalPop > 0 ? clamp01(urbanPop / totalPop) : 0,
+      industrialUtilization: chains.length ? clamp01(chains.reduce((a, c) => a + (Number(c.industrial_utilization) || 0), 0) / chains.length) : 0,
+    };
+    if (typeof audio.setInfrastructureActivity === "function") audio.setInfrastructureActivity(activity);
+    this.phase8AudioActivity = activity;
+    this.syncPhase8CameraZoom();
+
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    const cooldownMs = 6000;
+    if (!this._p8AudioCooldown) this._p8AudioCooldown = {};
+    if (!this.phase8AudioEvents) this.phase8AudioEvents = [];
+    const fire = (kind) => {
+      const last = this._p8AudioCooldown[kind];
+      if (last !== undefined && now - last < cooldownMs) return false;
+      this._p8AudioCooldown[kind] = now;
+      if (typeof audio.playEvent === "function") audio.playEvent(kind);
+      this.phase8AudioEvents.push({ kind, tick: Number(sim.snapshot?.tick) || 0 });
+      if (this.phase8AudioEvents.length > 50) this.phase8AudioEvents.shift();
+      return true;
+    };
+
+    // Eisenbahn fertig: Provinz erreicht Stufe >= 2 oder Bahn-Trasse (Kante Stufe >= 2) kommt neu hinzu
+    const railDone = new Set((infra.provinces || []).filter((p) => Number(p.level) >= 2 && Number(p.progress) >= 0.999).map((p) => Number(p.id)));
+    const railEdges = (infra.edges || []).filter((e) => Number(e.level) >= 2).length;
+    if (this._p8RailDone) {
+      let fresh = railEdges > this._p8RailEdges;
+      for (const id of railDone) if (!this._p8RailDone.has(id)) fresh = true;
+      if (fresh) fire("rail_complete");
+    }
+    this._p8RailDone = railDone;
+    this._p8RailEdges = railEdges;
+
+    // Lieferengpass: Nation meldet neu ein Engpass-Gut oder faellt neu unter 65 % Liefereffizienz
+    const bn = new Set(chains.filter((c) => c.bottleneck_good && c.bottleneck_good !== "none").map((c) => Number(c.nation_id)));
+    const lowEff = new Set(chains.filter((c) => Number(c.supply_efficiency) < 0.65).map((c) => Number(c.nation_id)));
+    if (this._p8Bottlenecks) {
+      let fresh = false;
+      for (const id of bn) if (!this._p8Bottlenecks.has(id)) fresh = true;
+      for (const id of lowEff) if (!this._p8LowEff.has(id)) fresh = true;
+      if (fresh) fire("supply_bottleneck");
+    }
+    this._p8Bottlenecks = bn;
+    this._p8LowEff = lowEff;
+
+    // Arbeitsmarkt-Krise: Nation ueberschreitet neu 18 % Arbeitslosigkeit
+    const labor = new Set((demo.nations || []).filter((n) => Number(n.unemployment_rate) >= 0.18).map((n) => Number(n.nation_id)));
+    if (this._p8Labor) {
+      let fresh = false;
+      for (const id of labor) if (!this._p8Labor.has(id)) fresh = true;
+      if (fresh) fire("labor_crisis");
+    }
+    this._p8Labor = labor;
+    return activity;
+  }
+
+  /** Chunk 102: normierter Kamera-Zoom fuer Klangwerk (0 = nah, 1 = weit); nur bei Aenderung setzen. */
+  syncPhase8CameraZoom(force = false) {
+    const audio = this.audio;
+    if (!audio || typeof audio.setCameraZoom !== "function") return null;
+    const z = Number(this.viewport?.getCameraZoom?.() ?? 2.35);
+    const minZ = 1.2, maxZ = 12;
+    const near = Math.max(0, Math.min(1, ((Number.isFinite(z) ? z : 2.35) - minZ) / (maxZ - minZ)));
+    const normZoom = Math.round((1 - near) * 1000) / 1000;
+    if (!force && this._p8NormZoom !== undefined && Math.abs(this._p8NormZoom - normZoom) < 0.002) return normZoom;
+    this._p8NormZoom = normZoom;
+    audio.setCameraZoom(normZoom);
+    this.phase8CameraZoom = normZoom;
+    return normZoom;
+  }
+
   updateLiveViews() {
     const s = this.sim.snapshot;
     const m = this.sim.metrics;
@@ -1295,8 +1394,11 @@ export class StudioUI {
     this.renderComparePane();
     this.syncAudioFromSim();
     this.syncPhase7Audio();
+    this.syncPhase8Audio();
     // Chunk 97: Phase-7-Grafik (auch bei Monument-Auftrag, der keinen neuen Snapshot laedt)
     if (this.viewport && typeof this.viewport.syncPhase7Graphics === "function") this.viewport.syncPhase7Graphics(this.sim);
+    // Chunk 101: Phase-8-Grafik (auch nach Infrastruktur-Ausbau ohne neuen Snapshot)
+    if (this.viewport && typeof this.viewport.syncPhase8Graphics === "function") this.viewport.syncPhase8Graphics(this.sim);
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1807,8 +1909,10 @@ export class StudioUI {
       this._chartCard("eGini", this.t("kpiGini") + " & " + this.t("kpiUnrest"), [{ label: this.t("kpiGini"), color: "#ff7b7b" }, { label: this.t("kpiUnrest"), color: "#c9a0ff", dash: true }]) +
       this._marketsHtml(s) +
       (this.phase4 ? this.phase4.tradeInspectorHtml() : "") +
-      (this.phase6Politics ? this.phase6Politics.worldEcologyHtml() : "");
+      (this.phase6Politics ? this.phase6Politics.worldEcologyHtml() : "") +
+      (this.phase8Economy ? this.phase8Economy.economyHtml() : "");
     this.phase4?.bindTradeInspector(host);
+    this.phase8Economy?.bind(host);
     this._bindChartHover(host);
     this._drawCharts(host);
     this.phase6Politics?.bindWorldEcology(host);
@@ -3262,6 +3366,18 @@ export class StudioUI {
         }).join("") + '</tbody></table>';
     } else {
       gw.innerHTML = "";
+    }
+    // Chunk 102: Side-by-Side Provinz-Vergleich (Phase-8-Kennzahlen) im Vergleichsmodus
+    if (this.phase8Economy && typeof this.phase8Economy.compareHtml === "function") {
+      let mount = host.querySelector("#p8CompareMount");
+      if (!mount) {
+        mount = document.createElement("div");
+        mount.id = "p8CompareMount";
+        mount.className = "p8-cockpit p8cmp-mount";
+        host.appendChild(mount);
+      }
+      mount.innerHTML = this.phase8Economy.compareHtml("cmp_");
+      this.phase8Economy.bindCompare(mount);
     }
   }
 

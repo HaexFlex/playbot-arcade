@@ -441,6 +441,24 @@ void main() {
       // 10: Klima & Fruchtbarkeit (#A6611A -> #F5F5F5 -> #018571)
       vec3 heat = ramp3(vec3(0.651, 0.380, 0.102), vec3(0.961, 0.961, 0.961), vec3(0.004, 0.522, 0.443), met2.y);
       lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.80);
+    } else if (uOverlay == 11) {
+      // 11: Phase 8 Infrastruktur-Ausbaustufe (Pfad -> Strasse -> Bahn -> Hochleistungsnetz)
+      vec4 p8 = provRow(pid, 4);
+      float lv = p8.x * 3.0;
+      vec3 heat = lv < 0.5 ? vec3(0.36, 0.40, 0.30) : lv < 1.5 ? vec3(0.80, 0.64, 0.34) : lv < 2.5 ? vec3(0.36, 0.46, 0.70) : vec3(0.95, 0.86, 0.40);
+      lit = mix(lit * 0.4, heat * (0.52 + 0.52 * shade), 0.84);
+    } else if (uOverlay == 12) {
+      // 12: Phase 8 Arbeitslosigkeit
+      vec4 p8 = provRow(pid, 4);
+      vec3 heat = ramp3(vec3(0.20, 0.55, 0.62), vec3(0.95, 0.88, 0.62), vec3(0.72, 0.12, 0.42), p8.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.84);
+    } else if (uOverlay == 13) {
+      // 13: Phase 8 Lieferengpass
+      vec4 p8 = provRow(pid, 4);
+      vec3 heat = ramp3(vec3(0.18, 0.42, 0.30), vec3(0.92, 0.62, 0.20), vec3(0.80, 0.10, 0.12), p8.z);
+      float hatch = smoothstep(0.42, 0.58, fract((vWorld.x + vWorld.z) * 0.9)) * smoothstep(0.55, 0.9, p8.z) * 0.22;
+      heat = mix(heat, vec3(0.08, 0.05, 0.05), hatch);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.84);
     }
 
     // Phase 7: Wetter-Atmosphaere vor den Grenzen, damit Grenzen lesbar bleiben
@@ -812,6 +830,27 @@ void main() {
     alpha *= (1.0 - fy) * (1.0 - fy * 0.3);
     alpha *= clamp(arms * 1.15 * ripple + stern * 0.9 + body, 0.0, 1.0) * mix(0.6, 1.0, uPulseDetail);
     col = vec3(0.93, 0.97, 0.99);
+  } else if (uMode == 5) {
+    // Phase 8: Pflasterstrasse (warmes Stein-/Ockerband, Pflasterfugen)
+    float joint = smoothstep(0.86, 0.98, fract(vData.y * 1.6)) * 0.18;
+    col = uColor * (0.88 + 0.22 * vnoise(vWorld.xz * 5.0)) * (1.0 - joint);
+    col *= 1.0 - smoothstep(0.62, 1.0, s) * 0.45;
+    alpha = 1.0 - smoothstep(1.0 - aa - 0.25, 1.0, s);
+  } else if (uMode == 6) {
+    // Phase 8: Eisenbahn (dunkles Schotterbett, metallische Doppelspur)
+    float rail = (1.0 - smoothstep(0.07, 0.07 + aa, abs(s - 0.36))) + (1.0 - smoothstep(0.07, 0.07 + aa, abs(s + 0.36)));
+    float tie = smoothstep(0.55, 0.75, fract(vData.y * 2.2)) * (1.0 - smoothstep(0.62, 0.8, s)) * 0.35;
+    col = uColor * (0.85 + 0.3 * vnoise(vWorld.xz * 6.0)) + vec3(0.10) * tie;
+    col = mix(col, vec3(0.78, 0.80, 0.84), clamp(rail, 0.0, 1.0) * 0.92);
+    alpha = 1.0 - smoothstep(1.0 - aa - 0.2, 1.0, s);
+  } else if (uMode == 7) {
+    // Phase 8: Hochleistungsnetz (markante Haupttrasse, heller Mittelstreifen, dezenter Lichtlauf)
+    float core = 1.0 - smoothstep(0.10, 0.10 + aa, s);
+    float edge = smoothstep(0.74, 0.86, s);
+    float run = pow(0.5 + 0.5 * sin(vData.y * 0.9 - uTime * 3.0), 6.0);
+    col = uColor * (1.0 - edge * 0.35);
+    col = mix(col, vec3(0.98, 0.90, 0.55), core * (0.65 + 0.35 * run));
+    alpha = 1.0 - smoothstep(1.0 - aa - 0.15, 1.0, s);
   } else if (uMode == 4) {
     // Phase 2: Formationssockel unter Armee-Bannern (Fraktionsfarbe, heller Ring)
     float ring = smoothstep(0.62, 0.78, s) * (1.0 - smoothstep(0.86, 1.0, s));

@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v7.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v8.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -69,6 +69,8 @@ async function boot() {
   viewport.setLanguage(ui.lang);
   // Chunk 97: Kartenwerk Phase-7 — Jahreszeit, Wetter-Atmosphaere & 3D-Monumente aus der Simulation an die Karte
   viewport.bindPhase7Sim(sim);
+  // Chunk 101: Kartenwerk Phase 8 — 3D-Infrastruktur, Stadtstufen & Analyse-Overlays aus der Simulation
+  viewport.bindPhase8Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -113,10 +115,23 @@ async function boot() {
         syncPhase7Audio(ui, audio);
       }
     }
+    // Chunk 102: Zoom-abhaengige Klangtiefe (auch bei Kamerafahrten ohne Simulations-Takt)
+    ui.syncPhase8CameraZoom?.();
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
 
+  // Chunk 102: gemessene Unterkante des HUD-Stapels (Layer- + Epochen-Leiste) -> Werkzeug-Docks darunter platzieren
+  const topHud = document.getElementById("vpTopHud");
+  const vpWrap = document.querySelector(".viewport-wrap");
+  const syncTopHud = () => {
+    if (!topHud || !vpWrap) return;
+    const bottom = topHud.offsetTop + topHud.offsetHeight + 8;
+    vpWrap.style.setProperty("--vp-top-hud-bottom", Math.ceil(bottom) + "px");
+  };
+  syncTopHud();
+  if (topHud && typeof ResizeObserver === "function") new ResizeObserver(syncTopHud).observe(topHud);
+  window.addEventListener("resize", syncTopHud);
   window.addEventListener("resize", () => viewport.resize());
   window.addEventListener("keydown", (e) => {
     if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
@@ -133,7 +148,32 @@ async function boot() {
     }
   });
 
-  window.__studio = { schema, sim, viewport, ui, audio, getErrors: () => consoleErrors };
+  window.__studio = {
+    schema, sim, viewport, ui, audio, getErrors: () => consoleErrors,
+    // Chunk 101: Phase-8-Testhooks (Wirtschaft, Infrastruktur, Demografie, 3D-Grafik)
+    // Chunk 102: Klangwerk Phase-8 Testhooks
+    phase8Audio: {
+      sync: () => ui.syncPhase8Audio(),
+      syncZoom: () => ui.syncPhase8CameraZoom(true),
+      getActivity: () => (typeof audio.getInfrastructureActivity === "function" ? audio.getInfrastructureActivity() : null),
+      getCameraZoom: () => (typeof audio.getCameraZoom === "function" ? audio.getCameraZoom() : null),
+      getNormZoom: () => ui.phase8CameraZoom ?? null,
+      getEvents: () => [...(ui.phase8AudioEvents || [])],
+      playEvent: (kind) => audio.playEvent(kind),
+    },
+    phase8: {
+      buildInfrastructure: (pid, lvl) => { const r = sim.buildInfrastructure(pid, lvl); viewport.loadSnapshot(sim.snapshot); ui.updateLiveViews(); return r; },
+      setSectorPolicy: (nid, sid, sub, tar) => { const r = sim.setSectorPolicy(nid, sid, sub, tar); viewport.loadSnapshot(sim.snapshot); ui.updateLiveViews(); return r; },
+      getInfrastructure: () => sim.getInfrastructure(),
+      getSupplyChains: () => sim.getSupplyChains(),
+      getSectorPolicies: () => sim.getSectorPolicies(),
+      getDemographics: () => sim.getDemographics(),
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      focusProvince: (pid, ms = 700) => viewport.focusProvince(pid, Number(ms)),
+      getPhase8Stats: () => viewport.getPhase8Stats(),
+      getPhase8GraphicsState: () => viewport.getPhase8GraphicsState(),
+    },
+  };
 }
 
 boot().catch((err) => {

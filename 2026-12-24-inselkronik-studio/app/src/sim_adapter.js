@@ -1301,4 +1301,147 @@ export class SimAdapter {
     this.metrics.world_pop = s.worldPop;
     this.metrics.world_gdp = s.worldGdp;
   }
+
+  // ------------------------------------------------------------- Chunk 101: Phase 8 Infrastruktur, Sektorpolitik, Lieferketten & Demografie
+  hasPhase8() {
+    return this._hasPhase2Export("sim_build_infrastructure") && this._hasPhase2Export("sim_set_sector_policy");
+  }
+
+  /**
+   * Infrastruktur einer Provinz ausbauen (Phase-8-ABI sim_build_infrastructure).
+   * targetLevel: 1 = Pflasterstrasse (180), 2 = Eisenbahn (420, Epoche >= 3 oder Dampf/Eisenbahn), 3 = Hochleistungsnetz (780, Epoche >= 4).
+   * Rueckgabe: { ok, code, provinceId, targetLevel }
+   * code: 0 = OK (Snapshot & Metriken sofort neu gelesen), -1 = ungueltiges Handle/Export, -2 = ungueltige Provinz,
+   * -3 = ungueltige Stufe oder bereits erreicht/im Bau, -4 = Epoche/Technologie fehlt, -5 = Schatzkammer zu knapp.
+   */
+  buildInfrastructure(provinceId, targetLevel) {
+    const pid = Number(provinceId);
+    const lvl = Number(targetLevel);
+    const result = (code) => ({ ok: code === 0, code, provinceId: pid, targetLevel: lvl });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_infrastructure")) return result(-1);
+    const provCount = Array.isArray(this.snapshot?.provinces) ? this.snapshot.provinces.length : 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(lvl) || lvl < 0 || lvl > 255) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_build_infrastructure(this.handle, pid >>> 0, lvl >>> 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "infrastructure", provinceId: pid, targetLevel: lvl });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Sektorpolitik einer Nation setzen (Phase-8-ABI sim_set_sector_policy).
+   * sectorId: 0 = Landwirtschaft, 1 = Bergbau, 2 = Industrie, 3 = Dienstleistungen.
+   * subsidyBps wird von der Simulation auf -500..2500 geklemmt, tariffBps auf 0..4000.
+   * Rueckgabe: { ok, code, nationId, sectorId, subsidyBps, tariffBps }
+   * code: 0 = OK (Snapshot & Metriken sofort neu gelesen), -1 = ungueltiges Handle/Export, -2 = ungueltige Nation, -3 = ungueltiger Sektor.
+   */
+  setSectorPolicy(nationId, sectorId, subsidyBps, tariffBps) {
+    const nid = Number(nationId);
+    const sid = Number(sectorId);
+    const sub = Math.round(Number(subsidyBps));
+    const tar = Math.round(Number(tariffBps));
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, sectorId: sid, subsidyBps: sub, tariffBps: tar });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_sector_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(sid) || sid < 0 || sid > 3) return result(-3);
+    if (!Number.isFinite(sub) || !Number.isFinite(tar)) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_set_sector_policy(this.handle, nid >>> 0, sid >>> 0, sub | 0, tar | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "sector_policy", nationId: nid, sectorId: sid, subsidyBps: sub, tariffBps: tar });
+    }
+    return result(rc);
+  }
+
+  /** Infrastruktur-Netz aus metrics_json.infrastructure (Kopie). */
+  getInfrastructure() {
+    const inf = this.metrics?.infrastructure;
+    const num = (v, fb = 0) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : fb);
+    if (!inf || typeof inf !== "object") return { phase8: this.hasPhase8(), avg_level: 0, rail_ratio: 0, provinces: [], edges: [] };
+    return {
+      phase8: this.hasPhase8(),
+      avg_level: num(inf.avg_level),
+      rail_ratio: num(inf.rail_ratio),
+      provinces: Array.isArray(inf.provinces) ? inf.provinces.filter((p) => p && typeof p === "object").map((p) => ({
+        id: num(p.id), level: num(p.level), target: num(p.target), progress: num(p.progress, 1), city_tier: num(p.city_tier),
+      })) : [],
+      edges: Array.isArray(inf.edges) ? inf.edges.filter((e) => e && typeof e === "object").map((e) => ({
+        a: num(e.a), b: num(e.b), level: num(e.level), traffic: num(e.traffic),
+      })) : [],
+    };
+  }
+
+  /** Infrastruktur-Werte einer Provinz (province_detail_json, Fallback metrics.infrastructure.provinces). */
+  getProvinceInfrastructure(provinceId) {
+    const pid = Number(provinceId);
+    const detail = this.getProvinceDetail ? this.getProvinceDetail(pid) : null;
+    const row = this.getInfrastructure().provinces.find((p) => p.id === pid) || null;
+    const pick = (k, fb) => {
+      if (detail && detail[k] !== undefined && Number.isFinite(Number(detail[k]))) return Number(detail[k]);
+      if (row && Number.isFinite(Number(row[k === "infra_level" ? "level" : k === "infra_target" ? "target" : k === "infra_progress" ? "progress" : k]))) {
+        return Number(row[k === "infra_level" ? "level" : k === "infra_target" ? "target" : k === "infra_progress" ? "progress" : k]);
+      }
+      return fb;
+    };
+    const owner = detail && detail.owner !== undefined ? Number(detail.owner) : Number(this.snapshot?.provinces?.[pid]?.owner ?? -1);
+    return {
+      province_id: pid,
+      owner,
+      infra_level: pick("infra_level", 0),
+      infra_target: pick("infra_target", 0),
+      infra_progress: pick("infra_progress", 1),
+      city_tier: pick("city_tier", 0),
+    };
+  }
+
+  /** Lieferketten je Nation aus metrics_json.supply_chains (Kopie). */
+  getSupplyChains() {
+    const list = Array.isArray(this.metrics?.supply_chains) ? this.metrics.supply_chains : [];
+    return list.filter((x) => x && typeof x === "object").map((x) => ({
+      nation_id: Number(x.nation_id),
+      industrial_utilization: Number(x.industrial_utilization) || 0,
+      supply_efficiency: Number(x.supply_efficiency) || 0,
+      firm_profit_margin: Number.isFinite(Number(x.firm_profit_margin)) ? Number(x.firm_profit_margin) : 0,
+      bottleneck_good: String(x.bottleneck_good || "none"),
+      sector_shares: Array.isArray(x.sector_shares) ? [0, 1, 2, 3].map((i) => Number(x.sector_shares[i]) || 0) : [0, 0, 0, 0],
+    }));
+  }
+
+  /** Sektorpolitik je Nation aus metrics_json.sector_policies (Kopie). */
+  getSectorPolicies() {
+    const list = Array.isArray(this.metrics?.sector_policies) ? this.metrics.sector_policies : [];
+    return list.filter((x) => x && typeof x === "object").map((x) => ({
+      nation_id: Number(x.nation_id),
+      sectors: Array.isArray(x.sectors) ? x.sectors.filter((s) => s && typeof s === "object").map((s) => ({
+        sector_id: Number(s.sector_id),
+        subsidy_bps: Number(s.subsidy_bps) || 0,
+        tariff_bps: Number(s.tariff_bps) || 0,
+      })) : [],
+    }));
+  }
+
+  /** Demografie & Arbeitsmarkt aus metrics_json.demographics (Kopie). */
+  getDemographics() {
+    const d = this.metrics?.demographics;
+    const norm = (x) => ({
+      youth_share: Number(x?.youth_share) || 0,
+      working_share: Number(x?.working_share) || 0,
+      elderly_share: Number(x?.elderly_share) || 0,
+      unemployment_rate: Number(x?.unemployment_rate) || 0,
+      real_wage_index: Number(x?.real_wage_index) || 0,
+      labor_participation: Number(x?.labor_participation) || 0,
+    });
+    if (!d || typeof d !== "object") return { phase8: this.hasPhase8(), world: norm(null), nations: [] };
+    return {
+      phase8: this.hasPhase8(),
+      world: norm(d.world),
+      nations: Array.isArray(d.nations) ? d.nations.filter((x) => x && typeof x === "object").map((x) => ({ nation_id: Number(x.nation_id), ...norm(x) })) : [],
+    };
+  }
+
 }

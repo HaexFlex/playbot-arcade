@@ -66,6 +66,9 @@ export const OVERLAYS = [
   "military",
   "ideology",
   "fertility",
+  "infrastructure",
+  "unemployment",
+  "supply_bottleneck",
 ];
 
 export const EPOCHS = {
@@ -693,6 +696,7 @@ export class MapEngine {
     this.strat = {};
     this._p6 = null; this.p6Meshes = {}; this.p6Wakes = null; // Phase 6: nach Context-Restore neu anlegen
     this._p7 = null; this.p7Meshes = {}; this._p7Built = null; // Phase 7
+    this._p8 = null; this.p8Meshes = {}; this.p8Ribbons = {}; this._p8InfraBuilt = null; this._p8CityBuilt = null; // Phase 8
     gl.polygonOffset(-1, -1);
   }
 
@@ -812,8 +816,8 @@ export class MapEngine {
     // Provinzdaten 512x4 RGBA32F
     t = mk("provData");
     gl.bindTexture(gl.TEXTURE_2D, t);
-    this.provData = new Float32Array(PROV_TEX_W * 4 * 4);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PROV_TEX_W, 4, 0, gl.RGBA, gl.FLOAT, this.provData);
+    this.provData = new Float32Array(PROV_TEX_W * 5 * 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PROV_TEX_W, 5, 0, gl.RGBA, gl.FLOAT, this.provData);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
@@ -877,7 +881,13 @@ export class MapEngine {
 
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.tex.provData);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 4, gl.RGBA, gl.FLOAT, d);
+    // Phase 8: Zeile 4 = Infrastruktur, Arbeitslosigkeit, Lieferengpass, Reserve
+    const p8i = this._p8OverlayValues("infrastructure"), p8u = this._p8OverlayValues("unemployment"), p8s = this._p8OverlayValues("supply_bottleneck");
+    for (let p = 0; p < P; p++) {
+      const r4 = (PROV_TEX_W * 4 + p) * 4;
+      d[r4] = p8i[p]; d[r4 + 1] = p8u[p]; d[r4 + 2] = p8s[p]; d[r4 + 3] = 0;
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 5, gl.RGBA, gl.FLOAT, d);
   }
 
   heightAt(x, z) {
@@ -1372,6 +1382,23 @@ export class MapEngine {
     if (frame.showFrontlines !== undefined) this.setShowFrontlines(frame.showFrontlines);
     if (frame.migrationFlows !== undefined) this.setMigrationFlows(frame.migrationFlows);
     if (frame.showMigrationFlows !== undefined) this.setShowMigrationFlows(frame.showMigrationFlows);
+    // Phase 8
+    const f8 = frame;
+    const isNumList = (v) => ArrayBuffer.isView(v) || (Array.isArray(v) && (v.length === 0 || typeof v[0] === "number"));
+    const edges8 = f8.infrastructureEdges ?? f8.infrastructure_edges ?? (Array.isArray(f8.infrastructure) && !isNumList(f8.infrastructure) ? f8.infrastructure : undefined);
+    const hubs8 = f8.infrastructureHubs ?? f8.infrastructure_hubs ?? f8.hubs;
+    if (edges8 !== undefined || hubs8 !== undefined) this.setInfrastructure(edges8 !== undefined ? edges8 : this.infraEdges, hubs8 !== undefined ? hubs8 : this.infraHubs);
+    if (f8.infrastructureVisible !== undefined) this.setInfrastructureVisible(f8.infrastructureVisible);
+    if (f8.cityTiers !== undefined) this.setCityTiers(f8.cityTiers);
+    else if (f8.city_tiers !== undefined) this.setCityTiers(f8.city_tiers);
+    let ov8 = false;
+    const inf8 = isNumList(f8.infrastructure) ? f8.infrastructure : (f8.provinces && isNumList(f8.provinces.infrastructure) ? f8.provinces.infrastructure : undefined);
+    if (inf8 !== undefined) { this._p8SetOverlayData("infrastructure", inf8); ov8 = true; }
+    const un8 = f8.unemployment ?? (f8.provinces && f8.provinces.unemployment);
+    if (isNumList(un8)) { this._p8SetOverlayData("unemployment", un8); ov8 = true; }
+    const sb8 = f8.supply_bottleneck ?? f8.supplyBottleneck ?? (f8.provinces && (f8.provinces.supply_bottleneck ?? f8.provinces.supplyBottleneck));
+    if (isNumList(sb8)) { this._p8SetOverlayData("supply_bottleneck", sb8); ov8 = true; }
+    if (ov8 && this.world) this._updateProvData();
     return this;
   }
 
@@ -1749,6 +1776,8 @@ export class MapEngine {
 
   /** Sanfter Kamera-Fokus auf eine Provinz (kubisches Ease-out, Standard 350 ms; durationMs: 0 = sofort). */
   focusProvince(provinceId, opts = {}) {
+    // Phase 8: Zahl = Dauer in ms, weiche Ease-in-out-Fahrt auf Zielpunkt und Zoom (Standard 700 ms bei fehlendem Wert nur fuer Objekt-Aufrufe unveraendert)
+    if (typeof opts === "number") return this._focusProvinceP8(provinceId, opts);
     const p = this.world && this.world.provinces[provinceId];
     if (!p) return this;
     const city = (this.world.cities || []).find((c) => c.province === provinceId);
@@ -1879,6 +1908,7 @@ export class MapEngine {
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     c.addEventListener("pointerdown", (e) => {
       this._pauseAutoOrbit(); // Phase 7: manuelle Interaktion pausiert den Praesentations-Orbit
+      this._cancelFocus8(); // Phase 8
       if (e.button !== 0 && e.button !== 2) return;
       this._cancelFly();
       c.setPointerCapture(e.pointerId);
@@ -1939,6 +1969,7 @@ export class MapEngine {
     c.addEventListener("pointerleave", () => { if (this.brush.active && !this._brushStroke) this.brushHit = null; });
     c.addEventListener("wheel", (e) => {
       this._pauseAutoOrbit(); // Phase 7
+      this._cancelFocus8(); // Phase 8
       e.preventDefault();
       this._cancelFly();
       this.camera.zoom(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0024);
@@ -1983,8 +2014,10 @@ export class MapEngine {
     this._updateConvoys(); // Phase 6
 
     this._updateFly();
+    this._updateFocus8(); // Phase 8
     if (this._fly && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFly();
     if (this.keys && (this.keys.KeyQ || this.keys.KeyE)) this._pauseAutoOrbit();
+    if (this._focus8 && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFocus8();
     this._updateAutoOrbit(dt); // Phase 7
     this.camera.update(dt, this.keys, this.cssH);
     const groundY = Math.max(0, this.heightAt(this.camera.target.x, this.camera.target.z)) * 0.75;
@@ -2117,6 +2150,7 @@ export class MapEngine {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     drawRibbon(this.ribbons.roads, 0, this.epoch === "modern" ? [0.30, 0.30, 0.32] : [0.56, 0.45, 0.31], roadOpacity);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    { const r8 = this._drawInfrastructureP8(L); draws += r8.draws; tris += r8.tris; } // Phase 8
 
     // 3. Instanzen (Land)
     const ip = this.prog.inst;
@@ -2153,6 +2187,7 @@ export class MapEngine {
     this._p6Init();
     for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
     { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; } // Phase 7
+    { const r8 = this._drawPhase8Instances(ip, L, sunDir); draws += r8.draws; tris += r8.tris; inst += r8.inst; } // Phase 8
 
     // 3b. Armee-Formationssockel (Phase 2)
     if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
@@ -3549,7 +3584,7 @@ export class MapEngine {
 
   _updateAutoOrbit(dt) {
     if (!this.autoOrbitEnabled || this.autoOrbitPaused) return;
-    if (this.camera.anim || this._fly) return;
+    if (this.camera.anim || this._fly || this._focus8) return; // Phase 8: Orbit ruht waehrend der Fokus-Fahrt
     const step = dt * this.autoOrbitSpeed;
     this.camera.yaw += step;
     this.camera.goal.yaw += step;
@@ -3572,6 +3607,461 @@ export class MapEngine {
   }
 
 
+  // ================================================================ Phase 8 API
+  _p8Init() {
+    if (this._p8 && this._p8.gl === this.gl && this.p8Meshes && this.p8Meshes.cottage && this.gl.isVertexArray(this.p8Meshes.cottage.vao)) return;
+    const defs = {
+      cottage: meshP8Cottage(), block: meshP8Block(), tower: meshP8Tower(), hall: meshP8Hall(),
+      works: meshP8Works(), vehicle: meshP8Vehicle(), hub: meshP8Hub(), smoke: meshP8Smoke(),
+    };
+    this.p8Meshes = {};
+    for (const [k, d] of Object.entries(defs)) this.p8Meshes[k] = this._createInstancedMesh(d);
+    this._p8 = { gl: this.gl };
+    this._p8InfraBuilt = null;
+    this._p8CityBuilt = null;
+  }
+
+  _p8State() {
+    if (this.infrastructureVisible === undefined) this.infrastructureVisible = true;
+    if (!this.infraEdges) this.infraEdges = [];
+    if (!this.infraHubs) this.infraHubs = [];
+    if (!this.cityTiers) this.cityTiers = [];
+    if (!this.p8Ribbons) this.p8Ribbons = {};
+  }
+
+  _p8ProvId(v) {
+    if (v === null || v === undefined) return -1;
+    if (typeof v === "object") v = v.provinceId ?? v.province_id ?? v.id;
+    const n = +v;
+    return isFinite(n) ? Math.round(n) : -1;
+  }
+
+  _p8AnchorOf(id) {
+    const a = this._provAnchor(id);
+    return a ? { x: a.x, z: a.z } : null;
+  }
+
+  /**
+   * Phase 8: Infrastruktur-Netz. edges: [{ from|a|fromProvinceId|from_id, to|b|toProvinceId|to_id, level 1..3, traffic >= 0 }]
+   * hubs (optional): [{ provinceId|province_id, level, x, z }]. null/leer = Netz entfernen.
+   */
+  setInfrastructure(edges, hubs) {
+    this._p8State();
+    const E = [];
+    if (Array.isArray(edges)) {
+      for (const e of edges) {
+        if (!e || typeof e !== "object") continue;
+        const a = this._p8ProvId(e.from ?? e.a ?? e.fromProvinceId ?? e.from_id ?? e.source ?? e.fromId);
+        const b = this._p8ProvId(e.to ?? e.b ?? e.toProvinceId ?? e.to_id ?? e.target ?? e.toId);
+        if (a < 0 || b < 0 || a === b) continue;
+        if (!this._p8AnchorOf(a) || !this._p8AnchorOf(b)) continue;
+        let lv = Math.round(+(e.level ?? e.infra_level ?? e.infraLevel ?? 1));
+        if (!isFinite(lv)) lv = 1;
+        lv = clamp(lv, 1, 3);
+        let tr = +(e.traffic ?? e.volume ?? e.flow ?? 1);
+        if (!isFinite(tr)) tr = 0;
+        E.push({ from: a, to: b, level: lv, traffic: Math.max(0, tr) });
+      }
+    }
+    const H = [];
+    if (Array.isArray(hubs)) {
+      for (const h of hubs) {
+        if (h === null || h === undefined) continue;
+        const o = typeof h === "object" ? h : { provinceId: h };
+        const pid = this._p8ProvId(o.provinceId ?? o.province_id ?? o.id ?? o.province);
+        let x = +(o.x), z = +(o.z ?? o.y);
+        if (!isFinite(x) || !isFinite(z)) {
+          const an = pid >= 0 ? this._p8AnchorOf(pid) : null;
+          if (!an) continue;
+          x = an.x; z = an.z;
+        }
+        let lv = Math.round(+(o.level ?? 1));
+        if (!isFinite(lv)) lv = 1;
+        H.push({ provinceId: pid, level: clamp(lv, 1, 3), x, z });
+      }
+    }
+    this.infraEdges = E;
+    this.infraHubs = H;
+    this._p8InfraBuilt = null;
+    this._p8OverlayDirty = true;
+    return this;
+  }
+
+  getInfrastructure() {
+    this._p8State();
+    return { edges: this.infraEdges.map((e) => ({ ...e })), hubs: this.infraHubs.map((h) => ({ ...h })), visible: this.infrastructureVisible };
+  }
+
+  setInfrastructureVisible(on) { this._p8State(); this.infrastructureVisible = !!on; return this; }
+  getInfrastructureVisible() { this._p8State(); return this.infrastructureVisible; }
+
+  _p8GroundY(x, z, lift) {
+    return Math.max(
+      this.heightAt(x, z),
+      this.heightAt(x + 0.6, z), this.heightAt(x - 0.6, z),
+      this.heightAt(x, z + 0.6), this.heightAt(x, z - 0.6),
+      SEA_Y,
+    ) + lift;
+  }
+
+  _p8EdgePolyline(e) {
+    const A = this._p8AnchorOf(e.from), B = this._p8AnchorOf(e.to);
+    if (!A || !B) return null;
+    const dx = B.x - A.x, dz = B.z - A.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.5) return null;
+    // leichte deterministische Kruemmung, damit parallele Verbindungen lesbar bleiben
+    const bend = (((e.from * 7 + e.to * 13) % 5) - 2) * 0.035;
+    const mx = (A.x + B.x) * 0.5 - dz * bend, mz = (A.z + B.z) * 0.5 + dx * bend;
+    const n = Math.max(6, Math.min(48, Math.ceil(len / 1.1)));
+    const pts = [];
+    for (let k = 0; k <= n; k++) {
+      const t = k / n, u = 1 - t;
+      pts.push([u * u * A.x + 2 * u * t * mx + t * t * B.x, u * u * A.z + 2 * u * t * mz + t * t * B.z]);
+    }
+    return prepPolyline(pts);
+  }
+
+  _buildInfrastructureP8() {
+    this._p8State();
+    this._p8Init();
+    const byLevel = { 1: [], 2: [], 3: [] };
+    this._p8Paths = [];
+    for (const e of this.infraEdges) {
+      const pl = this._p8EdgePolyline(e);
+      if (!pl) continue;
+      byLevel[e.level].push({ pl, width: e.level === 1 ? 0.62 : e.level === 2 ? 0.95 : 1.35, step: 0.9,
+        yFn: (x, z) => this._p8GroundY(x, z, e.level === 3 ? 0.30 : 0.24) });
+      this._p8Paths.push({ e, pl });
+    }
+    for (const lv of [1, 2, 3]) {
+      const verts = this._ribbonVertices(byLevel[lv]);
+      if (verts.length || this.p8Ribbons[lv]) this.p8Ribbons[lv] = this._createRibbon(verts, this.p8Ribbons[lv]);
+      if (!verts.length && this.p8Ribbons[lv]) this.p8Ribbons[lv].count = 0;
+    }
+    // Knotenpunkte
+    const hubs = [];
+    for (const h of this.infraHubs) {
+      const y = this._p8GroundY(h.x, h.z, 0.2);
+      const s = 0.55 + h.level * 0.22;
+      const col = h.level >= 3 ? [1.0, 0.86, 0.45] : h.level === 2 ? [0.75, 0.78, 0.84] : [0.86, 0.70, 0.42];
+      hubs.push([h.x, y - 0.05, h.z, 0, s, s * (h.level >= 3 ? 1.6 : 1.0), s, h.level, col[0], col[1], col[2], 1]);
+    }
+    this._uploadInstances(this.p8Meshes.hub, new Float32Array(hubs.flat()));
+    // Fahrzeuge: Anzahl je Kante nach Verkehr
+    this._p8Vehicles = [];
+    for (const p of this._p8Paths) {
+      if (!(p.e.traffic > 0)) continue;
+      const n = clamp(1 + Math.floor(Math.log1p(p.e.traffic) * 0.9), 1, 3);
+      for (let k = 0; k < n; k++) this._p8Vehicles.push({ path: p, phase: k / n + ((p.e.from * 3 + p.e.to) % 7) / 11, dir: k % 2 ? -1 : 1 });
+    }
+    this._p8InfraBuilt = this.world;
+  }
+
+  _updateVehiclesP8() {
+    const lists = { vehicle: [] };
+    const t = this.animTime;
+    for (const v of this._p8Vehicles || []) {
+      const pl = v.path.pl, e = v.path.e;
+      const speed = e.level === 1 ? 1.6 : e.level === 2 ? 3.2 : 5.0; // Welt-Einheiten pro Sekunde
+      let u = (v.phase + v.dir * t * speed / Math.max(1, pl.length)) % 1;
+      if (u < 0) u += 1;
+      const p = samplePolyline(pl, u * pl.length);
+      const y = this._p8GroundY(p.x, p.z, 0.30);
+      const rot = Math.atan2(p.tx * v.dir, p.tz * v.dir);
+      const s = e.level === 1 ? 0.55 : e.level === 2 ? 0.7 : 0.8;
+      const col = e.level === 1 ? [0.95, 0.78, 0.42] : e.level === 2 ? [0.25, 0.22, 0.22] : [0.92, 0.96, 1.0];
+      lists.vehicle.push([p.x, y, p.z, rot, s * (e.level >= 2 ? 0.8 : 1), s, s * (e.level >= 2 ? 2.2 : 1.2), e.level, col[0], col[1], col[2], 1]);
+    }
+    this._uploadInstances(this.p8Meshes.vehicle, new Float32Array(lists.vehicle.flat()));
+    this.p8VehicleCount = lists.vehicle.length;
+  }
+
+  /**
+   * Phase 8: Stadtstufen. [{ provinceId|province_id, x, z, tier 0..3, epoch 0..3, industrialUtilization|industrial_utilization, nationColor|nation_color }]
+   */
+  setCityTiers(cities) {
+    this._p8State();
+    const out = [];
+    if (Array.isArray(cities)) {
+      for (const c of cities) {
+        if (!c || typeof c !== "object") continue;
+        const pid = this._p8ProvId(c.provinceId ?? c.province_id ?? c.province ?? c.id);
+        let x = +c.x, z = +(c.z ?? (c.x !== undefined ? c.y : undefined));
+        if (!isFinite(x) || !isFinite(z)) {
+          const an = pid >= 0 ? this._p8AnchorOf(pid) : null;
+          if (!an) continue;
+          x = an.x; z = an.z;
+        }
+        let tier = Math.round(+(c.tier ?? c.city_tier ?? c.cityTier ?? 0));
+        if (!isFinite(tier)) tier = 0;
+        let ep = c.epoch ?? c.epoch_id;
+        ep = ep === undefined || ep === null ? this.getEpochIndex() : epochIndexOf(ep);
+        if (!(ep >= 0)) ep = this.getEpochIndex();
+        let util = +(c.industrialUtilization ?? c.industrial_utilization ?? c.utilization ?? 0);
+        if (!isFinite(util)) util = 0;
+        if (util > 1.001) util /= 100;
+        const col = this._parseColor(c.nationColor ?? c.nation_color ?? c.color);
+        out.push({ provinceId: pid, x, z, tier: clamp(tier, 0, 3), epoch: clamp(ep, 0, 3), industrialUtilization: clamp(util, 0, 1), nationColor: col });
+      }
+    }
+    this.cityTiers = out;
+    this._p8CityBuilt = null;
+    return this;
+  }
+
+  getCityTiers() { this._p8State(); return this.cityTiers.map((c) => ({ ...c, nationColor: c.nationColor ? c.nationColor.slice() : null })); }
+
+  _buildCityTiersP8() {
+    this._p8State();
+    this._p8Init();
+    const L = { cottage: [], block: [], tower: [], hall: [], works: [] };
+    this._p8SmokeSrc = [];
+    const roofByEpoch = [[0.72, 0.36, 0.22], [0.46, 0.24, 0.20], [0.30, 0.30, 0.33], [0.36, 0.52, 0.66]];
+    for (const c of this.cityTiers) {
+      const rng = this._rngFactory(9001 + Math.round(c.x * 13) * 31 + Math.round(c.z * 7) * 17 + c.tier);
+      const nc = c.nationColor;
+      const roof = roofByEpoch[c.epoch];
+      const accent = nc ? [nc[0], nc[1], nc[2]] : roof;
+      const baseRot = rng() * Math.PI;
+      const gy = (x, z) => Math.max(0.05, this.heightAt(x, z)) - 0.04;
+      const put = (list, x, z, rot, sx, sy, sz, tint) => {
+        if (this.heightAt(x, z) < 0.02 && Math.hypot(x - c.x, z - c.z) > 0.5) return;
+        list.push([x, gy(x, z), z, rot, sx, sy, sz, 0, tint[0], tint[1], tint[2], 1]);
+      };
+      const ring = (list, count, r0, r1, sMin, sMax, hMul, tint) => {
+        for (let k = 0; k < count; k++) {
+          const a = baseRot + (k / count) * Math.PI * 2 + (rng() - 0.5) * 0.5;
+          const r = r0 + rng() * (r1 - r0);
+          const s = sMin + rng() * (sMax - sMin);
+          put(list, c.x + Math.cos(a) * r, c.z + Math.sin(a) * r, baseRot + (rng() < 0.5 ? 0 : Math.PI / 2), s, s * hMul * (0.85 + rng() * 0.35), s, tint);
+        }
+      };
+      if (c.tier === 0) {
+        ring(L.cottage, 3, 0.7, 1.3, 0.9, 1.1, 1.0, roof);
+      } else if (c.tier === 1) {
+        put(L.tower, c.x, c.z, baseRot, 1.0, 1.0, 1.0, accent);
+        ring(L.cottage, 6, 1.5, 2.4, 0.95, 1.2, 1.0, roof);
+      } else if (c.tier === 2) {
+        put(L.hall, c.x, c.z, baseRot, 1.3, 1.2, 1.3, accent);
+        ring(L.block, 8, 1.8, 3.0, 1.0, 1.3, 1.0 + c.epoch * 0.18, roof);
+        ring(L.cottage, 5, 3.2, 4.0, 0.9, 1.1, 1.0, roof);
+      } else {
+        put(L.works, c.x, c.z, baseRot, 1.5, 1.4, 1.5, roof);
+        ring(L.block, 9, 2.4, 3.8, 1.05, 1.35, 1.0 + c.epoch * 0.15, roof);
+        ring(L.works, 2, 3.4, 4.4, 0.8, 1.0, 1.0, roof);
+        if (c.industrialUtilization > 0.35) {
+          const n = 4 + Math.round(c.industrialUtilization * 5);
+          for (let k = 0; k < n; k++) this._p8SmokeSrc.push({ x: c.x + 0.9, z: c.z - 0.9, y: gy(c.x, c.z) + 4.6, phase: k / n, seed: rng() });
+        }
+      }
+    }
+    for (const k of Object.keys(L)) this._uploadInstances(this.p8Meshes[k], new Float32Array(L[k].flat()));
+    this._p8CityBuilt = this.world;
+    this._p8CityEpoch = this.epoch;
+  }
+
+  _updateSmokeP8() {
+    const arr = [];
+    const t = this.animTime;
+    for (const s of this._p8SmokeSrc || []) {
+      const u = (s.phase + t * 0.22) % 1;
+      const x = s.x + u * 1.6 + Math.sin(t * 0.7 + s.seed * 9) * 0.25;
+      const z = s.z + u * 0.7;
+      const y = s.y + u * 4.2;
+      const sc = 0.45 + u * 1.25;
+      const g = 0.62 + u * 0.22;
+      arr.push([x, y, z, s.seed * 6.28, sc, sc * 0.8, sc, 0, g, g, g * 1.02, 1]);
+    }
+    this._uploadInstances(this.p8Meshes.smoke, new Float32Array(arr.flat()));
+    this.p8SmokeCount = arr.length;
+  }
+
+  _drawInfrastructureP8(L) {
+    this._p8State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    if (!this.infrastructureVisible) return res;
+    if (!this.infraEdges.length && !this.infraHubs.length) return res;
+    if (this._p8InfraBuilt !== this.world) this._buildInfrastructureP8();
+    this._p8Init();
+    const gl = this.gl;
+    const rp = this.prog.ribbon;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-2, -3);
+    const cols = { 1: [0.80, 0.62, 0.36], 2: [0.20, 0.19, 0.20], 3: [0.30, 0.34, 0.46] };
+    for (const lv of [1, 2, 3]) {
+      const rb = this.p8Ribbons[lv];
+      if (!rb || !rb.count) continue;
+      gl.useProgram(rp.p);
+      gl.uniformMatrix4fv(rp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1i(rp.u.uMode, 4 + lv);
+      gl.uniform1f(rp.u.uTime, this.animTime);
+      gl.uniform3fv(rp.u.uColor, cols[lv]);
+      gl.uniform1f(rp.u.uOpacity, this.overlay === "trade" ? 0.55 : 1.0);
+      gl.uniform3fv(rp.u.uFogColor, L.fog);
+      gl.uniform3fv(rp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(rp.u.uFogDensity, L.fogDensity);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+    }
+    gl.polygonOffset(-1, -1);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.disable(gl.BLEND);
+    return res;
+  }
+
+  _drawPhase8Instances(ip, L, sunDir) {
+    this._p8State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const wantInfra = this.infrastructureVisible && (this.infraEdges.length || this.infraHubs.length);
+    const wantCity = this.cityTiers.length > 0;
+    if (!wantInfra && !wantCity) { this.p8SmokeCount = 0; this.p8VehicleCount = 0; return res; }
+    this._p8Init();
+    if (wantInfra && this._p8InfraBuilt !== this.world) this._buildInfrastructureP8();
+    if (wantCity && (this._p8CityBuilt !== this.world)) this._buildCityTiersP8();
+    const gl = this.gl;
+    gl.useProgram(ip.p);
+    const draw = (name) => {
+      const m = this.p8Meshes[name];
+      if (!m || !m.instances) return;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+    };
+    if (wantInfra) {
+      this._updateVehiclesP8();
+      draw("hub");
+      draw("vehicle");
+    } else this.p8VehicleCount = 0;
+    if (wantCity) {
+      for (const n of ["cottage", "block", "tower", "hall", "works"]) draw(n);
+      this._updateSmokeP8();
+      draw("smoke");
+    } else this.p8SmokeCount = 0;
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  // ---------------- Phase 8 Overlays
+  _p8SetOverlayData(key, values) {
+    if (!this._p8OverlayData) this._p8OverlayData = {};
+    if (values === null) { this._p8OverlayData[key] = null; }
+    else if (values && typeof values.length === "number") this._p8OverlayData[key] = Array.from(values, (v) => +v);
+    this._p8OverlayDirty = true;
+  }
+
+  _p8OverlayValues(key) {
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const ov = this._p8OverlayData && this._p8OverlayData[key];
+    const props = {
+      infrastructure: ["infrastructure", "infra_level", "infraLevel", "infrastructure_level"],
+      unemployment: ["unemployment", "unemployment_rate", "unemploymentRate"],
+      supply_bottleneck: ["supply_bottleneck", "supplyBottleneck", "bottleneck"],
+    }[key];
+    const vals = new Float32Array(P);
+    let explicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        // deterministischer Demo-Fallback aus Weltmerkmalen
+        const nb = (pr.neighbors && pr.neighbors.length) || 3;
+        const h1 = ((Math.sin(i * 12.9898 + 78.233) * 43758.5453) % 1 + 1) % 1;
+        const h2 = ((Math.sin(i * 39.346 + 11.135) * 24634.6345) % 1 + 1) % 1;
+        if (key === "infrastructure") v = clamp(Math.floor(h1 * 2.2 + (pr.trade || 0) * 1.6 + (nb - 3) * 0.25), 0, 3) / 3;
+        else if (key === "unemployment") v = clamp(0.04 + 0.22 * (pr.unrest || 0) + 0.18 * h2 + 0.08 * (1 - (pr.prosperity ?? 0.5)), 0, 0.45) / 0.45;
+        else v = clamp(0.15 + 0.55 * h1 * h2 + 0.35 * (1 - clamp(pr.supply ?? 0.6, 0, 1)) + 0.15 * (pr.trade || 0), 0, 1);
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) mx = Math.max(mx, vals[i]);
+      if (key === "infrastructure" && mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / Math.max(3, mx);
+      else if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(vals[i], 0, 1);
+    return vals;
+  }
+
+  _p8WriteOverlayRows() {
+    // wird aus _updateProvData aufgerufen
+  }
+
+  // ---------------- Phase 8 Fokus-Kamera
+  _focusProvinceP8(provinceId, durationMs) {
+    const id = this._p8ProvId(provinceId);
+    const a = id >= 0 ? this._p8AnchorOf(id) : null;
+    if (!a) return this;
+    const c = this.camera;
+    c.cancelAnimation();
+    this._fly = null;
+    const dur = isFinite(+durationMs) ? Math.max(0, +durationMs) : 700;
+    const targetDist = clamp(c.dist * 0.55, 26, 60);
+    const to = { x: a.x, z: a.z, dist: Math.min(c.dist, targetDist) };
+    if (dur === 0) {
+      c.target.x = to.x; c.target.z = to.z; c.dist = to.dist;
+      c.goal.x = to.x; c.goal.z = to.z; c.goal.dist = to.dist;
+      this._focus8 = null;
+      return this;
+    }
+    this._focus8 = { from: { x: c.target.x, z: c.target.z, dist: c.dist }, to, t0: performance.now(), dur, provinceId: id };
+    c.goal.x = c.target.x; c.goal.z = c.target.z; c.goal.dist = c.dist;
+    return this;
+  }
+
+  _cancelFocus8() {
+    if (!this._focus8) return;
+    this._focus8 = null;
+    const c = this.camera;
+    c.goal.x = c.target.x; c.goal.z = c.target.z; c.goal.dist = c.dist;
+  }
+
+  _updateFocus8() {
+    const F = this._focus8;
+    if (!F) return;
+    const c = this.camera;
+    const u = Math.min(1, (performance.now() - F.t0) / F.dur);
+    const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    c.target.x = F.from.x + (F.to.x - F.from.x) * e;
+    c.target.z = F.from.z + (F.to.z - F.from.z) * e;
+    c.dist = Math.exp(Math.log(F.from.dist) + (Math.log(F.to.dist) - Math.log(F.from.dist)) * e);
+    c.goal.x = c.target.x; c.goal.z = c.target.z; c.goal.dist = c.dist;
+    if (u >= 1) this._focus8 = null;
+  }
+
+  isFocusActive() { return !!this._focus8; }
+
+  getPhase8Stats() {
+    this._p8State();
+    return {
+      edgeCount: this.infraEdges.length,
+      hubCount: this.infraHubs.length,
+      vehicleCount: this.infrastructureVisible ? (this.p8VehicleCount || 0) : 0,
+      infrastructureVisible: this.infrastructureVisible,
+      cityTierCount: this.cityTiers.length,
+      smokeParticleCount: this.cityTiers.length ? (this.p8SmokeCount || 0) : 0,
+      focusActive: !!this._focus8,
+    };
+  }
+
+  _disposePhase8() {
+    const gl = this.gl;
+    for (const m of Object.values(this.p8Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    for (const rb of Object.values(this.p8Ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
+    this.p8Meshes = {};
+    this.p8Ribbons = {};
+    this._p8 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -3584,6 +4074,7 @@ export class MapEngine {
     this._p5 = null;
     this._disposePhase6();
     this._disposePhase7();
+    this._disposePhase8();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -3735,3 +4226,22 @@ function meshP7Scaffold() {
 }
 
 export { VSCALE };
+
+// ============================ Phase 8: Siedlungen, Fahrzeuge, Knoten ============================
+function meshP8Cottage() { const m = new MeshBuilder(); m.box(-0.45, 0, -0.4, 0.45, 0.7, 0.4, 0); m.gableRoof(-0.52, 0.52, -0.46, 0.46, 0.7, 0.45, 6); return m.data(); }
+function meshP8Block() { const m = new MeshBuilder(); m.box(-0.5, 0, -0.45, 0.5, 2.0, 0.45, 0); m.box(-0.54, 2.0, -0.49, 0.54, 2.18, 0.49, 6); return m.data(); }
+function meshP8Tower() { const m = new MeshBuilder(); m.box(-0.7, 0, -0.6, 0.7, 1.0, 0.6, 0); m.gableRoof(-0.76, 0.76, -0.66, 0.66, 1.0, 0.4, 6); m.box(-0.22, 1.0, -0.22, 0.22, 2.9, 0.22, 0); m.pyramid(-0.28, 0.28, -0.28, 0.28, 2.9, 0.8, 6); return m.data(); }
+function meshP8Hall() { const m = new MeshBuilder(); m.box(-0.9, 0, -0.6, 0.9, 1.3, 0.6, 0); m.gableRoof(-0.98, 0.98, -0.68, 0.68, 1.3, 0.55, 6); m.box(-0.25, 1.3, -0.25, 0.25, 3.2, 0.25, 0); m.pyramid(-0.32, 0.32, -0.32, 0.32, 3.2, 0.7, 2); return m.data(); }
+function meshP8Works() {
+  const m = new MeshBuilder();
+  m.box(-1.1, 0, -0.7, 1.1, 1.1, 0.7, 0);
+  // Saegezahndach
+  for (let k = 0; k < 3; k++) { const x0 = -1.1 + k * 0.733; m.quad([x0, 1.1, 0.7], [x0 + 0.733, 1.1, 0.7], [x0 + 0.733, 1.6, 0.7], [x0, 1.1, 0.7], [0, 0, 1], 6); }
+  m.box(-1.1, 1.1, -0.7, 1.1, 1.2, 0.7, 6);
+  m.cylinder(0.6, -0.6, 0.2, 1.0, 3.0, 8, 5);
+  m.cylinder(-0.2, -0.6, 0.16, 1.0, 2.5, 8, 5);
+  return m.data();
+}
+function meshP8Vehicle() { const m = new MeshBuilder(); m.box(-0.35, 0, -0.6, 0.35, 0.45, 0.6, 6); m.box(-0.3, 0.45, -0.55, 0.3, 0.7, -0.1, 2); return m.data(); }
+function meshP8Hub() { const m = new MeshBuilder(); m.cylinder(0, 0, 0.7, 0, 0.25, 10, 6); m.cylinder(0, 0, 0.28, 0.25, 1.0, 8, 2); return m.data(); }
+function meshP8Smoke() { const m = new MeshBuilder(); p7Dome(m, 0, 0, 0.6, -0.3, 0.6, 7, 6); p7Dome(m, 0, 0, 0.6, -0.3, -0.6, 7, 6); return m.data(); }
