@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 10 (v10.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 11 (v11.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -14,6 +14,11 @@
 // Oberton-Resonanz, ecologyHealth = organische Natur-Textur, goldenAgeIntensity = warmes harmonisches
 // Leitmotiv) und 3 Ereignis-Signale (golden_age, climate_event, cultural_renaissance). Ohne Phase-10-Aufrufe
 // haben alle Phase-10-Zweige Gain 0, das Modul klingt wie Phase 9.
+// Phase 11 ergaenzt die Finanz-, Seehandels- und Technologie-Klangschicht (setFinanceMaritimeMood:
+// maritimeActivity = sanftes Hafen-/Meeres-Fluestern mit warmen Holz-/Messing-Resonanzen, bankStress =
+// subtiler tiefer Puls mit leichter harmonischer Spannung, techProgress = klare moderne Oberton-Akzente)
+// und 3 Ereignis-Signale (tech_breakthrough, financial_crisis, port_opened). Ohne Phase-11-Aufrufe haben
+// alle Phase-11-Zweige Gain 0, das Modul klingt wie Phase 10.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -23,7 +28,9 @@ const SFX_TYPES_P7 = ["monument_complete", "trade_treaty", "embargo", "fiscal_cr
 const SFX_TYPES_P8 = ["rail_complete", "supply_bottleneck", "labor_crisis"];
 const SFX_TYPES_P9 = ["institution_reform", "pact_signed", "frontline_breakthrough"];
 const SFX_TYPES_P10 = ["golden_age", "climate_event", "cultural_renaissance"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10);
+const SFX_TYPES_P11 = ["tech_breakthrough", "financial_crisis", "port_opened"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11);
+const FIN_KEYS = ["maritimeActivity", "bankStress", "techProgress"];
 const CULT_KEYS = ["literacy", "ecologyHealth", "goldenAgeIntensity"];
 const GEO_KEYS = ["warIntensity", "allianceDensity", "institutionStability"];
 const INFRA_KEYS = ["railRatio", "cityDensity", "industrialUtilization"];
@@ -119,7 +126,32 @@ export class StudioAudio {
     // Phase 10
     this._cult = { literacy: 0, ecologyHealth: 0, goldenAgeIntensity: 0 };
     this._cultEngaged = false; // false = nie gesetzt -> alle Phase-10-Zweige Gain 0 (Phase-9-Klang)
+    // Phase 11
+    this._fin = { maritimeActivity: 0, bankStress: 0, techProgress: 0 };
+    this._finEngaged = false; // false = nie gesetzt -> alle Phase-11-Zweige Gain 0 (Phase-10-Klang)
   }
+
+  // ---------- Phase 11: Finanz-, Seehandels- und Technologie-Klangschicht ----------
+  // setFinanceMaritimeMood({ maritimeActivity, bankStress, techProgress }): alle optional, 0..1 geklemmt;
+  // fehlend, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setFinanceMaritimeMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._fin };
+      let any = false;
+      for (const k of FIN_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._fin = next;
+        this._finEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getFinanceMaritimeMood();
+  }
+
+  getFinanceMaritimeMood() { return { ...this._fin, engaged: this._finEngaged }; }
 
   // ---------- Phase 10: Kultur- und Epochen-Leitmotiv ----------
   // setCulturalMood({ literacy, ecologyHealth, goldenAgeIntensity }): alle optional, 0..1 geklemmt;
@@ -270,6 +302,7 @@ export class StudioAudio {
       cameraZoomExplicit: this._camZoom !== null,
       geopolitical: this.getGeopoliticalTension(),
       culturalMood: this.getCulturalMood(),
+      financeMaritimeMood: this.getFinanceMaritimeMood(),
     };
   }
 
@@ -806,12 +839,59 @@ export class StudioAudio {
     goldBreath.connect(goldBreathG); goldBreathG.connect(goldG.gain);
     try { goldBreath.start(0); } catch (e) {} sources.push(goldBreath);
 
+    // ---- Phase 11 ----
+    // Alle Phase-11-Zweige starten mit Gain 0 und bleiben 0, solange setFinanceMaritimeMood nie aufgerufen wurde.
+    const finBus = mk(ctx.createGain()); finBus.gain.value = 1; finBus.connect(ambBus);
+    const fBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(finBus); return g; };
+    // Seehandel (maritimeActivity): sanftes, luftiges Hafen-/Meeres-Fluestern (Bandpass-Rauschen ~1,1 kHz,
+    // langsam wandernd, plus leiser hoher Gischt-Hauch) mit dezenten warmen Holz-/Messing-Resonanzen
+    // (A3/E4/A4, Dreieck/Sinus, warm gefiltert), langsam atmend wie Wellen (~0,07 Hz)
+    const marG = fBranch();
+    const marF = nNoise(marG, "bandpass", 1100, 0.6, 1.0);
+    nNoise(marG, "highpass", 3600, 0.7, 0.08);
+    lfo(0.045, 300, marF.frequency);
+    const marR = mk(ctx.createBiquadFilter()); marR.type = "lowpass"; marR.frequency.value = 1200; marR.Q.value = 0.6;
+    marR.connect(marG);
+    nOsc(marR, 220.0, "triangle", 0.30, 0);
+    nOsc(marR, 329.63, "sine", 0.20, 4);
+    nOsc(marR, 440.0, "triangle", 0.10, -3);
+    const marSwell = ctx.createOscillator(); marSwell.type = "sine"; marSwell.frequency.value = 0.07;
+    const marSwellG = mk(ctx.createGain()); marSwellG.gain.value = 0;
+    marSwell.connect(marSwellG); marSwellG.connect(marG.gain);
+    try { marSwell.start(0); } catch (e) {} sources.push(marSwell);
+    // Bankenstress (bankStress): subtiler tiefer Puls (A1/A2, tiefpassgefiltert, ~0,8 Hz Herzschlag) mit
+    // leichter harmonischer Spannung (kleiner Sekund-Schatten B1 gegen A1, sehr leise)
+    const bankG = fBranch();
+    const bankF = mk(ctx.createBiquadFilter()); bankF.type = "lowpass"; bankF.frequency.value = 200; bankF.Q.value = 0.9;
+    bankF.connect(bankG);
+    nOsc(bankF, 55.0, "sine", 0.6, 0);
+    nOsc(bankF, 110.0, "triangle", 0.28, 0);
+    nOsc(bankF, 58.27, "sine", 0.14, 0); // B1: leichte harmonische Spannung
+    const bankPulse = ctx.createOscillator(); bankPulse.type = "sine"; bankPulse.frequency.value = 0.8;
+    const bankPulseG = mk(ctx.createGain()); bankPulseG.gain.value = 0;
+    bankPulse.connect(bankPulseG); bankPulseG.connect(bankG.gain);
+    try { bankPulse.start(0); } catch (e) {} sources.push(bankPulse);
+    // Technologie (techProgress): klare, moderne harmonische Oberton-Akzente (E5/B5/E6/Fis6, Sinus, leise
+    // Dreieck-Anteile), sanft gefiltert, leichtes Schimmern (~0,13 Hz)
+    const techG = fBranch();
+    const techF = mk(ctx.createBiquadFilter()); techF.type = "lowpass"; techF.frequency.value = 6000; techF.Q.value = 0.5;
+    techF.connect(techG);
+    nOsc(techF, 659.25, "sine", 0.45, 0);
+    nOsc(techF, 987.77, "sine", 0.30, 2);
+    nOsc(techF, 1318.51, "triangle", 0.12, -2);
+    nOsc(techF, 1479.98, "sine", 0.06, 3);
+    const techShim = ctx.createOscillator(); techShim.type = "sine"; techShim.frequency.value = 0.13;
+    const techShimG = mk(ctx.createGain()); techShimG.gain.value = 0;
+    techShim.connect(techShimG); techShimG.connect(techG.gain);
+    try { techShim.start(0); } catch (e) {} sources.push(techShim);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
       seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG,
       farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG,
-      cultBus, litG, litShimG, ecoHiG, ecoSwellG, ecoLoG, goldG, goldBreathG };
+      cultBus, litG, litShimG, ecoHiG, ecoSwellG, ecoLoG, goldG, goldBreathG,
+      finBus, marG, marSwellG, bankG, bankPulseG, techG, techShimG };
     this._applyAmbience(true);
   }
 
@@ -889,6 +969,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { c[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._cult = c; this._cultEngaged = true; }
+    }
+    // Phase 11 (optional): maritimeActivity / bankStress / techProgress
+    {
+      const f = { ...this._fin };
+      let any = false;
+      for (const k of FIN_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { f[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._fin = f; this._finEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -1030,6 +1120,19 @@ export class StudioAudio {
     const goldLvl = onC ? 0.04 * Math.pow(cu.goldenAgeIntensity, 0.9) : 0;
     set(n.goldG.gain, goldLvl, tc10);
     set(n.goldBreathG.gain, goldLvl * 0.25, tc10);
+
+    // ---- Phase 11 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc11 = initial ? 0.01 : 1.2;
+    const fm = this._fin, onF = this._finEngaged;
+    const marLvl = onF ? 0.045 * Math.pow(fm.maritimeActivity, 0.9) : 0;
+    set(n.marG.gain, marLvl, tc11);
+    set(n.marSwellG.gain, marLvl * 0.35, tc11);
+    const bankLvl = onF ? 0.05 * Math.pow(fm.bankStress, 0.85) : 0;
+    set(n.bankG.gain, bankLvl, tc11);
+    set(n.bankPulseG.gain, bankLvl * 0.6, tc11);
+    const techLvl = onF ? 0.028 * Math.pow(fm.techProgress, 0.85) : 0;
+    set(n.techG.gain, techLvl, tc11);
+    set(n.techShimG.gain, techLvl * 0.3, tc11);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1448,6 +1551,41 @@ export class StudioAudio {
     this._finish(v, done);
   }
 
+  // ---- Phase 11 Ereignis-Signale ----
+  _sfx_tech_breakthrough(t, done) {
+    // klarer, aufsteigender Forschungs-Dreiklang E5 - G5 - B5, hell und praezise, kurzer Anschlag,
+    // leiser Oktav-Glanz; Gesamtdauer <= 1,2 s
+    const notes = [659.25, 783.99, 987.77];
+    const v = [];
+    notes.forEach((f, i) => {
+      const tt = t + i * 0.16, last = i === notes.length - 1;
+      v.push(this._tone(tt, { f, dur: last ? 0.8 : 0.5, peak: 0.075, attack: 0.004, type: "triangle", lp: 5000 }));
+      v.push(this._tone(tt, { f: f * 2, dur: last ? 0.45 : 0.25, peak: 0.016, attack: 0.003, type: "sine" }));
+    });
+    this._finish(v, done);
+  }
+  _sfx_financial_crisis(t, done) {
+    // tiefer, warnender Moll-Impuls: D2 mit Moll-Terz F2 und Quinte A2, weich angesetzt, dazu ein leiser
+    // fallender Grundton D2 -> D1; zurueckhaltend, nicht schrill; Gesamtdauer <= 1,4 s
+    this._finish([
+      this._tone(t, { f: 73.42, dur: 1.12, peak: 0.13, attack: 0.05, type: "triangle", lp: 500 }),
+      this._tone(t + 0.12, { f: 87.31, dur: 1.02, peak: 0.08, attack: 0.06, type: "triangle", lp: 600 }),
+      this._tone(t + 0.24, { f: 110.0, dur: 0.9, peak: 0.06, attack: 0.06, type: "sine" }),
+      this._tone(t + 0.3, { f: 73.42, f2: 36.71, dur: 0.82, peak: 0.06, attack: 0.1, glide: 0.9, type: "sine" }),
+    ], done);
+  }
+  _sfx_port_opened(t, done) {
+    // warmes Hafen-Motiv: weiches Nebelhorn D2/A2 (leicht anschwellend) und danach eine warme Hafenglocke
+    // D5 mit leisen Glocken-Teiltonen; Gesamtdauer <= 1,3 s
+    this._finish([
+      this._tone(t, { f: 73.42, dur: 0.85, peak: 0.11, attack: 0.12, type: "triangle", lp: 420 }),
+      this._tone(t, { f: 110.0, dur: 0.8, peak: 0.06, attack: 0.14, type: "sawtooth", lp: 380 }),
+      this._tone(t + 0.5, { f: 587.33, dur: 0.75, peak: 0.06, attack: 0.004, type: "sine" }),
+      this._tone(t + 0.5, { f: 587.33 * 2.76, dur: 0.4, peak: 0.018, attack: 0.003, type: "sine" }),
+      this._tone(t + 0.5, { f: 587.33 * 5.4, dur: 0.2, peak: 0.007, attack: 0.003, type: "sine" }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1463,8 +1601,9 @@ StudioAudio.SFX_TYPES_P7 = SFX_TYPES_P7.slice();
 StudioAudio.SFX_TYPES_P8 = SFX_TYPES_P8.slice();
 StudioAudio.SFX_TYPES_P9 = SFX_TYPES_P9.slice();
 StudioAudio.SFX_TYPES_P10 = SFX_TYPES_P10.slice();
+StudioAudio.SFX_TYPES_P11 = SFX_TYPES_P11.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

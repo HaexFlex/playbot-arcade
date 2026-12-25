@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -75,7 +75,22 @@ export const OVERLAYS = [
   "cultural_influence",
   "literacy",
   "ecology",
+  "finance",
+  "maritime_trade",
+  "tech_level",
 ];
+
+// Phase 11: Aliase. "tech" war in den Indizes 0..19 nicht belegt und zeigt daher auf tech_level.
+export const OVERLAY_ALIASES_P11 = {
+  maritime: "maritime_trade",
+  maritimeTrade: "maritime_trade",
+  maritime_trade_volume: "maritime_trade",
+  techLevel: "tech_level",
+  tech: "tech_level",
+  technology: "tech_level",
+  finance_stability: "finance",
+  financialStability: "finance",
+};
 
 // Phase 10: Aliase fuer das Kultur-Ausstrahlungs-Overlay (das bestehende "culture" bleibt das kategoriale Kultur/Religion-Overlay)
 export const OVERLAY_ALIASES_P10 = {
@@ -661,6 +676,7 @@ export class MapEngine {
       flow: program(gl, FLOW_VS, FLOW_FS, "flow"),
       strat: program(gl, STRAT_VS, STRAT_FS, "strat"),
       p9: program(gl, P9_VS, P9_FS, "p9"),
+      p11: program(gl, P11_VS, P11_FS, "p11"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1457,6 +1473,21 @@ export class MapEngine {
     if (es10 !== undefined) this.setEcologyState(es10);
     if (f8.ecologyFX !== undefined) this.setLayerVisibility("ecologyFX", f8.ecologyFX);
     if (f8.cameraBookmarks !== undefined) this.setCameraBookmarks(f8.cameraBookmarks);
+    // Phase 11
+    this._p11State();
+    const fi11 = f8.finance ?? (f8.provinces && f8.provinces.finance);
+    if (isNumList(fi11) || fi11 === null) this._p11SetOverlayData("finance", fi11);
+    const mt11 = f8.maritime_trade ?? f8.maritimeTrade ?? (f8.provinces && (f8.provinces.maritime_trade ?? f8.provinces.maritimeTrade));
+    if (isNumList(mt11) || mt11 === null) this._p11SetOverlayData("maritime_trade", mt11);
+    const tl11 = f8.tech_level ?? f8.techLevel ?? (f8.provinces && (f8.provinces.tech_level ?? f8.provinces.techLevel));
+    if (isNumList(tl11) || tl11 === null) this._p11SetOverlayData("tech_level", tl11);
+    const mr11 = f8.maritimeRoutes !== undefined ? f8.maritimeRoutes : f8.maritime_routes;
+    const mp11 = f8.maritimePorts !== undefined ? f8.maritimePorts : f8.maritime_ports;
+    if (mr11 !== undefined || mp11 !== undefined) {
+      if (mr11 !== undefined && mr11 !== null && !Array.isArray(mr11) && typeof mr11 === "object") this.setMaritimeRoutes(mr11, mp11);
+      else this.setMaritimeRoutes(mr11 !== undefined ? mr11 : this.maritimeRoutes11, mp11 !== undefined ? mp11 : this.maritimePorts11);
+    }
+    if (f8.maritimeVisible !== undefined) this.setLayerVisibility("maritime", f8.maritimeVisible);
     return this;
   }
 
@@ -1861,6 +1892,7 @@ export class MapEngine {
 
   setOverlay(layerId) {
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -2137,6 +2169,7 @@ export class MapEngine {
     bindTex(3, this.tex.prov, pr.u.uProv);
     bindTex(4, this.tex.provData, pr.u.uProvData);
     this._p10BindTerrain(pr); // Phase 10
+    this._p11BindTerrain(pr); // Phase 11
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2339,6 +2372,8 @@ export class MapEngine {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.disable(gl.BLEND);
     }
+
+    { const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst; } // Phase 11: Seehandelsrouten & Haefen
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4279,6 +4314,7 @@ export class MapEngine {
     else if (kl === "migration" || kl === "migrationflows") this.setShowMigrationFlows(on);
     else if (kl === "tradeflows" || kl === "trade_flows") this.setShowTradeFlows(on);
     else if (kl === "ecologyfx" || kl === "ecology_fx") { this._p10State(); this.ecologyFXVisible = on; }
+    else if (kl === "maritime" || kl === "maritimeroutes" || kl === "maritime_routes" || kl === "ports") { this._p11State(); this.maritimeVisible = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4297,6 +4333,7 @@ export class MapEngine {
       migration: !!this.showMigrationFlows,
       tradeFlows: !!this.showTradeFlows,
       ecologyFX: (this._p10State(), !!this.ecologyFXVisible),
+      maritime: (this._p11State(), !!this.maritimeVisible),
     };
   }
 
@@ -4878,6 +4915,457 @@ export class MapEngine {
     this.tour10 = null;
   }
 
+
+  // ================================================================ Phase 11 API
+  _p11State() {
+    if (this._p11Ready) return;
+    this._p11Ready = true;
+    this.maritimeRoutes11 = [];
+    this.maritimePorts11 = [];
+    this.maritimeVisible = true;
+    this._p11OverlayData = {};
+    this.texP11 = null;
+    this._p11TexDirty = true;
+    this.p11Ribbon = null;
+    this.p11Meshes = {};
+    this._p11Built = null;
+    this._p11PortDraws = 0;
+  }
+
+  _p11Num01(v, def) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  _p11Flag(v) { return v === true || v === 1 || v === "true" || v === "1" || v === "blockaded" || v === "blockiert"; }
+
+  /**
+   * Phase 11: Seehandelsrouten und 3D-Haefen.
+   * routes: [{ fromProv|from_prov, toProv|to_prov, volume 0..1 (oder 0..100), blockaded, color? }]
+   * ports:  [{ provinceId|province_id, level 1..3, blockaded, nationColor|nation_color? }]
+   * Auch setMaritimeRoutes({ routes, ports }). Leeres Array / null loescht den jeweiligen Teil sauber.
+   */
+  setMaritimeRoutes(routes, ports) {
+    this._p11State();
+    if (routes && !Array.isArray(routes) && typeof routes === "object") {
+      const o = routes;
+      ports = ports ?? o.ports ?? o.maritimePorts ?? o.maritime_ports;
+      routes = o.routes ?? o.maritimeRoutes ?? o.maritime_routes ?? [];
+    }
+    if (routes === null || routes === undefined) routes = [];
+    if (ports === undefined) ports = this.maritimePorts11;
+    if (ports === null) ports = [];
+    const R = [];
+    if (Array.isArray(routes)) {
+      for (const r of routes.slice(0, 400)) {
+        if (!r || typeof r !== "object") continue;
+        const a = this._p5ValidProv(r.fromProv ?? r.from_prov ?? r.from ?? r.provA ?? r.prov_a ?? r.a);
+        const b = this._p5ValidProv(r.toProv ?? r.to_prov ?? r.to ?? r.provB ?? r.prov_b ?? r.b);
+        if (a < 0 || b < 0 || a === b) continue;
+        R.push({ fromProv: a, toProv: b, volume: this._p11Num01(r.volume ?? r.tradeVolume ?? r.trade_volume ?? r.value, 0.6), blockaded: this._p11Flag(r.blockaded ?? r.blockade ?? r.isBlockaded), color: this._parseColor(r.color) });
+      }
+    }
+    const P = [];
+    if (Array.isArray(ports)) {
+      for (const p of ports.slice(0, 600)) {
+        if (!p || typeof p !== "object") continue;
+        const pid = this._p5ValidProv(p.provinceId ?? p.province_id ?? p.province ?? p.prov ?? p.id);
+        if (pid < 0) continue;
+        let lv = p.level ?? p.portLevel ?? p.port_level ?? 1;
+        lv = isFinite(+lv) ? clamp(Math.round(+lv), 1, 3) : 1;
+        let col = this._parseColor(p.nationColor ?? p.nation_color ?? p.color);
+        if (!col) {
+          const realm = this.world && this.world.realms ? this.world.realms[this.world.provinces[pid].realm] : null;
+          col = realm ? rgbArrToFloat(realm.color) : [0.85, 0.72, 0.42];
+        }
+        P.push({ provinceId: pid, level: lv, blockaded: this._p11Flag(p.blockaded ?? p.blockade ?? p.isBlockaded), nationColor: col });
+      }
+    }
+    this.maritimeRoutes11 = R;
+    this.maritimePorts11 = P;
+    this._p11Built = null;
+    return this;
+  }
+
+  getMaritimeRoutes() {
+    this._p11State();
+    return {
+      routes: this.maritimeRoutes11.map((r) => ({ ...r, color: r.color ? r.color.slice() : null })),
+      ports: this.maritimePorts11.map((p) => ({ ...p, nationColor: p.nationColor.slice() })),
+      visible: !!this.maritimeVisible,
+    };
+  }
+
+  getPhase11Stats() {
+    this._p11State();
+    return {
+      routeCount: this.maritimeRoutes11.length,
+      blockadedRouteCount: this.maritimeRoutes11.filter((r) => r.blockaded).length,
+      portCount: this.maritimePorts11.length,
+      maritimeVisible: !!this.maritimeVisible,
+    };
+  }
+
+  _p11SetOverlayData(key, values) {
+    this._p11State();
+    if (values === null) this._p11OverlayData[key] = null;
+    else if (values && typeof values.length === "number") this._p11OverlayData[key] = Array.from(values, (v) => +v);
+    this._p11TexDirty = true;
+  }
+
+  _p11OverlayValues(key) {
+    this._p11State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      finance: ["finance", "financial_stability", "financialStability", "finance_stability", "credit_rating", "creditRating"],
+      maritime_trade: ["maritime_trade", "maritimeTrade", "maritime_trade_volume", "maritimeTradeVolume", "port_capacity", "portCapacity"],
+      tech_level: ["tech_level", "techLevel", "technology", "technology_level", "technologyLevel", "innovation_index", "innovationIndex"],
+    }[key];
+    const ov = this._p11OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        // deterministischer, kontrastreicher Demo-Fallback: grossraeumige Muster aus Provinzlage + Reichsanteil
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        if (key === "finance") v = 0.5 + 0.34 * Math.sin(cx * 0.041 - 0.4) * Math.cos(cz * 0.047 + 1.2) + 0.18 * (hsh(r + 1, 2.7) - 0.5) + 0.12 * (clamp(pr.prosperity ?? 0.5, 0, 1) - 0.5) + 0.08 * (hsh(i + 1, 3.3) - 0.5);
+        else if (key === "maritime_trade") {
+          const co = this._p5Coast(i);
+          const coast = co && co.coastal ? 0.28 : -0.18;
+          v = 0.5 + coast + 0.26 * Math.cos(cx * 0.033 + cz * 0.029 + 0.5) + 0.14 * (hsh(r + 1, 5.9) - 0.5) + 0.08 * (hsh(i + 1, 7.1) - 0.5);
+        } else v = 0.5 + 0.34 * Math.sin(cz * 0.039 + 0.9) * Math.cos(cx * 0.035 - 1.6) + 0.18 * (hsh(r + 1, 8.3) - 0.5) + 0.12 * (clamp(pr.prosperity ?? 0.5, 0, 1) - 0.5) + 0.08 * (hsh(i + 1, 4.6) - 0.5);
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) mx = Math.max(mx, vals[i]);
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p11Upload() {
+    this._p11State();
+    const gl = this.gl;
+    if (!this.texP11 || !gl.isTexture(this.texP11)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP11 = t;
+      this._p11TexDirty = true;
+    }
+    if (!this._p11TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const f = this._p11OverlayValues("finance"), m = this._p11OverlayValues("maritime_trade"), t = this._p11OverlayValues("tech_level");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(f[i]); data[o + 1] = b(m[i]); data[o + 2] = b(t[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP11);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p11TexDirty = false;
+  }
+
+  _p11BindTerrain(pr) {
+    this._p11Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP11);
+    if (pr.u.uP11) gl.uniform1i(pr.u.uP11, 6);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p11Init() {
+    this._p11State();
+    const gl = this.gl;
+    if (this.p11Meshes.port && gl.isVertexArray(this.p11Meshes.port.vao)) return;
+    this.p11Meshes = {
+      port: this._createInstancedMesh(meshP11Lighthouse()),
+      ring: this._createInstancedMesh(meshP11Ring()),
+    };
+  }
+
+  /** Hafenanker: Kuestenpunkt leicht seewaerts (Routen) bzw. leicht landwaerts (Leuchtturm). */
+  _p11Anchor(pid, seaward) {
+    const co = this._p5Coast(pid);
+    if (co && co.coastal) {
+      const d = seaward ? 2.2 : -1.4;
+      return { x: co.coastX + co.nx * d, z: co.coastZ + co.nz * d, nx: co.nx, nz: co.nz, coastal: true };
+    }
+    const a = this._provAnchor(pid);
+    return a ? { x: a.x, z: a.z, nx: 0, nz: 0, coastal: false } : null;
+  }
+
+  _p11LandHits(pts) {
+    let hits = 0;
+    for (const [x, z] of pts) if (this.heightAt(x, z) > 0.05) hits++;
+    return hits;
+  }
+
+  /** Grobes Seegitter (Schritt 2 Zellen): 1 = Wasser. */
+  _p11SeaGrid() {
+    if (this._p11Grid && this._p11Grid.world === this.world) return this._p11Grid;
+    const S = 2, G = Math.floor(N / S);
+    const sea = new Uint8Array(G * G);
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+      const x = i * S + S / 2 - 128, z = j * S + S / 2 - 128;
+      sea[j * G + i] = this.heightAt(x, z) <= 0.0 ? 1 : 0;
+    }
+    this._p11Grid = { world: this.world, S, G, sea };
+    return this._p11Grid;
+  }
+
+  _p11NearestSea(g, x, z) {
+    const G = g.G, S = g.S;
+    const ci = clamp(Math.floor((x + 128) / S), 0, G - 1), cj = clamp(Math.floor((z + 128) / S), 0, G - 1);
+    for (let r = 0; r < G; r++) {
+      let best = -1, bd = Infinity;
+      for (let j = Math.max(0, cj - r); j <= Math.min(G - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(G - 1, ci + r); i++) {
+        if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== r) continue;
+        if (!g.sea[j * G + i]) continue;
+        const d = (i - ci) * (i - ci) + (j - cj) * (j - cj);
+        if (d < bd) { bd = d; best = j * G + i; }
+      }
+      if (best >= 0) return best;
+    }
+    return -1;
+  }
+
+  /** Kuerzester Seeweg (Dijkstra, 8 Nachbarn, Land gesperrt) als Weltpunkte [[x, z], ...]. */
+  _p11SeaPath(ax, az, bx, bz) {
+    const g = this._p11SeaGrid();
+    const G = g.G;
+    const s = this._p11NearestSea(g, ax, az), t = this._p11NearestSea(g, bx, bz);
+    if (s < 0 || t < 0) return null;
+    const Nn = G * G;
+    const dist = new Float64Array(Nn).fill(Infinity);
+    const prev = new Int32Array(Nn).fill(-1);
+    const done = new Uint8Array(Nn);
+    dist[s] = 0;
+    const hi = [s], hd = [0];
+    const push = (i, d) => { hi.push(i); hd.push(d); let k = hi.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (hd[p] <= hd[k]) break; [hi[p], hi[k]] = [hi[k], hi[p]]; [hd[p], hd[k]] = [hd[k], hd[p]]; k = p; } };
+    const pop = () => { const ri = hi[0]; const li = hi.pop(), ld = hd.pop(); if (hi.length) { hi[0] = li; hd[0] = ld; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < hi.length && hd[l] < hd[m]) m = l; if (r < hi.length && hd[r] < hd[m]) m = r; if (m === k) break; [hi[m], hi[k]] = [hi[k], hi[m]]; [hd[m], hd[k]] = [hd[k], hd[m]]; k = m; } } return ri; };
+    while (hi.length) {
+      const c = pop();
+      if (done[c]) continue;
+      done[c] = 1;
+      if (c === t) break;
+      const ci = c % G, cj = (c / G) | 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const i = ci + di, j = cj + dj;
+        if (i < 0 || j < 0 || i >= G || j >= G) continue;
+        const k = j * G + i;
+        if (!g.sea[k] || done[k]) continue;
+        if (di && dj && (!g.sea[cj * G + i] || !g.sea[j * G + ci])) continue;
+        let near = 0;
+        for (const [ei, ej] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + ei, jj = j + ej; if (ii < 0 || jj < 0 || ii >= G || jj >= G || !g.sea[jj * G + ii]) { near = 1; break; } }
+        const nd = dist[c] + (di && dj ? 1.41421 : 1) * (near ? 1.35 : 1);
+        if (nd < dist[k]) { dist[k] = nd; prev[k] = c; push(k, nd); }
+      }
+    }
+    if (!isFinite(dist[t])) return null;
+    const cells = [];
+    for (let c = t; c >= 0; c = prev[c]) { cells.push(c); if (c === s) break; }
+    cells.reverse();
+    const S = g.S;
+    return cells.map((c) => [(c % G) * S + S / 2 - 128, ((c / G) | 0) * S + S / 2 - 128]);
+  }
+
+  _p11SeaLineClear(a, b) {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(1, Math.ceil(l / 0.8));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      if (this.heightAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) > 0.0) return false;
+    }
+    return true;
+  }
+
+  _buildMaritimeP11() {
+    this._p11Init();
+    const out = [];
+    if (this.world) {
+      for (const r of this.maritimeRoutes11) {
+        const a = this._p11Anchor(r.fromProv, true), b = this._p11Anchor(r.toProv, true);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1.0) continue;
+        // Seeweg ueber das Meer (Dijkstra auf Seegitter), damit Routen nie ueber Land laufen
+        let path = this._p11SeaPath(a.x, a.z, b.x, b.z);
+        if (!path || path.length < 2) path = [[a.x, a.z], [b.x, b.z]];
+        path = [[a.x, a.z], ...path, [b.x, b.z]];
+        // Sichtlinien-Glaettung (nur ueber Wasser)
+        const slim = [path[0]];
+        let cur = 0;
+        while (cur < path.length - 1) {
+          let nxt = cur + 1;
+          for (let k = path.length - 1; k > cur + 1; k--) { if (this._p11SeaLineClear(path[cur], path[k])) { nxt = k; break; } }
+          slim.push(path[nxt]); cur = nxt;
+        }
+        // Chaikin-Glaettung, Ecken abrunden (nur wenn das Ergebnis im Wasser bleibt)
+        let sm = slim;
+        for (let it = 0; it < 3 && sm.length > 2; it++) {
+          const nx2 = [sm[0]];
+          for (let k = 0; k < sm.length - 1; k++) {
+            const p = sm[k], q = sm[k + 1];
+            nx2.push([p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25]);
+            nx2.push([p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]);
+          }
+          nx2.push(sm[sm.length - 1]);
+          if (nx2.every((p) => this.heightAt(p[0], p[1]) <= 0.0)) sm = nx2; else break;
+        }
+        // gleichmaessig nach Bogenlaenge abtasten
+        const cum = [0];
+        for (let k = 1; k < sm.length; k++) cum.push(cum[k - 1] + Math.hypot(sm[k][0] - sm[k - 1][0], sm[k][1] - sm[k - 1][1]));
+        const total = cum[cum.length - 1];
+        const n = Math.max(16, Math.min(96, Math.ceil(total / 1.8)));
+        const pts = [];
+        let seg = 0;
+        for (let k = 0; k <= n; k++) {
+          const d = total * k / n;
+          while (seg < sm.length - 2 && cum[seg + 1] < d) seg++;
+          const l0 = cum[seg], l1 = cum[seg + 1];
+          const t = l1 > l0 ? (d - l0) / (l1 - l0) : 0;
+          pts.push([sm[seg][0] + (sm[seg + 1][0] - sm[seg][0]) * t, sm[seg][1] + (sm[seg + 1][1] - sm[seg][1]) * t]);
+        }
+        const width = 1.5 + 1.6 * r.volume;
+        const apex = clamp(len * 0.035, 0.8, 3.2);
+        const col = r.color || [0.25, 0.95, 0.85];
+        const rows = [];
+        let acc = 0;
+        for (let k = 0; k <= n; k++) {
+          const [x, z] = pts[k];
+          const t = k / n;
+          let y = SEA_Y + 0.55 + 4 * apex * t * (1 - t);
+          const h = this.heightAt(x, z);
+          if (h > 0) y = Math.max(y, h + 1.2); // falls die Route Land streift: sichtbar darueber
+          if (k > 0) acc += Math.hypot(x - pts[k - 1][0], z - pts[k - 1][1]);
+          const q0 = pts[Math.max(0, k - 1)], q1 = pts[Math.min(n, k + 1)];
+          let tx = q1[0] - q0[0], tz = q1[1] - q0[1];
+          const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+          const hw = width * 0.5 * (0.75 + 0.25 * Math.sin(t * Math.PI));
+          rows.push([x - tz * hw, y, z + tx * hw, x + tz * hw, y, z - tx * hw, acc]);
+        }
+        const blk = r.blockaded ? 1 : 0;
+        for (let k = 0; k < n; k++) {
+          const r0 = rows[k], r1 = rows[k + 1];
+          const L0 = [r0[0], r0[1], r0[2], -1, r0[6], blk, r.volume, col[0], col[1], col[2], 0];
+          const R0 = [r0[3], r0[4], r0[5], 1, r0[6], blk, r.volume, col[0], col[1], col[2], 0];
+          const L1 = [r1[0], r1[1], r1[2], -1, r1[6], blk, r.volume, col[0], col[1], col[2], 0];
+          const R1 = [r1[3], r1[4], r1[5], 1, r1[6], blk, r.volume, col[0], col[1], col[2], 0];
+          out.push(...L0, ...R0, ...L1, ...R0, ...R1, ...L1);
+        }
+      }
+      // Haefen: Leuchtturm-Pylone + Blockade-Warnringe
+      const ports = [], rings = [];
+      for (const p of this.maritimePorts11) {
+        const a = this._p11Anchor(p.provinceId, false);
+        if (!a) continue;
+        const y = Math.max(this.heightAt(a.x, a.z), SEA_Y) + 0.05;
+        const s = 1.35 + 0.6 * p.level;
+        const c = p.nationColor;
+        ports.push([a.x, y, a.z, 0, s, s * (0.85 + 0.12 * p.level), s, 0, c[0], c[1], c[2], p.blockaded ? 1 : 0]);
+        if (p.blockaded) rings.push([a.x, y + 0.12, a.z, 0, s * 1.15, 1, s * 1.15, 0, 1.0, 0.32, 0.08, 1]);
+      }
+      this._uploadInstances(this.p11Meshes.port, new Float32Array(ports.flat()));
+      this._uploadInstances(this.p11Meshes.ring, new Float32Array(rings.flat()));
+    }
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p11Ribbon;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 28);
+      gl.bindVertexArray(null);
+      rb = this.p11Ribbon = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 11;
+    this._p11Built = this.world;
+  }
+
+  _drawPhase11(L) {
+    this._p11State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    if (!this.maritimeVisible || (!this.maritimeRoutes11.length && !this.maritimePorts11.length)) return res;
+    if (this._p11Built !== this.world || !this.p11Ribbon) this._buildMaritimeP11();
+    const gl = this.gl;
+    const rb = this.p11Ribbon;
+    if (rb && rb.count && this.maritimeRoutes11.length) {
+      const sp = this.prog.p11;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.uniform3fv(sp.u.uFogColor, L.fog);
+      gl.uniform3fv(sp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(sp.u.uFogDensity, L.fogDensity);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    if (this.maritimePorts11.length) {
+      const ip = this.prog.inst;
+      gl.useProgram(ip.p);
+      for (const n of ["port", "ring"]) {
+        const m = this.p11Meshes[n];
+        if (!m || !m.instances) continue;
+        if (n === "ring") { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+        gl.bindVertexArray(m.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+        res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+        if (n === "ring") { gl.depthMask(true); gl.disable(gl.BLEND); }
+      }
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase11() {
+    const gl = this.gl;
+    if (this.p11Ribbon && this.p11Ribbon.vao) gl.deleteVertexArray(this.p11Ribbon.vao);
+    for (const m of Object.values(this.p11Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    if (this.texP11) gl.deleteTexture(this.texP11);
+    this.p11Ribbon = null;
+    this.p11Meshes = {};
+    this.texP11 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -4893,6 +5381,7 @@ export class MapEngine {
     this._disposePhase8();
     this._disposePhase9();
     this._disposePhase10();
+    this._disposePhase11();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -5089,4 +5578,29 @@ function meshP9Bar() {
 // Phase 10: Tastatur-Navigation (WASD/Pfeile/Q/E) gilt als Nutzer-Interaktion
 function keys0(k) {
   return !!(k.KeyA || k.KeyS || k.KeyD || k.ArrowUp || k.ArrowDown || k.ArrowLeft || k.ArrowRight || k.KeyQ || k.KeyE);
+}
+
+// ============================ Phase 11: Leuchtturm-Pylone & Blockade-Warnring ============================
+function meshP11Lighthouse() {
+  const m = new MeshBuilder();
+  m.cylinder(0, 0, 1.25, 0.0, 0.34, 10, 5);          // Kaimauer-Sockel (Stein)
+  m.box(-0.26, 0.12, 0.9, 0.26, 0.36, 2.3, 3);       // Landungssteg
+  m.cylinder(0, 0, 0.52, 0.34, 1.25, 8, 4);          // Turm unten (hell)
+  m.cylinder(0, 0, 0.46, 1.25, 1.75, 8, 6);          // Band in Reichs-/Hafenfarbe
+  m.cylinder(0, 0, 0.40, 1.75, 2.75, 8, 4);          // Turm oben
+  m.cylinder(0, 0, 0.36, 2.75, 3.35, 8, 2);          // Laterne (leuchtet golden)
+  m.cylinder(0, 0, 0.52, 3.35, 3.52, 8, 1);          // Dachrand
+  m.cylinder(0, 0, 0.06, 3.52, 3.95, 6, 1);          // Spitze
+  return m.data();
+}
+function meshP11Ring() {
+  const m = new MeshBuilder();
+  const seg = 32, r0 = 1.9, r1 = 2.6;
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const p = (r, a) => [Math.cos(a) * r, 0.02, Math.sin(a) * r];
+    m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], 6);
+    m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], 6);
+  }
+  return m.data();
 }

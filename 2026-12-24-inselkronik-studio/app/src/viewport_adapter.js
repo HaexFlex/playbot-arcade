@@ -1,5 +1,5 @@
 // viewport_adapter.js — Kopplung von Weltarchitekt IKS3 an Kartenwerk WebGL2-3D (mit 2D-Canvas-Fallback, 11 Layer, 0 Eszett)
-import { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, BRUSH_TOOLS } from "./webgl/map_engine.js";
+import { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, OVERLAY_ALIASES_P11, BRUSH_TOOLS } from "./webgl/map_engine.js";
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -524,6 +524,12 @@ export class ViewportAdapter {
     this._phase10EcologyFXVisible = true;
     this._phase10Bookmarks = [];
     this._phase10SyncCount = 0;
+    this._phase11Sim = null;
+    this._phase11Routes = [];
+    this._phase11Ports = [];
+    this._phase11Overlay = { finance: [], maritime_trade: [], tech_level: [] };
+    this._phase11MaritimeVisible = true;
+    this._phase11SyncCount = 0;
   }
 
   mount(canvas, callbacks = {}) {
@@ -722,6 +728,7 @@ export class ViewportAdapter {
       if (this._phase8Sim) this.syncPhase8Graphics();
       if (this._phase9Sim) this.syncPhase9Graphics();
       if (this._phase10Sim) this.syncPhase10State();
+      if (this._phase11Sim) this.syncPhase11State();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -732,7 +739,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -2528,4 +2535,184 @@ export class ViewportAdapter {
       syncCount: this._phase10SyncCount || 0,
     };
   }
+
+  // ================================================================
+  // Chunk 112 (Phase 11 — v11.0): Finanzen, 3D-Seehandel & Technologie-Overlays
+  // ================================================================
+
+  hasPhase11Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setMaritimeRoutes === "function" && typeof e.getPhase11Stats === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot Phase 11 automatisch. */
+  bindPhase11Sim(sim) {
+    this._phase11Sim = sim || null;
+    return this.syncPhase11State();
+  }
+
+  /** Alias fuer syncPhase11State(phase11OrSim). */
+  pushPhase11Frame(phase11OrSim) {
+    return this.syncPhase11State(phase11OrSim);
+  }
+
+  /**
+   * Synchronisiert Phase-11-Overlays (finance, maritime_trade, tech_level), 3D-Seehandelsrouten und 3D-Haefen
+   * aus SimAdapter oder einem metrics.phase11-Objekt an map_engine.js.
+   */
+  syncPhase11State(phase11OrSim) {
+    let p11 = null;
+    if (phase11OrSim && typeof phase11OrSim.getPhase11 === "function") {
+      this._phase11Sim = phase11OrSim;
+      p11 = phase11OrSim.getPhase11();
+    } else if (phase11OrSim && typeof phase11OrSim === "object" && (Array.isArray(phase11OrSim.nations) || Array.isArray(phase11OrSim.ports) || Array.isArray(phase11OrSim.routes))) {
+      p11 = phase11OrSim;
+    } else if (this._phase11Sim && typeof this._phase11Sim.getPhase11 === "function") {
+      p11 = this._phase11Sim.getPhase11();
+    }
+    if (!p11) return this.getPhase11Stats();
+
+    const snap = this._phase11Sim?.snapshot || this.snapshot;
+    const provs = Array.isArray(snap?.provinces) ? snap.provinces : [];
+    const provCount = provs.length;
+
+    const nationMap = new Map();
+    for (const n of (p11.nations || [])) {
+      if (n && Number.isInteger(Number(n.nation_id))) nationMap.set(Number(n.nation_id), n);
+    }
+    const portMap = new Map();
+    let maxVol = 1;
+    for (const pt of (p11.ports || [])) {
+      if (!pt) continue;
+      const pid = Number(pt.prov_id ?? pt.province_id ?? pt.provinceId);
+      if (Number.isInteger(pid) && pid >= 0) {
+        portMap.set(pid, pt);
+        const v = Number(pt.maritime_trade_volume ?? pt.volume ?? 0);
+        if (v > maxVol) maxVol = v;
+      }
+    }
+
+    const ovFin = new Array(provCount).fill(0.15);
+    const ovMar = new Array(provCount).fill(0);
+    const ovTech = new Array(provCount).fill(0);
+
+    for (let pid = 0; pid < provCount; pid++) {
+      const owner = Number(provs[pid]?.owner);
+      const nat = nationMap.get(owner);
+      if (nat) {
+        const stress = clamp(Number(nat.bank_stress) || 0, 0, 1);
+        const d2g = clamp((Number(nat.debt_to_gdp) || 0) / 1.2, 0, 1);
+        const ratingRisk = clamp((100 - (Number(nat.credit_rating) || 50)) / 100, 0, 1);
+        const crisisBoost = (Number(nat.financial_crisis_ticks) || 0) > 0 ? 0.25 : 0;
+        ovFin[pid] = clamp(0.50 * stress + 0.25 * d2g + 0.25 * ratingRisk + crisisBoost, 0, 1);
+
+        const techCnt = Number(nat.tech_count) || 0;
+        const rp = Array.isArray(nat.research_progress) ? nat.research_progress : [0, 0, 0];
+        const avgProg = rp.length ? rp.reduce((s, x) => s + clamp(Number(x) || 0, 0, 1), 0) / rp.length : 0;
+        ovTech[pid] = clamp((techCnt + avgProg) / 12, 0, 1);
+      }
+      const pt = portMap.get(pid);
+      if (pt) {
+        const volNorm = clamp((Number(pt.maritime_trade_volume) || 0) / maxVol, 0, 1);
+        const lvlNorm = clamp((Number(pt.port_level) || 0) / 3, 0, 1);
+        ovMar[pid] = clamp(0.65 * volNorm + 0.35 * lvlNorm, 0, 1);
+      }
+    }
+
+    const routes = (p11.routes || []).map((r) => ({
+      fromProv: Number(r.from_prov ?? r.fromProv ?? 0),
+      toProv: Number(r.to_prov ?? r.toProv ?? 0),
+      volume: Number(r.volume) || 0,
+      blockaded: Boolean(r.blockaded),
+    })).filter((r) => Number.isInteger(r.fromProv) && Number.isInteger(r.toProv) && r.fromProv !== r.toProv);
+
+    const ports = (p11.ports || [])
+      .filter((pt) => (Number(pt.port_level ?? pt.level) || 0) >= 1)
+      .map((pt) => ({
+        provinceId: Number(pt.prov_id ?? pt.province_id ?? pt.provinceId ?? 0),
+        level: clamp(Number(pt.port_level ?? pt.level) || 1, 1, 3),
+        blockaded: Boolean(pt.blockaded),
+      }));
+
+    this._phase11Routes = routes;
+    this._phase11Ports = ports;
+    this._phase11Overlay = { finance: ovFin, maritime_trade: ovMar, tech_level: ovTech };
+
+    const e = this.engine;
+    if (e) {
+      if (typeof e.setMaritimeRoutes === "function") e.setMaritimeRoutes(routes, ports);
+      if (typeof e.updateFrame === "function") {
+        e.updateFrame({
+          finance: ovFin,
+          maritime_trade: ovMar,
+          tech_level: ovTech,
+          maritimeRoutes: routes,
+          maritimePorts: ports,
+          maritimeVisible: this._phase11MaritimeVisible !== false,
+        });
+      }
+    }
+    this._phase11SyncCount = (this._phase11SyncCount || 0) + 1;
+    return this.getPhase11Stats();
+  }
+
+  setMaritimeRoutes(routes, ports) {
+    if (routes && typeof routes === "object" && !Array.isArray(routes)) {
+      return this.setMaritimeRoutes(routes.routes, routes.ports);
+    }
+    if (routes !== undefined) this._phase11Routes = Array.isArray(routes) ? routes.slice() : [];
+    if (ports !== undefined) this._phase11Ports = Array.isArray(ports) ? ports.slice() : [];
+    if (this.engine && typeof this.engine.setMaritimeRoutes === "function") {
+      this.engine.setMaritimeRoutes(this._phase11Routes, ports === undefined ? undefined : this._phase11Ports);
+    }
+    return this.getMaritimeRoutes();
+  }
+
+  getMaritimeRoutes() {
+    if (this.engine && typeof this.engine.getMaritimeRoutes === "function") return this.engine.getMaritimeRoutes();
+    return {
+      routes: (this._phase11Routes || []).map((r) => ({ ...r })),
+      ports: (this._phase11Ports || []).map((p) => ({ ...p })),
+      visible: this._phase11MaritimeVisible !== false,
+    };
+  }
+
+  setMaritimeVisible(visible) {
+    this._phase11MaritimeVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      this.engine.setLayerVisibility("maritime", this._phase11MaritimeVisible);
+    }
+    return this._phase11MaritimeVisible;
+  }
+
+  isMaritimeVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function") {
+      const lv = this.engine.getLayerVisibility();
+      if (lv && typeof lv.maritime === "boolean") return lv.maritime;
+    }
+    return this._phase11MaritimeVisible !== false;
+  }
+
+  getPhase11OverlayData() {
+    const o = this._phase11Overlay || { finance: [], maritime_trade: [], tech_level: [] };
+    return {
+      finance: o.finance.slice(),
+      maritime_trade: o.maritime_trade.slice(),
+      tech_level: o.tech_level.slice(),
+    };
+  }
+
+  getPhase11Stats() {
+    if (this.engine && typeof this.engine.getPhase11Stats === "function") {
+      return { ...this.engine.getPhase11Stats(), syncCount: this._phase11SyncCount || 0 };
+    }
+    return {
+      routeCount: (this._phase11Routes || []).length,
+      blockadedRouteCount: (this._phase11Routes || []).filter((r) => r.blockaded).length,
+      portCount: (this._phase11Ports || []).length,
+      maritimeVisible: this._phase11MaritimeVisible !== false,
+      syncCount: this._phase11SyncCount || 0,
+    };
+  }
+
 }

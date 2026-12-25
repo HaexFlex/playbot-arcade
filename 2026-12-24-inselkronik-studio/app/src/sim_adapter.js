@@ -1679,4 +1679,157 @@ export class SimAdapter {
     if (!Number.isInteger(pid) || pid < 0) return null;
     return this.getPhase10().provinces.find((x) => x.id === pid) || null;
   }
+
+  // ================================================================
+  // Chunk 112 (Phase 11 — v11.0): Finanzsystem, Seehandel & Technologiebaum
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-11-Exporte bereitstellt. */
+  hasPhase11() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_set_monetary_policy") &&
+      this._hasPhase2Export("sim_upgrade_port") &&
+      this._hasPhase2Export("sim_set_research_focus");
+  }
+
+  /**
+   * Geld- & Finanzpolitik einer Nation aendern (Phase-11-ABI sim_set_monetary_policy).
+   * policySlot: 0 = Leitzins-Regime, 1 = Schuldenpolitik, 2 = Bankenaufsicht, 3 = Zoll-/Waehrungsregime.
+   * mode: 0..3. Kosten 140 Staatskasse, 8 Takte Cooldown.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase11 }
+   */
+  setMonetaryPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase11: this.getPhase11() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_monetary_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_monetary_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "monetary_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Hafen in einer Kuestenprovinz bauen oder ausbauen (Phase-11-ABI sim_upgrade_port).
+   * port_level: 0 -> 1 (160), 1 -> 2 (320), 2 -> 3 (540).
+   * Rueckgabe: { ok, code, provId, phase11 }
+   */
+  upgradePort(provId) {
+    const pid = Number(provId);
+    const result = (code) => ({ ok: code === 0, code, provId: pid, phase11: this.getPhase11() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_upgrade_port")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_upgrade_port(this.handle, pid | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "upgrade_port", provId: pid });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Forschungsfokus im 3x4-Technologiebaum setzen (Phase-11-ABI sim_set_research_focus).
+   * branch: 0 = Industrie & Infrastruktur, 1 = Staat & Finanzen, 2 = Wissenschaft & Oekologie, 3 = Ausgewogen.
+   * Rueckgabe: { ok, code, nationId, branch, phase11 }
+   */
+  setResearchFocus(nationId, branch) {
+    const nid = Number(nationId);
+    const br = Number(branch);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, branch: br, phase11: this.getPhase11() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_research_focus")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(br) || br < 0 || br > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_research_focus(this.handle, nid | 0, br | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "research_focus", nationId: nid, branch: br });
+    }
+    return result(rc);
+  }
+
+  /** Liefert den Phase-11-Block aus metrics.phase11 (Finanzen, Haefen, Seehandelsrouten, Tech-Baum). */
+  getPhase11() {
+    const p11 = this.metrics?.phase11;
+    if (!p11 || typeof p11 !== "object") {
+      return {
+        phase11: this.hasPhase11(),
+        has_phase11: false,
+        nations: [],
+        ports: [],
+        routes: [],
+        global: { avg_inflation: 0, avg_debt_to_gdp: 0, active_crises: 0, total_maritime_trade: 0, total_techs_unlocked: 0 },
+      };
+    }
+    const g = p11.global && typeof p11.global === "object" ? p11.global : {};
+    return {
+      phase11: this.hasPhase11(),
+      has_phase11: p11.has_phase11 !== false,
+      nations: Array.isArray(p11.nations) ? p11.nations.map((n) => ({
+        nation_id: Number(n.nation_id) || 0,
+        central_bank_rate: Number(n.central_bank_rate) || 0,
+        inflation_rate: Number(n.inflation_rate) || 0,
+        sovereign_debt: Number(n.sovereign_debt) || 0,
+        debt_to_gdp: Number(n.debt_to_gdp) || 0,
+        credit_rating: Number(n.credit_rating) || 0,
+        bank_stress: Number(n.bank_stress) || 0,
+        financial_crisis_ticks: Number(n.financial_crisis_ticks) || 0,
+        monetary_policies: Array.isArray(n.monetary_policies) ? n.monetary_policies.map((x) => Number(x) || 0) : [1, 1, 1, 1],
+        monetary_policy_cooldown: Number(n.monetary_policy_cooldown) || 0,
+        research_focus: Number.isFinite(Number(n.research_focus)) ? Number(n.research_focus) : 3,
+        branch_levels: Array.isArray(n.branch_levels) ? n.branch_levels.map((x) => Number(x) || 0) : [0, 0, 0],
+        research_progress: Array.isArray(n.research_progress) ? n.research_progress.map((x) => Number(x) || 0) : [0, 0, 0],
+        tech_mask: Number(n.tech_mask) || 0,
+        tech_count: Number(n.tech_count) || 0,
+        maritime_trade_total: Number(n.maritime_trade_total) || 0,
+      })) : [],
+      ports: Array.isArray(p11.ports) ? p11.ports.map((pt) => ({
+        prov_id: Number(pt.prov_id) || 0,
+        nation_id: Number(pt.nation_id) || 0,
+        port_level: Number(pt.port_level) || 0,
+        maritime_trade_volume: Number(pt.maritime_trade_volume) || 0,
+        blockaded: Boolean(pt.blockaded),
+      })) : [],
+      routes: Array.isArray(p11.routes) ? p11.routes.map((rt) => ({
+        from_prov: Number(rt.from_prov) || 0,
+        to_prov: Number(rt.to_prov) || 0,
+        from_nation: Number(rt.from_nation) || 0,
+        to_nation: Number(rt.to_nation) || 0,
+        volume: Number(rt.volume) || 0,
+        blockaded: Boolean(rt.blockaded),
+      })) : [],
+      global: {
+        avg_inflation: Number(g.avg_inflation) || 0,
+        avg_debt_to_gdp: Number(g.avg_debt_to_gdp) || 0,
+        active_crises: Number(g.active_crises) || 0,
+        total_maritime_trade: Number(g.total_maritime_trade) || 0,
+        total_techs_unlocked: Number(g.total_techs_unlocked) || 0,
+      },
+    };
+  }
+
+  /** Finanz- & Forschungsdaten einer Nation aus metrics.phase11.nations. */
+  getNationFinance(nationId) {
+    const nid = Number(nationId);
+    if (!Number.isInteger(nid) || nid < 0) return null;
+    return this.getPhase11().nations.find((x) => x.nation_id === nid) || null;
+  }
+
+  /** Hafendaten einer Provinz aus metrics.phase11.ports. */
+  getProvincePort(provId) {
+    const pid = Number(provId);
+    if (!Number.isInteger(pid) || pid < 0) return null;
+    return this.getPhase11().ports.find((x) => x.prov_id === pid) || null;
+  }
+
 }

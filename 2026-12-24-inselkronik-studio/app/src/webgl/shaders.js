@@ -107,6 +107,7 @@ uniform vec3 uBrushColor;
 uniform float uMoodSat;             // Phase 4: Saettigung der Lichtstimmung (1 = unveraendert)
 uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (scharfe Grenzen, Hoehenlinien)
 // ---- Phase 10
+uniform sampler2D uP11;             // Phase 11: 512x1 RGBA8: Finanzen, Seehandel, Technologiestufe, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -493,6 +494,22 @@ void main() {
       // 19: Phase 10 Oekologie-Gesundheit (Karmin/Ocker -> sattes Smaragdgruen)
       vec4 e10 = texelFetch(uEco10, ivec2(int(min(pid, 511u)), 0), 0);
       vec3 heat = ramp3(vec3(0.66, 0.08, 0.14), vec3(0.84, 0.62, 0.22), vec3(0.02, 0.58, 0.30), e10.z);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 20) {
+      // 20: Phase 11 Finanzen (sattes Smaragdgruen -> Bernstein -> Alarm-Karmin)
+      vec4 f11 = texelFetch(uP11, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.02, 0.62, 0.34), vec3(0.98, 0.72, 0.16), vec3(0.82, 0.04, 0.18), f11.x);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 21) {
+      // 21: Phase 11 Seehandel (tiefes Ozeanblau -> leuchtendes Aquamarin/Gold)
+      vec4 f11 = texelFetch(uP11, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.02, 0.07, 0.34), vec3(0.04, 0.62, 0.74), vec3(0.98, 0.86, 0.36), f11.y);
+      heat += vec3(0.10, 0.08, 0.0) * smoothstep(0.7, 1.0, f11.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 22) {
+      // 22: Phase 11 Technologiestufe (tiefes Indigo -> elektrisches Cyan/Weissgold)
+      vec4 f11 = texelFetch(uP11, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.16, 0.05, 0.42), vec3(0.10, 0.72, 0.98), vec3(1.00, 0.96, 0.78), f11.z);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
     }
 
@@ -1370,6 +1387,71 @@ void main() {
   }
   float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
   col = mix(col, uFogColor, fog * 0.35);
+  if (alpha < 0.012) discard;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 11: Seehandelsrouten
+export const P11_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs (Welt-Einh.), z = blockiert 0/1, w = Volumen
+layout(location=2) in vec4 aCol;   // Routenfarbe
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec4 vCol;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vCol = aCol; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P11_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec4 vCol;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform vec3 uFogColor;
+uniform vec3 uCamPos;
+uniform float uFogDensity;
+void main() {
+  float s = abs(vUV.x);
+  float v = vUV.y;
+  float vol = clamp(vUV.w, 0.0, 1.0);
+  bool blocked = vUV.z > 0.5;
+  float core = 1.0 - smoothstep(0.45, 0.95, s);
+  float edge = 1.0 - smoothstep(0.85, 1.0, s);
+  vec3 col; float alpha;
+  if (!blocked) {
+    vec3 base = mix(vCol.rgb, vec3(0.20, 0.92, 0.84), 0.55);
+    vec3 gold = vec3(1.0, 0.84, 0.38);
+    col = mix(base * 0.55, base, core);
+    float sp = 11.0;
+    float ph = fract(v / sp - uTime * (0.10 + 0.06 * vol));
+    float head = smoothstep(0.80, 0.97, ph) * (1.0 - smoothstep(0.97, 1.0, ph));
+    float tail = smoothstep(0.45, 0.95, ph) * 0.35;
+    float ship = (head + tail) * (1.0 - smoothstep(0.25, 0.85, s));
+    col = mix(col, gold, 0.18 * core);
+    col = mix(col, vec3(1.0, 0.98, 0.86), clamp(ship * 1.4, 0.0, 1.0));
+    float flow = 0.5 + 0.5 * sin(v * 0.9 - uTime * 2.2);
+    alpha = edge * (0.62 + 0.22 * vol + 0.08 * flow) + ship * 0.5;
+    alpha = min(alpha, 0.98);
+    if (s > 0.7) col = mix(col, base * 0.25, smoothstep(0.7, 0.95, s));
+  } else {
+    float dash = step(0.42, fract(v / 4.2 - uTime * 0.35));
+    float pulse = 0.5 + 0.5 * sin(uTime * 5.0 - v * 0.25);
+    vec3 red = vec3(0.92, 0.08, 0.10);
+    vec3 amber = vec3(1.0, 0.58, 0.10);
+    col = mix(red, amber, 0.25 + 0.6 * pulse);
+    if (s > 0.62) col = mix(col, vec3(0.18, 0.02, 0.02), smoothstep(0.62, 0.9, s));
+    alpha = edge * (0.55 + 0.4 * pulse) * mix(0.12, 1.0, dash);
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.3);
   if (alpha < 0.012) discard;
   fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
 }

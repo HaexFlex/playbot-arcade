@@ -12,6 +12,7 @@ import { Phase7World } from "./phase7_world.js";
 import { Phase8Economy } from "./phase8_economy.js";
 import { Phase9Geopolitics } from "./phase9_geopolitics.js";
 import { Phase10CultureEditor } from "./phase10_culture_editor.js";
+import { Phase11FinanceTech } from "./phase11_finance_tech.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -294,6 +295,8 @@ export class StudioUI {
     this.phase9Geopolitics = new Phase9Geopolitics(this);
     this.phase10CultureEditor = new Phase10CultureEditor(this);
     this.phase10CultureEditor.mountTab();
+    this.phase11FinanceTech = new Phase11FinanceTech(this);
+    this.phase11FinanceTech.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -646,6 +649,11 @@ export class StudioUI {
       vp.setBattlesVisible?.(e.target.checked);
       this._syncGraphicsControls();
     });
+    document.getElementById("gfxMaritimeChk")?.addEventListener("change", (e) => {
+      vp.setMaritimeVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderFinanceTab();
+    });
     document.getElementById("gfxBrushChk")?.addEventListener("change", (e) => {
       const cur = vp.getBrushMode?.() || {};
       vp.setBrushMode?.({ active: e.target.checked, tool: cur.tool || "raise", radius: cur.radius || 6, applyEdits: true });
@@ -792,6 +800,9 @@ export class StudioUI {
     const batChk = document.getElementById("gfxBattlesChk");
     const batState = vp.getBattles?.();
     if (batChk) batChk.checked = batState ? batState.visible !== false : true;
+
+    const marChk = document.getElementById("gfxMaritimeChk");
+    if (marChk) marChk.checked = vp.isMaritimeVisible ? vp.isMaritimeVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -959,7 +970,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v10.0 Scenario",
+        description: "Inselkronik Studio v11.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1414,6 +1425,9 @@ export class StudioUI {
     if (this.viewport && typeof this.viewport.syncPhase10State === "function") this.viewport.syncPhase10State(this.sim);
     this.syncPhase10Audio();
     this.renderCultureTab();
+    if (this.viewport && typeof this.viewport.syncPhase11State === "function") this.viewport.syncPhase11State(this.sim);
+    this.syncPhase11Audio();
+    this.renderFinanceTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1428,6 +1442,7 @@ export class StudioUI {
     if (tab === "world") this.renderWorldTab();
     if (tab === "diplomacy") this.renderDiplomacyTab();
     if (tab === "culture") this.renderCultureTab();
+    if (tab === "finance") this.renderFinanceTab();
     if (tab === "editor") this.phase4?.renderEditor();
     if (tab === "lab") this.uiv2?.renderLabTab();
   }
@@ -3567,4 +3582,76 @@ export class StudioUI {
     else audio.playEvent(kind, intensity);
     return true;
   }
+
+  renderFinanceTab() {
+    this.phase11FinanceTech?.render();
+  }
+
+  /** Berechnet Klangwerk-Phase-11-Finanz-/Seehandelsstimmung (0..1) aus metrics.phase11. */
+  computePhase11AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase11 !== "function") return null;
+    const p11 = sim.getPhase11();
+    if (!p11 || !p11.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const n = p11.nations.length;
+    const maritimeActivity = clamp01((Number(p11.global?.total_maritime_trade) || 0) / 400);
+    const bankStress = clamp01(p11.nations.reduce((s, x) => s + (Number(x.bank_stress) || 0), 0) / n);
+    const techProgress = clamp01((Number(p11.global?.total_techs_unlocked) || 0) / Math.max(1, n * 12));
+    return {
+      maritimeActivity,
+      bankStress,
+      techProgress,
+      activeCrises: Number(p11.global?.active_crises) || 0,
+      totalTechs: Number(p11.global?.total_techs_unlocked) || 0,
+      portCount: p11.ports.filter((pt) => (Number(pt.port_level) || 0) >= 1).length,
+    };
+  }
+
+  /** Phase-11-Finanz-/Seehandels-Klangschicht & Ereignissignale an StudioAudio uebertragen. */
+  syncPhase11Audio() {
+    const mood = this.computePhase11AudioMood();
+    if (!mood) return null;
+    const audio = this.audio;
+    if (audio && typeof audio.setFinanceMaritimeMood === "function") {
+      audio.setFinanceMaritimeMood({
+        maritimeActivity: mood.maritimeActivity,
+        bankStress: mood.bankStress,
+        techProgress: mood.techProgress,
+      });
+    }
+    this.phase11AudioMood = mood;
+
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p11EventCooldowns) this._p11EventCooldowns = {};
+    const canFire = (k) => now - (this._p11EventCooldowns[k] ?? -1e9) >= 6000;
+    const prev = this._p11PrevMood;
+    if (prev) {
+      if (mood.totalTechs > prev.totalTechs && canFire("tech_breakthrough")) {
+        this._p11EventCooldowns.tech_breakthrough = now;
+        this.onPhase11Event("tech_breakthrough", 0.9);
+      } else if (mood.activeCrises > prev.activeCrises && canFire("financial_crisis")) {
+        this._p11EventCooldowns.financial_crisis = now;
+        this.onPhase11Event("financial_crisis", 0.85);
+      } else if (mood.portCount > prev.portCount && canFire("port_opened")) {
+        this._p11EventCooldowns.port_opened = now;
+        this.onPhase11Event("port_opened", 0.85);
+      }
+    }
+    this._p11PrevMood = mood;
+    return mood;
+  }
+
+  /** Phase-11-Ereignissignal (tech_breakthrough | financial_crisis | port_opened) abspielen & protokollieren. */
+  onPhase11Event(kind, intensity) {
+    if (!this.phase11AudioEvents) this.phase11AudioEvents = [];
+    this.phase11AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase11AudioEvents.length > 50) this.phase11AudioEvents.shift();
+    const audio = this.audio;
+    if (!audio || typeof audio.playEvent !== "function") return false;
+    if (intensity === undefined) audio.playEvent(kind);
+    else audio.playEvent(kind, intensity);
+    return true;
+  }
+
 }

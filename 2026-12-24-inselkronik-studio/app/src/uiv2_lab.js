@@ -70,6 +70,8 @@ export const WORKSTATION_PRESETS = {
   geopolitics: { leftWidth: 260, rightWidth: 420, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "diplomacy", minimapCollapsed: null, kpiVisible: true, overlay: "institutions", layers: { military: true, pacts: true }, geopoliticsCockpit: true },
   // Chunk 110 (UI-v6): Kultur-&-Editor-Workstation — Tab «Kultur & Editor» mit Phase-10-Panels (Kulturpolitik, Oekologie, Szenario-Editor, Kamera-Kino), Overlay kulturelle Ausstrahlung
   culture: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "culture", minimapCollapsed: null, kpiVisible: true, overlay: "cultural_influence", cultureCockpit: true },
+  // Chunk 113 (UI-v7): Finanzen-&-Tech-Workstation — Inspektor-Tab «Finanzen» mit Phase-11-Cockpit (Zentralbank 4x4, Seehandel/Haefen/Blockaden, 12-Knoten-Technologiebaum), Overlay Finanzen, Layer maritime aktiv
+  finance: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "finance", minimapCollapsed: null, kpiVisible: true, overlay: "finance", maritimeLayer: true, financeCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -430,7 +432,7 @@ export class UiV2Lab {
       layoutPreset: "custom",
     };
     // Chunk 106: Auf schmalen Bildschirmen (< 760 px) wuerde das linke Panel das Geopolitik-Cockpit aus dem Sichtbereich schieben
-    if ((p.geopoliticsCockpit || p.cultureCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
+    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
     ui._saveLayout?.();
     ui.applyLayout?.();
     if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
@@ -444,6 +446,7 @@ export class UiV2Lab {
     // Cockpit zuletzt oeffnen, damit spaetere Neu-Renderings den Scroll-Stand nicht zuruecksetzen
     if (p.geopoliticsCockpit) this._openGeopoliticsCockpit();
     if (p.cultureCockpit) this._openCultureCockpit();
+    if (p.financeCockpit) this._openFinanceCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -487,6 +490,28 @@ export class UiV2Lab {
     const cockpit = document.getElementById("p10Cockpit");
     const pane = document.getElementById("pane-culture");
     if (pane) pane.dataset.p10Preset = "culture";
+    if (!cockpit) return;
+    const scroller = pane && pane.scrollHeight > pane.clientHeight ? pane : (cockpit.closest(".inspector-body") || pane);
+    if (scroller && typeof scroller.scrollTo === "function") {
+      const top = cockpit.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, top - 4), behavior: "auto" });
+    } else {
+      cockpit.scrollIntoView?.({ block: "start" });
+    }
+  }
+
+  /** Chunk 113: Phase-11-Cockpit «Finanzen & Tech» im rechten Inspektor sichtbar machen (Tab Finanzen aktiv, Overlay finance, Layer maritime aktiv, Cockpit an den Anfang scrollen). */
+  _openFinanceCockpit() {
+    const ui = this.ui;
+    ui.phase11FinanceTech?.mountTab?.();
+    if (ui.activeInspectorTab !== "finance") ui.selectInspectorTab?.("finance");
+    if (ui.viewport && typeof ui.viewport.setMaritimeVisible === "function") ui.viewport.setMaritimeVisible(true);
+    const gfxChk = document.getElementById("gfxMaritimeChk");
+    if (gfxChk) gfxChk.checked = true;
+    ui.renderFinanceTab?.();
+    const cockpit = document.getElementById("p11Cockpit");
+    const pane = document.getElementById("pane-finance");
+    if (pane) pane.dataset.p11Preset = "finance";
     if (!cockpit) return;
     const scroller = pane && pane.scrollHeight > pane.clientHeight ? pane : (cockpit.closest(".inspector-body") || pane);
     if (scroller && typeof scroller.scrollTo === "function") {
@@ -646,7 +671,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "10.0",
+      version: "11.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -673,7 +698,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v10.0.json";
+    a.download = "inselkronik-workspace-v11.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

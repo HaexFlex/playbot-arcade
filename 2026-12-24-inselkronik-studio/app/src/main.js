@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v10.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v11.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -75,6 +75,8 @@ async function boot() {
   viewport.bindPhase9Sim(sim);
   // Chunk 109: Kartenwerk Phase 10 — Oekologie, Kultur-Overlays & Kamera-Kino
   viewport.bindPhase10Sim(sim);
+  // Chunk 112: Kartenwerk Phase 11 — Finanzen, 3D-Seehandel/Haefen & Tech-Overlays
+  viewport.bindPhase11Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -220,6 +222,24 @@ async function boot() {
       getEvents: () => [...(ui.phase10AudioEvents || [])],
       playEvent: (kind, intensity) => ui.onPhase10Event(kind, intensity),
       openPanel: () => { ui.selectInspectorTab("culture"); ui.renderCultureTab(); const el = document.getElementById("p10Cockpit"); el?.scrollIntoView({ block: "start" }); return Boolean(el); },
+    },
+    // Chunk 112: Phase-11-Testhooks (Finanzsystem, Seehandel/Haefen, 3x4-Tech-Baum, Overlays 20-22, Audio)
+    phase11: {
+      hasPhase11: () => sim.hasPhase11(),
+      getPhase11: () => sim.getPhase11(),
+      getNationFinance: (nid) => sim.getNationFinance(nid),
+      getProvincePort: (pid) => sim.getProvincePort(pid),
+      setMonetaryPolicy: (nid, slot, mode) => { ui.phase11FinanceTech.nationId = Number(nid) || 0; return ui.phase11FinanceTech.applyMonetaryPolicy(slot, mode); },
+      upgradePort: (pid) => ui.phase11FinanceTech.upgradePort(pid),
+      setResearchFocus: (nid, br) => { ui.phase11FinanceTech.nationId = Number(nid) || 0; return ui.phase11FinanceTech.applyResearchFocus(br); },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setMaritimeVisible: (v) => viewport.setMaritimeVisible(v),
+      isMaritimeVisible: () => viewport.isMaritimeVisible(),
+      getMaritimeRoutes: () => viewport.getMaritimeRoutes(),
+      getStats: () => viewport.getPhase11Stats(),
+      getAudioMood: () => (typeof audio.getFinanceMaritimeMood === "function" ? audio.getFinanceMaritimeMood() : null),
+      getEvents: () => [...(ui.phase11AudioEvents || [])],
+      openPanel: () => { ui.selectInspectorTab("finance"); ui.renderFinanceTab(); return Boolean(document.getElementById("p11Cockpit")); },
     },
   };
 }
