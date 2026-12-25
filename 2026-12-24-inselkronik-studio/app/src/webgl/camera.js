@@ -94,6 +94,7 @@ export class OrbitalCamera {
   }
 
   setState(s, immediate = false) {
+    if (this.flight10) this.cancelFlight10();
     const g = this.goal;
     if (s.targetX !== undefined) g.x = s.targetX;
     if (s.targetZ !== undefined) g.z = s.targetZ;
@@ -155,6 +156,7 @@ export class OrbitalCamera {
 
   // Phase 2: zeitgesteuerte Kamerafahrt mit kubischem Ease-out (Standard 350 ms)
   animateTo(s, durationMs = 350) {
+    if (this.flight10) this.cancelFlight10();
     const from = { x: this.target.x, z: this.target.z, dist: this.dist, yaw: this.yaw, pitch: this.pitch };
     this.setState(s, false);
     if (!(durationMs > 0)) {
@@ -169,6 +171,7 @@ export class OrbitalCamera {
   }
 
   cancelAnimation() {
+    if (this.flight10) this.cancelFlight10(); // Phase 10: Nutzer-Eingabe bricht die Bookmark-Fahrt ab
     if (!this.anim) return;
     this.anim = null;
     this.goal.x = this.target.x; this.goal.z = this.target.z; this.goal.dist = this.dist; this.goal.yaw = this.yaw; this.goal.pitch = this.pitch;
@@ -186,6 +189,7 @@ export class OrbitalCamera {
       if (keys.KeyQ) this.goal.yaw += dt * 1.2;
       if (keys.KeyE) this.goal.yaw -= dt * 1.2;
     }
+    if (this.flight10) { this._updateFlight10(); return; } // Phase 10
     if (this.anim) {
       const A = this.anim;
       const u = Math.min(1, (performance.now() - A.t0) / A.dur);
@@ -207,6 +211,63 @@ export class OrbitalCamera {
     dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
     this.yaw += dyaw * a;
     this.pitch += (g.pitch - this.pitch) * a;
+  }
+
+  // ---------------- Phase 10: Kamera-Kino (kubisch ease-in-out, zeitbasiert)
+  /** Startet eine zeitgesteuerte Fahrt zur Pose (Grad fuer yaw/pitch). */
+  startFlight10(to, durationMs) {
+    const from = { x: this.target.x, z: this.target.z, dist: this.dist, yaw: this.yaw, pitch: this.pitch };
+    this.anim = null;
+    const fin = (v, d) => (v !== undefined && v !== null && isFinite(+v) ? +v : d);
+    const g = {
+      x: clamp(fin(to.targetX, from.x), -this.bounds, this.bounds),
+      z: clamp(fin(to.targetZ, from.z), -this.bounds, this.bounds),
+      dist: clamp(fin(to.distance, from.dist), this.minDist, this.maxDist),
+      yaw: fin(to.yaw, from.yaw * 180 / Math.PI) * Math.PI / 180,
+      pitch: clamp(fin(to.pitch, from.pitch * 180 / Math.PI) * Math.PI / 180, this.minPitch, this.maxPitch),
+    };
+    let dyaw = g.yaw - from.yaw;
+    dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)); // kuerzester Winkelweg
+    g.yaw = from.yaw + dyaw;
+    const dur = isFinite(+durationMs) ? Math.max(0, +durationMs) : 900;
+    this.goal.x = from.x; this.goal.z = from.z; this.goal.dist = from.dist; this.goal.yaw = from.yaw; this.goal.pitch = from.pitch;
+    if (dur <= 0) {
+      this.flight10 = null;
+      this.target.x = g.x; this.target.z = g.z; this.dist = g.dist; this.yaw = g.yaw; this.pitch = g.pitch;
+      this.goal.x = g.x; this.goal.z = g.z; this.goal.dist = g.dist; this.goal.yaw = g.yaw; this.goal.pitch = g.pitch;
+      return;
+    }
+    this.flight10 = { from, to: g, t0: performance.now(), dur };
+  }
+
+  cancelFlight10() {
+    if (!this.flight10) return;
+    this.flight10 = null;
+    this.goal.x = this.target.x; this.goal.z = this.target.z; this.goal.dist = this.dist; this.goal.yaw = this.yaw; this.goal.pitch = this.pitch;
+  }
+
+  flightProgress10() {
+    const F = this.flight10;
+    if (!F) return 1;
+    return Math.min(1, (performance.now() - F.t0) / F.dur);
+  }
+
+  _updateFlight10() {
+    const F = this.flight10;
+    if (!F) return;
+    const u = Math.min(1, (performance.now() - F.t0) / F.dur);
+    const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    this.target.x = F.from.x + (F.to.x - F.from.x) * e;
+    this.target.z = F.from.z + (F.to.z - F.from.z) * e;
+    this.dist = Math.exp(Math.log(F.from.dist) + (Math.log(F.to.dist) - Math.log(F.from.dist)) * e);
+    this.yaw = F.from.yaw + (F.to.yaw - F.from.yaw) * e;
+    this.pitch = F.from.pitch + (F.to.pitch - F.from.pitch) * e;
+    this.goal.x = this.target.x; this.goal.z = this.target.z; this.goal.dist = this.dist; this.goal.yaw = this.yaw; this.goal.pitch = this.pitch;
+    if (u >= 1) {
+      this.flight10 = null;
+      this.target.x = F.to.x; this.target.z = F.to.z; this.dist = F.to.dist; this.yaw = F.to.yaw; this.pitch = F.to.pitch;
+      this.goal.x = F.to.x; this.goal.z = F.to.z; this.goal.dist = F.to.dist; this.goal.yaw = F.to.yaw; this.goal.pitch = F.to.pitch;
+    }
   }
 
   updateMatrices(aspect, groundY) {

@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v9.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v10.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -73,6 +73,8 @@ async function boot() {
   viewport.bindPhase8Sim(sim);
   // Chunk 105: Kartenwerk Phase 9 — Garnisonen, Fronten, Paktboegen & Institutionen-/Korruptions-/Nachschub-Overlays
   viewport.bindPhase9Sim(sim);
+  // Chunk 109: Kartenwerk Phase 10 — Oekologie, Kultur-Overlays & Kamera-Kino
+  viewport.bindPhase10Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -193,6 +195,31 @@ async function boot() {
       getAudioTension: () => (typeof audio.getGeopoliticalTension === "function" ? audio.getGeopoliticalTension() : null),
       getEvents: () => [...(ui.phase9AudioEvents || [])],
       openPanel: () => { ui.selectInspectorTab("diplomacy"); ui.renderDiplomacyTab(); const el = document.getElementById("p9Cockpit"); el?.scrollIntoView({ block: "start" }); return Boolean(el); },
+    },
+    // Chunk 109: Phase-10-Testhooks (Kulturpolitik, Oekologie, Szenario-Editor, Kamera-Kino, Epochen-Report, Audio)
+    phase10: {
+      hasPhase10: () => sim.hasPhase10(),
+      getPhase10: () => sim.getPhase10(),
+      getNationCulture: (nid) => sim.getNationCulture(nid),
+      getProvinceEcology: (pid) => sim.getProvinceEcology(pid),
+      setCulturePolicy: (nid, slot, mode) => ui.phase10CultureEditor.applyCulturePolicy(nid, slot, mode),
+      editProvinceOwner: (pid, nid) => ui.phase10CultureEditor.applyProvinceOwner(pid, nid),
+      triggerScenarioEvent: (ev, target) => ui.phase10CultureEditor.triggerEvent(ev, target),
+      setEcologyFXVisible: (v) => viewport.setEcologyFXVisible(v),
+      isEcologyFXVisible: () => viewport.isEcologyFXVisible(),
+      getCameraPose: () => viewport.getCameraPose(),
+      saveBookmark: (name) => ui.phase10CultureEditor.saveCurrentBookmark(name),
+      getBookmarks: () => viewport.getCameraBookmarks(),
+      flyToBookmark: (id, ms) => ui.phase10CultureEditor.flyToBookmark(id, ms),
+      toggleTour: (v) => ui.phase10CultureEditor.toggleCameraTour(v),
+      getTour: () => viewport.getCameraTour(),
+      getStats: () => viewport.getPhase10Stats(),
+      exportScenario: (dl = false) => ui.phase10CultureEditor.exportScenarioJson(dl),
+      exportReport: (fmt = "json", dl = false) => ui.phase10CultureEditor.exportEpochReport(fmt, dl),
+      getMood: () => ui.computePhase10AudioMood(),
+      getEvents: () => [...(ui.phase10AudioEvents || [])],
+      playEvent: (kind, intensity) => ui.onPhase10Event(kind, intensity),
+      openPanel: () => { ui.selectInspectorTab("culture"); ui.renderCultureTab(); const el = document.getElementById("p10Cockpit"); el?.scrollIntoView({ block: "start" }); return Boolean(el); },
     },
   };
 }

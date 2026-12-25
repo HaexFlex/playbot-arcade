@@ -11,6 +11,7 @@ import { Phase6Politics } from "./phase6_politics.js";
 import { Phase7World } from "./phase7_world.js";
 import { Phase8Economy } from "./phase8_economy.js";
 import { Phase9Geopolitics } from "./phase9_geopolitics.js";
+import { Phase10CultureEditor } from "./phase10_culture_editor.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -291,6 +292,8 @@ export class StudioUI {
     this.phase7World = new Phase7World(this);
     this.phase8Economy = new Phase8Economy(this);
     this.phase9Geopolitics = new Phase9Geopolitics(this);
+    this.phase10CultureEditor = new Phase10CultureEditor(this);
+    this.phase10CultureEditor.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -956,7 +959,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v9.0 Scenario",
+        description: "Inselkronik Studio v10.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1408,6 +1411,9 @@ export class StudioUI {
     // Chunk 105: Phase-9-Grafik & geopolitische Klangspannung (auch nach Reform/Pakt ohne neuen Snapshot)
     if (this.viewport && typeof this.viewport.syncPhase9Graphics === "function") this.viewport.syncPhase9Graphics(this.sim);
     this.syncPhase9Audio();
+    if (this.viewport && typeof this.viewport.syncPhase10State === "function") this.viewport.syncPhase10State(this.sim);
+    this.syncPhase10Audio();
+    this.renderCultureTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1421,6 +1427,7 @@ export class StudioUI {
     document.querySelectorAll(".itab-pane").forEach((p) => p.classList.toggle("active", p.id === `pane-${tab}`));
     if (tab === "world") this.renderWorldTab();
     if (tab === "diplomacy") this.renderDiplomacyTab();
+    if (tab === "culture") this.renderCultureTab();
     if (tab === "editor") this.phase4?.renderEditor();
     if (tab === "lab") this.uiv2?.renderLabTab();
   }
@@ -3479,6 +3486,81 @@ export class StudioUI {
     if (!this.phase9AudioEvents) this.phase9AudioEvents = [];
     this.phase9AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
     if (this.phase9AudioEvents.length > 50) this.phase9AudioEvents.shift();
+    const audio = this.audio;
+    if (!audio || typeof audio.playEvent !== "function") return false;
+    if (intensity === undefined) audio.playEvent(kind);
+    else audio.playEvent(kind, intensity);
+    return true;
+  }
+
+  renderCultureTab() {
+    this.phase10CultureEditor?.render();
+  }
+
+  /** Berechnet Klangwerk-Phase-10-Kulturstimmung (0..1) aus metrics.phase10. */
+  computePhase10AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase10 !== "function") return null;
+    const p10 = sim.getPhase10();
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const n = p10.nations.length;
+    const p = p10.provinces.length;
+    const literacy = n ? p10.nations.reduce((s, x) => s + (Number(x.literacy_rate) || 0), 0) / n : 0;
+    const ecoHealth = p ? p10.provinces.reduce((s, x) => {
+      const f = clamp01(Number(x.forest_cover) || 0);
+      const so = clamp01(Number(x.soil_fertility) || 0);
+      const po = clamp01(Number(x.pollution_index) || 0);
+      return s + (0.45 * f + 0.35 * so + 0.2 * (1 - po));
+    }, 0) / p : 0.5;
+    const maxGold = n ? Math.max(...p10.nations.map((x) => Number(x.golden_age_ticks) || 0)) : 0;
+    const goldenAgeIntensity = clamp01(maxGold / 20);
+    return {
+      literacy: clamp01(literacy),
+      ecologyHealth: clamp01(ecoHealth),
+      goldenAgeIntensity,
+      climateAnomaly: Number(p10.climate_anomaly) || 0,
+    };
+  }
+
+  /** Phase-10-Kultur-Leitmotiv & Ereignis-Signale (mit Cooldown) an StudioAudio uebertragen. */
+  syncPhase10Audio() {
+    const mood = this.computePhase10AudioMood();
+    if (!mood) return null;
+    const audio = this.audio;
+    if (audio && typeof audio.setCulturalMood === "function") {
+      audio.setCulturalMood({
+        literacy: mood.literacy,
+        ecologyHealth: mood.ecologyHealth,
+        goldenAgeIntensity: mood.goldenAgeIntensity,
+      });
+    }
+    this.phase10AudioMood = mood;
+
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p10EventCooldowns) this._p10EventCooldowns = {};
+    const canFire = (k) => now - (this._p10EventCooldowns[k] ?? -1e9) >= 6000;
+    const prev = this._p10PrevMood;
+    if (prev) {
+      if (mood.goldenAgeIntensity > 0 && prev.goldenAgeIntensity === 0 && canFire("golden_age")) {
+        this._p10EventCooldowns.golden_age = now;
+        this.onPhase10Event("golden_age", 0.9);
+      } else if (Math.abs(mood.climateAnomaly - prev.climateAnomaly) >= 0.15 && canFire("climate_event")) {
+        this._p10EventCooldowns.climate_event = now;
+        this.onPhase10Event("climate_event", 0.8);
+      } else if (mood.literacy - prev.literacy >= 0.08 && canFire("cultural_renaissance")) {
+        this._p10EventCooldowns.cultural_renaissance = now;
+        this.onPhase10Event("cultural_renaissance", 0.85);
+      }
+    }
+    this._p10PrevMood = mood;
+    return mood;
+  }
+
+  /** Phase-10-Ereignissignal (golden_age | climate_event | cultural_renaissance) abspielen & protokollieren. */
+  onPhase10Event(kind, intensity) {
+    if (!this.phase10AudioEvents) this.phase10AudioEvents = [];
+    this.phase10AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase10AudioEvents.length > 50) this.phase10AudioEvents.shift();
     const audio = this.audio;
     if (!audio || typeof audio.playEvent !== "function") return false;
     if (intensity === undefined) audio.playEvent(kind);

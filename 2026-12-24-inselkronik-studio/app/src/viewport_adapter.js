@@ -1,5 +1,5 @@
 // viewport_adapter.js — Kopplung von Weltarchitekt IKS3 an Kartenwerk WebGL2-3D (mit 2D-Canvas-Fallback, 11 Layer, 0 Eszett)
-import { MapEngine, OVERLAYS, BRUSH_TOOLS } from "./webgl/map_engine.js";
+import { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, BRUSH_TOOLS } from "./webgl/map_engine.js";
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -518,6 +518,12 @@ export class ViewportAdapter {
     this._phase9Atlas = false;
     this._phase9Layers = { military: true, pacts: true };
     this._phase9Overlay = { institutions: [], corruption: [], supply_lines: [] };
+    this._phase10Sim = null;
+    this._phase10Ecology = [];
+    this._phase10Overlay = { cultural_influence: [], literacy: [], ecology: [] };
+    this._phase10EcologyFXVisible = true;
+    this._phase10Bookmarks = [];
+    this._phase10SyncCount = 0;
   }
 
   mount(canvas, callbacks = {}) {
@@ -715,6 +721,7 @@ export class ViewportAdapter {
       if (this._phase7Sim) this.syncPhase7Graphics();
       if (this._phase8Sim) this.syncPhase8Graphics();
       if (this._phase9Sim) this.syncPhase9Graphics();
+      if (this._phase10Sim) this.syncPhase10State();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -725,10 +732,11 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    if (!ALL_LAYERS.includes(id)) return;
-    this.overlay = id;
+    const canon = (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    if (!ALL_LAYERS.includes(canon)) return;
+    this.overlay = canon;
     if (this.engine) {
-      this.engine.setOverlay(id);
+      this.engine.setOverlay(canon);
       this._updateLabels3D();
       return;
     }
@@ -2348,6 +2356,176 @@ export class ViewportAdapter {
       overlays: this.getPhase9OverlayData(),
       stats: this.getPhase9Stats(),
       syncCount: this._phase9SyncCount || 0,
+    };
+  }
+
+  // ================================================================
+  // Chunk 109 (Phase 10 — v10.0): Oekologie, Kultur-Overlays & Kamera-Kino
+  // ================================================================
+
+  hasPhase10Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setEcologyState === "function" && typeof e.setCameraBookmarks === "function" && typeof e.playCameraTour === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot die Phase-10-Grafik automatisch. */
+  bindPhase10Sim(sim) {
+    this._phase10Sim = sim || null;
+    return this.syncPhase10State();
+  }
+
+  /** Alias fuer syncPhase10State(phase10OrSim). */
+  pushPhase10Frame(phase10OrSim) {
+    return this.syncPhase10State(phase10OrSim);
+  }
+
+  /**
+   * Synchronisiert Phase-10-Oekologie & Analyse-Overlays (cultural_influence, literacy, ecology) an map_engine.js.
+   * Akzeptiert entweder einen SimAdapter oder direkt ein metrics.phase10-Objekt.
+   */
+  syncPhase10State(phase10OrSim) {
+    let p10 = null;
+    if (phase10OrSim && typeof phase10OrSim.getPhase10 === "function") {
+      this._phase10Sim = phase10OrSim;
+      p10 = phase10OrSim.getPhase10();
+    } else if (phase10OrSim && typeof phase10OrSim === "object" && (Array.isArray(phase10OrSim.provinces) || Array.isArray(phase10OrSim.nations))) {
+      p10 = phase10OrSim;
+    } else if (this._phase10Sim && typeof this._phase10Sim.getPhase10 === "function") {
+      p10 = this._phase10Sim.getPhase10();
+    }
+    if (!p10 || !Array.isArray(p10.provinces)) return this.getPhase10Stats();
+
+    const snap = this._phase10Sim?.snapshot || this.snapshot;
+    const provCount = Math.max(snap?.provinces?.length || 0, p10.provinces.length);
+    const ovCult = new Array(provCount).fill(0);
+    const ovLit = new Array(provCount).fill(0);
+    const ovEco = new Array(provCount).fill(0.5);
+    const ecoState = [];
+
+    for (const p of p10.provinces) {
+      if (!p || typeof p !== "object") continue;
+      const pid = Number(p.id);
+      if (!Number.isInteger(pid) || pid < 0) continue;
+      const forestCover = clamp(Number(p.forest_cover ?? p.forestCover ?? 0.5), 0, 1);
+      const soilFertility = clamp(Number(p.soil_fertility ?? p.soilFertility ?? 0.5), 0, 1);
+      const pollutionIndex = clamp(Number(p.pollution_index ?? p.pollutionIndex ?? 0), 0, 1);
+      const lit = clamp(Number(p.literacy_rate ?? p.literacyRate ?? 0), 0, 1);
+      const cult = clamp(Number(p.cultural_influence ?? p.culturalInfluence ?? 0), 0, 1);
+      const ecoHealth = clamp(0.45 * forestCover + 0.35 * soilFertility + 0.2 * (1 - pollutionIndex), 0, 1);
+      ecoState.push({ provinceId: pid, forestCover, soilFertility, pollutionIndex });
+      if (pid < provCount) {
+        ovCult[pid] = cult;
+        ovLit[pid] = lit;
+        ovEco[pid] = ecoHealth;
+      }
+    }
+
+    this._phase10Ecology = ecoState;
+    this._phase10Overlay = { cultural_influence: ovCult, literacy: ovLit, ecology: ovEco };
+    const e = this.engine;
+    if (e) {
+      if (typeof e.setEcologyState === "function") e.setEcologyState(ecoState);
+      if (typeof e._p10SetOverlayData === "function") {
+        e._p10SetOverlayData("culture", ovCult);
+        e._p10SetOverlayData("literacy", ovLit);
+        e._p10SetOverlayData("ecology", ovEco);
+      } else if (typeof e.updateFrame === "function") {
+        e.updateFrame({ cultural_influence: ovCult, literacy: ovLit, ecology: ovEco, ecologyState: ecoState });
+      }
+    }
+    this._phase10SyncCount = (this._phase10SyncCount || 0) + 1;
+    return this.getPhase10Stats();
+  }
+
+  setEcologyState(provinces) {
+    const list = Array.isArray(provinces) ? provinces.map((e) => ({
+      provinceId: Number(e.provinceId ?? e.province_id ?? e.id ?? 0),
+      forestCover: clamp(Number(e.forestCover ?? e.forest_cover ?? 0.5), 0, 1),
+      soilFertility: clamp(Number(e.soilFertility ?? e.soil_fertility ?? 0.5), 0, 1),
+      pollutionIndex: clamp(Number(e.pollutionIndex ?? e.pollution_index ?? 0), 0, 1),
+    })) : [];
+    this._phase10Ecology = list;
+    if (this.engine && typeof this.engine.setEcologyState === "function") this.engine.setEcologyState(list);
+    return this.getEcologyState();
+  }
+
+  getEcologyState() {
+    if (this.engine && typeof this.engine.getEcologyState === "function") return this.engine.getEcologyState();
+    return (this._phase10Ecology || []).map((e) => ({ ...e }));
+  }
+
+  setEcologyFXVisible(visible) {
+    this._phase10EcologyFXVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      this.engine.setLayerVisibility("ecologyFX", this._phase10EcologyFXVisible);
+    }
+    return this.isEcologyFXVisible();
+  }
+
+  isEcologyFXVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function") {
+      const lv = this.engine.getLayerVisibility();
+      if (lv && typeof lv.ecologyFX === "boolean") return lv.ecologyFX;
+    }
+    return this._phase10EcologyFXVisible !== false;
+  }
+
+  setCameraBookmarks(list) {
+    const arr = Array.isArray(list) ? list.map((b) => ({ ...b })) : [];
+    this._phase10Bookmarks = arr;
+    if (this.engine && typeof this.engine.setCameraBookmarks === "function") this.engine.setCameraBookmarks(arr);
+    return this.getCameraBookmarks();
+  }
+
+  getCameraBookmarks() {
+    if (this.engine && typeof this.engine.getCameraBookmarks === "function") return this.engine.getCameraBookmarks();
+    return (this._phase10Bookmarks || []).map((b) => ({ ...b }));
+  }
+
+  getCameraPose() {
+    if (this.engine && typeof this.engine.getCameraPose === "function") return this.engine.getCameraPose();
+    return { yaw: 0, pitch: 45, distance: 120, targetX: 0, targetZ: 0 };
+  }
+
+  flyToBookmark(idOrIndex, durationMs = 900) {
+    if (this.engine && typeof this.engine.flyToBookmark === "function") {
+      this.engine.flyToBookmark(idOrIndex, durationMs);
+    }
+    return this.getCameraTour();
+  }
+
+  playCameraTour(enabled, options = {}) {
+    if (this.engine && typeof this.engine.playCameraTour === "function") {
+      this.engine.playCameraTour(Boolean(enabled), options);
+    }
+    return this.getCameraTour();
+  }
+
+  getCameraTour() {
+    if (this.engine && typeof this.engine.getCameraTour === "function") return this.engine.getCameraTour();
+    return { active: false, index: -1, phase: null };
+  }
+
+  getPhase10OverlayData() {
+    const o = this._phase10Overlay || { cultural_influence: [], literacy: [], ecology: [] };
+    return {
+      cultural_influence: o.cultural_influence.slice(),
+      literacy: o.literacy.slice(),
+      ecology: o.ecology.slice(),
+    };
+  }
+
+  getPhase10Stats() {
+    if (this.engine && typeof this.engine.getPhase10Stats === "function") {
+      return { ...this.engine.getPhase10Stats(), syncCount: this._phase10SyncCount || 0 };
+    }
+    return {
+      ecologyCount: (this._phase10Ecology || []).length,
+      ecologyFXVisible: this._phase10EcologyFXVisible !== false,
+      bookmarkCount: (this._phase10Bookmarks || []).length,
+      tourActive: false,
+      flyActive: false,
+      syncCount: this._phase10SyncCount || 0,
     };
   }
 }

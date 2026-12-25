@@ -106,6 +106,9 @@ uniform vec3 uBrush;                // x, z, Radius (Welt)
 uniform vec3 uBrushColor;
 uniform float uMoodSat;             // Phase 4: Saettigung der Lichtstimmung (1 = unveraendert)
 uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (scharfe Grenzen, Hoehenlinien)
+// ---- Phase 10
+uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
+uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
 // Phase 7: Wetter-Atmosphaere je Provinz (x, z, Art 1 Duerrre.., Staerke) + Wirkradius
 #define MAX_WX 32
@@ -475,6 +478,43 @@ void main() {
       vec4 p9 = provRow(pid, 5);
       vec3 heat = ramp3(vec3(0.78, 0.14, 0.12), vec3(0.95, 0.64, 0.18), vec3(0.04, 0.66, 0.64), p9.y);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.86);
+    } else if (uOverlay == 17) {
+      // 17: Phase 10 Kultur-Ausstrahlung (sanftes Violett -> leuchtendes Gold/Bernstein)
+      vec4 e10 = texelFetch(uEco10, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.40, 0.30, 0.62), vec3(0.72, 0.42, 0.70), vec3(1.00, 0.76, 0.22), e10.x);
+      heat += vec3(0.16, 0.11, 0.02) * smoothstep(0.62, 1.0, e10.x);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 18) {
+      // 18: Phase 10 Alphabetisierung (tiefes Mitternachtsblau -> helles Cyan/Elfenbein)
+      vec4 e10 = texelFetch(uEco10, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.03, 0.05, 0.26), vec3(0.08, 0.46, 0.72), vec3(0.80, 0.97, 0.98), e10.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 19) {
+      // 19: Phase 10 Oekologie-Gesundheit (Karmin/Ocker -> sattes Smaragdgruen)
+      vec4 e10 = texelFetch(uEco10, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.66, 0.08, 0.14), vec3(0.84, 0.62, 0.22), vec3(0.02, 0.58, 0.30), e10.z);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    }
+
+    // Phase 10: Oekologie-Relief-Modulation (nur Terrain-Layer, vor den Grenzen -> Grenzen bleiben lesbar)
+    if (uOverlay == 0 && uEcologyFX > 0.5) {
+      vec4 es = texelFetch(uEco10, ivec2(int(min(pid, 511u)), 1), 0);
+      if (es.w > 0.5) {
+        float lum = dot(lit, vec3(0.33));
+        float forest = es.x, fert = es.y, poll = es.z;
+        // Hoher Wald: tiefes Smaragd-/Kieferngruen; wenig Wald: trockenes, helles Ocker
+        vec3 canopy = vec3(0.07, 0.34, 0.15) * (0.55 + 0.75 * lum);
+        vec3 dry = vec3(0.80, 0.68, 0.40) * (0.55 + 0.70 * lum);
+        lit = mix(lit, canopy, smoothstep(0.45, 1.0, forest) * 0.62);
+        lit = mix(lit, dry, (1.0 - smoothstep(0.0, 0.45, forest)) * 0.58);
+        // Bodenfruchtbarkeit: dezente, warme Gruen-Anreicherung im Tiefland
+        float lowland = 1.0 - smoothstep(uSeaLevel + 2.5, uSeaLevel + 9.0, h);
+        lit = mix(lit, vec3(0.30, 0.52, 0.16) * (0.55 + 0.75 * lum), smoothstep(0.5, 1.0, fert) * lowland * 0.30);
+        // Hohe Verschmutzung: braeunlich-grauer Industrie-Smog-Schleier mit leichter Drift
+        float drift = 0.85 + 0.15 * fbm3(vec2(vWorld.x * 0.08 + uTime * 0.015, vWorld.z * 0.08));
+        vec3 smog = mix(vec3(lum), vec3(0.46, 0.40, 0.33), 0.75) * drift + vec3(0.10, 0.09, 0.07);
+        lit = mix(lit, smog, smoothstep(0.35, 1.0, poll) * 0.62);
+      }
     }
 
     // Phase 7: Wetter-Atmosphaere vor den Grenzen, damit Grenzen lesbar bleiben

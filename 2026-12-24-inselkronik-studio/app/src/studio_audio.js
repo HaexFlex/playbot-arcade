@@ -1,4 +1,5 @@
-// studio_audio.js — Inselkronik Studio Phase 7: prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 10 (v10.0): prozedurale Epochen-Soundscape & UI-SFX
+// Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
 // (setEpoch) und 4 Ereignis-Signale (monument_complete, trade_treaty, embargo, fiscal_crisis; playEvent).
@@ -9,6 +10,10 @@
 // Kriegs-Pulsation, Buendnis-Obertone, Institutions-Resonanz) und 3 Ereignis-Signale (institution_reform,
 // pact_signed, frontline_breakthrough) mit optionaler Intensitaet playEvent(type, intensity). Ohne
 // Phase-9-Aufrufe haben alle Phase-9-Zweige Gain 0, das Modul klingt wie Phase 8.
+// Phase 10 ergaenzt die Kultur- und Epochen-Leitmotiv-Schicht (setCulturalMood: literacy = helle kristalline
+// Oberton-Resonanz, ecologyHealth = organische Natur-Textur, goldenAgeIntensity = warmes harmonisches
+// Leitmotiv) und 3 Ereignis-Signale (golden_age, climate_event, cultural_renaissance). Ohne Phase-10-Aufrufe
+// haben alle Phase-10-Zweige Gain 0, das Modul klingt wie Phase 9.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -17,7 +22,9 @@ const SFX_TYPES_P5 = ["blockadeImposed", "blockadeLifted", "famineAlert", "epoch
 const SFX_TYPES_P7 = ["monument_complete", "trade_treaty", "embargo", "fiscal_crisis"];
 const SFX_TYPES_P8 = ["rail_complete", "supply_bottleneck", "labor_crisis"];
 const SFX_TYPES_P9 = ["institution_reform", "pact_signed", "frontline_breakthrough"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9);
+const SFX_TYPES_P10 = ["golden_age", "climate_event", "cultural_renaissance"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10);
+const CULT_KEYS = ["literacy", "ecologyHealth", "goldenAgeIntensity"];
 const GEO_KEYS = ["warIntensity", "allianceDensity", "institutionStability"];
 const INFRA_KEYS = ["railRatio", "cityDensity", "industrialUtilization"];
 const RAIL_THRESHOLD = 0.15;
@@ -109,7 +116,32 @@ export class StudioAudio {
     this._geo = { warIntensity: 0, allianceDensity: 0, institutionStability: 0 };
     this._geoEngaged = false; // false = nie gesetzt -> alle Phase-9-Zweige Gain 0 (Phase-8-Klang)
     this._sfxScale = 1;
+    // Phase 10
+    this._cult = { literacy: 0, ecologyHealth: 0, goldenAgeIntensity: 0 };
+    this._cultEngaged = false; // false = nie gesetzt -> alle Phase-10-Zweige Gain 0 (Phase-9-Klang)
   }
+
+  // ---------- Phase 10: Kultur- und Epochen-Leitmotiv ----------
+  // setCulturalMood({ literacy, ecologyHealth, goldenAgeIntensity }): alle optional, 0..1 geklemmt;
+  // fehlend, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setCulturalMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._cult };
+      let any = false;
+      for (const k of CULT_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._cult = next;
+        this._cultEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getCulturalMood();
+  }
+
+  getCulturalMood() { return { ...this._cult, engaged: this._cultEngaged }; }
 
   // ---------- Phase 9: Geopolitische Spannung & Institutionen ----------
   // setGeopoliticalTension({ warIntensity, allianceDensity, institutionStability }): alle optional, 0..1 geklemmt;
@@ -237,6 +269,7 @@ export class StudioAudio {
       cameraZoom: this.getCameraZoom(),
       cameraZoomExplicit: this._camZoom !== null,
       geopolitical: this.getGeopoliticalTension(),
+      culturalMood: this.getCulturalMood(),
     };
   }
 
@@ -721,11 +754,64 @@ export class StudioAudio {
     instTrem.connect(instTremG); instTremG.connect(instG.gain);
     try { instTrem.start(0); } catch (e) {} sources.push(instTrem);
 
+    // ---- Phase 10 ----
+    // Alle Phase-10-Zweige starten mit Gain 0 und bleiben 0, solange setCulturalMood nie aufgerufen wurde.
+    const cultBus = mk(ctx.createGain()); cultBus.gain.value = 1; cultBus.connect(ambBus);
+    const cBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(cultBus); return g; };
+    // Bildung (literacy): klare, helle Oberton-Klangfarbe, kristalline Resonanz D6/A6/D7/Fis7 (Sinus, leise
+    // Dreieck-Anteile), sanft gefiltert, sehr langsames Schimmern (~0,09 Hz)
+    const litG = cBranch();
+    const litF = mk(ctx.createBiquadFilter()); litF.type = "lowpass"; litF.frequency.value = 5200; litF.Q.value = 0.5;
+    litF.connect(litG);
+    nOsc(litF, 1174.66, "sine", 0.5, 0);
+    nOsc(litF, 1760.0, "sine", 0.28, 3);
+    nOsc(litF, 2349.32, "triangle", 0.10, -2);
+    nOsc(litF, 2959.96, "sine", 0.06, 4);
+    const litShim = ctx.createOscillator(); litShim.type = "sine"; litShim.frequency.value = 0.09;
+    const litShimG = mk(ctx.createGain()); litShimG.gain.value = 0;
+    litShim.connect(litShimG); litShimG.connect(litG.gain);
+    try { litShim.start(0); } catch (e) {} sources.push(litShim);
+    // Oekologie gesund: organische, luftige Natur-Textur (Blatt-/Wiesenrauschen, Bandpass ~1,8 kHz, langsam
+    // wandernd) mit warmem Naturton A4/E5
+    const ecoHiG = cBranch();
+    const ecoHiF = nNoise(ecoHiG, "bandpass", 1800, 0.8, 1.0);
+    nNoise(ecoHiG, "highpass", 4200, 0.7, 0.12);
+    nOsc(ecoHiG, 440.0, "sine", 0.25, 0);
+    nOsc(ecoHiG, 659.25, "sine", 0.12, 3);
+    lfo(0.05, 450, ecoHiF.frequency);
+    const ecoSwell = ctx.createOscillator(); ecoSwell.type = "sine"; ecoSwell.frequency.value = 0.06;
+    const ecoSwellG = mk(ctx.createGain()); ecoSwellG.gain.value = 0;
+    ecoSwell.connect(ecoSwellG); ecoSwellG.connect(ecoHiG.gain);
+    try { ecoSwell.start(0); } catch (e) {} sources.push(ecoSwell);
+    // Oekologie belastet: leicht gedaempfte, dumpfe Textur (tiefpassgefiltertes Rauschen ~320 Hz) mit
+    // mattem, leicht truebem Unterton D3/Es3 (kleine Sekunde, sehr leise)
+    const ecoLoG = cBranch();
+    const ecoLoF = mk(ctx.createBiquadFilter()); ecoLoF.type = "lowpass"; ecoLoF.frequency.value = 320; ecoLoF.Q.value = 0.7;
+    ecoLoF.connect(ecoLoG);
+    nNoise(ecoLoF, "lowpass", 400, 0.8, 1.0);
+    nOsc(ecoLoF, 146.83, "triangle", 0.3, 0);
+    nOsc(ecoLoF, 155.56, "sine", 0.12, 0);
+    // Goldenes Zeitalter: warmes, ruhiges harmonisches Leitmotiv (Dur-Akkord D3/Fis3/A3/D4, Dreieck/Sinus,
+    // warm gefiltert), sehr langsam atmend (~0,045 Hz), nie aufdringlich
+    const goldG = cBranch();
+    const goldF = mk(ctx.createBiquadFilter()); goldF.type = "lowpass"; goldF.frequency.value = 1300; goldF.Q.value = 0.5;
+    goldF.connect(goldG);
+    nOsc(goldF, 146.83, "triangle", 0.4, 0);
+    nOsc(goldF, 185.0, "sine", 0.3, -3);
+    nOsc(goldF, 220.0, "triangle", 0.28, 3);
+    nOsc(goldF, 293.66, "sine", 0.22, 0);
+    nOsc(goldF, 369.99, "sine", 0.08, 2);
+    const goldBreath = ctx.createOscillator(); goldBreath.type = "sine"; goldBreath.frequency.value = 0.045;
+    const goldBreathG = mk(ctx.createGain()); goldBreathG.gain.value = 0;
+    goldBreath.connect(goldBreathG); goldBreathG.connect(goldG.gain);
+    try { goldBreath.start(0); } catch (e) {} sources.push(goldBreath);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
       seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG,
-      farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG };
+      farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG,
+      cultBus, litG, litShimG, ecoHiG, ecoSwellG, ecoLoG, goldG, goldBreathG };
     this._applyAmbience(true);
   }
 
@@ -793,6 +879,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { g[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._geo = g; this._geoEngaged = true; }
+    }
+    // Phase 10 (optional): literacy / ecologyHealth / goldenAgeIntensity
+    {
+      const c = { ...this._cult };
+      let any = false;
+      for (const k of CULT_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { c[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._cult = c; this._cultEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -919,6 +1015,21 @@ export class StudioAudio {
     set(n.instG.gain, instLvl, tc9);
     set(n.instBeatG.gain, on ? 0.3 * un : 0, tc9);
     set(n.instTremG.gain, on ? instLvl * 0.45 * un : 0, tc9);
+
+    // ---- Phase 10 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc10 = initial ? 0.01 : 1.2;
+    const cu = this._cult, onC = this._cultEngaged;
+    const litLvl = onC ? 0.03 * Math.pow(cu.literacy, 0.85) : 0;
+    set(n.litG.gain, litLvl, tc10);
+    set(n.litShimG.gain, litLvl * 0.3, tc10);
+    const eh = cu.ecologyHealth;
+    const ecoHiLvl = onC ? 0.05 * Math.pow(eh, 1.1) : 0;
+    set(n.ecoHiG.gain, ecoHiLvl, tc10);
+    set(n.ecoSwellG.gain, ecoHiLvl * 0.3, tc10);
+    set(n.ecoLoG.gain, onC ? 0.045 * Math.pow(1 - eh, 1.2) : 0, tc10);
+    const goldLvl = onC ? 0.04 * Math.pow(cu.goldenAgeIntensity, 0.9) : 0;
+    set(n.goldG.gain, goldLvl, tc10);
+    set(n.goldBreathG.gain, goldLvl * 0.25, tc10);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1298,6 +1409,45 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 10 Ereignis-Signale ----
+  _sfx_golden_age(t, done) {
+    // festlicher, warmer Mehrklang: Dur-Akkord D4/Fis4/A4/D5 weich angesetzt, dazu Fis5/A5 als heller Glanz,
+    // sanfter langer Ausklang
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 2.2, peak: 0.07, attack: 0.12, type: "triangle", lp: 1800 }),
+      this._tone(t + 0.04, { f: 369.99, dur: 2.1, peak: 0.06, attack: 0.14, type: "triangle", lp: 1800 }),
+      this._tone(t + 0.08, { f: 440.0, dur: 2.1, peak: 0.06, attack: 0.16, type: "sine" }),
+      this._tone(t + 0.12, { f: 587.33, dur: 2.2, peak: 0.055, attack: 0.18, type: "sine" }),
+      this._tone(t + 0.3, { f: 739.99, dur: 1.8, peak: 0.025, attack: 0.2, type: "sine" }),
+      this._tone(t + 0.42, { f: 880.0, dur: 1.8, peak: 0.02, attack: 0.22, type: "sine" }),
+      this._tone(t, { f: 146.83, dur: 2.3, peak: 0.05, attack: 0.15, type: "sine" }),
+    ], done);
+  }
+  _sfx_climate_event(t, done) {
+    // atmosphaerischer Wind-/Tiefimpuls: anschwellender, wandernder Wind (Bandrauschen) ueber einem tiefen,
+    // langsam fallenden Grundton D1, trockener Nachhall
+    const wind = this._noiseHit(t, { f: 700, q: 0.7, dur: 1.8, peak: 0.11, attack: 0.55, type: "bandpass" });
+    try { wind.parts[1].frequency.setValueAtTime(500, t); wind.parts[1].frequency.exponentialRampToValueAtTime(1400, t + 0.9); wind.parts[1].frequency.exponentialRampToValueAtTime(420, t + 2.3); } catch (e) {}
+    this._finish([
+      wind,
+      this._noiseHit(t + 0.1, { f: 2600, q: 0.9, dur: 1.4, peak: 0.035, attack: 0.5, type: "bandpass" }),
+      this._tone(t, { f: 55.0, f2: 36.71, dur: 2.0, peak: 0.14, attack: 0.35, glide: 1.6, type: "sine" }),
+      this._tone(t + 0.2, { f: 73.42, dur: 1.6, peak: 0.05, attack: 0.4, type: "triangle", lp: 220 }),
+    ], done);
+  }
+  _sfx_cultural_renaissance(t, done) {
+    // heller, aufsteigender Harfen-/Klangfarben-Arpeggio D5-E5-Fis5-A5-B5-D6, gezupft mit kurzem Anschlag
+    // und leichtem Oberton-Glanz
+    const notes = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
+    const v = [];
+    notes.forEach((f, i) => {
+      const tt = t + i * 0.11, last = i === notes.length - 1;
+      v.push(this._tone(tt, { f, dur: last ? 1.6 : 0.9, peak: 0.065 - i * 0.003, attack: 0.004, type: "triangle", lp: 4200 }));
+      v.push(this._tone(tt, { f: f * 2, dur: last ? 0.9 : 0.45, peak: 0.014, attack: 0.003, type: "sine" }));
+    });
+    this._finish(v, done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1312,8 +1462,9 @@ StudioAudio.SFX_TYPES_P5 = SFX_TYPES_P5.slice();
 StudioAudio.SFX_TYPES_P7 = SFX_TYPES_P7.slice();
 StudioAudio.SFX_TYPES_P8 = SFX_TYPES_P8.slice();
 StudioAudio.SFX_TYPES_P9 = SFX_TYPES_P9.slice();
+StudioAudio.SFX_TYPES_P10 = SFX_TYPES_P10.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

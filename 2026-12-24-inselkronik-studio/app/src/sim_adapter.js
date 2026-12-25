@@ -1555,4 +1555,128 @@ export class SimAdapter {
       frontline_pressure: pick("frontline_pressure", 0),
     };
   }
+
+  // ================================================================
+  // Chunk 109 (Phase 10 — v10.0): Kulturpolitik, Oekologie & Szenario-Editor
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-10-Exporte bereitstellt. */
+  hasPhase10() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_set_culture_policy") &&
+      this._hasPhase2Export("sim_edit_province_owner") &&
+      this._hasPhase2Export("sim_trigger_scenario_event");
+  }
+
+  /**
+   * Kulturpolitik einer Nation aendern (Phase-10-ABI sim_set_culture_policy).
+   * policySlot: 0 = Bildungsoffensive, 1 = Maezenatentum, 2 = Pressefreiheit, 3 = Kulturelle Integration.
+   * mode: 0..3. Kosten 180 Staatskasse, danach Cooldown.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase10 }
+   * code: 0 = OK, -1 = Handle/Export, -2 = ungueltige Argumente, -3 = Staatskasse < 180, -4 = Cooldown, -5 = unveraendert.
+   */
+  setCulturePolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase10: this.getPhase10() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_culture_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_culture_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "culture_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Live-Provinz-Besitzwechsel fuer den Szenario- & Karten-Editor (Phase-10-ABI sim_edit_province_owner).
+   * Rueckgabe: { ok, code, provId, nationId }
+   */
+  editProvinceOwner(provId, nationId) {
+    const pid = Number(provId);
+    const nid = Number(nationId);
+    const result = (code) => ({ ok: code === 0, code, provId: pid, nationId: nid });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_edit_province_owner")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    const n = this._nationCountP7();
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_edit_province_owner(this.handle, pid | 0, nid | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "edit_province_owner", provId: pid, nationId: nid });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Szenario-Ereignis direkt ausloesen (Phase-10-ABI sim_trigger_scenario_event).
+   * eventCode: 1 = Goldene Epoche (nation_id), 2 = Klimaschock (prov_id|-1), 3 = Kulturelle Renaissance (nation_id), 4 = Aufforstung (prov_id|-1).
+   * Rueckgabe: { ok, code, eventCode, targetId }
+   */
+  triggerScenarioEvent(eventCode, targetId = -1) {
+    const ev = Number(eventCode);
+    const tid = Number(targetId);
+    const result = (code) => ({ ok: code === 0, code, eventCode: ev, targetId: tid });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_trigger_scenario_event")) return result(-1);
+    if (!Number.isInteger(ev) || ev < 1 || ev > 4 || !Number.isInteger(tid)) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_trigger_scenario_event(this.handle, ev | 0, tid | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "scenario_event", eventCode: ev, targetId: tid });
+    }
+    return result(rc);
+  }
+
+  /** Phase-10-Block aus metrics_json (Kopie): Klimaanomalie, Nationen-Kultur, Provinz-Oekologie. */
+  getPhase10() {
+    const p10 = this.metrics?.phase10;
+    const num = (v, fb = 0) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : fb);
+    if (!p10 || typeof p10 !== "object") {
+      return { phase10: this.hasPhase10(), has_phase10: false, climate_anomaly: 0, nations: [], provinces: [] };
+    }
+    return {
+      phase10: this.hasPhase10(),
+      has_phase10: p10.has_phase10 !== false,
+      climate_anomaly: num(p10.climate_anomaly, 0),
+      nations: Array.isArray(p10.nations) ? p10.nations.filter((x) => x && typeof x === "object").map((x) => ({
+        nation_id: num(x.nation_id),
+        culture_policies: [0, 1, 2, 3].map((i) => Math.max(0, Math.min(3, Math.round(num(Array.isArray(x.culture_policies) ? x.culture_policies[i] : 0))))),
+        culture_reform_cooldown: num(x.culture_reform_cooldown, 0),
+        literacy_rate: num(x.literacy_rate, 0),
+        cultural_influence: num(x.cultural_influence, 0),
+        innovation_index: num(x.innovation_index, 0),
+        golden_age_ticks: num(x.golden_age_ticks, 0),
+      })) : [],
+      provinces: Array.isArray(p10.provinces) ? p10.provinces.filter((x) => x && typeof x === "object").map((x) => ({
+        id: num(x.id),
+        forest_cover: num(x.forest_cover, 0.5),
+        soil_fertility: num(x.soil_fertility, 0.5),
+        pollution_index: num(x.pollution_index, 0),
+        literacy_rate: num(x.literacy_rate, 0),
+        cultural_influence: num(x.cultural_influence, 0),
+      })) : [],
+    };
+  }
+
+  /** Kultur- & Innovationsdaten einer Nation aus metrics.phase10.nations. */
+  getNationCulture(nationId) {
+    const nid = Number(nationId);
+    if (!Number.isInteger(nid) || nid < 0) return null;
+    return this.getPhase10().nations.find((x) => x.nation_id === nid) || null;
+  }
+
+  /** Oekologie- & Kulturdaten einer Provinz aus metrics.phase10.provinces. */
+  getProvinceEcology(provId) {
+    const pid = Number(provId);
+    if (!Number.isInteger(pid) || pid < 0) return null;
+    return this.getPhase10().provinces.find((x) => x.id === pid) || null;
+  }
 }

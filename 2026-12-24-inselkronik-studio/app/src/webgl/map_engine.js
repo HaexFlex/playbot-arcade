@@ -72,7 +72,19 @@ export const OVERLAYS = [
   "institutions",
   "corruption",
   "supply_lines",
+  "cultural_influence",
+  "literacy",
+  "ecology",
 ];
+
+// Phase 10: Aliase fuer das Kultur-Ausstrahlungs-Overlay (das bestehende "culture" bleibt das kategoriale Kultur/Religion-Overlay)
+export const OVERLAY_ALIASES_P10 = {
+  culture_influence: "cultural_influence",
+  cultureInfluence: "cultural_influence",
+  culturalInfluence: "cultural_influence",
+  literacy_rate: "literacy",
+  ecology_health: "ecology",
+};
 
 export const EPOCHS = {
   antiquity: {
@@ -833,6 +845,7 @@ export class MapEngine {
   }
 
   _updateProvData() {
+    if (this._p10Ready) this._p10EcoDirty = true; // Phase 10
     const w = this.world, d = this.provData;
     if (!w || !d) return;
     const P = Math.min(w.provinces.length, PROV_TEX_W);
@@ -1429,6 +1442,21 @@ export class MapEngine {
     const sl9 = f8.supply_lines ?? f8.supplyLines ?? (f8.provinces && (f8.provinces.supply_lines ?? f8.provinces.supplyLines));
     if (isNumList(sl9)) { this._p9SetOverlayData("supply_lines", sl9); ov9 = true; }
     if (ov9 && this.world) this._updateProvData();
+    // Phase 10
+    this._p10State();
+    const isNumList10 = isNumList;
+    const cu10 = f8.culturalInfluence ?? f8.cultural_influence ?? f8.cultureInfluence ?? f8.culture_influence ?? (isNumList10(f8.culture) ? f8.culture : undefined)
+      ?? (f8.provinces && (f8.provinces.culturalInfluence ?? f8.provinces.cultural_influence ?? (isNumList10(f8.provinces.culture) ? f8.provinces.culture : undefined)));
+    if (isNumList10(cu10) || cu10 === null) this._p10SetOverlayData("culture", cu10);
+    const li10 = f8.literacy ?? f8.literacy_rate ?? f8.literacyRate ?? (f8.provinces && (f8.provinces.literacy ?? f8.provinces.literacy_rate ?? f8.provinces.literacyRate));
+    if (isNumList10(li10) || li10 === null) this._p10SetOverlayData("literacy", li10);
+    const ec10 = isNumList10(f8.ecology) ? f8.ecology : (f8.ecologyHealth ?? f8.ecology_health ?? (f8.provinces && (isNumList10(f8.provinces.ecology) ? f8.provinces.ecology : (f8.provinces.ecologyHealth ?? f8.provinces.ecology_health))));
+    if (isNumList10(ec10) || ec10 === null) this._p10SetOverlayData("ecology", ec10);
+    const es10 = f8.ecologyState !== undefined ? f8.ecologyState : f8.ecology_state !== undefined ? f8.ecology_state : (Array.isArray(f8.ecology) && !isNumList10(f8.ecology) ? f8.ecology : undefined)
+      ?? (f8.provinces && Array.isArray(f8.provinces.ecologyState) ? f8.provinces.ecologyState : undefined);
+    if (es10 !== undefined) this.setEcologyState(es10);
+    if (f8.ecologyFX !== undefined) this.setLayerVisibility("ecologyFX", f8.ecologyFX);
+    if (f8.cameraBookmarks !== undefined) this.setCameraBookmarks(f8.cameraBookmarks);
     return this;
   }
 
@@ -1832,6 +1860,7 @@ export class MapEngine {
   }
 
   setOverlay(layerId) {
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -1939,6 +1968,7 @@ export class MapEngine {
     c.addEventListener("pointerdown", (e) => {
       this._pauseAutoOrbit(); // Phase 7: manuelle Interaktion pausiert den Praesentations-Orbit
       this._cancelFocus8(); // Phase 8
+      this._p10UserInterrupt(); // Phase 10
       if (e.button !== 0 && e.button !== 2) return;
       this._cancelFly();
       c.setPointerCapture(e.pointerId);
@@ -1955,7 +1985,7 @@ export class MapEngine {
       this._drag = { mode, x, y, sx: x, sy: y, moved: 0, id: e.pointerId };
     });
     c.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "touch") this._pauseAutoOrbit(); // Phase 7
+      if (e.pointerType === "touch") { this._pauseAutoOrbit(); this._p10UserInterrupt(); } // Phase 7 / 10
       const [x, y] = pos(e);
       if (this.brush.active) this._hoverPending = [x, y];
       if (this._brushStroke && this._brushStroke.id === e.pointerId) {
@@ -2000,6 +2030,7 @@ export class MapEngine {
     c.addEventListener("wheel", (e) => {
       this._pauseAutoOrbit(); // Phase 7
       this._cancelFocus8(); // Phase 8
+      this._p10UserInterrupt(); // Phase 10
       e.preventDefault();
       this._cancelFly();
       this.camera.zoom(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0024);
@@ -2048,6 +2079,8 @@ export class MapEngine {
     if (this._fly && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFly();
     if (this.keys && (this.keys.KeyQ || this.keys.KeyE)) this._pauseAutoOrbit();
     if (this._focus8 && this.keys && (this.keys.KeyW || this.keys.KeyA || this.keys.KeyS || this.keys.KeyD || this.keys.ArrowUp || this.keys.ArrowDown || this.keys.ArrowLeft || this.keys.ArrowRight)) this._cancelFocus8();
+    if (this._p10Ready && (this.tour10 || this.camera.flight10) && this.keys && (this.keys.KeyW || keys0(this.keys))) this._p10UserInterrupt();
+    this._updateTour10(); // Phase 10
     this._updateAutoOrbit(dt); // Phase 7
     this.camera.update(dt, this.keys, this.cssH);
     const groundY = Math.max(0, this.heightAt(this.camera.target.x, this.camera.target.z)) * 0.75;
@@ -2103,6 +2136,7 @@ export class MapEngine {
     bindTex(2, this.tex.river, pr.u.uRiver);
     bindTex(3, this.tex.prov, pr.u.uProv);
     bindTex(4, this.tex.provData, pr.u.uProvData);
+    this._p10BindTerrain(pr); // Phase 10
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -3606,6 +3640,7 @@ export class MapEngine {
 
   /** Praesentations-Orbit: enabled boolean, speed in rad/s (Default 0.18). */
   setAutoOrbit(enabled, speed) {
+    if (enabled && this._p10Ready && this.tour10) this._p10EndTour(true); // Phase 10: Orbit uebernimmt, Tour endet
     this.autoOrbitEnabled = !!enabled;
     if (speed !== undefined && speed !== null && isFinite(+speed)) this.autoOrbitSpeed = +speed;
     if (this.autoOrbitEnabled) this.autoOrbitPaused = false;
@@ -3619,6 +3654,7 @@ export class MapEngine {
   _updateAutoOrbit(dt) {
     if (!this.autoOrbitEnabled || this.autoOrbitPaused) return;
     if (this.camera.anim || this._fly || this._focus8) return; // Phase 8: Orbit ruht waehrend der Fokus-Fahrt
+    if (this._p10Ready && (this.tour10 || this.camera.flight10)) return; // Phase 10
     const step = dt * this.autoOrbitSpeed;
     this.camera.yaw += step;
     this.camera.goal.yaw += step;
@@ -4242,6 +4278,7 @@ export class MapEngine {
     else if (kl === "blockades") this.setShowBlockades(on);
     else if (kl === "migration" || kl === "migrationflows") this.setShowMigrationFlows(on);
     else if (kl === "tradeflows" || kl === "trade_flows") this.setShowTradeFlows(on);
+    else if (kl === "ecologyfx" || kl === "ecology_fx") { this._p10State(); this.ecologyFXVisible = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4259,6 +4296,7 @@ export class MapEngine {
       blockades: !!this.showBlockades,
       migration: !!this.showMigrationFlows,
       tradeFlows: !!this.showTradeFlows,
+      ecologyFX: (this._p10State(), !!this.ecologyFXVisible),
     };
   }
 
@@ -4517,6 +4555,329 @@ export class MapEngine {
     this.p9Ribbons = {};
   }
 
+
+  // ================================================================ Phase 10 API
+  _p10State() {
+    if (this._p10Ready) return;
+    this._p10Ready = true;
+    this.ecologyState10 = [];
+    this._p10EcoByProv = null;
+    this._p10OverlayData = {};
+    this.ecologyFXVisible = true;
+    this.cameraBookmarks10 = [];
+    this.tour10 = null;
+    this._p10FlyBookmark = null;
+    this.texEco10 = null;
+    this._p10EcoDirty = true;
+  }
+
+  _p10Num01(v) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return undefined;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  /**
+   * Phase 10: Oekologie-Zustand je Provinz.
+   * provinces: [{ provinceId|province_id, forestCover|forest_cover, soilFertility|soil_fertility, pollutionIndex|pollution_index }] (0..1, auch 0..100)
+   * null/leer entfernt den Zustand (Relief-Modulation aus).
+   */
+  setEcologyState(provinces) {
+    this._p10State();
+    if (provinces && !Array.isArray(provinces) && typeof provinces === "object") provinces = provinces.provinces ?? provinces.ecologyState ?? provinces.ecology_state ?? [];
+    const out = [];
+    if (Array.isArray(provinces)) {
+      for (const e of provinces.slice(0, 4096)) {
+        if (!e || typeof e !== "object") continue;
+        const pid = this._p5ValidProv(e.provinceId ?? e.province_id ?? e.province ?? e.id);
+        if (pid < 0) continue;
+        out.push({
+          provinceId: pid,
+          forestCover: this._p10Num01(e.forestCover ?? e.forest_cover ?? e.forest) ?? 0.5,
+          soilFertility: this._p10Num01(e.soilFertility ?? e.soil_fertility ?? e.fertility) ?? 0.5,
+          pollutionIndex: this._p10Num01(e.pollutionIndex ?? e.pollution_index ?? e.pollution) ?? 0,
+        });
+      }
+    }
+    this.ecologyState10 = out;
+    const m = new Map();
+    for (const e of out) m.set(e.provinceId, e);
+    this._p10EcoByProv = m;
+    this._p10EcoDirty = true;
+    return this;
+  }
+
+  getEcologyState() {
+    this._p10State();
+    return this.ecologyState10.map((e) => ({ ...e }));
+  }
+
+  _p10SetOverlayData(key, values) {
+    this._p10State();
+    if (values === null) this._p10OverlayData[key] = null;
+    else if (values && typeof values.length === "number") this._p10OverlayData[key] = Array.from(values, (v) => +v);
+    this._p10EcoDirty = true;
+  }
+
+  _p10OverlayValues(key) {
+    this._p10State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const vals = new Float32Array(P);
+    const ov = this._p10OverlayData[key];
+    const props = {
+      culture: ["cultural_influence", "culturalInfluence", "culture_influence", "cultureInfluence"],
+      literacy: ["literacy", "literacy_rate", "literacyRate"],
+      ecology: ["ecology", "ecology_health", "ecologyHealth"],
+    }[key];
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    const eco = this._p10EcoByProv;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined && key === "ecology" && eco && eco.has(i)) {
+        const e = eco.get(i);
+        v = 0.45 * e.forestCover + 0.3 * e.soilFertility + 0.25 * (1 - e.pollutionIndex);
+        explicit = true;
+      }
+      if (v === undefined) {
+        // deterministischer, kontrastreicher Demo-Fallback: grossraeumige Muster ueber Provinzlage + Reichsanteil
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        if (key === "culture") v = 0.5 + 0.32 * Math.sin(cx * 0.045 + 0.8) * Math.cos(cz * 0.038 - 0.3) + 0.18 * (hsh(r + 1, 4.2) - 0.5) + 0.1 * (hsh(i + 1, 1.9) - 0.5);
+        else if (key === "literacy") v = 0.5 + 0.34 * Math.cos(cx * 0.036 - 1.1) * Math.sin(cz * 0.05 + 0.6) + 0.2 * ((pr.prosperity ?? 0.5) - 0.5) + 0.1 * (hsh(i + 1, 6.4) - 0.5);
+        else v = 0.5 + 0.34 * Math.sin(cx * 0.03 + cz * 0.041 + 1.7) + 0.16 * (clamp(pr.fertility ?? 0.5, 0, 1) - 0.5) + 0.1 * (hsh(i + 1, 8.8) - 0.5);
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) mx = Math.max(mx, vals[i]);
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p10EnsureTex() {
+    this._p10State();
+    const gl = this.gl;
+    if (this.texEco10 && gl.isTexture(this.texEco10)) return;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.texEco10 = t;
+    this._p10EcoDirty = true;
+  }
+
+  _p10Upload() {
+    this._p10EnsureTex();
+    if (!this._p10EcoDirty) return;
+    const gl = this.gl;
+    const data = new Uint8Array(PROV_TEX_W * 2 * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const c = this._p10OverlayValues("culture"), l = this._p10OverlayValues("literacy"), e = this._p10OverlayValues("ecology");
+      const eco = this._p10EcoByProv;
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) {
+        const o = i * 4;
+        data[o] = b(c[i]); data[o + 1] = b(l[i]); data[o + 2] = b(e[i]); data[o + 3] = 255;
+        const s = eco && eco.get(i);
+        const o1 = (PROV_TEX_W + i) * 4;
+        if (s) { data[o1] = b(s.forestCover); data[o1 + 1] = b(s.soilFertility); data[o1 + 2] = b(s.pollutionIndex); data[o1 + 3] = 255; }
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texEco10);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 2, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p10EcoDirty = false;
+  }
+
+  _p10BindTerrain(pr) {
+    this._p10State();
+    this._p10Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.texEco10);
+    if (pr.u.uEco10) gl.uniform1i(pr.u.uEco10, 5);
+    if (pr.u.uEcologyFX) gl.uniform1f(pr.u.uEcologyFX, this.ecologyFXVisible ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  // ---------------- Phase 10: Kamera-Pose, Bookmarks, Tour
+  getCameraPose() {
+    const c = this.camera;
+    const f = (v) => (isFinite(v) ? Math.round(v * 1000) / 1000 : 0);
+    return { yaw: f(c.yaw * 180 / Math.PI), pitch: f(c.pitch * 180 / Math.PI), distance: f(c.dist), targetX: f(c.target.x), targetZ: f(c.target.z) };
+  }
+
+  /**
+   * Phase 10: Kamera-Bookmarks setzen. [{ id, name, yaw, pitch, distance, targetX, targetZ }]
+   * Akzeptiert auch target: [x, y, z]. Ungueltige Eintraege werden uebersprungen; null/leer leert die Liste.
+   */
+  setCameraBookmarks(list) {
+    this._p10State();
+    if (list && !Array.isArray(list) && typeof list === "object") list = list.bookmarks ?? list.cameraBookmarks ?? [];
+    const out = [];
+    if (Array.isArray(list)) {
+      list.slice(0, 64).forEach((b, i) => {
+        if (!b || typeof b !== "object") return;
+        const num = (v) => (v !== undefined && v !== null && v !== "" && isFinite(+v) ? +v : undefined);
+        const bm = {
+          id: b.id !== undefined && b.id !== null ? b.id : i,
+          name: typeof b.name === "string" ? b.name : "Bookmark " + (out.length + 1),
+        };
+        const tx = num(b.targetX ?? b.target_x ?? (Array.isArray(b.target) ? b.target[0] : undefined));
+        const tz = num(b.targetZ ?? b.target_z ?? (Array.isArray(b.target) ? b.target[b.target.length > 2 ? 2 : 1] : undefined));
+        const yaw = num(b.yaw), pitch = num(b.pitch), dist = num(b.distance ?? b.dist);
+        if (tx === undefined && tz === undefined && yaw === undefined && pitch === undefined && dist === undefined) return;
+        if (tx !== undefined) bm.targetX = tx;
+        if (tz !== undefined) bm.targetZ = tz;
+        if (yaw !== undefined) bm.yaw = yaw;
+        if (pitch !== undefined) bm.pitch = pitch;
+        if (dist !== undefined) bm.distance = dist;
+        out.push(bm);
+      });
+    }
+    this.cameraBookmarks10 = out;
+    if (this.tour10 && !out.length) this.playCameraTour(false);
+    return this;
+  }
+
+  getCameraBookmarks() {
+    this._p10State();
+    return this.cameraBookmarks10.map((b) => ({ ...b }));
+  }
+
+  _p10FindBookmark(idOrIndex) {
+    const L = this.cameraBookmarks10;
+    if (!L.length || idOrIndex === undefined || idOrIndex === null) return -1;
+    let k = L.findIndex((b) => b.id === idOrIndex);
+    if (k < 0) k = L.findIndex((b) => String(b.id) === String(idOrIndex));
+    if (k < 0 && typeof idOrIndex === "number" && Number.isInteger(idOrIndex) && idOrIndex >= 0 && idOrIndex < L.length) k = idOrIndex;
+    return k;
+  }
+
+  _p10StopFlights() {
+    this._fly = null;
+    this._focus8 = null;
+    this.camera.anim = null;
+  }
+
+  /** Phase 10: sanfte kubisch gedaempfte Fahrt zu einem Bookmark (id oder Index). */
+  flyToBookmark(idOrIndex, durationMs = 900) {
+    this._p10State();
+    if (this.tour10) this._p10EndTour(false);
+    const k = this._p10FindBookmark(idOrIndex);
+    if (k < 0) return this;
+    this._p10StopFlights();
+    const dur = durationMs === undefined || durationMs === null || !isFinite(+durationMs) ? 900 : Math.max(0, +durationMs);
+    this.camera.startFlight10(this.cameraBookmarks10[k], dur);
+    this._p10FlyBookmark = this.camera.flight10 ? k : null;
+    return this;
+  }
+
+  /**
+   * Phase 10: Praesentations-Tour durch die Bookmarks.
+   * options: { segmentMs = 2600, holdMs = 800, loop = true }
+   */
+  playCameraTour(enabled, options = {}) {
+    this._p10State();
+    if (!enabled) { this._p10EndTour(false); return this; }
+    if (!this.cameraBookmarks10.length) return this;
+    const o = options && typeof options === "object" ? options : {};
+    const seg = isFinite(+o.segmentMs) && o.segmentMs !== undefined && o.segmentMs !== null ? Math.max(50, +o.segmentMs) : 2600;
+    const hold = isFinite(+o.holdMs) && o.holdMs !== undefined && o.holdMs !== null ? Math.max(0, +o.holdMs) : 800;
+    this._p10StopFlights();
+    this.camera.cancelFlight10();
+    this._p10FlyBookmark = null;
+    const orbitWas = !!this.autoOrbitEnabled && !this.autoOrbitPaused;
+    if (this.autoOrbitEnabled) this.autoOrbitPaused = true; // Orbit ruht waehrend der Tour
+    this.tour10 = { segmentMs: seg, holdMs: hold, loop: o.loop !== false, index: 0, phase: "fly", t0: performance.now(), orbitWas, paused: false };
+    this._p10StartTourSegment(0);
+    return this;
+  }
+
+  _p10StartTourSegment(k) {
+    const T = this.tour10;
+    if (!T) return;
+    T.index = k;
+    T.phase = "fly";
+    this.camera.startFlight10(this.cameraBookmarks10[k], T.segmentMs);
+  }
+
+  _p10EndTour(byUser) {
+    const T = this.tour10;
+    if (!T) return;
+    this.tour10 = null;
+    if (this.camera.flight10) this.camera.cancelFlight10();
+    if (!byUser && T.orbitWas && this.autoOrbitEnabled) this.autoOrbitPaused = false;
+  }
+
+  /** Nutzer-Interaktion: Tour pausiert, Bookmark-Fahrt bricht ab. */
+  _p10UserInterrupt() {
+    if (!this._p10Ready) return;
+    if (this.tour10) this._p10EndTour(true);
+    if (this.camera.flight10) { this.camera.cancelFlight10(); this._p10FlyBookmark = null; }
+  }
+
+  _updateTour10() {
+    if (!this._p10Ready) return;
+    if (this._p10FlyBookmark !== null && !this.camera.flight10) this._p10FlyBookmark = null;
+    const T = this.tour10;
+    if (!T) return;
+    if (!this.cameraBookmarks10.length) { this._p10EndTour(false); return; }
+    if (T.phase === "fly") {
+      if (!this.camera.flight10) { T.phase = "hold"; T.t0 = performance.now(); }
+      return;
+    }
+    if (performance.now() - T.t0 >= T.holdMs) {
+      let next = T.index + 1;
+      if (next >= this.cameraBookmarks10.length) {
+        if (!T.loop) { this._p10EndTour(false); return; }
+        next = 0;
+      }
+      this._p10StartTourSegment(next);
+    }
+  }
+
+  getCameraTour() {
+    this._p10State();
+    const T = this.tour10;
+    return { active: !!T, index: T ? T.index : -1, phase: T ? T.phase : null };
+  }
+
+  getPhase10Stats() {
+    this._p10State();
+    return {
+      ecologyCount: this.ecologyState10.length,
+      ecologyFXVisible: !!this.ecologyFXVisible,
+      bookmarkCount: this.cameraBookmarks10.length,
+      tourActive: !!this.tour10,
+      flyActive: !!this.camera.flight10,
+    };
+  }
+
+  _disposePhase10() {
+    if (this.texEco10) { this.gl.deleteTexture(this.texEco10); this.texEco10 = null; }
+    this.tour10 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -4531,6 +4892,7 @@ export class MapEngine {
     this._disposePhase7();
     this._disposePhase8();
     this._disposePhase9();
+    this._disposePhase10();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -4722,4 +5084,9 @@ function meshP9Bar() {
   m.quad([-0.5, -0.5, 0.02], [0.5, -0.5, 0.02], [0.5, 0.5, 0.02], [-0.5, 0.5, 0.02], [0, 0, 1], 6);
   m.quad([-0.5, 0.5, -0.02], [0.5, 0.5, -0.02], [0.5, -0.5, -0.02], [-0.5, -0.5, -0.02], [0, 0, -1], 6);
   return { vertices: new Float32Array(m.v), indices: new Uint16Array(m.i) };
+}
+
+// Phase 10: Tastatur-Navigation (WASD/Pfeile/Q/E) gilt als Nutzer-Interaktion
+function keys0(k) {
+  return !!(k.KeyA || k.KeyS || k.KeyD || k.ArrowUp || k.ArrowDown || k.ArrowLeft || k.ArrowRight || k.KeyQ || k.KeyE);
 }
