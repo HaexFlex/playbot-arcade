@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -69,6 +69,9 @@ export const OVERLAYS = [
   "infrastructure",
   "unemployment",
   "supply_bottleneck",
+  "institutions",
+  "corruption",
+  "supply_lines",
 ];
 
 export const EPOCHS = {
@@ -645,6 +648,7 @@ export class MapEngine {
       fx: program(gl, FX_VS, FX_FS, "fx"),
       flow: program(gl, FLOW_VS, FLOW_FS, "flow"),
       strat: program(gl, STRAT_VS, STRAT_FS, "strat"),
+      p9: program(gl, P9_VS, P9_FS, "p9"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -816,8 +820,8 @@ export class MapEngine {
     // Provinzdaten 512x4 RGBA32F
     t = mk("provData");
     gl.bindTexture(gl.TEXTURE_2D, t);
-    this.provData = new Float32Array(PROV_TEX_W * 5 * 4);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PROV_TEX_W, 5, 0, gl.RGBA, gl.FLOAT, this.provData);
+    this.provData = new Float32Array(PROV_TEX_W * 6 * 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PROV_TEX_W, 6, 0, gl.RGBA, gl.FLOAT, this.provData);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
@@ -885,9 +889,16 @@ export class MapEngine {
     const p8i = this._p8OverlayValues("infrastructure"), p8u = this._p8OverlayValues("unemployment"), p8s = this._p8OverlayValues("supply_bottleneck");
     for (let p = 0; p < P; p++) {
       const r4 = (PROV_TEX_W * 4 + p) * 4;
-      d[r4] = p8i[p]; d[r4 + 1] = p8u[p]; d[r4 + 2] = p8s[p]; d[r4 + 3] = 0;
+      d[r4] = p8i[p]; d[r4 + 1] = p8u[p]; d[r4 + 2] = p8s[p];
     }
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 5, gl.RGBA, gl.FLOAT, d);
+    // Phase 9: Zeile 4.a = Institutionen, Zeile 5 = Korruption, Nachschublinien, Reserve, Reserve
+    const p9i = this._p9OverlayValues("institutions"), p9c = this._p9OverlayValues("corruption"), p9s = this._p9OverlayValues("supply_lines");
+    for (let p = 0; p < P; p++) {
+      d[(PROV_TEX_W * 4 + p) * 4 + 3] = p9i[p];
+      const r5 = (PROV_TEX_W * 5 + p) * 4;
+      d[r5] = p9c[p]; d[r5 + 1] = p9s[p]; d[r5 + 2] = 0; d[r5 + 3] = 0;
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 6, gl.RGBA, gl.FLOAT, d);
   }
 
   heightAt(x, z) {
@@ -1399,6 +1410,25 @@ export class MapEngine {
     const sb8 = f8.supply_bottleneck ?? f8.supplyBottleneck ?? (f8.provinces && (f8.provinces.supply_bottleneck ?? f8.provinces.supplyBottleneck));
     if (isNumList(sb8)) { this._p8SetOverlayData("supply_bottleneck", sb8); ov8 = true; }
     if (ov8 && this.world) this._updateProvData();
+    // Phase 9
+    this._p9State();
+    const mil9 = f8.military ?? f8.militaryState ?? f8.military_state;
+    const gar9 = f8.garrisons ?? (mil9 && !Array.isArray(mil9) && typeof mil9 === "object" ? (mil9.garrisons ?? []) : (Array.isArray(mil9) ? mil9 : undefined));
+    const fr9 = f8.fronts ?? (mil9 && !Array.isArray(mil9) && typeof mil9 === "object" ? mil9.fronts : undefined);
+    if (gar9 !== undefined || fr9 !== undefined) this.setMilitaryState(gar9 !== undefined ? gar9 : this.garrisons9, fr9 !== undefined ? fr9 : this.fronts9);
+    const pk9 = f8.diplomaticPacts ?? f8.diplomatic_pacts ?? f8.pacts;
+    if (pk9 !== undefined) this.setDiplomaticPacts(pk9);
+    if (f8.layerVisibility !== undefined) this.setLayerVisibility(f8.layerVisibility);
+    if (f8.atlasMode !== undefined) this.setAtlasMode(f8.atlasMode);
+    else if (f8.atlas_mode !== undefined) this.setAtlasMode(f8.atlas_mode);
+    let ov9 = false;
+    const in9 = f8.institutions ?? (f8.provinces && f8.provinces.institutions);
+    if (isNumList(in9)) { this._p9SetOverlayData("institutions", in9); ov9 = true; }
+    const co9 = f8.corruption ?? (f8.provinces && f8.provinces.corruption);
+    if (isNumList(co9)) { this._p9SetOverlayData("corruption", co9); ov9 = true; }
+    const sl9 = f8.supply_lines ?? f8.supplyLines ?? (f8.provinces && (f8.provinces.supply_lines ?? f8.provinces.supplyLines));
+    if (isNumList(sl9)) { this._p9SetOverlayData("supply_lines", sl9); ov9 = true; }
+    if (ov9 && this.world) this._updateProvData();
     return this;
   }
 
@@ -2090,6 +2120,7 @@ export class MapEngine {
     gl.uniform2fv(pr.u.uCloudWind, cloudWind);
     gl.uniform3fv(pr.u.uTint, L.tint);
     gl.uniform1f(pr.u.uBorderStrength, this.lightingMood === "presentation" ? 1.5 : 1.0);
+    gl.uniform1f(pr.u.uAtlasMode, this.atlasMode ? 1.0 : 0.0); // Phase 9
     gl.uniform1f(pr.u.uSeaLevel, SEA_Y);
     gl.uniform1f(pr.u.uSeason, this.seasonValue);
     gl.uniform1f(pr.u.uCloudShadowStrength, Q.cloudShadow);
@@ -2188,6 +2219,7 @@ export class MapEngine {
     for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
     { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; } // Phase 7
     { const r8 = this._drawPhase8Instances(ip, L, sunDir); draws += r8.draws; tris += r8.tris; inst += r8.inst; } // Phase 8
+    { const r9 = this._drawGarrisonsP9(ip); draws += r9.draws; tris += r9.tris; inst += r9.inst; } // Phase 9
 
     // 3b. Armee-Formationssockel (Phase 2)
     if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
@@ -2279,6 +2311,7 @@ export class MapEngine {
       const fd = this._drawTradeFlowArcs(L, Q);
       if (fd) { draws += fd; tris += this.flowRibbon.count / 3; }
     }
+    { const p9 = this._drawPhase9Ribbons(L, 1); draws += p9.draws; tris += p9.tris; } // Phase 9: Pakt-Boegen
 
     // 6b. Phase 3: Effekt-Sprites fuer Belagerung und Seeschlacht
     if (this._fxN > 0) {
@@ -2350,6 +2383,7 @@ export class MapEngine {
       const sd = this._drawPhase5(L);
       draws += sd[0]; tris += sd[1];
     }
+    { const f9 = this._drawPhase9Ribbons(L, 0); draws += f9.draws; tris += f9.tris; } // Phase 9: Kriegsfronten
 
     const cpuMs = performance.now() - t0;
     this._frameTimes.push(dt * 1000);
@@ -4062,6 +4096,427 @@ export class MapEngine {
     this._p8 = null;
   }
 
+  // ================================================================ Phase 9 API
+  _p9State() {
+    if (this._p9Ready) return;
+    this._p9Ready = true;
+    this.garrisons9 = [];
+    this.fronts9 = [];
+    this.pacts9 = [];
+    this.militaryVisible = true;
+    this.pactsVisible = true;
+    this.atlasMode = false;
+    this.layerVis9 = {};
+    this.p9Meshes = {};
+    this.p9Ribbons = {};
+    this._p9OverlayData = {};
+    this._p9MilBuilt = null;
+    this._p9PactBuilt = null;
+    this._p9FrontSegs = 0;
+  }
+
+  _p9Init() {
+    this._p9State();
+    if (this.p9Meshes.standard && this.gl.isVertexArray(this.p9Meshes.standard.vao)) return;
+    this.p9Meshes = {
+      standard: this._createInstancedMesh(meshP9Standard()),
+      bar: this._createInstancedMesh(meshP9Bar()),
+    };
+  }
+
+  _p9Num01(v, def) {
+    if (v === undefined || v === null || v === "" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  /**
+   * Phase 9: Militaerzustand.
+   * garrisons: [{ provinceId|province_id, nationId|nation_id, strength 0..1 (oder 0..100), supplyHealth|supply_health 0..1, color }]
+   * fronts:    [{ provA|prov_a|from|fromProv, provB|prov_b|to|toProv, pressure 0..1 }]
+   * null/leer entfernt den jeweiligen Teil.
+   */
+  setMilitaryState(garrisons, fronts) {
+    this._p9State();
+    if (garrisons && !Array.isArray(garrisons) && typeof garrisons === "object") {
+      const o = garrisons;
+      fronts = fronts ?? o.fronts ?? o.frontlines;
+      garrisons = o.garrisons ?? o.military ?? [];
+    }
+    const G = [];
+    if (Array.isArray(garrisons)) {
+      for (const g of garrisons.slice(0, 600)) {
+        if (!g || typeof g !== "object") continue;
+        const pid = this._p5ValidProv(g.provinceId ?? g.province_id ?? g.province ?? g.id);
+        if (pid < 0) continue;
+        const nid = g.nationId ?? g.nation_id ?? g.nation ?? null;
+        let col = this._parseColor(g.color ?? g.nationColor ?? g.nation_color);
+        if (!col) {
+          const realm = nid !== null && this.world && this.world.realms[+nid] ? this.world.realms[+nid] : (this.world ? this.world.realms[this.world.provinces[pid].realm] : null);
+          col = realm ? rgbArrToFloat(realm.color) : [0.8, 0.2, 0.2];
+        }
+        G.push({ provinceId: pid, nationId: nid === null ? null : +nid, strength: this._p9Num01(g.strength, 0.6), supplyHealth: this._p9Num01(g.supplyHealth ?? g.supply_health ?? g.supply, 1), color: col });
+      }
+    }
+    const F = [];
+    if (Array.isArray(fronts)) {
+      for (const f of fronts.slice(0, 400)) {
+        if (!f || typeof f !== "object") continue;
+        const a = this._p5ValidProv(f.provA ?? f.prov_a ?? f.from ?? f.fromProv ?? f.from_prov ?? f.a);
+        const b = this._p5ValidProv(f.provB ?? f.prov_b ?? f.to ?? f.toProv ?? f.to_prov ?? f.b);
+        if (a < 0 || b < 0 || a === b) continue;
+        F.push({ provA: a, provB: b, pressure: this._p9Num01(f.pressure ?? f.intensity, 0.7) });
+      }
+    }
+    this.garrisons9 = G;
+    this.fronts9 = F;
+    this._p9MilBuilt = null;
+    return this;
+  }
+
+  getMilitaryState() {
+    this._p9State();
+    return { garrisons: this.garrisons9.map((g) => ({ ...g, color: g.color.slice() })), fronts: this.fronts9.map((f) => ({ ...f })), visible: this.militaryVisible, frontSegments: this._p9FrontSegs };
+  }
+
+  _p9PactType(v) {
+    if (v === undefined || v === null) return 1;
+    if (typeof v === "string" && !isFinite(+v)) {
+      const s = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+      if (/zoll|customs|trade_union|economic/.test(s)) return 2;
+      if (/vasall|vassal|tribut/.test(s)) return 3;
+      if (/waffenstillstand|truce|ceasefire|armistice|peace|frieden/.test(s)) return 4;
+      return 1;
+    }
+    const n = Math.round(+v);
+    return isFinite(n) ? clamp(n, 1, 4) : 1;
+  }
+
+  /**
+   * Phase 9: Diplomatie-Pakte. [{ fromProv|from_prov|from, toProv|to_prov|to, pactType|pact_type|type 1..4 oder String, strength }]
+   * 1 = Verteidigungsbuendnis (blau/cyan), 2 = Zollunion (smaragdgruen), 3 = Vasall/Tribut (gold/amber), 4 = Waffenstillstand (silberweiss).
+   */
+  setDiplomaticPacts(pacts) {
+    this._p9State();
+    if (pacts && !Array.isArray(pacts) && typeof pacts === "object") pacts = pacts.pacts ?? pacts.diplomaticPacts ?? [];
+    const P = [];
+    if (Array.isArray(pacts)) {
+      for (const p of pacts.slice(0, 300)) {
+        if (!p || typeof p !== "object") continue;
+        const a = this._p5ValidProv(p.fromProv ?? p.from_prov ?? p.from ?? p.provA ?? p.prov_a ?? p.a);
+        const b = this._p5ValidProv(p.toProv ?? p.to_prov ?? p.to ?? p.provB ?? p.prov_b ?? p.b);
+        if (a < 0 || b < 0 || a === b) continue;
+        P.push({ fromProv: a, toProv: b, pactType: this._p9PactType(p.pactType ?? p.pact_type ?? p.type), strength: this._p9Num01(p.strength, 0.8) });
+      }
+    }
+    this.pacts9 = P;
+    this._p9PactBuilt = null;
+    return this;
+  }
+
+  getDiplomaticPacts() {
+    this._p9State();
+    return { pacts: this.pacts9.map((p) => ({ ...p })), visible: this.pactsVisible };
+  }
+
+  /**
+   * Phase 9: Layer-Sichtbarkeit. setLayerVisibility("military", false) oder setLayerVisibility({ military, pacts, ... }).
+   * Bekannte Schluessel: military, pacts, infrastructure, convoys, frontlines, blockades, migration, tradeFlows.
+   */
+  setLayerVisibility(key, visible) {
+    this._p9State();
+    if (key && typeof key === "object") {
+      for (const [k, v] of Object.entries(key)) this.setLayerVisibility(k, v);
+      return this;
+    }
+    if (typeof key !== "string") return this;
+    const on = !!visible;
+    const k = key.trim();
+    const kl = k.toLowerCase();
+    if (kl === "military" || kl === "garrisons" || kl === "fronts") this.militaryVisible = on;
+    else if (kl === "pacts" || kl === "diplomaticpacts" || kl === "diplomatic_pacts") this.pactsVisible = on;
+    else if (kl === "infrastructure") this.setInfrastructureVisible(on);
+    else if (kl === "convoys") this.setShowConvoys(on);
+    else if (kl === "frontlines") this.setShowFrontlines(on);
+    else if (kl === "blockades") this.setShowBlockades(on);
+    else if (kl === "migration" || kl === "migrationflows") this.setShowMigrationFlows(on);
+    else if (kl === "tradeflows" || kl === "trade_flows") this.setShowTradeFlows(on);
+    this.layerVis9[k] = on;
+    return this;
+  }
+
+  getLayerVisibility() {
+    this._p9State();
+    this._p8State();
+    return {
+      ...this.layerVis9,
+      military: this.militaryVisible,
+      pacts: this.pactsVisible,
+      infrastructure: this.infrastructureVisible,
+      convoys: !!this.showConvoys,
+      frontlines: !!this.showFrontlines,
+      blockades: !!this.showBlockades,
+      migration: !!this.showMigrationFlows,
+      tradeFlows: !!this.showTradeFlows,
+    };
+  }
+
+  setAtlasMode(enabled) { this._p9State(); this.atlasMode = !!enabled; return this; }
+  getAtlasMode() { this._p9State(); return !!this.atlasMode; }
+
+  getPhase9Stats() {
+    this._p9State();
+    return {
+      garrisonCount: this.garrisons9.length,
+      frontCount: this.fronts9.length,
+      pactCount: this.pacts9.length,
+      atlasMode: !!this.atlasMode,
+      militaryVisible: !!this.militaryVisible,
+      pactsVisible: !!this.pactsVisible,
+    };
+  }
+
+  _p9SetOverlayData(key, values) {
+    this._p9State();
+    if (values === null) this._p9OverlayData[key] = null;
+    else if (values && typeof values.length === "number") this._p9OverlayData[key] = Array.from(values, (v) => +v);
+  }
+
+  _p9OverlayValues(key) {
+    this._p9State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      institutions: ["institutions", "institution_quality", "institutionQuality", "institutions_quality"],
+      corruption: ["corruption", "corruption_index", "corruptionIndex"],
+      supply_lines: ["supply_lines", "supplyLines", "supply_line_health", "supplyLineHealth"],
+    }[key];
+    const ov = this._p9OverlayData[key];
+    const vals = new Float32Array(P);
+    let explicit = false;
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        // deterministischer, kontrastreicher Demo-Fallback: Reichsbasis + Provinzstreuung, auf 0..1 gespreizt
+        const r = pr.realm ?? 0;
+        if (key === "institutions") v = 0.15 + 0.7 * hsh(r + 1, 3.1) * 0.6 + 0.4 * hsh(i + 1, 7.7) * 0.7 + 0.1 * (pr.prosperity ?? 0.5);
+        else if (key === "corruption") v = 0.1 + 0.55 * (1 - hsh(r + 1, 3.1)) + 0.45 * hsh(i + 1, 5.3) + 0.15 * (pr.unrest ?? 0);
+        else v = 0.1 + 0.5 * hsh(i + 1, 9.1) + 0.4 * clamp(pr.supply ?? 0.6, 0, 1) * hsh(r + 1, 2.2);
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) mx = Math.max(mx, vals[i]);
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      // Demo-Werte auf vollen Kontrast spreizen
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(vals[i], 0, 1);
+    return vals;
+  }
+
+  _p9UploadRibbon(key, verts) {
+    const gl = this.gl;
+    let rb = this.p9Ribbons[key];
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+      rb = this.p9Ribbons[key] = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 7;
+  }
+
+  _buildMilitaryP9() {
+    this._p9Init();
+    const out = [];
+    let segCount = 0;
+    if (this.world) {
+      for (const f of this.fronts9) {
+        let segs = this._p5Border(f.provA, f.provB);
+        if (!segs.length) {
+          const pa = this._provAnchor(f.provA), pb = this._provAnchor(f.provB);
+          if (!pa || !pb) continue;
+          const mx = (pa.x + pb.x) / 2, mz = (pa.z + pb.z) / 2;
+          let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const half = clamp(l * 0.22, 3, 8);
+          segs = [[mx + dz * half, mz - dx * half, mx - dz * half, mz + dx * half]];
+        }
+        const hw = 1.7 + f.pressure * 0.9;
+        const yFn = (x, z) => Math.max(this.heightAt(x, z), SEA_Y) + 1.6; // klar ueber Strassen/Bahn (kein Z-Fighting)
+        let vAcc = 0;
+        for (const s of segs) {
+          let dx = s[2] - s[0], dz = s[3] - s[1];
+          const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const ex = dx * 0.5, ez = dz * 0.5;
+          const x0 = s[0] - ex, z0 = s[1] - ez, x1 = s[2] + ex, z1 = s[3] + ez;
+          const nx = -dz * hw, nz = dx * hw;
+          const e = l + 1.0;
+          const L0 = [x0 + nx, yFn(x0 + nx, z0 + nz), z0 + nz, -1, vAcc, 0, f.pressure];
+          const R0 = [x0 - nx, yFn(x0 - nx, z0 - nz), z0 - nz, 1, vAcc, 0, f.pressure];
+          const L1 = [x1 + nx, yFn(x1 + nx, z1 + nz), z1 + nz, -1, vAcc + e, 0, f.pressure];
+          const R1 = [x1 - nx, yFn(x1 - nx, z1 - nz), z1 - nz, 1, vAcc + e, 0, f.pressure];
+          out.push(...L0, ...R0, ...L1, ...R0, ...R1, ...L1);
+          vAcc += l; segCount++;
+        }
+      }
+    }
+    this._p9FrontSegs = segCount;
+    this._p9UploadRibbon("fronts", new Float32Array(out));
+    this._p9MilBuilt = this.world;
+  }
+
+  _updateGarrisonsP9() {
+    this._p9Init();
+    const std = [], bars = [];
+    const eye = this.camera.eye, tg = this.camera.target;
+    let rx = -(eye[2] - tg.z), rz = eye[0] - tg.x;
+    const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+    const rot = Math.atan2(-rz, rx); // lokale +x-Achse zeigt entlang Kamera-rechts
+    for (const g of this.garrisons9) {
+      const a = this._provAnchor(g.provinceId);
+      if (!a) continue;
+      const y = Math.max(this.heightAt(a.x, a.z), SEA_Y) + 0.1;
+      const s = 1.9 + 1.1 * g.strength;
+      std.push([a.x, y, a.z, rot, s, s, s, 0, g.color[0], g.color[1], g.color[2], 1]);
+      // Staerke-Balken (oben) und Nachschub-Balken (unten), kamerazugewandt, Fuellung von links
+      const W = 4.6 * s / 2.4, top = y + 5.0 * s;
+      const strCol = [0.95, 0.93, 0.86];
+      const sh = g.supplyHealth;
+      const supCol = sh < 0.35 ? [0.95, 0.18, 0.12] : sh < 0.65 ? [0.98, 0.70, 0.16] : [0.30, 0.86, 0.42];
+      const rows = [[top, g.strength, strCol], [top - 0.62 * s / 1.6 * 1.4, sh, supCol]];
+      for (const [yy, val, col] of rows) {
+        // Hintergrund
+        bars.push([a.x - rx * W * 0.5 - rx * 0.12, yy, a.z - rz * W * 0.5 - rz * 0.12, rot, W + 0.24, 0.56, 1, 0, 0.06, 0.05, 0.05, 1]);
+        const fw = Math.max(0.04, W * val);
+        const off = -W * 0.5 + fw * 0.5;
+        bars.push([a.x + rx * off, yy + 0.0, a.z + rz * off, rot, fw, 0.38, 1, 1, col[0], col[1], col[2], 1]);
+      }
+    }
+    this._uploadInstances(this.p9Meshes.standard, new Float32Array(std.flat()));
+    this._uploadInstances(this.p9Meshes.bar, new Float32Array(bars.flat()));
+  }
+
+  _buildPactsP9() {
+    const out = [];
+    if (this.world) {
+      for (const p of this.pacts9) {
+        const a = this._provAnchor(p.fromProv), b = this._provAnchor(p.toProv);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.5) continue;
+        const width = 1.8 + 1.4 * p.strength;
+        const apex = clamp(len * 0.30, 7.0, 36) * (0.9 + 0.2 * p.strength); // hoeher gewoelbt als Handelsboegen
+        const y0 = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 3.2;
+        const y1 = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 3.2;
+        const n = Math.max(12, Math.min(56, Math.ceil(len / 2.0)));
+        const nx = -dz / len, nz = dx / len;
+        const rows = [];
+        let acc = 0, prev = null;
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          let y = y0 + (y1 - y0) * t + 4 * apex * t * (1 - t);
+          y = Math.max(y, this.heightAt(x, z) + 2.4);
+          if (prev) acc += Math.hypot(x - prev[0], y - prev[1], z - prev[2]);
+          prev = [x, y, z];
+          const hw = width * 0.5 * (0.8 + 0.2 * Math.sin(t * Math.PI));
+          rows.push([x + nx * hw, y, z + nz * hw, x - nx * hw, y, z - nz * hw, acc]);
+        }
+        for (let k = 0; k < n; k++) {
+          const r0 = rows[k], r1 = rows[k + 1];
+          const L0 = [r0[0], r0[1], r0[2], -1, r0[6], p.pactType, p.strength], R0 = [r0[3], r0[4], r0[5], 1, r0[6], p.pactType, p.strength];
+          const L1 = [r1[0], r1[1], r1[2], -1, r1[6], p.pactType, p.strength], R1 = [r1[3], r1[4], r1[5], 1, r1[6], p.pactType, p.strength];
+          out.push(...L0, ...R0, ...L1, ...R0, ...R1, ...L1);
+        }
+      }
+    }
+    this._p9UploadRibbon("pacts", new Float32Array(out));
+    this._p9PactBuilt = this.world;
+  }
+
+  _drawPhase9Ribbons(L, kind) {
+    this._p9State();
+    const res = { draws: 0, tris: 0 };
+    const key = kind === 0 ? "fronts" : "pacts";
+    if (kind === 0) {
+      if (!this.militaryVisible || !this.fronts9.length) return res;
+      if (this._p9MilBuilt !== this.world || !this.p9Ribbons.fronts) this._buildMilitaryP9();
+    } else {
+      if (!this.pactsVisible || !this.pacts9.length) return res;
+      if (this._p9PactBuilt !== this.world || !this.p9Ribbons.pacts) this._buildPactsP9();
+    }
+    const rb = this.p9Ribbons[key];
+    if (!rb || !rb.count) return res;
+    const gl = this.gl, sp = this.prog.p9;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    if (kind === 0) gl.disable(gl.DEPTH_TEST); // Fronten bleiben ueber Relief und Staedten lesbar
+    gl.useProgram(sp.p);
+    gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(sp.u.uTime, this.animTime);
+    gl.uniform1i(sp.u.uKind, kind);
+    gl.uniform3fv(sp.u.uFogColor, L.fog);
+    gl.uniform3fv(sp.u.uCamPos, this.camera.eye);
+    gl.uniform1f(sp.u.uFogDensity, L.fogDensity);
+    gl.bindVertexArray(rb.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+    res.draws++; res.tris += rb.count / 3;
+    if (kind === 0) gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _drawGarrisonsP9(ip) {
+    this._p9State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    if (!this.militaryVisible || !this.garrisons9.length) return res;
+    this._p9Init();
+    if (this._p9MilBuilt !== this.world) this._buildMilitaryP9();
+    this._updateGarrisonsP9();
+    const gl = this.gl;
+    gl.useProgram(ip.p);
+    for (const n of ["standard", "bar"]) {
+      const m = this.p9Meshes[n];
+      if (!m || !m.instances) continue;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase9() {
+    const gl = this.gl;
+    for (const m of Object.values(this.p9Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    for (const rb of Object.values(this.p9Ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
+    this.p9Meshes = {};
+    this.p9Ribbons = {};
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -4075,6 +4530,7 @@ export class MapEngine {
     this._disposePhase6();
     this._disposePhase7();
     this._disposePhase8();
+    this._disposePhase9();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -4245,3 +4701,25 @@ function meshP8Works() {
 function meshP8Vehicle() { const m = new MeshBuilder(); m.box(-0.35, 0, -0.6, 0.35, 0.45, 0.6, 6); m.box(-0.3, 0.45, -0.55, 0.3, 0.7, -0.1, 2); return m.data(); }
 function meshP8Hub() { const m = new MeshBuilder(); m.cylinder(0, 0, 0.7, 0, 0.25, 10, 6); m.cylinder(0, 0, 0.28, 0.25, 1.0, 8, 2); return m.data(); }
 function meshP8Smoke() { const m = new MeshBuilder(); p7Dome(m, 0, 0, 0.6, -0.3, 0.6, 7, 6); p7Dome(m, 0, 0, 0.6, -0.3, -0.6, 7, 6); return m.data(); }
+
+// ============================ Phase 9: Garnisons-Standarten ============================
+function meshP9Standard() {
+  // Sockel, Mast, Querholz und wehende Standarte (part 6 = Instanzfarbe), goldene Spitze
+  const m = new MeshBuilder();
+  m.cylinder(0, 0, 0.75, 0.0, 0.22, 10, 5);
+  m.cylinder(0, 0, 0.10, 0.2, 4.3, 6, 3);
+  m.box(-0.08, 3.95, -0.06, 1.75, 4.08, 0.06, 3);
+  m.quad([0.06, 2.55, 0.03], [1.65, 2.55, 0.03], [1.65, 3.95, 0.03], [0.06, 3.95, 0.03], [0, 0, 1], 6);
+  m.quad([0.06, 3.95, -0.03], [1.65, 3.95, -0.03], [1.65, 2.55, -0.03], [0.06, 2.55, -0.03], [0, 0, -1], 6);
+  m.tri([1.65, 2.55, 0.03], [1.65, 3.95, 0.03], [2.15, 3.25, 0.03], [0, 0, 1], 6);
+  m.tri([1.65, 3.95, -0.03], [1.65, 2.55, -0.03], [2.15, 3.25, -0.03], [0, 0, -1], 6);
+  m.cylinder(0, 0, 0.17, 4.3, 4.62, 6, 2);
+  return { vertices: new Float32Array(m.v), indices: new Uint16Array(m.i) };
+}
+function meshP9Bar() {
+  // flaches, doppelseitiges Balken-Quad (x -0.5..0.5, y -0.5..0.5), part 6 = Instanzfarbe
+  const m = new MeshBuilder();
+  m.quad([-0.5, -0.5, 0.02], [0.5, -0.5, 0.02], [0.5, 0.5, 0.02], [-0.5, 0.5, 0.02], [0, 0, 1], 6);
+  m.quad([-0.5, 0.5, -0.02], [0.5, 0.5, -0.02], [0.5, -0.5, -0.02], [-0.5, -0.5, -0.02], [0, 0, -1], 6);
+  return { vertices: new Float32Array(m.v), indices: new Uint16Array(m.i) };
+}

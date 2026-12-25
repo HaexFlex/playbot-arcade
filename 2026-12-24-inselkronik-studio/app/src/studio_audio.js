@@ -5,6 +5,10 @@
 // Phase 8 ergaenzt Infrastruktur- und Stadt-Klangschichten (setInfrastructureActivity: Eisenbahn-Puls,
 // Stadt-Atmosphaere, Industrie-Unterton), zoom-abhaengige Klangtiefe (setCameraZoom) und 3 Ereignis-Signale
 // (rail_complete, supply_bottleneck, labor_crisis). Ohne Phase-8-Aufrufe klingt das Modul wie Phase 7.
+// Phase 9 ergaenzt die geopolitische Spannungs- und Institutions-Klangschicht (setGeopoliticalTension:
+// Kriegs-Pulsation, Buendnis-Obertone, Institutions-Resonanz) und 3 Ereignis-Signale (institution_reform,
+// pact_signed, frontline_breakthrough) mit optionaler Intensitaet playEvent(type, intensity). Ohne
+// Phase-9-Aufrufe haben alle Phase-9-Zweige Gain 0, das Modul klingt wie Phase 8.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -12,7 +16,9 @@ const SFX_TYPES_P3 = ["click", "selectProvince", "lawEnacted", "diplomacy", "war
 const SFX_TYPES_P5 = ["blockadeImposed", "blockadeLifted", "famineAlert", "epochAdvance", "bookmarkSaved"];
 const SFX_TYPES_P7 = ["monument_complete", "trade_treaty", "embargo", "fiscal_crisis"];
 const SFX_TYPES_P8 = ["rail_complete", "supply_bottleneck", "labor_crisis"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8);
+const SFX_TYPES_P9 = ["institution_reform", "pact_signed", "frontline_breakthrough"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9);
+const GEO_KEYS = ["warIntensity", "allianceDensity", "institutionStability"];
 const INFRA_KEYS = ["railRatio", "cityDensity", "industrialUtilization"];
 const RAIL_THRESHOLD = 0.15;
 const WEATHER_TYPES = ["none", "drought", "storm_surge", "cold_snap", "bumper_harvest"];
@@ -99,7 +105,33 @@ export class StudioAudio {
     // Phase 8
     this._infra = { railRatio: 0, cityDensity: 0, industrialUtilization: 0 };
     this._camZoom = null; // null = nicht gesetzt -> Klangtiefe folgt updateFromSim({ zoom })
+    // Phase 9
+    this._geo = { warIntensity: 0, allianceDensity: 0, institutionStability: 0 };
+    this._geoEngaged = false; // false = nie gesetzt -> alle Phase-9-Zweige Gain 0 (Phase-8-Klang)
+    this._sfxScale = 1;
   }
+
+  // ---------- Phase 9: Geopolitische Spannung & Institutionen ----------
+  // setGeopoliticalTension({ warIntensity, allianceDensity, institutionStability }): alle optional, 0..1 geklemmt;
+  // fehlend, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setGeopoliticalTension(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._geo };
+      let any = false;
+      for (const k of GEO_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._geo = next;
+        this._geoEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getGeopoliticalTension();
+  }
+
+  getGeopoliticalTension() { return { ...this._geo, engaged: this._geoEngaged }; }
 
   // ---------- Phase 8: Infrastruktur, Stadt, Kamera-Zoom ----------
   // setInfrastructureActivity({ railRatio, cityDensity, industrialUtilization }): alle optional, 0..1 geklemmt;
@@ -204,6 +236,7 @@ export class StudioAudio {
       infrastructure: { ...this._infra },
       cameraZoom: this.getCameraZoom(),
       cameraZoomExplicit: this._camZoom !== null,
+      geopolitical: this.getGeopoliticalTension(),
     };
   }
 
@@ -248,7 +281,9 @@ export class StudioAudio {
   getEpoch() { return this._epoch; }
 
   // playEvent(kind): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx
-  playEvent(kind) { return this.playSfx(kind); }
+  // playEvent(kind, intensity?): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx;
+  // intensity 0..1 optional (Standard 1), skaliert sanft mit 0.4 + 0.6 * intensity
+  playEvent(kind, intensity) { return this.playSfx(kind, intensity); }
 
   _applySoon() {
     if (!this.ctx || !this._nodes) return;
@@ -645,7 +680,49 @@ export class StudioAudio {
     indPulse.connect(indPulseG); indPulseG.connect(indG.gain);
     try { indPulse.start(0); } catch (e) {} sources.push(indPulse);
 
+    // ---- Phase 9 ----
+    // Alle Phase-9-Zweige starten mit Gain 0 und bleiben 0, solange setGeopoliticalTension nie aufgerufen wurde.
+    const geoBus = mk(ctx.createGain()); geoBus.gain.value = 1; geoBus.connect(ambBus);
+    const gBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(geoBus); return g; };
+    // Krieg: tiefe, tiefpassgefilterte Pauken-/Trommel-Pulsation (~1,1 Hz) auf D1/D2 plus leichte harmonische
+    // Spannung (kleiner Sekund-Schatten Es2 gegen D2, sehr leise)
+    const warG = gBranch();
+    const warF = mk(ctx.createBiquadFilter()); warF.type = "lowpass"; warF.frequency.value = 150; warF.Q.value = 0.9;
+    warF.connect(warG);
+    nOsc(warF, 36.71, "sine", 0.6, 0);
+    nOsc(warF, 73.42, "triangle", 0.35, 0);
+    nOsc(warF, 77.78, "sine", 0.10, 0); // Es2: leichte harmonische Spannung
+    const warPulse = ctx.createOscillator(); warPulse.type = "sine"; warPulse.frequency.value = 1.1;
+    const warPulseG = mk(ctx.createGain()); warPulseG.gain.value = 0;
+    warPulse.connect(warPulseG); warPulseG.connect(warG.gain);
+    try { warPulse.start(0); } catch (e) {} sources.push(warPulse);
+    // Buendnisse: warme, offene Quint-/Oktav-Obertone D4/A4/D5 (Sinus/Dreieck), sehr langsam atmend
+    const allyG = gBranch();
+    const allyF = mk(ctx.createBiquadFilter()); allyF.type = "lowpass"; allyF.frequency.value = 1800; allyF.Q.value = 0.5;
+    allyF.connect(allyG);
+    nOsc(allyF, 293.66, "sine", 0.5, 0);
+    nOsc(allyF, 440.0, "triangle", 0.22, 2);
+    nOsc(allyF, 587.33, "sine", 0.16, -2);
+    const allyBreath = ctx.createOscillator(); allyBreath.type = "sine"; allyBreath.frequency.value = 0.07;
+    const allyBreathG = mk(ctx.createGain()); allyBreathG.gain.value = 0;
+    allyBreath.connect(allyBreathG); allyBreathG.connect(allyG.gain);
+    try { allyBreath.start(0); } catch (e) {} sources.push(allyBreath);
+    // Institutionen: ruhige, klare Resonanz (A4 Sinus + leiser Oktav-Oberton A5); bei geringer Stabilitaet
+    // kommt ein leicht verstimmter Partner (Schwebung ~2,3 Hz) und eine unruhigere Modulation (~0,9 Hz) dazu
+    const instG = gBranch();
+    nOsc(instG, 440.0, "sine", 0.6, 0);
+    nOsc(instG, 880.0, "sine", 0.12, 0);
+    const instBeatG = mk(ctx.createGain()); instBeatG.gain.value = 0;
+    const instBeat = ctx.createOscillator(); instBeat.type = "sine"; instBeat.frequency.value = 442.3;
+    instBeat.connect(instBeatG); instBeatG.connect(instG);
+    try { instBeat.start(0); } catch (e) {} sources.push(instBeat);
+    const instTrem = ctx.createOscillator(); instTrem.type = "sine"; instTrem.frequency.value = 0.9;
+    const instTremG = mk(ctx.createGain()); instTremG.gain.value = 0;
+    instTrem.connect(instTremG); instTremG.connect(instG.gain);
+    try { instTrem.start(0); } catch (e) {} sources.push(instTrem);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
+      geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
       seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG,
       farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG };
@@ -707,6 +784,16 @@ export class StudioAudio {
       if (typeof v === "number" && Number.isFinite(v)) this._infra = { ...this._infra, [k]: clamp(v, 0, 1) };
     }
     if (typeof s.cameraZoom === "number" && Number.isFinite(s.cameraZoom)) this._camZoom = clamp(s.cameraZoom, 0, 1);
+    // Phase 9 (optional): warIntensity / allianceDensity / institutionStability
+    {
+      const g = { ...this._geo };
+      let any = false;
+      for (const k of GEO_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { g[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._geo = g; this._geoEngaged = true; }
+    }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
     const now = this.ctx.currentTime;
@@ -817,6 +904,21 @@ export class StudioAudio {
     const indLvl = 0.045 * inf.industrialUtilization * (0.12 + 0.88 * indW);
     set(n.indG.gain, indLvl, tc8);
     set(n.indPulseG.gain, indLvl * 0.35, tc8);
+
+    // ---- Phase 9 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc9 = initial ? 0.01 : 1.2;
+    const geo = this._geo, on = this._geoEngaged;
+    const warLvl = on ? 0.05 * Math.pow(geo.warIntensity, 0.8) : 0;
+    set(n.warG.gain, warLvl, tc9);
+    set(n.warPulseG.gain, warLvl * 0.7, tc9);
+    const allyLvl = on ? 0.035 * Math.pow(geo.allianceDensity, 0.9) : 0;
+    set(n.allyG.gain, allyLvl, tc9);
+    set(n.allyBreathG.gain, allyLvl * 0.25, tc9);
+    const st = geo.institutionStability, un = 1 - st;
+    const instLvl = on ? 0.016 * (0.7 + 0.3 * st) : 0;
+    set(n.instG.gain, instLvl, tc9);
+    set(n.instBeatG.gain, on ? 0.3 * un : 0, tc9);
+    set(n.instTremG.gain, on ? instLvl * 0.45 * un : 0, tc9);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -956,7 +1058,7 @@ export class StudioAudio {
   }
 
   // ---------- SFX ----------
-  playSfx(type) {
+  playSfx(type, intensity) {
     if (this._disposed || this._muted || !this._unlocked || !this.ctx || !this._nodes) return false;
     if (typeof type !== "string" || !SFX_TYPES.includes(type)) return false;
     const now = this.ctx.currentTime;
@@ -968,7 +1070,10 @@ export class StudioAudio {
     this._lastByType[type] = now;
     this._voices++;
     const done = () => { this._voices = Math.max(0, this._voices - 1); };
+    // Phase 9: optionale Intensitaet 0..1 (weggelassen/ungueltig = 1), sanft skaliert
+    this._sfxScale = typeof intensity === "number" && Number.isFinite(intensity) ? 0.4 + 0.6 * clamp(intensity, 0, 1) : 1;
     try { this["_sfx_" + type](now + 0.005, done); } catch (e) { done(); return false; }
+    finally { this._sfxScale = 1; }
     return true;
   }
 
@@ -982,7 +1087,7 @@ export class StudioAudio {
     const parts = [osc];
     if (o.lp) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = o.lp; head.connect(f); head = f; parts.push(f); }
     const g = ctx.createGain();
-    this._env(g, t, o.peak, o.attack || 0.01, o.dur);
+    this._env(g, t, o.peak * (o.out ? 1 : this._sfxScale), o.attack || 0.01, o.dur);
     head.connect(g); g.connect(o.out || this._nodes.sfxBus); parts.push(g);
     osc.start(t);
     return { osc, parts, end: t + (o.attack || 0.01) + o.dur + 0.02 };
@@ -993,7 +1098,7 @@ export class StudioAudio {
     const s = ctx.createBufferSource(); s.buffer = n.ocean.s.buffer;
     const f = ctx.createBiquadFilter(); f.type = o.type || "bandpass"; f.frequency.value = o.f; f.Q.value = o.q || 1;
     const g = ctx.createGain();
-    this._env(g, t, o.peak, o.attack || 0.005, o.dur);
+    this._env(g, t, o.peak * this._sfxScale, o.attack || 0.005, o.dur);
     s.connect(f); f.connect(g); g.connect(n.sfxBus);
     s.start(t, (t * 0.37) % 3);
     return { osc: s, parts: [s, f, g], end: t + (o.attack || 0.005) + o.dur + 0.02 };
@@ -1164,6 +1269,35 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 9 Ereignis-Signale ----
+  _sfx_institution_reform(t, done) {
+    // klarer, wuerdevoller Zweiklang: D4, dann A4 (Quinte), reine Sinus-/Dreiecktoene mit ruhigem Ausklang
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 0.9, peak: 0.11, attack: 0.02, type: "triangle", lp: 2200 }),
+      this._tone(t, { f: 587.33, dur: 0.7, peak: 0.035, attack: 0.02 }),
+      this._tone(t + 0.32, { f: 440.0, dur: 1.2, peak: 0.11, attack: 0.025, type: "triangle", lp: 2400 }),
+      this._tone(t + 0.32, { f: 880.0, dur: 0.9, peak: 0.03, attack: 0.025 }),
+    ], done);
+  }
+  _sfx_pact_signed(t, done) {
+    // warmer, aufsteigender Akkord D4 - Fis4 - A4 - D5, weich angesetzt
+    this._finish([
+      this._tone(t, { f: 293.66, dur: 1.3, peak: 0.08, attack: 0.06, type: "triangle", lp: 1600 }),
+      this._tone(t + 0.16, { f: 369.99, dur: 1.2, peak: 0.075, attack: 0.06, type: "triangle", lp: 1700 }),
+      this._tone(t + 0.32, { f: 440.0, dur: 1.2, peak: 0.075, attack: 0.06, type: "sine" }),
+      this._tone(t + 0.48, { f: 587.33, dur: 1.4, peak: 0.07, attack: 0.07, type: "sine" }),
+    ], done);
+  }
+  _sfx_frontline_breakthrough(t, done) {
+    // markanter, aber kontrollierter Tief-Impuls: Pauke D1 mit Tonhoehen-Fall, dumpfer Schlag, kurzer Nachhall
+    this._finish([
+      this._tone(t, { f: 82.0, f2: 36.71, dur: 0.9, peak: 0.2, attack: 0.004, glide: 0.22, type: "sine" }),
+      this._tone(t, { f: 110.0, f2: 55.0, dur: 0.35, peak: 0.07, attack: 0.003, glide: 0.15, type: "triangle", lp: 300 }),
+      this._noiseHit(t, { f: 260, q: 0.8, dur: 0.18, peak: 0.08, type: "lowpass" }),
+      this._tone(t + 0.28, { f: 73.42, dur: 0.7, peak: 0.06, attack: 0.02, type: "sine" }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1177,8 +1311,9 @@ StudioAudio.SFX_TYPES_P3 = SFX_TYPES_P3.slice();
 StudioAudio.SFX_TYPES_P5 = SFX_TYPES_P5.slice();
 StudioAudio.SFX_TYPES_P7 = SFX_TYPES_P7.slice();
 StudioAudio.SFX_TYPES_P8 = SFX_TYPES_P8.slice();
+StudioAudio.SFX_TYPES_P9 = SFX_TYPES_P9.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

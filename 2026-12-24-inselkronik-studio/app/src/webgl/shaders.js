@@ -105,6 +105,7 @@ uniform int uBrushActive;
 uniform vec3 uBrush;                // x, z, Radius (Welt)
 uniform vec3 uBrushColor;
 uniform float uMoodSat;             // Phase 4: Saettigung der Lichtstimmung (1 = unveraendert)
+uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (scharfe Grenzen, Hoehenlinien)
 
 // Phase 7: Wetter-Atmosphaere je Provinz (x, z, Art 1 Duerrre.., Staerke) + Wirkradius
 #define MAX_WX 32
@@ -459,6 +460,21 @@ void main() {
       float hatch = smoothstep(0.42, 0.58, fract((vWorld.x + vWorld.z) * 0.9)) * smoothstep(0.55, 0.9, p8.z) * 0.22;
       heat = mix(heat, vec3(0.08, 0.05, 0.05), hatch);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.84);
+    } else if (uOverlay == 14) {
+      // 14: Phase 9 Institutionen (Tiefindigo -> Goldgruen)
+      vec4 p9 = provRow(pid, 4);
+      vec3 heat = ramp3(vec3(0.13, 0.08, 0.38), vec3(0.36, 0.30, 0.62), vec3(0.72, 0.80, 0.26), p9.w);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.86);
+    } else if (uOverlay == 15) {
+      // 15: Phase 9 Korruption (kuehles Schieferblau -> Warn-Karminrot)
+      vec4 p9 = provRow(pid, 5);
+      vec3 heat = ramp3(vec3(0.36, 0.50, 0.66), vec3(0.62, 0.52, 0.62), vec3(0.80, 0.06, 0.20), p9.x);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.86);
+    } else if (uOverlay == 16) {
+      // 16: Phase 9 Nachschublinien (Rot/Amber -> sattes Tuerkis)
+      vec4 p9 = provRow(pid, 5);
+      vec3 heat = ramp3(vec3(0.78, 0.14, 0.12), vec3(0.95, 0.64, 0.18), vec3(0.04, 0.66, 0.64), p9.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.86);
     }
 
     // Phase 7: Wetter-Atmosphaere vor den Grenzen, damit Grenzen lesbar bleiben
@@ -470,6 +486,22 @@ void main() {
     lit = mix(lit, borderCol, provA * uBorderStrength);
     vec3 realmBorderCol = uOverlay == 3 ? vec3(0.95, 0.85, 0.6) : (uOverlay == 1 ? vec3(0.97, 0.93, 0.82) : vec3(0.07, 0.05, 0.04));
     lit = mix(lit, realmBorderCol, b.y * 0.92 * uBorderStrength);
+
+    // Phase 9: Atlas-Modus - geschaerfte Grenzen und dezente topografische Hoehenlinien
+    if (uAtlasMode > 0.5) {
+      float provSharp = smoothstep(0.18, 0.50, b.x / 0.85);
+      float realmSharp = smoothstep(0.25, 0.60, b.y);
+      lit = mix(lit, vec3(0.05, 0.04, 0.03), max(provSharp * 0.62, b.x * 0.30));
+      lit = mix(lit, vec3(0.02, 0.015, 0.01), max(realmSharp * 0.95, b.y * 0.45));
+      float cf = h * 0.62;                       // Hoehenlinie etwa alle 1.6 Hoeheneinheiten
+      float fwC = max(fwidth(cf), 1e-4);
+      float dC = abs(fract(cf + 0.5) - 0.5);
+      float contour = 1.0 - smoothstep(fwC * 0.55, fwC * 1.35, dC);
+      float idx = floor(cf + 0.5);
+      float major = 1.0 - step(0.5, abs(mod(idx, 5.0)));
+      float fade = 1.0 - smoothstep(0.35, 0.9, fwC); // bei sehr weitem Zoom ausblenden (kein Flimmern)
+      lit = mix(lit, lit * 0.42 + vec3(0.10, 0.07, 0.04), contour * fade * (0.34 + 0.26 * major));
+    }
 
     // Phase 2: pulsierende Krisen-Aura (1 = Hungersnot, 2 = Seuche)
     float crisis = met3.z;
@@ -1230,5 +1262,75 @@ void main() {
   col = mix(col, uFogColor, fog * 0.5);
   if (alpha < 0.012) discard;
   fragColor = vec4(col, alpha);
+}
+`;
+
+// ================================================================ Phase 9: Kriegsfronten & Pakt-Boegen
+export const P9_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;   // x = seitlich -1..1, y = laengs (Welt-Einh.), z = Typ, w = Staerke
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P9_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform int uKind;      // 0 = Kriegsfront, 1 = Diplomatie-Paktbogen
+uniform vec3 uFogColor;
+uniform vec3 uCamPos;
+uniform float uFogDensity;
+void main() {
+  float s = abs(vUV.x);
+  if (s > 1.0) discard;
+  float v = vUV.y;
+  float strength = clamp(vUV.w, 0.0, 1.0);
+  vec3 col; float alpha;
+  if (uKind == 0) {
+    // Kriegsfront: breites karmesinrotes Band mit dunkler Kontur, oranger Laufpuls, Zacken
+    float pulse = 0.5 + 0.5 * sin(uTime * 4.2 - v * 0.55);
+    float run = fract(v / 6.0 - uTime * 0.9);
+    float head = smoothstep(0.0, 0.12, run) * (1.0 - smoothstep(0.12, 0.42, run));
+    float zig = abs(fract(v / 1.8) - 0.5) * 2.0;
+    float teeth = (1.0 - smoothstep(0.55, 0.95, s)) * step(0.55, zig) * 0.35;
+    vec3 crimson = vec3(0.86, 0.05, 0.12);
+    vec3 orange = vec3(1.0, 0.52, 0.08);
+    col = mix(crimson, orange, 0.25 + 0.55 * pulse * strength + 0.35 * head);
+    col = mix(col, vec3(1.0, 0.86, 0.55), head * 0.45);
+    float core = 1.0 - smoothstep(0.62, 0.80, s);
+    float outline = smoothstep(0.70, 0.82, s) * (1.0 - smoothstep(0.92, 1.0, s));
+    col = mix(col, vec3(0.10, 0.0, 0.02), outline);
+    alpha = max(core * (0.86 + 0.12 * pulse), outline * 0.95);
+    alpha = max(alpha, teeth * 0.6);
+    alpha *= 1.0 - smoothstep(0.94, 1.0, s);
+  } else {
+    // Pakt-Bogen: kraeftige Typfarbe mit dunklem Saum und wanderndem Lichtpuls
+    int t = int(vUV.z + 0.5);
+    if (t == 1) col = vec3(0.16, 0.62, 1.0);        // Verteidigungsbuendnis: blau/cyan
+    else if (t == 2) col = vec3(0.05, 0.80, 0.42);   // Zollunion: smaragdgruen
+    else if (t == 3) col = vec3(1.0, 0.70, 0.12);    // Vasall/Tribut: gold/amber
+    else col = vec3(0.90, 0.93, 0.98);               // Waffenstillstand: silberweiss
+    float run = fract(v / 7.0 - uTime * 0.55);
+    float head = smoothstep(0.0, 0.10, run) * (1.0 - smoothstep(0.10, 0.45, run));
+    float body = 1.0 - smoothstep(0.55, 0.72, s);
+    float rim = smoothstep(0.62, 0.76, s) * (1.0 - smoothstep(0.90, 1.0, s));
+    col = mix(col, vec3(1.0), head * 0.55);
+    col = mix(col, col * 0.18, rim);
+    alpha = max(body * (0.80 + 0.18 * strength + 0.15 * head), rim * 0.9);
+    alpha *= 1.0 - smoothstep(0.95, 1.0, s);
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.35);
+  if (alpha < 0.012) discard;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
 }
 `;

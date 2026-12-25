@@ -1,4 +1,4 @@
-// uiv2_lab.js — Chunk 80/98: Inselkronik Studio v8.0 UI-v2/UI-v3 & Deterministisches A/B-Politik-Batch-Labor
+// uiv2_lab.js — Chunk 80/98: Inselkronik Studio v9.0 UI-v2/UI-v3 & Deterministisches A/B-Politik-Batch-Labor
 // Module:
 //   1) Benutzer-Workspace-Presets (localStorage: speichern, anwenden, umbenennen, löschen)
 //   2) UI-Dichte (compact / normal / spacious) & Schriftgrösse (90 / 100 / 110 / 115 %)
@@ -66,6 +66,8 @@ export const WORKSTATION_PRESETS = {
   geographer: { leftWidth: 300, rightWidth: 320, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "province", minimapCollapsed: false, kpiVisible: true },
   cinema: { leftWidth: 300, rightWidth: 300, leftCollapsed: true, rightCollapsed: true, bottomCollapsed: true, timelineOpen: false, inspectorTab: null, minimapCollapsed: null, kpiVisible: false },
   full: { leftWidth: 300, rightWidth: 340, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: null, minimapCollapsed: false, kpiVisible: true },
+  // Chunk 106 (UI-v5): Geopolitik-Workstation — Diplomatie-Tab mit Phase-9-Cockpit, Overlay Institutionen, Layer Militaer & Pakte
+  geopolitics: { leftWidth: 260, rightWidth: 420, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "diplomacy", minimapCollapsed: null, kpiVisible: true, overlay: "institutions", layers: { military: true, pacts: true }, geopoliticsCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -425,9 +427,20 @@ export class UiV2Lab {
       leftCollapsed: p.leftCollapsed, rightCollapsed: p.rightCollapsed, bottomCollapsed: p.bottomCollapsed,
       layoutPreset: "custom",
     };
+    // Chunk 106: Auf schmalen Bildschirmen (< 760 px) wuerde das linke Panel das Geopolitik-Cockpit aus dem Sichtbereich schieben
+    if (p.geopoliticsCockpit && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
     ui._saveLayout?.();
     ui.applyLayout?.();
     if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
+    if (p.overlay) {
+      ui.viewport?.setOverlay?.(p.overlay);
+      ui._syncViewportButtons?.();
+    }
+    if (p.layers && ui.viewport && typeof ui.viewport.setLayerVisibility === "function") {
+      for (const [k, v] of Object.entries(p.layers)) ui.viewport.setLayerVisibility(k, v);
+    }
+    // Cockpit zuletzt oeffnen, damit spaetere Neu-Renderings den Scroll-Stand nicht zuruecksetzen
+    if (p.geopoliticsCockpit) this._openGeopoliticsCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -439,6 +452,27 @@ export class UiV2Lab {
     if (!opts.silent) ui.showToast?.(this.t("uiv4WsApplied").replace("{name}", this.t("uiv4Ws_" + id)));
     if (this.configOpen && !opts.silent) this.renderConfigModal();
     return true;
+  }
+
+  /** Chunk 106: Phase-9-Geopolitik-Cockpit im Diplomatie-Tab sichtbar machen (alle 3 Karten offen, Cockpit in den sichtbaren Bereich scrollen). */
+  _openGeopoliticsCockpit() {
+    const ui = this.ui;
+    if (ui.activeInspectorTab !== "diplomacy") ui.selectInspectorTab?.("diplomacy");
+    const p9 = ui.phase9Geopolitics;
+    if (p9 && p9.open) { p9.open.inst = true; p9.open.pact = true; p9.open.mil = true; }
+    ui.renderDiplomacyTab?.();
+    const cockpit = document.getElementById("p9Cockpit");
+    if (!cockpit) return;
+    cockpit.querySelectorAll("details[data-p9-card]").forEach((d) => { d.open = true; });
+    cockpit.dataset.p9Preset = "geopolitics";
+    const pane = document.getElementById("pane-diplomacy");
+    const scroller = pane && pane.scrollHeight > pane.clientHeight ? pane : (cockpit.closest(".inspector-body") || pane);
+    if (scroller && typeof scroller.scrollTo === "function") {
+      const top = cockpit.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, top - 4), behavior: "auto" });
+    } else {
+      cockpit.scrollIntoView?.({ block: "start" });
+    }
   }
 
   // ------------------------------------------------------------------ Appearance
@@ -590,7 +624,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "8.0",
+      version: "9.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -617,7 +651,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v8.0.json";
+    a.download = "inselkronik-workspace-v9.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

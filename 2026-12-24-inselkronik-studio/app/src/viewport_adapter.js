@@ -511,6 +511,13 @@ export class ViewportAdapter {
     this._phase8SyncCount = 0;
     this._phase8InfraVisible = true;
     this._phase8Overlay = { infrastructure: [], unemployment: [], supply_bottleneck: [] };
+
+    // Chunk 105: Phase-9 Grafik (Garnisonen, Fronten, Paktboegen, Atlas-Modus, Institutionen-/Korruptions-/Nachschub-Overlay)
+    this._phase9Sim = null;
+    this._phase9SyncCount = 0;
+    this._phase9Atlas = false;
+    this._phase9Layers = { military: true, pacts: true };
+    this._phase9Overlay = { institutions: [], corruption: [], supply_lines: [] };
   }
 
   mount(canvas, callbacks = {}) {
@@ -707,6 +714,7 @@ export class ViewportAdapter {
       // Chunk 97: nach jedem Snapshot (Laden, Takt, Szenario, Reset) Phase-7-Grafik aus der Simulation nachziehen
       if (this._phase7Sim) this.syncPhase7Graphics();
       if (this._phase8Sim) this.syncPhase8Graphics();
+      if (this._phase9Sim) this.syncPhase9Graphics();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -2051,4 +2059,295 @@ export class ViewportAdapter {
     };
   }
 
+  // ------------------------------------------------------------------ Chunk 105: Kartenwerk Phase 9 (Garnisonen, Fronten, Paktboegen, Atlas-Modus, Overlays)
+  hasPhase9Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setMilitaryState === "function" && typeof e.setDiplomaticPacts === "function" && typeof e.getPhase9Stats === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot die Phase-9-Grafik automatisch. */
+  bindPhase9Sim(sim) {
+    this._phase9Sim = sim || null;
+    return this.syncPhase9Graphics();
+  }
+
+  _phase9CapitalOf(nationId, snap) {
+    const nid = Number(nationId);
+    if (!Number.isInteger(nid) || nid < 0) return -1;
+    const cities = Array.isArray(snap?.cities) ? snap.cities : [];
+    let best = null;
+    for (const c of cities) {
+      if (Number(c.owner) !== nid) continue;
+      if (!best || Number(c.pop) > Number(best.pop)) best = c;
+    }
+    if (best) return Number(best.provId);
+    const provs = Array.isArray(snap?.provinces) ? snap.provinces : [];
+    let bp = null;
+    for (const p of provs) {
+      if (Number(p.owner) !== nid) continue;
+      if (!bp || Number(p.pop) > Number(bp.pop)) bp = p;
+    }
+    return bp ? Number(bp.id) : -1;
+  }
+
+  /** Provinz-Nachbarschaft aus der Provinz-ID-Karte (4er-Nachbarschaft), gecacht je Geometrie. */
+  _phase9Adjacency(snap) {
+    const map = snap?.provinceIdMap;
+    const w = Number(snap?.mapW) || 0;
+    const h = Number(snap?.mapH) || 0;
+    if (!map || !w || !h) return null;
+    const sig = this._geoSig + ":" + (snap.provCount || 0);
+    if (this._phase9Adj && this._phase9AdjSig === sig) return this._phase9Adj;
+    const adj = new Map();
+    const add = (a, b) => {
+      if (a === b || a === 65535 || b === 65535) return;
+      let s = adj.get(a);
+      if (!s) { s = new Set(); adj.set(a, s); }
+      s.add(b);
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = map[y * w + x];
+        if (x + 1 < w) { const b = map[y * w + x + 1]; add(a, b); add(b, a); }
+        if (y + 1 < h) { const b = map[(y + 1) * w + x]; add(a, b); add(b, a); }
+      }
+    }
+    this._phase9Adj = adj;
+    this._phase9AdjSig = sig;
+    return adj;
+  }
+
+  /**
+   * Phase-9-Daten aus der Simulation an die Karte uebertragen:
+   * Garnisonen je Provinz, Fronten (aktive Kriegsgrenzen aus metrics.frontlines + Nachbarpaare mit frontline_pressure > 0),
+   * Paktboegen zwischen Hauptstadt-Provinzen, Overlay-Werte je Provinz (Institutionen, Korruption, Nachschub).
+   */
+  syncPhase9Graphics(sim) {
+    if (sim) this._phase9Sim = sim;
+    const src = this._phase9Sim;
+    if (!src || typeof src.getPhase9Metrics !== "function") return this.getPhase9GraphicsState();
+    const snap = src.snapshot || this.snapshot;
+    const provs = Array.isArray(snap?.provinces) ? snap.provinces : [];
+    const p9 = src.getPhase9Metrics();
+    const n = provs.length;
+    const ownerOf = (i) => this._phase8OwnerOf(provs[i]);
+    const indexById = new Map();
+    for (let i = 0; i < n; i++) indexById.set(Number(provs[i].id ?? i), i);
+
+    const natById = new Map();
+    for (const r of p9.nations || []) natById.set(Number(r.nation_id), r);
+    const logById = new Map();
+    for (const r of p9.provinces || []) logById.set(Number(r.id), r);
+
+    const ovInst = new Array(n).fill(0);
+    const ovCorr = new Array(n).fill(0);
+    const ovSupply = new Array(n).fill(0);
+    const garrisons = [];
+    const pressure = new Array(n).fill(0);
+    let maxGar = 0;
+    for (let i = 0; i < n; i++) {
+      const pid = Number(provs[i].id ?? i);
+      const row = logById.get(pid) || null;
+      const owner = ownerOf(i);
+      const nat = natById.get(owner) || null;
+      if (nat) {
+        ovInst[i] = Math.max(0, Math.min(1, Number(nat.institution_quality) || 0));
+        ovCorr[i] = Math.max(0, Math.min(1, Number(nat.corruption_index) || 0));
+      }
+      const g = row ? Math.max(0, Number(row.garrison_strength) || 0) : 0;
+      const sup = row ? Math.max(0, Math.min(1, Number(row.supply_line_health) || 0)) : 0;
+      const fp = row ? Math.max(0, Math.min(1, Number(row.frontline_pressure) || 0)) : 0;
+      ovSupply[i] = sup;
+      pressure[i] = fp;
+      maxGar = Math.max(maxGar, g);
+      if (row && owner >= 0) garrisons.push({ provinceId: pid, nationId: owner, strength: g, supplyHealth: sup });
+    }
+    // Garnisonsstaerke ist absolut (typisch < 100): auf den Welt-Hoechstwert normieren, damit die Standarten lesbar bleiben
+    const garScale = maxGar > 0 ? maxGar : 1;
+    for (const g of garrisons) g.strength = Math.max(0.05, Math.min(1, g.strength / garScale));
+
+    const fronts = [];
+    const seen = new Set();
+    const key = (a, b) => (a < b ? a + ":" + b : b + ":" + a);
+    const wars = Array.isArray(src.metrics?.diplomacy?.wars) ? src.metrics.diplomacy.wars : [];
+    const warPairs = new Set(wars.map((w) => key(Number(w.nation_a), Number(w.nation_b))));
+    const fl = Array.isArray(src.metrics?.frontlines) ? src.metrics.frontlines : [];
+    for (const f of fl) {
+      const a = Number(f.from_prov ?? f.fromProv);
+      const b = Number(f.to_prov ?? f.toProv);
+      if (!indexById.has(a) || !indexById.has(b) || a === b) continue;
+      const k = key(a, b);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const pa = pressure[indexById.get(a)] || 0;
+      const pb = pressure[indexById.get(b)] || 0;
+      const inten = Number(f.intensity);
+      const pr = Math.max(pa, pb, Number.isFinite(inten) ? Math.max(0, Math.min(1, inten)) * 0.5 : 0.5);
+      fronts.push({ provA: a, provB: b, pressure: Math.max(0.05, Math.min(1, pr)) });
+    }
+    // Fruehe Kriegsphase: frontline_pressure > 0, aber metrics.frontlines noch leer -> Nachbarpaare an der Kriegsgrenze
+    const adj = fronts.length ? null : this._phase9Adjacency(snap);
+    if (adj) {
+      for (let i = 0; i < n; i++) {
+        const a = Number(provs[i].id ?? i);
+        const oa = ownerOf(i);
+        const nb = adj.get(a);
+        if (!nb || oa < 0) continue;
+        for (const b of nb) {
+          const j = indexById.get(Number(b));
+          if (j === undefined) continue;
+          const ob = ownerOf(j);
+          if (ob < 0 || ob === oa) continue;
+          const pa = pressure[i] || 0;
+          const pb = pressure[j] || 0;
+          if (!(pa > 0 || pb > 0)) continue;
+          if (warPairs.size && !warPairs.has(key(oa, ob))) continue;
+          const k = key(a, Number(b));
+          if (seen.has(k)) continue;
+          seen.add(k);
+          fronts.push({ provA: a, provB: Number(b), pressure: Math.max(0.05, Math.max(pa, pb)) });
+        }
+      }
+    }
+    // Weiterhin keine Frontsegmente, aber Frontdruck vorhanden: jede Druckprovinz mit der naechsten Provinz einer Kriegsgegner-Nation verbinden
+    if (!fronts.length && warPairs.size) {
+      const covered = new Set();
+      for (let i = 0; i < n; i++) {
+        if (!(pressure[i] > 0)) continue;
+        const a = Number(provs[i].id ?? i);
+        if (covered.has(a)) continue;
+        const oa = ownerOf(i);
+        if (oa < 0) continue;
+        let best = -1, bestD = Infinity;
+        for (let j = 0; j < n; j++) {
+          const ob = ownerOf(j);
+          if (ob < 0 || ob === oa || !warPairs.has(key(oa, ob))) continue;
+          const dx = Number(provs[j].cx) - Number(provs[i].cx);
+          const dy = Number(provs[j].cy) - Number(provs[i].cy);
+          const d = dx * dx + dy * dy - (pressure[j] > 0 ? 1e6 : 0);
+          if (d < bestD) { bestD = d; best = j; }
+        }
+        if (best < 0) continue;
+        const b = Number(provs[best].id ?? best);
+        const k = key(a, b);
+        covered.add(a);
+        covered.add(b);
+        if (seen.has(k) || a === b) continue;
+        seen.add(k);
+        fronts.push({ provA: a, provB: b, pressure: Math.max(0.05, Math.max(pressure[i], pressure[best])) });
+      }
+    }
+
+    const pacts = [];
+    for (const p of p9.diplomatic_pacts || []) {
+      const t = Number(p.pact_type);
+      if (!(t >= 1 && t <= 4)) continue;
+      const a = this._phase9CapitalOf(p.nation_a, snap);
+      const b = this._phase9CapitalOf(p.nation_b, snap);
+      if (a < 0 || b < 0 || a === b) continue;
+      pacts.push({ fromProv: a, toProv: b, pactType: t, nationA: Number(p.nation_a), nationB: Number(p.nation_b), strength: 0.85 });
+    }
+
+    this._phase9Overlay = { institutions: ovInst, corruption: ovCorr, supply_lines: ovSupply };
+    this._phase9Fronts = fronts;
+    this._phase9Pacts = pacts;
+    this._phase9Garrisons = garrisons;
+    this.setMilitaryState(garrisons, fronts);
+    this.setDiplomaticPacts(pacts);
+    const e = this.engine;
+    if (e && typeof e.updateFrame === "function") {
+      e.updateFrame({ institutions: ovInst, corruption: ovCorr, supply_lines: ovSupply });
+    }
+    this._phase9SyncCount = (this._phase9SyncCount || 0) + 1;
+    return this.getPhase9GraphicsState();
+  }
+
+  setMilitaryState(garrisons, fronts) {
+    if (Array.isArray(garrisons)) this._phase9Garrisons = garrisons.map((x) => ({ ...x }));
+    if (Array.isArray(fronts)) this._phase9Fronts = fronts.map((x) => ({ ...x }));
+    if (this.engine && typeof this.engine.setMilitaryState === "function") {
+      this.engine.setMilitaryState(this._phase9Garrisons || [], this._phase9Fronts || []);
+    }
+    return this.getMilitaryState();
+  }
+
+  getMilitaryState() {
+    if (this.engine && typeof this.engine.getMilitaryState === "function") return this.engine.getMilitaryState();
+    return { garrisons: (this._phase9Garrisons || []).slice(), fronts: (this._phase9Fronts || []).slice(), visible: this._phase9Layers?.military !== false };
+  }
+
+  setDiplomaticPacts(pacts) {
+    this._phase9Pacts = Array.isArray(pacts) ? pacts.map((x) => ({ ...x })) : [];
+    if (this.engine && typeof this.engine.setDiplomaticPacts === "function") this.engine.setDiplomaticPacts(pacts);
+    return this.getDiplomaticPacts();
+  }
+
+  getDiplomaticPacts() {
+    if (this.engine && typeof this.engine.getDiplomaticPacts === "function") return this.engine.getDiplomaticPacts();
+    return { pacts: (this._phase9Pacts || []).slice(), visible: this._phase9Layers?.pacts !== false };
+  }
+
+  setAtlasMode(enabled) {
+    this._phase9Atlas = Boolean(enabled);
+    if (this.engine && typeof this.engine.setAtlasMode === "function") this.engine.setAtlasMode(this._phase9Atlas);
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this.getAtlasMode();
+  }
+
+  getAtlasMode() {
+    if (this.engine && typeof this.engine.getAtlasMode === "function") return Boolean(this.engine.getAtlasMode());
+    return Boolean(this._phase9Atlas);
+  }
+
+  setLayerVisibility(keyOrObj, val) {
+    if (!this._phase9Layers) this._phase9Layers = { military: true, pacts: true };
+    if (keyOrObj && typeof keyOrObj === "object") {
+      for (const [k, v] of Object.entries(keyOrObj)) this.setLayerVisibility(k, v);
+      return this.getLayerVisibility();
+    }
+    if (typeof keyOrObj === "string") {
+      const kl = keyOrObj.trim().toLowerCase();
+      if (kl === "military" || kl === "garrisons" || kl === "fronts") this._phase9Layers.military = Boolean(val);
+      else if (kl === "pacts" || kl === "diplomaticpacts" || kl === "diplomatic_pacts") this._phase9Layers.pacts = Boolean(val);
+      else this._phase9Layers[keyOrObj] = Boolean(val);
+    }
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") this.engine.setLayerVisibility(keyOrObj, val);
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this.getLayerVisibility();
+  }
+
+  getLayerVisibility() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function") return this.engine.getLayerVisibility();
+    return { ...(this._phase9Layers || { military: true, pacts: true }) };
+  }
+
+  getPhase9OverlayData() {
+    const o = this._phase9Overlay || { institutions: [], corruption: [], supply_lines: [] };
+    return { institutions: o.institutions.slice(), corruption: o.corruption.slice(), supply_lines: o.supply_lines.slice() };
+  }
+
+  getPhase9Stats() {
+    if (this.engine && typeof this.engine.getPhase9Stats === "function") return this.engine.getPhase9Stats();
+    return {
+      garrisonCount: (this._phase9Garrisons || []).length,
+      frontCount: (this._phase9Fronts || []).length,
+      pactCount: (this._phase9Pacts || []).length,
+      atlasMode: Boolean(this._phase9Atlas),
+      militaryVisible: this._phase9Layers?.military !== false,
+      pactsVisible: this._phase9Layers?.pacts !== false,
+    };
+  }
+
+  getPhase9GraphicsState() {
+    return {
+      phase9Graphics: this.hasPhase9Graphics(),
+      military: this.getMilitaryState(),
+      pacts: this.getDiplomaticPacts(),
+      atlasMode: this.getAtlasMode(),
+      layerVisibility: this.getLayerVisibility(),
+      overlays: this.getPhase9OverlayData(),
+      stats: this.getPhase9Stats(),
+      syncCount: this._phase9SyncCount || 0,
+    };
+  }
 }

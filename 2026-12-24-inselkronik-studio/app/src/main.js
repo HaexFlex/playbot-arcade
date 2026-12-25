@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v8.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v9.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -71,6 +71,8 @@ async function boot() {
   viewport.bindPhase7Sim(sim);
   // Chunk 101: Kartenwerk Phase 8 — 3D-Infrastruktur, Stadtstufen & Analyse-Overlays aus der Simulation
   viewport.bindPhase8Sim(sim);
+  // Chunk 105: Kartenwerk Phase 9 — Garnisonen, Fronten, Paktboegen & Institutionen-/Korruptions-/Nachschub-Overlays
+  viewport.bindPhase9Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -172,6 +174,25 @@ async function boot() {
       focusProvince: (pid, ms = 700) => viewport.focusProvince(pid, Number(ms)),
       getPhase8Stats: () => viewport.getPhase8Stats(),
       getPhase8GraphicsState: () => viewport.getPhase8GraphicsState(),
+    },
+    // Chunk 105: Phase-9-Testhooks (Institutionen, Paktwerk, Militaer-Logistik, 3D-Grafik, Audio)
+    phase9: {
+      hasPhase9: () => sim.hasPhase9(),
+      setInstitution: (nid, slot, mode) => { const r = sim.setInstitution(nid, slot, mode); if (r.ok) { viewport.loadSnapshot(sim.snapshot); ui.updateLiveViews(); ui.onPhase9Event("institution_reform"); } return r; },
+      setDiplomaticPact: (a, b, t) => { const r = sim.setDiplomaticPact(a, b, t); if (r.ok) { viewport.loadSnapshot(sim.snapshot); ui.updateLiveViews(); if (Number(t) !== 0) ui.onPhase9Event("pact_signed", 0.85); } return r; },
+      getPhase9Metrics: () => sim.getPhase9Metrics(),
+      getProvincePhase9: (pid) => sim.getProvincePhase9(pid),
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setAtlasMode: (on) => viewport.setAtlasMode(on),
+      getAtlasMode: () => viewport.getAtlasMode(),
+      setLayerVisibility: (k, v) => viewport.setLayerVisibility(k, v),
+      getLayerVisibility: () => viewport.getLayerVisibility(),
+      getPhase9Stats: () => viewport.getPhase9Stats(),
+      getPhase9GraphicsState: () => viewport.getPhase9GraphicsState(),
+      getTension: () => ui.computeGeopoliticalTension(),
+      getAudioTension: () => (typeof audio.getGeopoliticalTension === "function" ? audio.getGeopoliticalTension() : null),
+      getEvents: () => [...(ui.phase9AudioEvents || [])],
+      openPanel: () => { ui.selectInspectorTab("diplomacy"); ui.renderDiplomacyTab(); const el = document.getElementById("p9Cockpit"); el?.scrollIntoView({ block: "start" }); return Boolean(el); },
     },
   };
 }

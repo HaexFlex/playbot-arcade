@@ -10,6 +10,7 @@ import { Phase6ScenarioHub } from "./phase6_scenarios.js";
 import { Phase6Politics } from "./phase6_politics.js";
 import { Phase7World } from "./phase7_world.js";
 import { Phase8Economy } from "./phase8_economy.js";
+import { Phase9Geopolitics } from "./phase9_geopolitics.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -289,6 +290,7 @@ export class StudioUI {
     this.phase6Politics = new Phase6Politics(this);
     this.phase7World = new Phase7World(this);
     this.phase8Economy = new Phase8Economy(this);
+    this.phase9Geopolitics = new Phase9Geopolitics(this);
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -954,7 +956,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v8.0 Scenario",
+        description: "Inselkronik Studio v9.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1093,6 +1095,10 @@ export class StudioUI {
     // Chunk 69
     document.getElementById("quickSearchBtn")?.setAttribute("title", this.t("qsTriggerTip"));
     document.getElementById("shortcutsBtn")?.setAttribute("title", this.t("scBtnTip"));
+    document.getElementById("shortcutsBtn")?.setAttribute("aria-label", this.t("scBtnTip"));
+    document.getElementById("shortcutsBtn")?.setAttribute("aria-keyshortcuts", "?");
+    document.getElementById("shortcutsCloseX")?.setAttribute("aria-label", this.t("scCloseTip"));
+    document.getElementById("shortcutsCloseX")?.setAttribute("title", this.t("scCloseTip"));
     document.getElementById("compareToggleBtn")?.setAttribute("title", this.t("compareToggleTip"));
     document.getElementById("quickSearchInput")?.setAttribute("placeholder", this.t("qsPlaceholder"));
     document.getElementById("quickSearchInput")?.setAttribute("aria-label", this.t("qsTitle"));
@@ -1399,6 +1405,9 @@ export class StudioUI {
     if (this.viewport && typeof this.viewport.syncPhase7Graphics === "function") this.viewport.syncPhase7Graphics(this.sim);
     // Chunk 101: Phase-8-Grafik (auch nach Infrastruktur-Ausbau ohne neuen Snapshot)
     if (this.viewport && typeof this.viewport.syncPhase8Graphics === "function") this.viewport.syncPhase8Graphics(this.sim);
+    // Chunk 105: Phase-9-Grafik & geopolitische Klangspannung (auch nach Reform/Pakt ohne neuen Snapshot)
+    if (this.viewport && typeof this.viewport.syncPhase9Graphics === "function") this.viewport.syncPhase9Graphics(this.sim);
+    this.syncPhase9Audio();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -2668,7 +2677,9 @@ export class StudioUI {
       '<div class="sec-head">' + this.t("dipWarsHeader") + ' <span class="count-badge" id="dipWarCount">' + wars.length + '</span></div>' +
       '<div class="war-list" id="dipWars">' + (warRows || '<div class="empty-note sm">' + this.t("dipNoWars") + '</div>') + '</div>' +
       '<div class="sec-head">' + this.t("dipTreatiesHeader") + ' <span class="count-badge" id="dipTreatyCount">' + treatyCount + '</span></div>' +
-      '<div class="treaty-list" id="dipTreaties">' + (treaties || '<div class="empty-note sm">—</div>') + '</div>';
+      '<div class="treaty-list" id="dipTreaties">' + (treaties || '<div class="empty-note sm">—</div>') + '</div>' +
+      (this.phase9Geopolitics ? this.phase9Geopolitics.geopoliticsHtml() : "");
+    this.phase9Geopolitics?.bind(host);
 
     host.querySelectorAll("td.mx-cell:not(.diag)").forEach((td) => {
       td.addEventListener("click", () => {
@@ -2792,6 +2803,7 @@ export class StudioUI {
     }
     if (this.shortcutsOpen) {
       if (k === "Escape" || k === "?") { e.preventDefault(); e.stopPropagation(); this.closeShortcuts(); }
+      else if (k === "Tab") this._trapShortcutsFocus(e);
       return;
     }
     if (k === "Escape") {
@@ -3034,7 +3046,10 @@ export class StudioUI {
         { keys: ["Ctrl", "K"], alt: ["Cmd", "K"], label: "scSearchOpen", id: "search" },
         { keys: ["/"], label: "scSearchSlash", id: "searchSlash" },
         { keys: ["?"], label: "scHelp", id: "help" },
-        { keys: ["Esc"], label: "scEscClose", id: "esc" },
+        { keys: ["Esc"], label: "scEscDialogs", id: "esc" },
+      ] },
+      { group: "scGroupPanels", items: [
+        { keys: ["L"], label: "scLedger", id: "ledger" },
       ] },
       { group: "scGroupSearch", items: [
         { keys: ["↑"], alt: ["↓"], label: "scSearchNav", id: "nav" },
@@ -3047,6 +3062,7 @@ export class StudioUI {
       { group: "scGroupMap", items: [
         { keys: ["1–9"], alt: ["0"], alt2: ["-"], label: "scLayers", id: "layers" },
         { keys: ["R"], label: "scResetCam", id: "reset" },
+        { keys: ["O"], label: "scAutoOrbit", id: "autoOrbit" },
         { keys: [this.t("scMouseDrag")], label: "scPan", id: "pan", mouse: true },
         { keys: [this.t("scMouseRight")], label: "scOrbit", id: "orbit", mouse: true },
         { keys: [this.t("scMouseWheel")], label: "scZoom", id: "zoom", mouse: true },
@@ -3070,19 +3086,40 @@ export class StudioUI {
     if (!ov) return false;
     if (this.qsOpen) this.closeQuickSearch();
     this._renderShortcuts();
+    const active = document.activeElement;
+    this._shortcutsReturnFocus = active && active !== document.body && typeof active.focus === "function" ? active : document.getElementById("shortcutsBtn");
     ov.hidden = false;
     this.shortcutsOpen = true;
+    document.getElementById("shortcutsBtn")?.setAttribute("aria-expanded", "true");
     document.getElementById("shortcutsCloseBtn")?.focus({ preventScroll: true });
     return true;
+  }
+
+  /** Chunk 106: Fokus bleibt im modalen Shortcuts-Dialog (Tab / Shift+Tab zyklisch). */
+  _trapShortcutsFocus(e) {
+    const card = document.querySelector("#shortcutsOverlay .shortcuts-card");
+    if (!card) return;
+    const f = [...card.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.getClientRects().length > 0);
+    if (!f.length) { e.preventDefault(); card.focus({ preventScroll: true }); return; }
+    const first = f[0], last = f[f.length - 1];
+    const cur = document.activeElement;
+    if (!card.contains(cur)) { e.preventDefault(); (e.shiftKey ? last : first).focus({ preventScroll: true }); }
+    else if (e.shiftKey && cur === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+    else if (!e.shiftKey && cur === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
   }
 
   closeShortcuts() {
     const ov = document.getElementById("shortcutsOverlay");
     if (!ov) return false;
+    const wasOpen = this.shortcutsOpen;
     ov.hidden = true;
     this.shortcutsOpen = false;
-    const b = document.getElementById("shortcutsCloseBtn");
-    if (b && document.activeElement === b) b.blur();
+    document.getElementById("shortcutsBtn")?.setAttribute("aria-expanded", "false");
+    // Fokus zurueck zum ausloesenden Element (Topbar-Knopf ? oder vorher fokussiertes Element)
+    const back = this._shortcutsReturnFocus;
+    this._shortcutsReturnFocus = null;
+    if (wasOpen && back && back.isConnected && typeof back.focus === "function" && back.getClientRects().length > 0) back.focus({ preventScroll: true });
+    else if (ov.contains(document.activeElement)) document.activeElement.blur();
     return true;
   }
 
@@ -3381,5 +3418,71 @@ export class StudioUI {
     }
   }
 
-}
+  // ------------------------------------------------------------------ Chunk 105: Phase 9 geopolitisch-reaktives Audio
+  /**
+   * Geopolitische Spannung aus der Simulation:
+   * warIntensity = max(aktive Kriege / Nationenpaare, max. Frontdruck),
+   * allianceDensity = aktive Pakte / Nationenpaare,
+   * institutionStability = mittlere institution_quality.
+   */
+  computeGeopoliticalTension() {
+    const sim = this.sim;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    if (!sim || typeof sim.getPhase9Metrics !== "function") return null;
+    const p9 = sim.getPhase9Metrics();
+    const n = Math.max(0, (p9.nations || []).length);
+    const pairs = Math.max(1, (n * (n - 1)) / 2);
+    const wars = Array.isArray(sim.metrics?.diplomacy?.wars) ? sim.metrics.diplomacy.wars.length : (Number(sim.metrics?.wars_active) || 0);
+    let maxFront = 0;
+    for (const p of p9.provinces || []) maxFront = Math.max(maxFront, Number(p.frontline_pressure) || 0);
+    const pacts = (p9.diplomatic_pacts || []).length;
+    const stab = n ? (p9.nations.reduce((a, x) => a + (Number(x.institution_quality) || 0), 0) / n) : 0;
+    return {
+      warIntensity: clamp01(Math.max(wars / pairs, maxFront)),
+      allianceDensity: clamp01(pacts / pairs),
+      institutionStability: clamp01(stab),
+      maxFront,
+      wars,
+      pacts,
+    };
+  }
 
+  syncPhase9Audio() {
+    const audio = this.audio;
+    const geo = this.computeGeopoliticalTension();
+    if (!geo) return null;
+    if (audio && typeof audio.setGeopoliticalTension === "function") {
+      audio.setGeopoliticalTension({ warIntensity: geo.warIntensity, allianceDensity: geo.allianceDensity, institutionStability: geo.institutionStability });
+    }
+    this.phase9AudioTension = geo;
+
+    // Frontdurchbruch: Provinz ueberschreitet neu 0,6 Frontdruck oder der Hoechstdruck springt um >= 0,25 (Abklingzeit 8 s)
+    const provs = this.sim.getPhase9Metrics().provinces || [];
+    const hot = new Set(provs.filter((p) => (Number(p.frontline_pressure) || 0) >= 0.6).map((p) => Number(p.id)));
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (this._p9HotFronts) {
+      let spike = false;
+      for (const id of hot) if (!this._p9HotFronts.has(id)) spike = true;
+      if (geo.maxFront - (this._p9PrevMaxFront || 0) >= 0.25) spike = true;
+      if (spike && now - (this._p9BreakthroughAt ?? -1e9) >= 8000) {
+        this._p9BreakthroughAt = now;
+        this.onPhase9Event("frontline_breakthrough");
+      }
+    }
+    this._p9HotFronts = hot;
+    this._p9PrevMaxFront = geo.maxFront;
+    return geo;
+  }
+
+  /** Phase-9-Ereignissignal abspielen und fuer Testhooks protokollieren. */
+  onPhase9Event(kind, intensity) {
+    if (!this.phase9AudioEvents) this.phase9AudioEvents = [];
+    this.phase9AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase9AudioEvents.length > 50) this.phase9AudioEvents.shift();
+    const audio = this.audio;
+    if (!audio || typeof audio.playEvent !== "function") return false;
+    if (intensity === undefined) audio.playEvent(kind);
+    else audio.playEvent(kind, intensity);
+    return true;
+  }
+}

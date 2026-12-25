@@ -1444,4 +1444,115 @@ export class SimAdapter {
     };
   }
 
+  // ------------------------------------------------------------- Chunk 105: Phase 9 Verfassung & Institutionen, Paktwerk, Militaer-Logistik
+  hasPhase9() {
+    return this._hasPhase2Export("sim_set_institution") && this._hasPhase2Export("sim_diplomacy_pact")
+      && Boolean(this.metrics?.phase9 && typeof this.metrics.phase9 === "object");
+  }
+
+  /**
+   * Institution einer Nation reformieren (Phase-9-ABI sim_set_institution).
+   * instSlot: 0 = Wahlrecht/Legitimation, 1 = Zentralbank-Unabhaengigkeit, 2 = Justiz/Korruptionsbekaempfung, 3 = Wehrverfassung.
+   * mode: 0..3. Kosten 220 Staatskasse, danach 12 Takte Cooldown.
+   * Rueckgabe: { ok, code, nationId, instSlot, mode }
+   * code: 0 = OK (Snapshot & Metriken sofort neu gelesen), -1 = ungueltiges Handle/Export, -2 = ungueltige Nation/Slot/Stufe,
+   * -3 = Staatskasse < 220, -4 = Reform-Cooldown aktiv, -5 = Stufe bereits aktiv.
+   */
+  setInstitution(nationId, instSlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(instSlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, instSlot: slot, mode: md });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_institution")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_institution(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "institution", nationId: nid, instSlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Diplomatie-Pakt setzen oder aufloesen (Phase-9-ABI sim_diplomacy_pact).
+   * pactType: 0 = aufloesen, 1 = Verteidigungsbuendnis, 2 = Zollunion, 3 = Tribut/Vasall (a = Suzeraen, b = Vasall), 4 = Waffenstillstand/Frieden.
+   * Rueckgabe: { ok, code, nationA, nationB, pactType }
+   * code: 0 = OK (Snapshot & Metriken sofort neu gelesen), -1 = ungueltiges Handle/Export, -2 = ungueltige Nationen oder Pakttyp,
+   * -3 = unvereinbarer Zustand (Krieg, Gegen-Tribut, Aufloesen ohne Pakt), -4 = gleicher Pakt bereits aktiv.
+   */
+  setDiplomaticPact(nationA, nationB, pactType) {
+    const a = Number(nationA);
+    const b = Number(nationB);
+    const pt = Number(pactType);
+    const result = (code) => ({ ok: code === 0, code, nationA: a, nationB: b, pactType: pt });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_diplomacy_pact")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a === b || (n > 0 && (a >= n || b >= n))) return result(-2);
+    if (!Number.isInteger(pt) || pt < 0 || pt > 4) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_diplomacy_pact(this.handle, a | 0, b | 0, pt | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "diplomatic_pact", nationA: a, nationB: b, pactType: pt });
+    }
+    return result(rc);
+  }
+
+  /** Phase-9-Block aus metrics_json (Kopie): Nationen-Institutionen, diplomatische Pakte, Provinz-Militaerlogistik. */
+  getPhase9Metrics() {
+    const p9 = this.metrics?.phase9;
+    const num = (v, fb = 0) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : fb);
+    if (!p9 || typeof p9 !== "object") return { phase9: false, has_phase9: false, nations: [], diplomatic_pacts: [], provinces: [] };
+    return {
+      phase9: this.hasPhase9(),
+      has_phase9: p9.has_phase9 !== false,
+      nations: Array.isArray(p9.nations) ? p9.nations.filter((x) => x && typeof x === "object").map((x) => ({
+        nation_id: num(x.nation_id),
+        institutions: [0, 1, 2, 3].map((i) => Math.max(0, Math.min(3, Math.round(num(Array.isArray(x.institutions) ? x.institutions[i] : 0))))),
+        corruption_index: num(x.corruption_index),
+        institution_quality: num(x.institution_quality),
+        institution_reform_cooldown: num(x.institution_reform_cooldown),
+      })) : [],
+      diplomatic_pacts: Array.isArray(p9.diplomatic_pacts) ? p9.diplomatic_pacts.filter((x) => x && typeof x === "object").map((x) => ({
+        nation_a: num(x.nation_a),
+        nation_b: num(x.nation_b),
+        pact_type: num(x.pact_type),
+        age_ticks: num(x.age_ticks),
+        tribute_flow: num(x.tribute_flow),
+      })) : [],
+      provinces: Array.isArray(p9.provinces) ? p9.provinces.filter((x) => x && typeof x === "object").map((x) => ({
+        id: num(x.id),
+        garrison_strength: num(x.garrison_strength),
+        supply_line_health: num(x.supply_line_health),
+        frontline_pressure: num(x.frontline_pressure),
+      })) : [],
+    };
+  }
+
+  getInstitutionNations() { return this.getPhase9Metrics().nations; }
+  getDiplomaticPactsList() { return this.getPhase9Metrics().diplomatic_pacts; }
+  getProvinceLogistics() { return this.getPhase9Metrics().provinces; }
+
+  /** Militaer-Logistik einer Provinz (province_detail_json, Fallback metrics.phase9.provinces). */
+  getProvincePhase9(provinceId) {
+    const pid = Number(provinceId);
+    const detail = this.getProvinceDetail ? this.getProvinceDetail(pid) : null;
+    const row = this.getPhase9Metrics().provinces.find((p) => p.id === pid) || null;
+    const pick = (k, fb) => {
+      if (detail && detail[k] !== undefined && Number.isFinite(Number(detail[k]))) return Number(detail[k]);
+      if (row && Number.isFinite(Number(row[k]))) return Number(row[k]);
+      return fb;
+    };
+    const owner = detail && detail.owner !== undefined ? Number(detail.owner) : Number(this.snapshot?.provinces?.[pid]?.owner ?? -1);
+    return {
+      province_id: pid,
+      owner,
+      garrison_strength: pick("garrison_strength", 0),
+      supply_line_health: pick("supply_line_health", 0),
+      frontline_pressure: pick("frontline_pressure", 0),
+    };
+  }
 }
