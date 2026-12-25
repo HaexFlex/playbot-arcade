@@ -1999,4 +1999,182 @@ export class SimAdapter {
     return out;
   }
 
+
+  // ================================================================
+  // Chunk 119 (Phase 13 — v13.0): Energie, Verbundnetze, Megaprojekte & Klimawende
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-13-Exporte bereitstellt. */
+  hasPhase13() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_power_plant") &&
+      this._hasPhase2Export("sim_start_megaproject") &&
+      this._hasPhase2Export("sim_set_energy_policy");
+  }
+
+  /**
+   * Kraftwerk in einer Provinz bauen (Phase-13-ABI sim_build_power_plant).
+   * plantKind: 0 = Kohle (120), 1 = Wasserkraft (190), 2 = Wind/Solar (160), 3 = Oel/Gas (150), 4 = Kernkraft (360, Tech >= 2).
+   * Rueckgabe: { ok, code, count, provId, plantKind, phase13 }
+   */
+  buildPowerPlant(provId, plantKind) {
+    const pid = Number(provId);
+    const kind = Number(plantKind);
+    const result = (code) => ({ ok: code >= 1, code, count: code >= 1 ? code : 0, provId: pid, plantKind: kind, phase13: this.getPhase13() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_power_plant")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 4) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_build_power_plant(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc >= 1) {
+      this._readState();
+      this._notify({ type: "power_plant", provId: pid, plantKind: kind, count: rc });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Megaprojekt fuer eine Nation in einer Provinz starten (Phase-13-ABI sim_start_megaproject).
+   * projectKind: 0 = national_grid (360), 1 = mega_dam (400), 2 = deepwater_hub (420), 3 = fusion_lab (480).
+   * Rueckgabe: { ok, code, id, nationId, provId, projectKind, phase13 }
+   */
+  startMegaproject(nationId, provId, projectKind) {
+    const nid = Number(nationId);
+    const pid = Number(provId);
+    const kind = Number(projectKind);
+    const result = (code) => ({ ok: code >= 0, code, id: code >= 0 ? code : -1, nationId: nid, provId: pid, projectKind: kind, phase13: this.getPhase13() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_start_megaproject")) return result(-1);
+    const n = this._nationCountP7();
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_start_megaproject(this.handle, nid | 0, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc >= 0) {
+      this._readState();
+      this._notify({ type: "megaproject", nationId: nid, provId: pid, projectKind: kind, id: rc });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Energiepolitik einer Nation aendern (Phase-13-ABI sim_set_energy_policy).
+   * policySlot: 0 = Energiemix, 1 = Netztarife, 2 = Reserven, 3 = Umweltauflagen. mode: 0..3.
+   * Kosten 150 Staatskasse, 8 Takte Cooldown.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase13 }
+   */
+  setEnergyPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase13: this.getPhase13() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_energy_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_energy_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "energy_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /** Liefert den Phase-13-Block aus metrics.phase13 (global, Nationen, Provinzen, Verbundlinien, Megaprojekte). */
+  getPhase13() {
+    const p13 = this.metrics?.phase13;
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const emptyGlobal = {
+      total_supply_mw: 0, total_demand_mw: 0, grid_balance_mw: 0,
+      clean_share: 0, total_emissions_mt: 0, blackout_provinces: 0,
+      active_megaprojects: 0, completed_megaprojects: 0,
+    };
+    if (!p13 || typeof p13 !== "object") {
+      return { phase13: this.hasPhase13(), has_phase13: false, global: emptyGlobal, nations: [], provinces: [], grid_lines: [], megaprojects: [] };
+    }
+    const g = p13.global || {};
+    const normPlants = (pl) => ({
+      coal: Math.max(0, Math.round(num(pl?.coal))),
+      hydro: Math.max(0, Math.round(num(pl?.hydro))),
+      wind_solar: Math.max(0, Math.round(num(pl?.wind_solar))),
+      oil_gas: Math.max(0, Math.round(num(pl?.oil_gas))),
+      nuclear: Math.max(0, Math.round(num(pl?.nuclear))),
+    });
+    const nations = Array.isArray(p13.nations) ? p13.nations.map((n) => ({
+      nation_id: Math.round(num(n.nation_id)),
+      energy_supply_mw: num(n.energy_supply_mw),
+      energy_demand_mw: num(n.energy_demand_mw),
+      grid_balance_mw: num(n.grid_balance_mw),
+      clean_share: num(n.clean_share),
+      emissions_mt: num(n.emissions_mt),
+      blackout_risk: num(n.blackout_risk),
+      policies: Array.isArray(n.policies) && n.policies.length >= 4 ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Math.round(num(x, 1))))) : [1, 1, 1, 1],
+      policy_cooldown: Math.max(0, Math.round(num(n.policy_cooldown))),
+      plants: normPlants(n.plants),
+      active_megaproject: n.active_megaproject && typeof n.active_megaproject === "object" ? { ...n.active_megaproject } : null,
+      completed_megaprojects: Math.max(0, Math.round(num(n.completed_megaprojects))),
+    })) : [];
+    const provinces = Array.isArray(p13.provinces) ? p13.provinces.map((p) => ({
+      prov_id: Math.round(num(p.prov_id)),
+      nation_id: Math.round(num(p.nation_id)),
+      energy_supply_mw: num(p.energy_supply_mw),
+      energy_demand_mw: num(p.energy_demand_mw),
+      grid_balance_mw: num(p.grid_balance_mw),
+      clean_share: num(p.clean_share),
+      emissions_mt: num(p.emissions_mt),
+      blackout_risk: num(p.blackout_risk),
+      dominant_plant: String(p.dominant_plant || "coal"),
+      plant_cooldown: Math.max(0, Math.round(num(p.plant_cooldown))),
+      plants: normPlants(p.plants),
+    })) : [];
+    const grid_lines = Array.isArray(p13.grid_lines) ? p13.grid_lines.map((gl) => ({
+      from_prov: Math.round(num(gl.from_prov)),
+      to_prov: Math.round(num(gl.to_prov)),
+      nation_id: Math.round(num(gl.nation_id)),
+      flow_mw: num(gl.flow_mw),
+      stress: num(gl.stress),
+    })) : [];
+    const megaprojects = Array.isArray(p13.megaprojects) ? p13.megaprojects.map((mp) => ({
+      id: Math.round(num(mp.id)),
+      nation_id: Math.round(num(mp.nation_id)),
+      prov_id: Math.round(num(mp.prov_id)),
+      kind: String(mp.kind || "national_grid"),
+      status: String(mp.status || "building"),
+      progress: num(mp.progress),
+    })) : [];
+    return {
+      phase13: this.hasPhase13(),
+      has_phase13: Boolean(p13.has_phase13 ?? (nations.length > 0 || provinces.length > 0)),
+      global: {
+        total_supply_mw: num(g.total_supply_mw),
+        total_demand_mw: num(g.total_demand_mw),
+        grid_balance_mw: num(g.grid_balance_mw),
+        clean_share: num(g.clean_share),
+        total_emissions_mt: num(g.total_emissions_mt),
+        blackout_provinces: Math.max(0, Math.round(num(g.blackout_provinces))),
+        active_megaprojects: Math.max(0, Math.round(num(g.active_megaprojects))),
+        completed_megaprojects: Math.max(0, Math.round(num(g.completed_megaprojects))),
+      },
+      nations,
+      provinces,
+      grid_lines,
+      megaprojects,
+    };
+  }
+
+  /** Liefert den Phase-13-Energiezustand einer einzelnen Nation (oder null). */
+  getNationEnergy(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase13().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  /** Liefert den Phase-13-Energiezustand einer einzelnen Provinz (oder null). */
+  getProvinceEnergy(provId) {
+    const pid = Number(provId);
+    return this.getPhase13().provinces.find((p) => p.prov_id === pid) || null;
+  }
+
 }

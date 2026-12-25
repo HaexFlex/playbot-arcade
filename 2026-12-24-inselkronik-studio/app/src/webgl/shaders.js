@@ -109,6 +109,7 @@ uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (s
 // ---- Phase 10
 uniform sampler2D uP11;             // Phase 11: 512x1 RGBA8: Finanzen, Seehandel, Technologiestufe, Reserve
 uniform sampler2D uP12;             // Phase 12: 512x1 RGBA8: Urbanisierung, Soziale Unruhe, Netto-Migration, Reserve
+uniform sampler2D uP13;             // Phase 13: 512x1 RGBA8: Energiebilanz, Emissionen, Netzstress, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -531,6 +532,29 @@ void main() {
         ? mix(vec3(0.80, 0.10, 0.12), vec3(0.93, 0.91, 0.84), smoothstep(0.0, 0.5, mv))
         : mix(vec3(0.93, 0.91, 0.84), vec3(0.02, 0.66, 0.56), smoothstep(0.5, 1.0, mv));
       if (mv < 0.25) heat = mix(heat, vec3(0.98, 0.45, 0.10), 0.35 * (1.0 - mv / 0.25));
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 26) {
+      // 26: Phase 13 Energiebilanz (Defizit tiefes Rot/Amber <-> Neutral hell <-> Ueberschuss Cyan/Smaragd), 0.5 = neutral
+      vec4 d13 = texelFetch(uP13, ivec2(int(min(pid, 511u)), 0), 0);
+      float bv = clamp(d13.x, 0.0, 1.0);
+      vec3 heat = bv < 0.5
+        ? mix(vec3(0.72, 0.04, 0.08), vec3(0.94, 0.92, 0.84), smoothstep(0.0, 0.5, bv))
+        : mix(vec3(0.94, 0.92, 0.84), vec3(0.02, 0.74, 0.70), smoothstep(0.5, 1.0, bv));
+      if (bv < 0.3) heat = mix(heat, vec3(0.98, 0.52, 0.08), 0.45 * (1.0 - bv / 0.3));
+      if (bv > 0.8) heat = mix(heat, vec3(0.10, 0.85, 0.40), 0.45 * (bv - 0.8) / 0.2);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 27) {
+      // 27: Phase 13 Emissionen (sauberes Gruen/Tuerkis -> warmes Grau/Ocker -> tiefes Kohle-Karmesin)
+      vec4 d13 = texelFetch(uP13, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.10, 0.70, 0.55), vec3(0.72, 0.60, 0.36), vec3(0.50, 0.03, 0.12), d13.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 28) {
+      // 28: Phase 13 Netzstress (ruhiges Blau -> Gelb -> pulsierendes Warn-Rot)
+      vec4 d13 = texelFetch(uP13, ivec2(int(min(pid, 511u)), 0), 0);
+      float gv = clamp(d13.z, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.12, 0.34, 0.82), vec3(0.98, 0.86, 0.18), vec3(0.92, 0.08, 0.08), gv);
+      float pulse = 0.5 + 0.5 * sin(uTime * 4.5);
+      heat = mix(heat, vec3(1.0, 0.22, 0.12) * (0.85 + 0.45 * pulse), smoothstep(0.62, 1.0, gv) * (0.35 + 0.5 * pulse));
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
     }
 
@@ -1611,5 +1635,206 @@ void main() {
   col = mix(col, uFogColor, fog * 0.3);
   if (alpha < 0.012) discard;
   fragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 13: Kraftwerke, Warnringe, Megaprojekte, Masten
+export const P13_OBJ_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;   // Teil-Kennung (siehe Fragment-Shader)
+layout(location=3) in vec4 aInst0;   // x, y, z, Rotation
+layout(location=4) in vec4 aInst1;   // sx, sy, sz, Typ-Code
+layout(location=5) in vec4 aInst2;   // Zusatzdaten (Risiko/Fortschritt, Status, Phase, cleanShare)
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out float vPart;
+out vec4 vInst1;
+out vec4 vData;
+void main() {
+  int part = int(aPart + 0.5);
+  int code = int(aInst1.w + 0.5);
+  bool keep = false;
+  if (code <= 4) keep = part / 10 == code;
+  else if (code == 5) keep = part == 50;
+  else if (code == 6) keep = part == 51;
+  else if (code >= 10 && code <= 13) keep = part / 10 == code - 4;
+  else if (code == 14) keep = part == 52;
+  vInst1 = aInst1; vData = aInst2; vPart = aPart; vLocal = aPos;
+  if (!keep) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = aInst0.xyz; vNormal = vec3(0.0, 1.0, 0.0); return; }
+  vec3 lp = aPos;
+  vec3 ln = aNormal;
+  if (part == 23) {
+    // Windrad-Fluegel drehen um die Nabenachse (lokales Z)
+    float ang = uTime * 1.7 + aInst0.w * 2.0;
+    float c = cos(ang), s = sin(ang);
+    lp = vec3(c * lp.x - s * lp.y, s * lp.x + c * lp.y, lp.z);
+    ln = vec3(c * ln.x - s * ln.y, s * ln.x + c * ln.y, ln.z);
+  }
+  lp *= aInst1.xyz;
+  float rot = aInst0.w;
+  float c = cos(rot), s = sin(rot);
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 rn = normalize(vec3(c * ln.x + s * ln.z, ln.y, -s * ln.x + c * ln.z));
+  vec3 wp = rp + aInst0.xyz;
+  vWorld = wp; vNormal = rn;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P13_OBJ_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in float vPart;
+in vec4 vInst1;
+in vec4 vData;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlow;
+void main() {
+  int part = int(vPart + 0.5);
+  int code = int(vInst1.w + 0.5);
+  if (part == 50) {
+    // Blackout-Warnring: pulsierend orange-rot
+    float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + vData.z);
+    float risk = clamp(vData.x, 0.0, 1.0);
+    vec3 rc = mix(vec3(1.0, 0.62, 0.08), vec3(1.0, 0.10, 0.06), smoothstep(0.35, 1.0, risk));
+    float a = (0.55 + 0.35 * risk) * (0.45 + 0.55 * pulse);
+    fragColor = vec4(rc * (1.0 + 0.45 * pulse), a);
+    return;
+  }
+  if (part == 52) {
+    // Fortschrittsring: Bogenanteil = Fortschritt, Rest als blasser Grundring
+    float ang = atan(vLocal.x, vLocal.z);           // 0 vorne, im Uhrzeigersinn
+    float t = fract(ang / 6.2831853 + 1.0);
+    float prog = clamp(vData.x, 0.0, 1.0);
+    float done = step(t, prog + 0.0001);
+    float pulse = 0.5 + 0.5 * sin(uTime * 3.0);
+    vec3 c = mix(vec3(0.30, 0.34, 0.40), mix(vec3(1.0, 0.78, 0.18), vec3(1.0, 0.92, 0.45), 0.3 * pulse), done);
+    fragColor = vec4(c * (done > 0.5 ? 1.25 : 0.9), done > 0.5 ? 0.95 : 0.55);
+    return;
+  }
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 base = vec3(0.7);
+  vec3 emis = vec3(0.0);
+  float clean = clamp(vData.w, 0.0, 1.0);
+  // ---- Kraftwerke
+  if (part < 10) {            // Kohle: dunkles Kesselhaus, schwarzer Schlot
+    base = part == 0 ? vec3(0.30, 0.27, 0.25) : (part == 2 ? vec3(0.13, 0.12, 0.12) : vec3(0.20, 0.18, 0.17));
+    if (part == 3) { base = vec3(0.08, 0.08, 0.08); emis = vec3(1.0, 0.38, 0.08) * 0.9; }
+    if (part == 1 && vLocal.y > 0.25 && vLocal.y < 0.6) emis = vec3(1.0, 0.42, 0.10) * 0.55 * step(0.5, fract(vLocal.x * 3.0 + 0.25));
+  } else if (part < 20) {     // Wasserkraft: blaugruene Staumauer
+    base = part == 11 ? vec3(0.10, 0.55, 0.62) : (part == 12 ? vec3(0.16, 0.42, 0.72) : vec3(0.30, 0.40, 0.44));
+    if (part == 11) base *= 0.85 + 0.15 * sin(vLocal.y * 6.0);
+  } else if (part < 30) {     // Wind/Solar: weisser Turm, drehende Fluegel, Solarfelder
+    base = part == 24 ? vec3(0.08, 0.16, 0.42) : vec3(0.95, 0.96, 0.97);
+    if (part == 22) base = vec3(0.80, 0.82, 0.86);
+    if (part == 24) emis = vec3(0.10, 0.25, 0.65) * 0.35;
+  } else if (part < 40) {     // Oel/Gas: metallischer Tank, oranger Fackelschlot
+    base = part == 30 ? vec3(0.74, 0.76, 0.78) : (part == 31 ? vec3(0.55, 0.57, 0.60) : vec3(0.42, 0.40, 0.38));
+    if (part == 33) { base = vec3(1.0, 0.55, 0.10); emis = vec3(1.0, 0.50, 0.08) * (1.2 + 0.4 * sin(uTime * 9.0 + vData.z)); }
+    if (part == 30) base *= 0.9 + 0.1 * sin(vLocal.y * 9.0);
+  } else if (part < 50) {     // Kernkraft: heller Kuehlturm, cyanfarbener Kern
+    base = part == 41 ? vec3(0.86, 0.87, 0.84) : vec3(0.62, 0.64, 0.66);
+    if (part == 42) { base = vec3(0.25, 0.95, 1.0); emis = vec3(0.20, 0.90, 1.0) * (1.1 + 0.25 * sin(uTime * 2.5)); }
+    if (part == 41) base *= 0.92 + 0.08 * step(0.5, fract(vLocal.y * 4.0));
+  } else if (part == 51) {    // Freileitungsmast
+    base = vec3(0.55, 0.57, 0.60);
+  } else if (part < 70) {     // Nationales Verbundnetz: Umspannwerk mit Masten
+    base = part == 62 ? vec3(0.30, 0.85, 0.95) : (part == 61 ? vec3(0.62, 0.64, 0.68) : vec3(0.45, 0.48, 0.52));
+    if (part == 62) emis = vec3(0.2, 0.8, 1.0) * 0.8;
+  } else if (part < 80) {     // Grossstaudamm
+    base = part == 71 ? vec3(0.12, 0.50, 0.78) : (part == 72 ? vec3(0.85, 0.88, 0.90) : vec3(0.55, 0.58, 0.60));
+  } else if (part < 90) {     // Tiefsee-Hub: Kaianlage mit Kraenen
+    base = part == 81 ? vec3(0.95, 0.72, 0.12) : (part == 82 ? vec3(0.20, 0.45, 0.70) : vec3(0.50, 0.50, 0.52));
+  } else {                    // Fusionslabor: Kuppel mit leuchtendem Ring
+    base = part == 91 ? vec3(0.80, 0.84, 0.92) : vec3(0.40, 0.42, 0.52);
+    if (part == 92) { base = vec3(0.75, 0.35, 1.0); emis = vec3(0.70, 0.30, 1.0) * (1.2 + 0.35 * sin(uTime * 3.5)); }
+    if (part == 93) { base = vec3(0.55, 0.95, 1.0); emis = vec3(0.4, 0.9, 1.0) * 1.0; }
+  }
+  bool mega = part >= 60;
+  bool building = mega && vData.y < 0.5;
+  if (building) {
+    // Baustellen-Silhouette: entsaettigt, Gerueststreifen, orange Baukran-Akzente
+    float l = dot(base, vec3(0.33));
+    base = mix(vec3(0.78 + 0.18 * l), vec3(1.0, 0.66, 0.22), 0.38);
+    emis = vec3(0.10, 0.07, 0.02);
+    float stripe = step(0.5, fract((vWorld.y + vWorld.x * 0.3) * 0.9));
+    base *= 0.8 + 0.2 * stripe;
+    emis = base * 0.55;
+  } else if (mega) {
+    emis += base * (0.35 + 0.12 * sin(uTime * 2.0));
+  }
+  if (!mega && part < 50) {
+    // sauberer Anteil: leichter gruener Schimmer an der Basis
+    base = mix(base, base * vec3(0.85, 1.08, 0.9), clean * 0.5);
+  }
+  float ndl = dot(n, uSunDir);
+  float diff = max(ndl, 0.0);
+  float wrap = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+  vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+  vec3 col = base * (hemi * 0.6 + uSunColor * mix(diff, wrap, 0.35) * 1.0 + 0.10) + emis;
+  col += base * uGlow * 0.12;
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.8);
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- Phase 13: Hochspannungs-Verbundlinien
+export const P13_LINE_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs 0..1, z = Stress, w = Fluss
+layout(location=2) in vec4 aCol;   // Farbe, w = vertikal
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec4 vCol;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vCol = aCol; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P13_LINE_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec4 vCol;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+void main() {
+  float s = abs(vUV.x);
+  float t = vUV.y;
+  float stress = clamp(vUV.z, 0.0, 1.0);
+  float flow = clamp(vUV.w, 0.0, 1.0);
+  vec3 stable = vec3(0.15, 0.95, 0.85);
+  vec3 warn = vec3(1.0, 0.72, 0.12);
+  vec3 crit = vec3(1.0, 0.16, 0.10);
+  vec3 base = stress < 0.5 ? mix(stable, warn, stress * 2.0) : mix(warn, crit, (stress - 0.5) * 2.0);
+  float core = 1.0 - smoothstep(0.25, 0.95, s);
+  // Energiefluss-Pulse
+  float ph = fract(t * 7.0 - uTime * (0.55 + 0.5 * flow) );
+  float pulse = smoothstep(0.55, 0.92, ph) * (1.0 - smoothstep(0.92, 1.0, ph));
+  float flick = stress > 0.6 ? (0.65 + 0.35 * sin(uTime * 11.0 + t * 20.0)) : 1.0;
+  vec3 col = base * (0.75 + 0.35 * core) * flick + vec3(1.0) * pulse * (0.55 + 0.45 * core);
+  float alpha = (0.70 + 0.25 * core) * (1.0 - smoothstep(0.85, 1.0, s)) + pulse * 0.2;
+  if (vCol.a > 0.5) alpha *= 0.55;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
 }
 `;

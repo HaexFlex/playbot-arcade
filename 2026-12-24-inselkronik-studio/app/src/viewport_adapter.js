@@ -7,6 +7,13 @@ const OVERLAY_ALIASES_P12 = MapEngineModule.OVERLAY_ALIASES_P12 || {
   socialUnrest: "social_unrest", social_tension: "social_unrest", net_migration: "migration", netMigration: "migration",
 };
 export const PHASE12_OVERLAYS = ["urbanization", "social_unrest", "migration"];
+// Chunk 119: Phase-13-Aliase & Overlays 26-28 (energy_balance, emissions, grid_stress).
+const OVERLAY_ALIASES_P13 = MapEngineModule.OVERLAY_ALIASES_P13 || {
+  energyBalance: "energy_balance", grid_balance: "energy_balance", gridBalance: "energy_balance",
+  emissions_mt: "emissions", co2: "emissions", co2_emissions: "emissions",
+  gridStress: "grid_stress", blackout_risk: "grid_stress", blackoutRisk: "grid_stress",
+};
+export const PHASE13_OVERLAYS = ["energy_balance", "emissions", "grid_stress"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -25,7 +32,7 @@ const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
-export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -748,7 +755,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -2893,6 +2900,173 @@ export class ViewportAdapter {
       demographicsVisible: this._phase12DemographicsVisible !== false,
       syncCount: this._phase12SyncCount || 0,
       engineSupported: this.hasPhase12Graphics(),
+    };
+  }
+
+
+  // ================================================================
+  // Chunk 119 (Phase 13 — v13.0): Energie, Verbundnetze, Megaprojekte & Overlays 26-28
+  // ================================================================
+
+  hasPhase13Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setEnergyGridState === "function");
+  }
+
+  bindPhase13Sim(sim) {
+    this._phase13Sim = sim || null;
+    if (sim) this.syncPhase13State(sim);
+  }
+
+  setEnergyGridState(plants, gridLines, megaprojects) {
+    if (plants && !Array.isArray(plants) && typeof plants === "object") {
+      const o = plants;
+      gridLines = gridLines ?? o.gridLines ?? o.grid_lines;
+      megaprojects = megaprojects ?? o.megaprojects ?? o.mega_projects;
+      plants = o.plants ?? o.provinces ?? [];
+    }
+    if (plants !== undefined && plants !== null) this._phase13Plants = Array.isArray(plants) ? plants.slice() : [];
+    if (gridLines !== undefined && gridLines !== null) this._phase13GridLines = Array.isArray(gridLines) ? gridLines.slice() : [];
+    if (megaprojects !== undefined && megaprojects !== null) this._phase13Megaprojects = Array.isArray(megaprojects) ? megaprojects.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setEnergyGridState === "function") {
+      try {
+        e.setEnergyGridState(this._phase13Plants || [], this._phase13GridLines || [], this._phase13Megaprojects || []);
+      } catch (err) {
+        this._phase13EngineError = String(err && err.message || err);
+      }
+    }
+    return this.getEnergyGridState();
+  }
+
+  getEnergyGridState() {
+    const e = this.engine;
+    if (e && typeof e.getEnergyGridState === "function") {
+      try { return e.getEnergyGridState(); } catch { /* fallback */ }
+    }
+    return {
+      plants: (this._phase13Plants || []).map((p) => ({ ...p })),
+      gridLines: (this._phase13GridLines || []).map((l) => ({ ...l })),
+      megaprojects: (this._phase13Megaprojects || []).map((m) => ({ ...m })),
+      visible: this._phase13EnergyVisible !== false,
+    };
+  }
+
+  syncPhase13State(phase13OrSim) {
+    let p13 = null;
+    if (phase13OrSim && typeof phase13OrSim.getPhase13 === "function") {
+      this._phase13Sim = phase13OrSim;
+      p13 = phase13OrSim.getPhase13();
+    } else if (phase13OrSim && typeof phase13OrSim === "object" && (Array.isArray(phase13OrSim.provinces) || Array.isArray(phase13OrSim.grid_lines))) {
+      p13 = phase13OrSim;
+    } else if (this._phase13Sim && typeof this._phase13Sim.getPhase13 === "function") {
+      p13 = this._phase13Sim.getPhase13();
+    }
+    if (!p13) return this.getPhase13Stats();
+    const snap = this._phase13Sim?.snapshot || this.snapshot;
+    const provCount = Math.max(snap?.provinces?.length || 0, p13.provinces?.length || 0);
+    const plants = (p13.provinces || []).map((p) => ({
+      provId: p.prov_id,
+      nationId: p.nation_id,
+      dominantPlant: p.dominant_plant || "coal",
+      supplyMw: Number(p.energy_supply_mw) || 0,
+      demandMw: Number(p.energy_demand_mw) || 0,
+      blackoutRisk: clamp(Number(p.blackout_risk) || 0, 0, 1),
+      cleanShare: clamp(Number(p.clean_share) || 0, 0, 1),
+    }));
+    const gridLines = (p13.grid_lines || []).map((gl) => ({
+      fromProv: gl.from_prov,
+      toProv: gl.to_prov,
+      nationId: gl.nation_id,
+      flowMw: Number(gl.flow_mw) || 0,
+      stress: clamp(Number(gl.stress) || 0, 0, 1),
+    }));
+    const megaprojects = (p13.megaprojects || []).map((mp) => ({
+      id: mp.id,
+      provId: mp.prov_id,
+      nationId: mp.nation_id,
+      kind: mp.kind || "national_grid",
+      status: mp.status || "building",
+      progress: clamp(Number(mp.progress) || 0, 0, 100),
+    }));
+    this.setEnergyGridState(plants, gridLines, megaprojects);
+
+    const ovBal = new Array(provCount).fill(0);
+    const ovEm = new Array(provCount).fill(0);
+    const ovStress = new Array(provCount).fill(0);
+    let maxEm = 1e-6;
+    for (const p of (p13.provinces || [])) {
+      const em = Number(p.emissions_mt) || 0;
+      if (em > maxEm) maxEm = em;
+    }
+    for (const p of (p13.provinces || [])) {
+      const pid = Math.trunc(Number(p.prov_id));
+      if (pid < 0 || pid >= provCount) continue;
+      const dem = Math.max(10, Number(p.energy_demand_mw) || 0);
+      const bal = Number(p.grid_balance_mw) || 0;
+      ovBal[pid] = clamp(bal / dem, -1, 1);
+      ovEm[pid] = clamp((Number(p.emissions_mt) || 0) / maxEm, 0, 1);
+      ovStress[pid] = clamp(Number(p.blackout_risk) || 0, 0, 1);
+    }
+    this._phase13Overlay = { energy_balance: ovBal, emissions: ovEm, grid_stress: ovStress };
+    const e = this.engine;
+    if (e && typeof e.setEnergyOverlayData === "function") {
+      try {
+        e.setEnergyOverlayData({ energyBalance: ovBal, emissions: ovEm, gridStress: ovStress, energyBalanceSigned: true });
+      } catch (err) {
+        this._phase13EngineError = String(err && err.message || err);
+      }
+    }
+    if (e && typeof e.setLayerVisibility === "function" && this.hasPhase13Graphics()) {
+      try { e.setLayerVisibility("energy", this._phase13EnergyVisible !== false); } catch { /* defensiv */ }
+    }
+    this._phase13SyncCount = (this._phase13SyncCount || 0) + 1;
+    return this.getPhase13Stats();
+  }
+
+  setEnergyVisible(visible) {
+    this._phase13EnergyVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility("energy", this._phase13EnergyVisible); } catch { /* defensiv */ }
+    }
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this._phase13EnergyVisible;
+  }
+
+  isEnergyVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase13Graphics()) {
+      try {
+        const lv = this.engine.getLayerVisibility();
+        if (lv && typeof lv.energy === "boolean") return lv.energy;
+      } catch { /* defensiv */ }
+    }
+    return this._phase13EnergyVisible !== false;
+  }
+
+  getPhase13OverlayData() {
+    const o = this._phase13Overlay || { energy_balance: [], emissions: [], grid_stress: [] };
+    return {
+      energy_balance: o.energy_balance.slice(),
+      emissions: o.emissions.slice(),
+      grid_stress: o.grid_stress.slice(),
+    };
+  }
+
+  getPhase13Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase13Stats === "function") {
+      try { return { ...e.getPhase13Stats(), syncCount: this._phase13SyncCount || 0, engineSupported: true }; } catch { /* fallback */ }
+    }
+    const plants = this._phase13Plants || [];
+    const lines = this._phase13GridLines || [];
+    const mps = this._phase13Megaprojects || [];
+    return {
+      plantCount: plants.length,
+      gridLineCount: lines.length,
+      megaprojectCount: mps.length,
+      energyVisible: this._phase13EnergyVisible !== false,
+      syncCount: this._phase13SyncCount || 0,
+      engineSupported: this.hasPhase13Graphics(),
     };
   }
 

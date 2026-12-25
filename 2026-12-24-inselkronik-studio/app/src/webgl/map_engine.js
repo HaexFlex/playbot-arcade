@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -81,7 +81,23 @@ export const OVERLAYS = [
   "urbanization",
   "social_unrest",
   "migration",
+  "energy_balance",
+  "emissions",
+  "grid_stress",
 ];
+
+// Phase 13: Aliase
+export const OVERLAY_ALIASES_P13 = {
+  energyBalance: "energy_balance",
+  grid_balance: "energy_balance",
+  gridBalance: "energy_balance",
+  emissions_mt: "emissions",
+  co2: "emissions",
+  co2_emissions: "emissions",
+  gridStress: "grid_stress",
+  blackout_risk: "grid_stress",
+  blackoutRisk: "grid_stress",
+};
 
 // Phase 12: Aliase. "unrest" bleibt das bestehende Overlay (Index 7) und wird daher NICHT umgeleitet.
 export const OVERLAY_ALIASES_P12 = {
@@ -694,6 +710,8 @@ export class MapEngine {
       p11: program(gl, P11_VS, P11_FS, "p11"),
       p12city: program(gl, P12_CITY_VS, P12_CITY_FS, "p12city"),
       p12arc: program(gl, P12_ARC_VS, P12_ARC_FS, "p12arc"),
+      p13obj: program(gl, P13_OBJ_VS, P13_OBJ_FS, "p13obj"),
+      p13line: program(gl, P13_LINE_VS, P13_LINE_FS, "p13line"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1529,6 +1547,30 @@ export class MapEngine {
     if (ov12) this._p12TexDirty = true;
     const dv12 = f8.demographicsVisible ?? f8.demographics_visible ?? p12.visible ?? p12.demographicsVisible;
     if (dv12 !== undefined) this.setLayerVisibility("demographics", dv12);
+    // Phase 13
+    this._p13State();
+    const p13 = f8.phase13 && typeof f8.phase13 === "object" ? f8.phase13 : {};
+    const ep13 = f8.energyPlants ?? f8.energy_plants ?? f8.powerPlants ?? f8.power_plants ?? p13.plants ?? p13.energyPlants ?? p13.energy_plants;
+    const gl13 = f8.energyGridLines ?? f8.energy_grid_lines ?? f8.gridLines ?? f8.grid_lines ?? p13.gridLines ?? p13.grid_lines;
+    const mp13 = f8.megaprojects ?? f8.mega_projects ?? f8.megaProjects ?? p13.megaprojects ?? p13.mega_projects;
+    if (ep13 !== undefined || gl13 !== undefined || mp13 !== undefined) {
+      if (ep13 !== undefined && ep13 !== null && !Array.isArray(ep13) && typeof ep13 === "object") this.setEnergyGridState(ep13, gl13, mp13);
+      else this.setEnergyGridState(ep13 !== undefined ? ep13 : this.energyPlants13, gl13, mp13);
+    }
+    const eov13 = f8.energyOverlayData ?? f8.energy_overlay_data ?? p13.overlayData ?? p13.overlay_data;
+    if (eov13 !== undefined) this.setEnergyOverlayData(eov13);
+    const pov13 = f8.provinceOverlayValues ?? f8.province_overlay_values;
+    if (pov13 !== undefined) this.setProvinceOverlayValues(pov13);
+    const src13 = [f8, p13, f8.provinces || {}];
+    const pick13 = (...keys) => { for (const s of src13) for (const k of keys) if (s && s[k] !== undefined && (s[k] === null || isNumList(s[k]))) return s[k]; return undefined; };
+    const eb13 = pick13("energyBalance", "energy_balance");
+    if (eb13 !== undefined) this.setEnergyOverlayData({ energyBalance: eb13 });
+    const em13 = pick13("emissions", "emissions_mt");
+    if (em13 !== undefined) this.setEnergyOverlayData({ emissions: em13 });
+    const gs13 = pick13("gridStress", "grid_stress");
+    if (gs13 !== undefined) this.setEnergyOverlayData({ gridStress: gs13 });
+    const ev13 = f8.energyVisible ?? f8.energy_visible ?? p13.visible ?? p13.energyVisible;
+    if (ev13 !== undefined) this.setLayerVisibility("energy", ev13);
     return this;
   }
 
@@ -1931,7 +1973,31 @@ export class MapEngine {
     return { ...p, realmName: realm.name, realmColor: realm.color, cityNames: cities.map((c) => c.name), isCapital: cities.some((c) => c.capital), crisisType: this.getProvinceCrisis(id) };
   }
 
+  /** Phase 13: Overlay-Schluessel aufloesen (numerisch 0..28, numerischer String, ID oder Alias). Unbekannt -> null. */
+  _p13ResolveOverlay(layerId) {
+    if (typeof layerId === "number" || (typeof layerId === "string" && /^\s*\d+\s*$/.test(layerId))) {
+      const i = Math.round(+layerId);
+      return Number.isInteger(i) && i >= 0 && i < OVERLAYS.length && Math.abs(+layerId - i) < 1e-6 ? OVERLAYS[i] : null;
+    }
+    if (typeof layerId !== "string") return null;
+    let id = layerId;
+    if (OVERLAY_ALIASES_P10[id]) id = OVERLAY_ALIASES_P10[id];
+    if (OVERLAY_ALIASES_P11[id]) id = OVERLAY_ALIASES_P11[id];
+    if (OVERLAY_ALIASES_P12[id]) id = OVERLAY_ALIASES_P12[id];
+    if (OVERLAY_ALIASES_P13[id]) id = OVERLAY_ALIASES_P13[id];
+    return OVERLAYS.includes(id) ? id : null;
+  }
+
+  /** Phase 13: Alias fuer setOverlay (numerisch und String). */
+  setOverlayMode(mode) { return this.setOverlay(mode); }
+
   setOverlay(layerId) {
+    if (typeof layerId === "number" || (typeof layerId === "string" && /^\s*\d+\s*$/.test(layerId))) {
+      const rid = this._p13ResolveOverlay(layerId);
+      if (!rid) return this;
+      layerId = rid;
+    }
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P13[layerId]) layerId = OVERLAY_ALIASES_P13[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
@@ -2213,6 +2279,7 @@ export class MapEngine {
     this._p10BindTerrain(pr); // Phase 10
     this._p11BindTerrain(pr); // Phase 11
     this._p12BindTerrain(pr); // Phase 12
+    this._p13BindTerrain(pr); // Phase 13
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2418,6 +2485,7 @@ export class MapEngine {
 
     { const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst; } // Phase 11: Seehandelsrouten & Haefen
     { this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst; } // Phase 12: Demografie
+    { this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst; } // Phase 13: Energie
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4360,9 +4428,13 @@ export class MapEngine {
     else if (kl === "ecologyfx" || kl === "ecology_fx") { this._p10State(); this.ecologyFXVisible = on; }
     else if (kl === "maritime" || kl === "maritimeroutes" || kl === "maritime_routes" || kl === "ports") { this._p11State(); this.maritimeVisible = on; }
     else if (kl === "demographics" || kl === "demographic" || kl === "demografie" || kl === "demography") { this._p12State(); this.demographicsVisible = on; }
+    else if (kl === "energy" || kl === "energygrid" || kl === "energy_grid" || kl === "power" || kl === "energie") { this._p13State(); this.energyVisible13 = on; }
     this.layerVis9[k] = on;
     return this;
   }
+
+  /** Phase 13: Alias fuer setLayerVisibility (Brief-kompatibel). */
+  setLayerVisible(key, visible) { return this.setLayerVisibility(key, visible); }
 
   getLayerVisibility() {
     this._p9State();
@@ -4380,6 +4452,7 @@ export class MapEngine {
       ecologyFX: (this._p10State(), !!this.ecologyFXVisible),
       maritime: (this._p11State(), !!this.maritimeVisible),
       demographics: (this._p12State(), !!this.demographicsVisible),
+      energy: (this._p13State(), !!this.energyVisible13),
     };
   }
 
@@ -5877,6 +5950,522 @@ export class MapEngine {
     this.texP12 = null;
   }
 
+  // ================================================================ Phase 13 API
+  _p13State() {
+    if (this._p13Ready) return;
+    this._p13Ready = true;
+    this.energyPlants13 = [];
+    this.energyGridLines13 = [];
+    this.megaprojects13 = [];
+    this.energyVisible13 = true;
+    this._p13OverlayData = {};
+    this._p13BalanceSigned = null;
+    this.texP13 = null;
+    this._p13TexDirty = true;
+    this.p13Mesh = null;
+    this.p13Lines = null;
+    this._p13Built = null;
+    this._p13Counts = { objects: 0, rings: 0, progress: 0, pylons: 0, plants: 0, megas: 0 };
+  }
+
+  _p13Num01(v, def) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  _p13PlantType(k) {
+    if (typeof k === "number" || (typeof k === "string" && /^\s*\d+\s*$/.test(k))) {
+      const n = Math.round(+k);
+      return ["coal", "hydro", "wind_solar", "oil_gas", "nuclear"][clamp(isFinite(n) ? n : 0, 0, 4)];
+    }
+    const s = String(k ?? "coal").toLowerCase().replace(/[\s\-/]+/g, "_");
+    if (s === "hydro" || s === "water" || s === "wasserkraft" || s === "dam") return "hydro";
+    if (s === "wind_solar" || s === "wind" || s === "solar" || s === "renewable" || s === "renewables" || s === "windsolar") return "wind_solar";
+    if (s === "oil_gas" || s === "oil" || s === "gas" || s === "oilgas") return "oil_gas";
+    if (s === "nuclear" || s === "nuklear" || s === "kernkraft") return "nuclear";
+    return "coal";
+  }
+
+  _p13MegaKind(k) {
+    if (typeof k === "number" || (typeof k === "string" && /^\s*\d+\s*$/.test(k))) {
+      const n = Math.round(+k);
+      return ["national_grid", "mega_dam", "deepwater_hub", "fusion_lab"][clamp(isFinite(n) ? n : 0, 0, 3)];
+    }
+    const s = String(k ?? "national_grid").toLowerCase().replace(/[\s\-/]+/g, "_");
+    if (s === "mega_dam" || s === "dam" || s === "megadam" || s === "tidal") return "mega_dam";
+    if (s === "deepwater_hub" || s === "deepwater" || s === "hub" || s === "port_hub") return "deepwater_hub";
+    if (s === "fusion_lab" || s === "fusion" || s === "lab") return "fusion_lab";
+    return "national_grid";
+  }
+
+  _p13Mw(v, def) {
+    if (v === undefined || v === null || v === "" || !isFinite(+v)) return def;
+    return Math.max(0, +v);
+  }
+
+  /**
+   * Phase 13: Energie-Zustand.
+   * plants: [{ provId|prov_id, dominantPlant|dominant_plant, supplyMw|supply_mw, demandMw|demand_mw, blackoutRisk|blackout_risk, cleanShare|clean_share, nationId|nation_id }]
+   * gridLines: [{ fromProv|from_prov, toProv|to_prov, flowMw|flow_mw, stress, nationId|nation_id }]
+   * megaprojects: [{ provId|prov_id, kind, status, progress, nationId|nation_id }]
+   * Auch setEnergyGridState({ plants, gridLines, megaprojects }).
+   * [] / null loescht den jeweiligen Teil; gridLines/megaprojects === undefined behaelt die bisherigen Eintraege.
+   */
+  setEnergyGridState(plants, gridLines, megaprojects) {
+    this._p13State();
+    if (plants && !Array.isArray(plants) && typeof plants === "object") {
+      const o = plants;
+      gridLines = gridLines ?? o.gridLines ?? o.grid_lines ?? o.lines;
+      megaprojects = megaprojects ?? o.megaprojects ?? o.mega_projects ?? o.projects;
+      plants = o.plants ?? o.energyPlants ?? o.energy_plants ?? o.powerPlants ?? o.power_plants ?? [];
+    }
+    if (plants === undefined) plants = this.energyPlants13;
+    if (plants === null) plants = [];
+    if (gridLines === undefined) gridLines = this.energyGridLines13;
+    if (gridLines === null) gridLines = [];
+    if (megaprojects === undefined) megaprojects = this.megaprojects13;
+    if (megaprojects === null) megaprojects = [];
+    const PL = [];
+    if (Array.isArray(plants)) {
+      for (const p of plants.slice(0, 600)) {
+        if (!p || typeof p !== "object") continue;
+        const pid = this._p5ValidProv(p.provId ?? p.prov_id ?? p.provinceId ?? p.province_id ?? p.province ?? p.id);
+        if (pid < 0) continue;
+        const nid = p.nationId ?? p.nation_id ?? p.nation;
+        PL.push({
+          provId: pid,
+          dominantPlant: this._p13PlantType(p.dominantPlant ?? p.dominant_plant ?? p.plant ?? p.plantType ?? p.plant_type ?? p.kind ?? p.type),
+          supplyMw: this._p13Mw(p.supplyMw ?? p.supply_mw ?? p.supply, 0),
+          demandMw: this._p13Mw(p.demandMw ?? p.demand_mw ?? p.demand, 0),
+          blackoutRisk: this._p13Num01(p.blackoutRisk ?? p.blackout_risk ?? p.risk, 0),
+          cleanShare: this._p13Num01(p.cleanShare ?? p.clean_share, 0),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+        });
+      }
+    }
+    const GL = [];
+    const flows = [];
+    if (Array.isArray(gridLines)) {
+      for (const g of gridLines.slice(0, 600)) {
+        if (!g || typeof g !== "object") continue;
+        const a = this._p5ValidProv(g.fromProv ?? g.from_prov ?? g.from ?? g.a ?? g.provA ?? g.prov_a);
+        const b = this._p5ValidProv(g.toProv ?? g.to_prov ?? g.to ?? g.b ?? g.provB ?? g.prov_b);
+        if (a < 0 || b < 0 || a === b) continue;
+        const f = this._p13Mw(g.flowMw ?? g.flow_mw ?? g.flow, 0);
+        flows.push(f);
+        const nid = g.nationId ?? g.nation_id ?? g.nation;
+        GL.push({ fromProv: a, toProv: b, flowMw: f, flow: 0, stress: this._p13Num01(g.stress ?? g.gridStress ?? g.grid_stress ?? g.load, 0), nationId: nid ?? null });
+      }
+    }
+    const fmax = Math.max(0, ...flows);
+    for (const g of GL) g.flow = fmax > 0 ? clamp(g.flowMw / fmax, 0, 1) : 0.5;
+    const MP = [];
+    if (Array.isArray(megaprojects)) {
+      for (const q of megaprojects.slice(0, 300)) {
+        if (!q || typeof q !== "object") continue;
+        const pid = this._p5ValidProv(q.provId ?? q.prov_id ?? q.provinceId ?? q.province_id ?? q.province ?? q.id);
+        if (pid < 0) continue;
+        let prog = +(q.progress ?? q.progress_pct ?? q.percent ?? 0);
+        if (!isFinite(prog)) prog = 0;
+        if (prog > 0 && prog <= 1 && (q.progress01 === true)) prog *= 100;
+        prog = clamp(prog, 0, 100);
+        const st = String(q.status ?? "").toLowerCase();
+        const completed = st === "completed" || st === "complete" || st === "done" || st === "finished" || q.status === 1 || q.completed === true || (st === "" && prog >= 100);
+        const nid = q.nationId ?? q.nation_id ?? q.nation;
+        MP.push({ provId: pid, kind: this._p13MegaKind(q.kind ?? q.projectKind ?? q.project_kind ?? q.type), status: completed ? "completed" : "building", progress: completed ? 100 : prog, nationId: nid ?? null });
+      }
+    }
+    this.energyPlants13 = PL;
+    this.energyGridLines13 = GL;
+    this.megaprojects13 = MP;
+    this._p13Built = null;
+    return this;
+  }
+
+  getEnergyGridState() {
+    this._p13State();
+    return {
+      plants: this.energyPlants13.map((p) => ({ ...p })),
+      gridLines: this.energyGridLines13.map((g) => ({ ...g })),
+      megaprojects: this.megaprojects13.map((q) => ({ ...q })),
+      visible: !!this.energyVisible13,
+    };
+  }
+
+  getPhase13Stats() {
+    this._p13State();
+    const types = { coal: 0, hydro: 0, wind_solar: 0, oil_gas: 0, nuclear: 0 };
+    for (const p of this.energyPlants13) types[p.dominantPlant]++;
+    const kinds = { national_grid: 0, mega_dam: 0, deepwater_hub: 0, fusion_lab: 0 };
+    for (const q of this.megaprojects13) kinds[q.kind]++;
+    const c = this._p13Counts;
+    return {
+      plantCount: this.energyPlants13.length,
+      plantTypes: types,
+      blackoutPlantCount: this.energyPlants13.filter((p) => p.blackoutRisk > 0.35).length,
+      gridLineCount: this.energyGridLines13.length,
+      stressedGridLineCount: this.energyGridLines13.filter((g) => g.stress > 0.5).length,
+      megaprojectCount: this.megaprojects13.length,
+      megaprojectKinds: kinds,
+      buildingCount: this.megaprojects13.filter((q) => q.status === "building").length,
+      completedCount: this.megaprojects13.filter((q) => q.status === "completed").length,
+      objectInstances: this.p13Mesh ? this.p13Mesh.instances : 0,
+      pylonInstances: c.pylons,
+      lineVertices: this.p13Lines ? this.p13Lines.count : 0,
+      energyVisible: !!this.energyVisible13,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 13: Overlay-Daten { energyBalance|energy_balance, emissions, gridStress|grid_stress, energyBalanceSigned? }. null setzt alles auf den Demo-Fallback zurueck. */
+  setEnergyOverlayData(data) {
+    this._p13State();
+    if (data === null) { this._p13OverlayData = {}; this._p13BalanceSigned = null; this._p13TexDirty = true; return this; }
+    if (!data || typeof data !== "object") return this;
+    const put = (key, v) => {
+      if (v === undefined) return;
+      if (v === null) delete this._p13OverlayData[key];
+      else if (typeof v.length === "number") this._p13OverlayData[key] = Array.from(v, (x) => +x);
+    };
+    put("energy_balance", data.energyBalance ?? data.energy_balance ?? data.grid_balance ?? data.gridBalance);
+    put("emissions", data.emissions ?? data.emissions_mt ?? data.co2 ?? data.co2_emissions);
+    put("grid_stress", data.gridStress ?? data.grid_stress ?? data.blackoutRisk ?? data.blackout_risk);
+    const sg = data.energyBalanceSigned ?? data.energy_balance_signed ?? data.balanceSigned;
+    if (sg !== undefined) this._p13BalanceSigned = sg === null ? null : !!sg;
+    this._p13TexDirty = true;
+    return this;
+  }
+
+  /**
+   * Provinz-Overlay-Werte setzen. Form 1: setProvinceOverlayValues({ energy_balance, emissions, grid_stress, urbanization, ... })
+   * Form 2: setProvinceOverlayValues(mode, array). Phase-13-Schluessel gehen an die Phase-13-Daten, Phase-12-Schluessel an Phase 12.
+   */
+  setProvinceOverlayValues(values, maybeArray) {
+    this._p13State();
+    if (maybeArray !== undefined || typeof values === "string" || typeof values === "number") {
+      const mode = this._p13ResolveOverlay(values);
+      const arr = maybeArray;
+      if (mode === "energy_balance" || mode === "emissions" || mode === "grid_stress") return this.setEnergyOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (values === null) return this;
+      return this;
+    }
+    if (values === null) { this.setEnergyOverlayData(null); return this; }
+    if (!values || typeof values !== "object") return this;
+    this.setEnergyOverlayData(values);
+    const p12 = {};
+    for (const k of ["urbanization", "urbanization_rate", "socialUnrest", "social_unrest", "migration", "netMigration", "net_migration", "migrationSigned"]) if (values[k] !== undefined) p12[k] = values[k];
+    if (Object.keys(p12).length) this.setDemographicOverlayData(p12);
+    return this;
+  }
+
+  getEnergyOverlayData() {
+    this._p13State();
+    if (!this.world) return null;
+    return { energyBalance: Array.from(this._p13OverlayValues("energy_balance")), emissions: Array.from(this._p13OverlayValues("emissions")), gridStress: Array.from(this._p13OverlayValues("grid_stress")) };
+  }
+
+  _p13OverlayValues(key) {
+    this._p13State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      energy_balance: ["energy_balance", "energyBalance", "grid_balance", "gridBalance", "grid_balance_mw", "energy_balance_mw"],
+      emissions: ["emissions", "emissions_mt", "co2", "co2_emissions", "co2Emissions"],
+      grid_stress: ["grid_stress", "gridStress", "blackout_risk", "blackoutRisk"],
+    }[key];
+    const ov = this._p13OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    const plant = (i) => this.energyPlants13.find((p) => p.provId === i);
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      let signedRaw = false;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        const pl = plant(i);
+        if (key === "energy_balance") {
+          v = 0.5 + 0.40 * Math.sin(cx * 0.033 + 0.4) * Math.cos(cz * 0.039 + 1.2) + 0.15 * (hsh(r + 1, 3.3) - 0.5) + 0.07 * (hsh(i + 1, 7.7) - 0.5);
+          if (pl && pl.demandMw + pl.supplyMw > 0) v = 0.5 * v + 0.5 * (0.5 + 0.5 * clamp((pl.supplyMw - pl.demandMw) / Math.max(1, pl.supplyMw + pl.demandMw), -1, 1));
+        } else if (key === "emissions") {
+          v = 0.5 + 0.34 * Math.cos(cx * 0.041 - cz * 0.027 + 0.9) + 0.16 * (hsh(r + 1, 8.8) - 0.5) + 0.10 * (clamp(pr.prosperity ?? 0.5, 0, 1) - 0.5) + 0.07 * (hsh(i + 1, 1.3) - 0.5);
+          if (pl) v = 0.55 * v + 0.45 * (1 - pl.cleanShare);
+        } else {
+          v = 0.5 + 0.34 * Math.sin(cx * 0.03 + cz * 0.036 - 0.7) + 0.16 * (hsh(r + 1, 5.5) - 0.5) + 0.07 * (hsh(i + 1, 6.6) - 0.5);
+          if (pl) v = 0.5 * v + 0.5 * pl.blackoutRisk;
+        }
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0, neg = false;
+      for (let i = 0; i < P; i++) { if (isFinite(vals[i])) { mx = Math.max(mx, Math.abs(vals[i])); if (vals[i] < -1e-6) neg = true; } }
+      if (key === "energy_balance") {
+        const signed = this._p13BalanceSigned !== null && this._p13BalanceSigned !== undefined ? this._p13BalanceSigned : neg;
+        if (signed) {
+          const sc = mx > 1.001 ? (mx > 100 ? 100 : mx) : 1;
+          for (let i = 0; i < P; i++) vals[i] = (clamp(vals[i] / sc, -1, 1) + 1) * 0.5;
+        } else if (mx > 1.001) {
+          for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+        }
+      } else if (mx > 1.001) {
+        for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+      }
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p13Upload() {
+    this._p13State();
+    const gl = this.gl;
+    if (!this.texP13 || !gl.isTexture(this.texP13)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP13 = t;
+      this._p13TexDirty = true;
+    }
+    if (!this._p13TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p13OverlayValues("energy_balance"), b2 = this._p13OverlayValues("emissions"), c = this._p13OverlayValues("grid_stress");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(a[i]); data[o + 1] = b(b2[i]); data[o + 2] = b(c[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP13);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p13TexDirty = false;
+  }
+
+  _p13BindTerrain(pr) {
+    this._p13Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP13);
+    if (pr.u.uP13) gl.uniform1i(pr.u.uP13, 8);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p13Init() {
+    this._p13State();
+    const gl = this.gl;
+    if (this.p13Mesh && gl.isVertexArray(this.p13Mesh.vao)) return;
+    this.p13Mesh = this._createInstancedMesh(meshP13Objects());
+  }
+
+  _buildEnergyP13() {
+    this._p13Init();
+    const inst = [];
+    const counts = { objects: 0, rings: 0, progress: 0, pylons: 0, plants: 0, megas: 0 };
+    const TYPE_ID = { coal: 0, hydro: 1, wind_solar: 2, oil_gas: 3, nuclear: 4 };
+    const KIND_ID = { national_grid: 10, mega_dam: 11, deepwater_hub: 12, fusion_lab: 13 };
+    const gy = (x, z) => Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+    if (this.world) {
+      for (const p of this.energyPlants13) {
+        const an = this._provAnchor(p.provId);
+        if (!an) continue;
+        // Versatz weg vom Provinzzentrum, damit Stadtcluster nicht verdeckt werden
+        const ang = (p.provId * 2.39996) % (Math.PI * 2);
+        let x = an.x + Math.cos(ang) * 3.2, z = an.z + Math.sin(ang) * 3.2;
+        if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + Math.cos(ang) * 1.2; z = an.z + Math.sin(ang) * 1.2; }
+        const size = 1.75 + 0.4 * clamp(Math.log10(1 + p.supplyMw) / 3, 0, 1);
+        const rot = ang + 0.7;
+        inst.push([x, gy(x, z), z, rot, size, size, size, TYPE_ID[p.dominantPlant] ?? 0, p.blackoutRisk, 0, p.provId * 0.37, p.cleanShare]);
+        counts.plants++;
+        if (p.blackoutRisk > 0.35) {
+          inst.push([x, Math.max(SEA_Y, this.heightAt(x, z)) + 0.15, z, 0, size * 0.85, 1, size * 0.85, 5, p.blackoutRisk, 0, p.provId * 0.9, 0]);
+          counts.rings++;
+        }
+      }
+      for (const q of this.megaprojects13) {
+        const an = this._provAnchor(q.provId);
+        if (!an) continue;
+        const ang = (q.provId * 2.39996) % (Math.PI * 2) + Math.PI;
+        let x = an.x + Math.cos(ang) * 4.2, z = an.z + Math.sin(ang) * 4.2;
+        if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + Math.cos(ang) * 1.5; z = an.z + Math.sin(ang) * 1.5; }
+        const done = q.status === "completed";
+        const s = 1.9;
+        inst.push([x, gy(x, z), z, ang * 0.3, s, s, s, KIND_ID[q.kind] ?? 10, q.progress / 100, done ? 1 : 0, q.provId * 0.5, 0]);
+        counts.megas++;
+        if (!done) {
+          inst.push([x, Math.max(SEA_Y, this.heightAt(x, z)) + 0.18, z, 0, 1.55, 1, 1.55, 14, q.progress / 100, 0, 0, 0]);
+          counts.progress++;
+        }
+      }
+    }
+
+    // Hochspannungsleitungen: gelaendefolgend, immer ueber dem Terrain
+    const out = [];
+    if (this.world) {
+      for (const g of this.energyGridLines13) {
+        const a = this._provAnchor(g.fromProv), b = this._provAnchor(g.toProv);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1.0) continue;
+        const n = Math.max(8, Math.min(120, Math.ceil(len / 1.2)));
+        const ground = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          // lokales Maximum quer und laengs, damit die Leitung zwischen Stuetzpunkten nicht einschneidet
+          let h = Math.max(SEA_Y, this.heightAt(x, z));
+          for (const [ox, oz] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) h = Math.max(h, this.heightAt(x + ox, z + oz));
+          ground.push(h);
+        }
+        const pts = [];
+        const LIFT = 5.6;
+        for (let k = 0; k <= n; k++) {
+          let h = ground[k];
+          for (let d = 1; d <= 2; d++) { if (k - d >= 0) h = Math.max(h, ground[k - d]); if (k + d <= n) h = Math.max(h, ground[k + d]); }
+          const t = k / n;
+          pts.push([a.x + dx * t, h + LIFT - 0.9 * Math.sin(Math.PI * t) * 0.0, a.z + dz * t, t]);
+        }
+        // Durchhang zwischen den Masten
+        const span = Math.max(3, Math.round(9 / (len / n)));
+        const pyl = [];
+        for (let k = 0; k <= n; k += span) pyl.push(k);
+        if (pyl[pyl.length - 1] !== n) pyl.push(n);
+        for (let s = 0; s < pyl.length - 1; s++) {
+          const k0 = pyl[s], k1 = pyl[s + 1];
+          for (let k = k0; k <= k1; k++) {
+            const u = (k - k0) / Math.max(1, k1 - k0);
+            pts[k][1] -= 0.9 * Math.sin(Math.PI * u);
+          }
+        }
+        // Sicherheit: Leitung nie unter Gelaende + 3.2
+        for (let k = 0; k <= n; k++) pts[k][1] = Math.max(pts[k][1], ground[k] + 3.4);
+        const stress = clamp(g.stress, 0, 1), flow = clamp(g.flow, 0, 1);
+        const rows = pts.map((p, k) => {
+          const p0 = pts[Math.max(0, k - 1)], p1 = pts[Math.min(n, k + 1)];
+          let tx = p1[0] - p0[0], tz = p1[2] - p0[2];
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl; tz /= tl;
+          return { p, nx: -tz, nz: tx };
+        });
+        const tri = (A, B, C) => out.push(...A, ...B, ...C);
+        const hw = 0.62;
+        const H = (r, side) => [r.p[0] + r.nx * hw * side, r.p[1], r.p[2] + r.nz * hw * side, side, r.p[3], stress, flow, 1, 1, 1, 0];
+        const Vv = (r, up) => [r.p[0], r.p[1] + (up > 0 ? hw : -hw), r.p[2], up, r.p[3], stress, flow, 1, 1, 1, 1];
+        for (let k = 0; k < n; k++) {
+          const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+          tri(L0, R0, L1); tri(R0, R1, L1);
+          const U0 = Vv(rows[k], 1), D0 = Vv(rows[k], -1), U1 = Vv(rows[k + 1], 1), D1 = Vv(rows[k + 1], -1);
+          tri(U0, D0, U1); tri(D0, D1, U1);
+        }
+        for (const k of pyl) {
+          const x = pts[k][0], z = pts[k][2];
+          const gh = Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+          const top = pts[k][1] + 0.9;
+          const hgt = Math.max(1.0, top - gh);
+          const yaw = Math.atan2(dx, dz);
+          inst.push([x, gh, z, yaw, 1.0, hgt / 5.2, 1.0, 6, 0, 0, 0, 0]);
+          counts.pylons++;
+        }
+      }
+    }
+    this._uploadInstances(this.p13Mesh, new Float32Array(inst.flat()));
+    this._p13Counts = counts;
+
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p13Lines;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 28);
+      gl.bindVertexArray(null);
+      rb = this.p13Lines = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 11;
+    this._p13Built = this.world;
+  }
+
+  _drawPhase13(L) {
+    this._p13State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this.energyPlants13.length > 0 || this.energyGridLines13.length > 0 || this.megaprojects13.length > 0;
+    if (!this.energyVisible13 || !any) return res;
+    if (this._p13Built !== this.world || !this.p13Mesh || !this.gl.isVertexArray(this.p13Mesh.vao)) this._buildEnergyP13();
+    const gl = this.gl;
+    const m = this.p13Mesh;
+    if (m && m.instances) {
+      const cp = this.prog.p13obj;
+      const mood = this.lightingMood;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      // deckende Teile und transparente Ringe im selben Draw: Blending an, Tiefe schreiben an (Ringe liegen flach)
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p13Lines;
+    if (this.energyGridLines13.length && rb && rb.count) {
+      const sp = this.prog.p13line;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase13() {
+    const gl = this.gl;
+    if (!this._p13Ready) return;
+    if (this.p13Mesh && this.p13Mesh.vao) gl.deleteVertexArray(this.p13Mesh.vao);
+    if (this.p13Lines && this.p13Lines.vao) gl.deleteVertexArray(this.p13Lines.vao);
+    if (this.texP13) gl.deleteTexture(this.texP13);
+    this.p13Mesh = null;
+    this.p13Lines = null;
+    this.texP13 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -5894,6 +6483,7 @@ export class MapEngine {
     this._disposePhase10();
     this._disposePhase11();
     this._disposePhase12();
+    this._disposePhase13();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -6137,5 +6727,139 @@ function meshP12Ring() {
     m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], 2);
     m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], 2);
   }
+  return m.data();
+}
+
+// ============================ Phase 13: Kraftwerke, Megaprojekte, Ringe, Masten ============================
+function p13Lathe(m, cx, cz, prof, seg, part, capTop = false) {
+  // prof: [[r, y], ...] von unten nach oben
+  for (let j = 0; j < prof.length - 1; j++) {
+    const [r0, y0] = prof[j], [r1, y1] = prof[j + 1];
+    const dr = r1 - r0, dy = y1 - y0;
+    const nl = Math.hypot(dy, dr) || 1;
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2, am = (a0 + a1) * 0.5;
+      const n = [Math.cos(am) * dy / nl, -dr / nl, Math.sin(am) * dy / nl];
+      const A = [cx + Math.cos(a0) * r0, y0, cz + Math.sin(a0) * r0], B = [cx + Math.cos(a1) * r0, y0, cz + Math.sin(a1) * r0];
+      const C = [cx + Math.cos(a1) * r1, y1, cz + Math.sin(a1) * r1], D = [cx + Math.cos(a0) * r1, y1, cz + Math.sin(a0) * r1];
+      if (r0 < 1e-4) m.tri(A, C, D, n, part);
+      else if (r1 < 1e-4) m.tri(A, B, C, n, part);
+      else m.quad(A, B, C, D, n, part);
+    }
+  }
+  if (capTop) {
+    const [r, y] = prof[prof.length - 1];
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+      m.tri([cx, y, cz], [cx + Math.cos(a0) * r, y, cz + Math.sin(a0) * r], [cx + Math.cos(a1) * r, y, cz + Math.sin(a1) * r], [0, 1, 0], part);
+    }
+  }
+}
+function p13Ring(m, r0, r1, seg, part) {
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const p = (r, a) => [Math.cos(a) * r, 0.0, Math.sin(a) * r];
+    m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], part);
+    m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], part);
+  }
+}
+function meshP13Objects() {
+  const m = new MeshBuilder();
+  // ---- 0x Kohle: Grundplatte, Kesselhaus mit Satteldach, dunkler Schlot mit gluehender Krone
+  m.box(-1.5, -0.1, -1.3, 1.5, 0.12, 1.3, 0);
+  m.box(-1.3, 0.12, -0.9, 0.35, 1.5, 0.9, 1);
+  m.gableRoof(-1.3, 0.35, -0.9, 0.9, 1.5, 0.55, 1);
+  p13Lathe(m, 0.95, 0.1, [[0.34, 0.12], [0.27, 2.2], [0.24, 3.9], [0.30, 4.1]], 10, 2);
+  p13Lathe(m, 0.95, 0.1, [[0.30, 4.1], [0.22, 4.35], [0.0, 4.4]], 10, 3);
+  // ---- 1x Wasserkraft: breite blaugruene Staumauer, Seitenpfeiler, Wasserbecken
+  m.box(-2.2, -0.1, -0.45, 2.2, 1.9, 0.35, 11);
+  m.box(-2.3, 1.9, -0.55, 2.3, 2.15, 0.45, 10);
+  m.box(-2.6, -0.1, -0.7, -2.15, 2.5, 0.7, 10);
+  m.box(2.15, -0.1, -0.7, 2.6, 2.5, 0.7, 10);
+  m.box(-2.15, 1.55, -1.6, 2.15, 1.62, -0.45, 12);
+  m.box(-0.5, 0.0, 0.35, 0.5, 0.7, 1.1, 10);
+  // ---- 2x Wind/Solar: weisser Turm, Gondel, 3 Fluegel (Teil 23 dreht), Solarfelder
+  p13Lathe(m, 0, 0, [[0.26, -0.1], [0.17, 2.4], [0.13, 4.6]], 8, 20);
+  m.box(-0.22, 4.45, -0.25, 0.22, 4.85, 0.75, 22);
+  for (let b = 0; b < 3; b++) {
+    const a = b / 3 * Math.PI * 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const P = (u, v) => [u * ca - v * sa, 4.65 + u * sa + v * ca, 0.78];
+    const w0 = 0.20, w1 = 0.06, L0 = 0.25, L1 = 2.3;
+    const A = P(-w0, L0), B = P(w0, L0), C = P(w1, L1), D = P(-w1, L1);
+    m.quad(A, B, C, D, [0, 0, 1], 23);
+    m.quad(D, C, B, A, [0, 0, -1], 23);
+  }
+  for (const sx of [-1.35, 1.35]) {
+    m.box(sx - 0.75, 0.25, -1.5, sx + 0.75, 0.38, -0.35, 24);
+    m.box(sx - 0.06, -0.05, -1.0, sx + 0.06, 0.3, -0.85, 21);
+  }
+  // ---- 3x Oel/Gas: metallischer Tank mit Dach, Fackelschlot mit oranger Flamme
+  m.box(-1.6, -0.1, -1.2, 1.6, 0.1, 1.2, 32);
+  p13Lathe(m, -0.45, 0, [[1.05, 0.1], [1.05, 1.7]], 14, 30, false);
+  p13Lathe(m, -0.45, 0, [[1.07, 1.7], [0.6, 2.05], [0.0, 2.2]], 14, 31);
+  p13Lathe(m, 1.05, 0.3, [[0.16, 0.1], [0.12, 3.3]], 8, 32);
+  p13Lathe(m, 1.05, 0.3, [[0.22, 3.3], [0.16, 3.8], [0.0, 4.6]], 8, 33);
+  m.box(0.55, 0.1, -1.0, 1.5, 0.55, -0.55, 31);
+  // ---- 4x Kernkraft: ausgestellter Kuehlturm mit cyanfarbenem Kern, Reaktorhalle
+  const cool = [];
+  for (let j = 0; j <= 8; j++) {
+    const t = j / 8;
+    const r = 1.15 - 0.62 * Math.sin(t * Math.PI * 0.62) + 0.30 * t * t * t;
+    cool.push([r, 0.1 + t * 3.6]);
+  }
+  p13Lathe(m, -0.35, 0, cool, 16, 41);
+  const top = cool[cool.length - 1];
+  p13Lathe(m, -0.35, 0, [[top[0] * 0.92, top[1] - 0.02], [top[0] * 0.55, top[1] - 0.25], [0.0, top[1] - 0.35]], 16, 42);
+  p13Lathe(m, 1.35, 0.2, [[0.62, 0.0], [0.62, 1.0]], 12, 40);
+  p13Lathe(m, 1.35, 0.2, [[0.64, 1.0], [0.0, 1.6]], 12, 40);
+  m.box(-1.7, -0.1, -1.4, 2.1, 0.08, 1.3, 40);
+  // ---- 50 Blackout-Warnring, 52 Fortschrittsring, 51 Mast
+  p13Ring(m, 2.3, 2.95, 44, 50);
+  p13Ring(m, 3.3, 4.1, 56, 52);
+  m.box(-0.10, 0, -0.10, 0.10, 5.2, 0.10, 51);
+  m.box(-1.25, 4.2, -0.08, 1.25, 4.36, 0.08, 51);
+  m.box(-0.9, 4.75, -0.07, 0.9, 4.89, 0.07, 51);
+  m.box(-0.45, 0, -0.45, 0.45, 0.25, 0.45, 51);
+  // ---- 6x Nationales Verbundnetz: Umspannwerk, zwei Gittermasten, Leiterschiene
+  m.box(-2.4, -0.1, -1.8, 2.4, 0.12, 1.8, 60);
+  m.box(-1.6, 0.12, -0.6, 0.2, 1.3, 0.8, 60);
+  for (const sx of [-1.9, 1.7]) {
+    m.box(sx - 0.14, 0.12, -0.14, sx + 0.14, 5.6, 0.14, 61);
+    m.box(sx - 1.1, 4.4, -0.1, sx + 1.1, 4.58, 0.1, 61);
+    m.box(sx - 0.8, 5.1, -0.09, sx + 0.8, 5.26, 0.09, 61);
+  }
+  m.box(-1.9, 4.9, -0.06, 1.7, 5.02, 0.06, 62);
+  for (const sx of [-0.9, 0.1, 1.0]) m.cylinder(sx, -1.2, 0.28, 0.12, 1.0, 8, 62);
+  // ---- 7x Grossstaudamm: monumentale gebogene Mauer, Stausee, Ueberlauf
+  m.box(-3.6, -0.1, -0.6, 3.6, 3.4, 0.5, 70);
+  m.box(-3.8, 3.4, -0.75, 3.8, 3.75, 0.65, 72);
+  m.box(-4.1, -0.1, -0.9, -3.5, 4.2, 0.9, 70);
+  m.box(3.5, -0.1, -0.9, 4.1, 4.2, 0.9, 70);
+  m.box(-3.5, 2.9, -2.8, 3.5, 3.0, -0.6, 71);
+  m.box(-0.9, 0.0, 0.5, 0.9, 1.6, 1.3, 72);
+  // ---- 8x Tiefsee-Hub: lange Kaimauer, Container, zwei Portalkrane
+  m.box(-3.8, -0.3, -1.2, 3.8, 0.35, 1.6, 80);
+  for (let k = 0; k < 5; k++) m.box(-3.4 + k * 1.0, 0.35, -0.9, -2.6 + k * 1.0, 0.95 + (k % 2) * 0.5, -0.2, 82);
+  for (const sx of [-2.0, 1.6]) {
+    m.box(sx - 0.12, 0.35, 0.2, sx + 0.12, 4.4, 0.44, 81);
+    m.box(sx + 1.0, 0.35, 0.2, sx + 1.24, 4.4, 0.44, 81);
+    m.box(sx - 0.3, 4.4, 0.1, sx + 1.45, 4.75, 0.55, 81);
+    m.box(sx - 0.2, 4.2, 1.2, sx + 1.35, 4.45, 2.6, 81);
+  }
+  // ---- 9x Fusionslabor: Sockel, Kuppel, leuchtender Torusring, Lichtsaeule
+  m.cylinder(0, 0, 2.6, -0.1, 0.5, 20, 90);
+  p7Dome(m, 0, 0, 1.9, 0.5, 1.9, 20, 91);
+  for (let k = 0; k < 28; k++) {
+    const a0 = k / 28 * Math.PI * 2, a1 = (k + 1) / 28 * Math.PI * 2;
+    const rr = 2.25, tr = 0.22;
+    const q = (a, u) => [Math.cos(a) * (rr + Math.cos(u) * tr), 0.9 + Math.sin(u) * tr, Math.sin(a) * (rr + Math.cos(u) * tr)];
+    for (let j = 0; j < 6; j++) {
+      const u0 = j / 6 * Math.PI * 2, u1 = (j + 1) / 6 * Math.PI * 2;
+      m.quad(q(a0, u0), q(a1, u0), q(a1, u1), q(a0, u1), [0, 1, 0], 92);
+    }
+  }
+  m.cylinder(0, 0, 0.28, 2.4, 5.4, 8, 93);
+  p13Lathe(m, 0, 0, [[0.45, 5.4], [0.0, 6.1]], 8, 93);
   return m.data();
 }

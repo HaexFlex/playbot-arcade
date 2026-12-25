@@ -74,6 +74,8 @@ export const WORKSTATION_PRESETS = {
   finance: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "finance", minimapCollapsed: null, kpiVisible: true, overlay: "finance", maritimeLayer: true, financeCockpit: true },
   // Chunk 115 (Phase 12): Gesellschaft-&-Staedte-Workstation — Inspektor-Tab «Gesellschaft» mit Phase-12-Cockpit (Demografie, 5 Klassen, 4x4 Sozialpolitik, Stadtprojekte, Migration), Overlay Urbanisierung, Layer demographics aktiv
   society: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "society", minimapCollapsed: null, kpiVisible: true, overlay: "urbanization", demographicsLayer: true, societyCockpit: true },
+  // Chunk 119 (Phase 13): Energie-&-Megaprojekte-Workstation — Tab «Energie», Overlay Energiebilanz, 3D-Layer energy aktiv
+  energy: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "energy", minimapCollapsed: null, kpiVisible: true, overlay: "energy_balance", energyLayer: true, energyCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -434,7 +436,7 @@ export class UiV2Lab {
       layoutPreset: "custom",
     };
     // Chunk 106: Auf schmalen Bildschirmen (< 760 px) wuerde das linke Panel das Geopolitik-Cockpit aus dem Sichtbereich schieben
-    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit || p.societyCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
+    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit || p.societyCockpit || p.energyCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
     ui._saveLayout?.();
     ui.applyLayout?.();
     if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
@@ -450,6 +452,7 @@ export class UiV2Lab {
     if (p.cultureCockpit) this._openCultureCockpit();
     if (p.financeCockpit) this._openFinanceCockpit();
     if (p.societyCockpit) this._openSocietyCockpit();
+    if (p.energyCockpit) this._openEnergyCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -522,6 +525,23 @@ export class UiV2Lab {
       scroller.scrollTo({ top: Math.max(0, top - 4), behavior: "auto" });
     } else {
       cockpit.scrollIntoView?.({ block: "start" });
+    }
+  }
+
+
+  /** Chunk 119: Phase-13-Cockpit «Energie» im rechten Inspektor sichtbar machen (Tab Energie aktiv, Layer energy aktiv). */
+  _openEnergyCockpit() {
+    const ui = this.ui;
+    ui.phase13Energy?.mountTab?.();
+    if (ui.activeInspectorTab !== "energy") ui.selectInspectorTab?.("energy");
+    if (ui.viewport && typeof ui.viewport.setEnergyVisible === "function") ui.viewport.setEnergyVisible(true);
+    const gfxChk = document.getElementById("gfxEnergyChk");
+    if (gfxChk) gfxChk.checked = true;
+    ui.renderEnergyTab?.();
+    const pane = document.getElementById("pane-energy");
+    if (pane) {
+      pane.dataset.p13Preset = "energy";
+      if (typeof pane.scrollTo === "function") pane.scrollTo({ top: 0, behavior: "auto" });
     }
   }
 
@@ -696,7 +716,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "12.0",
+      version: "13.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -723,7 +743,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v12.0.json";
+    a.download = "inselkronik-workspace-v13.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

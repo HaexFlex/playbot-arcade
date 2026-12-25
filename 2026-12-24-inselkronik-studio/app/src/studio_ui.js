@@ -14,6 +14,7 @@ import { Phase9Geopolitics } from "./phase9_geopolitics.js";
 import { Phase10CultureEditor } from "./phase10_culture_editor.js";
 import { Phase11FinanceTech } from "./phase11_finance_tech.js";
 import { Phase12Demographics } from "./phase12_demographics.js";
+import { Phase13Energy } from "./phase13_energy.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -301,6 +302,9 @@ export class StudioUI {
     // Chunk 115: Phase-12-Cockpit «Gesellschaft»
     this.phase12Demographics = new Phase12Demographics(this);
     this.phase12Demographics.mountTab();
+    // Chunk 119: Phase-13-Cockpit «Energie»
+    this.phase13Energy = new Phase13Energy(this);
+    this.phase13Energy.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -817,6 +821,9 @@ export class StudioUI {
     const demoChk = document.getElementById("gfxDemographicsChk");
     if (demoChk) demoChk.checked = vp.isDemographicsVisible ? vp.isDemographicsVisible() : true;
 
+    const energyChk = document.getElementById("gfxEnergyChk");
+    if (energyChk) energyChk.checked = vp.isEnergyVisible ? vp.isEnergyVisible() : true;
+
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
     if (brushChk) brushChk.checked = !!brush.active;
@@ -983,7 +990,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v12.0 Scenario",
+        description: "Inselkronik Studio v13.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1445,6 +1452,10 @@ export class StudioUI {
     this.syncPhase12Viewport();
     this.syncPhase12Audio();
     this.renderSocietyTab();
+    // Chunk 119: Phase-13-Energie (Kraftwerke, Verbundnetz, Megaprojekte, Overlays 26-28) & Energie-Klangschicht
+    this.syncPhase13Viewport();
+    this.syncPhase13Audio();
+    this.renderEnergyTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -3752,6 +3763,94 @@ export class StudioUI {
     if (intensity === undefined) audio.playEvent(kind);
     else audio.playEvent(kind, intensity);
     return true;
+  }
+
+
+  /** Hilfsmethode zum Umschalten des Karten-Overlays inkl. Button-Sync. */
+  setOverlay(id) {
+    this.viewport?.setOverlay?.(id);
+    this._syncViewportButtons?.();
+    return this.viewport?.overlay;
+  }
+
+  renderEnergyTab() {
+    this.phase13Energy?.render();
+  }
+
+  /** Speist Phase-13-Energie (Kraftwerke, Verbundnetz, Megaprojekte, Overlays 26-28) in den Viewport. */
+  syncPhase13Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase13State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase13 && typeof sim?.getPhase13 !== "function") return vp.syncPhase13State(metrics.phase13);
+    return vp.syncPhase13State(sim);
+  }
+
+  /** Berechnet Klangwerk-Phase-13-Energiestimmung (0..1) aus metrics.phase13. */
+  computePhase13AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase13 !== "function") return null;
+    const p13 = sim.getPhase13();
+    if (!p13 || !p13.has_phase13 || !p13.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const g = p13.global || {};
+    const supply = Math.max(1, Number(g.total_supply_mw) || 0);
+    const demand = Math.max(0, Number(g.total_demand_mw) || 0);
+    const maxBlackout = p13.nations.reduce((mx, n) => Math.max(mx, Number(n.blackout_risk) || 0), 0);
+    const avgStress = (p13.grid_lines || []).length
+      ? (p13.grid_lines.reduce((s, l) => s + (Number(l.stress) || 0), 0) / p13.grid_lines.length)
+      : 0;
+    return {
+      gridLoad: clamp01(Math.max(demand / supply, avgStress)),
+      cleanShare: clamp01(Number(g.clean_share) || 0),
+      blackoutRisk: clamp01(maxBlackout),
+      blackoutProvinces: Math.max(0, Math.round(Number(g.blackout_provinces) || 0)),
+      completedMegaprojects: Math.max(0, Math.round(Number(g.completed_megaprojects) || 0)),
+    };
+  }
+
+  /** Phase-13-Energie-Klangschicht & Ereignissignale (ohne Dauerfeuer: Schwellen-Uebergaenge + 6 s Sperre). */
+  syncPhase13Audio(metrics) {
+    const mood = this.computePhase13AudioMood();
+    if (!mood) return null;
+    const audio = this.audio;
+    if (audio && typeof audio.setEnergyMood === "function") {
+      audio.setEnergyMood({
+        gridLoad: mood.gridLoad,
+        cleanShare: mood.cleanShare,
+        blackoutRisk: mood.blackoutRisk,
+      });
+    }
+    const prev = this.phase13AudioMood;
+    this.phase13AudioMood = mood;
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p13EventCooldowns) this._p13EventCooldowns = {};
+    const canFire = (k) => (now - (this._p13EventCooldowns[k] || 0)) >= 6000;
+    if (prev) {
+      if (mood.completedMegaprojects > prev.completedMegaprojects && canFire("megaproject_complete")) {
+        this._p13EventCooldowns.megaproject_complete = now;
+        this.onPhase13Event("megaproject_complete", 0.9);
+      }
+      if ((mood.blackoutProvinces > prev.blackoutProvinces || (mood.blackoutRisk >= 0.55 && prev.blackoutRisk < 0.55)) && canFire("grid_blackout")) {
+        this._p13EventCooldowns.grid_blackout = now;
+        this.onPhase13Event("grid_blackout", Math.max(0.5, mood.blackoutRisk));
+      }
+      if (mood.cleanShare >= 0.65 && prev.cleanShare < 0.65 && canFire("clean_transition")) {
+        this._p13EventCooldowns.clean_transition = now;
+        this.onPhase13Event("clean_transition", 0.85);
+      }
+    }
+    return mood;
+  }
+
+  /** Phase-13-Ereignissignal (megaproject_complete | grid_blackout | clean_transition) abspielen & protokollieren. */
+  onPhase13Event(kind, intensity) {
+    if (!this.phase13AudioEvents) this.phase13AudioEvents = [];
+    this.phase13AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase13AudioEvents.length > 50) this.phase13AudioEvents.shift();
+    const audio = this.audio;
+    if (!audio || typeof audio.playEvent !== "function") return false;
+    return audio.playEvent(kind, intensity);
   }
 
 }

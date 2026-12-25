@@ -268,6 +268,21 @@ export class Phase10CultureEditor {
     const snap = sim?.snapshot;
     const p10 = sim?.getPhase10 ? sim.getPhase10() : { climate_anomaly: 0, nations: [], provinces: [] };
     const p12 = sim?.getPhase12 ? sim.getPhase12() : { has_phase12: false, global: {}, nations: [], provinces: [], migration_flows: [] };
+    const p13 = sim?.getPhase13 ? sim.getPhase13() : { has_phase13: false, global: {}, nations: [], provinces: [], grid_lines: [], megaprojects: [] };
+    const g13 = p13.global || {};
+    const p13Nations = (p13.nations || []).map((n) => ({
+      nation_id: n.nation_id,
+      name: this._nationName(n.nation_id),
+      energy_supply_mw: Number((Number(n.energy_supply_mw) || 0).toFixed(1)),
+      energy_demand_mw: Number((Number(n.energy_demand_mw) || 0).toFixed(1)),
+      grid_balance_mw: Number((Number(n.grid_balance_mw) || 0).toFixed(1)),
+      clean_share: Number((Number(n.clean_share) || 0).toFixed(4)),
+      emissions_mt: Number((Number(n.emissions_mt) || 0).toFixed(2)),
+      blackout_risk: Number((Number(n.blackout_risk) || 0).toFixed(4)),
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
+      completed_megaprojects: Number(n.completed_megaprojects) || 0,
+      active_megaproject: n.active_megaproject || null,
+    }));
     const provs = p10.provinces || [];
     const avg = (arr, fn) => arr.length ? arr.reduce((s, x) => s + fn(x), 0) / arr.length : 0;
     const avgForest = avg(provs, (p) => Number(p.forest_cover) || 0);
@@ -317,7 +332,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "12.0",
+      studio_version: "13.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -358,6 +373,21 @@ export class Phase10CultureEditor {
         nations: p12Nations,
         top_migration_flows: topFlows,
       },
+      phase13_energy: {
+        has_phase13: Boolean(p13.has_phase13 || p13Nations.length > 0),
+        global: {
+          total_supply_mw: Number((Number(g13.total_supply_mw) || 0).toFixed(1)),
+          total_demand_mw: Number((Number(g13.total_demand_mw) || 0).toFixed(1)),
+          grid_balance_mw: Number((Number(g13.grid_balance_mw) || 0).toFixed(1)),
+          clean_share: Number((Number(g13.clean_share) || 0).toFixed(4)),
+          total_emissions_mt: Number((Number(g13.total_emissions_mt) || 0).toFixed(2)),
+          blackout_provinces: Number(g13.blackout_provinces) || 0,
+          active_megaprojects: Number(g13.active_megaprojects) || 0,
+          completed_megaprojects: Number(g13.completed_megaprojects) || 0,
+        },
+        nations: p13Nations,
+        megaprojects: (p13.megaprojects || []).slice(0, 32),
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
@@ -366,17 +396,21 @@ export class Phase10CultureEditor {
     const rep = this.buildEpochReport();
     const demo = rep.phase12_demographics || { global: {}, nations: [], top_migration_flows: [] };
     const demoByNation = new Map((demo.nations || []).map((n) => [n.nation_id, n]));
+    const energy = rep.phase13_energy || { global: {}, nations: [], megaprojects: [] };
+    const energyByNation = new Map((energy.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v12.0.json";
+    let filename = "inselkronik-epoch-report-v13.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
         "nation_id", "name", "literacy_rate", "cultural_influence", "innovation_index", "golden_age_ticks", "policies",
         "urban_share", "avg_life_expectancy", "net_migration", "social_tension", "active_strikes", "metropolis_count",
         "social_policies", "peasants_share", "artisans_share", "workers_share", "merchants_share", "elites_share",
+        "energy_supply_mw", "energy_demand_mw", "grid_balance_mw", "clean_share", "emissions_mt", "blackout_risk", "completed_megaprojects", "energy_policies",
       ].join(",");
       const rows = rep.nations.map((n) => {
         const d = demoByNation.get(n.nation_id);
+        const e13 = energyByNation.get(n.nation_id);
         const cls = d?.classes || {};
         return [
           n.nation_id,
@@ -398,18 +432,27 @@ export class Phase10CultureEditor {
           cls.workers?.share ?? 0,
           cls.merchants?.share ?? 0,
           cls.elites?.share ?? 0,
+          e13 ? e13.energy_supply_mw : 0,
+          e13 ? e13.energy_demand_mw : 0,
+          e13 ? e13.grid_balance_mw : 0,
+          e13 ? e13.clean_share : 0,
+          e13 ? e13.emissions_mt : 0,
+          e13 ? e13.blackout_risk : 0,
+          e13 ? e13.completed_megaprojects : 0,
+          '"' + (e13?.policies || [1, 1, 1, 1]).join(";") + '"',
         ].join(",");
       });
       const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v12.0 Epoch Report",
+        "# Inselkronik Studio v13.0 Epoch Report",
         "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
         "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
+        "# phase13_energy: total_supply_mw=" + (energy.global?.total_supply_mw ?? 0) + ",total_demand_mw=" + (energy.global?.total_demand_mw ?? 0) + ",clean_share=" + (energy.global?.clean_share ?? 0) + ",total_emissions_mt=" + (energy.global?.total_emissions_mt ?? 0) + ",completed_megaprojects=" + (energy.global?.completed_megaprojects ?? 0),
         header,
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v12.0.csv";
+      filename = "inselkronik-epoch-report-v13.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -436,13 +479,18 @@ export class Phase10CultureEditor {
         return "<tr><td>" + esc(d.name) + "</td><td>" + Math.round(d.urban_share * 100) + "% (" + d.metropolis_count + ")</td><td>" + esc(clsSummary) + "</td><td>" + migSign + d.net_migration.toFixed(1) + " / " + Math.round(d.social_tension * 100) + "% (" + d.active_strikes + ")</td><td>" + esc(polSummary) + "</td></tr>";
       }).join("");
       const dg = demo.global || {};
+      const eg = energy.global || {};
+      const energyRows = (energy.nations || []).map((e13) => {
+        const balSign = e13.grid_balance_mw > 0 ? "+" : "";
+        return "<tr><td>" + esc(e13.name) + "</td><td>" + e13.energy_supply_mw.toFixed(0) + " / " + e13.energy_demand_mw.toFixed(0) + " MW (" + balSign + e13.grid_balance_mw.toFixed(0) + ")</td><td>" + Math.round(e13.clean_share * 100) + "% / " + e13.emissions_mt.toFixed(1) + " Mt / " + Math.round(e13.blackout_risk * 100) + "%</td><td>" + e13.completed_megaprojects + "</td><td>" + esc((e13.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>";
+      }).join("");
       const anomTxt = this._fmtAnomaly(rep.climate_anomaly, rep.lang);
       content = [
         "<!doctype html>",
         '<html lang="' + esc(rep.lang) + '">',
-        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v12.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
+        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v13.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
         "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2,h3{margin:18px 0 10px;}h1{margin-top:0;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;margin-bottom:18px;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
-        "<h1>Inselkronik Studio v12.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
+        "<h1>Inselkronik Studio v13.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
         '<div class="meta">' + esc(this._t("p10ReportMeta", { year: rep.year, tick: rep.tick, epoch: rep.epoch })) + "</div>",
         '<div class="kpis">',
         '<div class="kpi"><span>' + esc(this._t("p10ClimateAnomaly")) + "</span><b>" + anomTxt + "</b></div>",
@@ -464,10 +512,21 @@ export class Phase10CultureEditor {
         "</div>",
         "<h3>" + esc(this._t("p10ReportDemoNations")) + "</h3>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColUrban")) + "</th><th>" + esc(this._t("p10ReportColClasses")) + "</th><th>" + esc(this._t("p10ReportColMigUnrest")) + "</th><th>" + esc(this._t("p10ReportColSocialPol")) + "</th></tr></thead><tbody>" + demoRows + "</tbody></table>",
+        "<h2>" + esc(this._t("p10ReportEnergyTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p13KpiGlobalSupply")) + "</span><b>" + Math.round(eg.total_supply_mw || 0) + " MW</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p13KpiDemand")) + "</span><b>" + Math.round(eg.total_demand_mw || 0) + " MW</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p13KpiGlobalClean")) + "</span><b>" + Math.round((eg.clean_share || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p13KpiEmissions")) + "</span><b>" + (eg.total_emissions_mt || 0).toFixed(1) + " Mt</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p13KpiBlackoutProvs")) + "</span><b>" + (eg.blackout_provinces || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p13KpiMegaprojects")) + "</span><b>" + (eg.completed_megaprojects || 0) + "</b></div>",
+        "</div>",
+        "<h3>" + esc(this._t("p10ReportEnergyNations")) + "</h3>",
+        "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColEnergy")) + "</th><th>" + esc(this._t("p10ReportColCleanCo2")) + "</th><th>" + esc(this._t("p10ReportColMegaprojects")) + "</th><th>" + esc(this._t("p10ReportColEnergyPol")) + "</th></tr></thead><tbody>" + energyRows + "</tbody></table>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v12.0.html";
+      filename = "inselkronik-epoch-report-v13.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);

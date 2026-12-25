@@ -602,7 +602,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v12.0 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v13.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,

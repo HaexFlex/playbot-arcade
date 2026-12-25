@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 12 (v12.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 13 (v13.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -24,6 +24,11 @@
 // Unruhe-Pulse, migrationIntensity = weiche, langsam wandernde Stereo-Wind-/Streicher-Textur) und
 // 3 Ereignis-Signale (metropolis_born, labor_strike, migration_wave). Ohne Phase-12-Aufrufe haben alle
 // Phase-12-Zweige Gain 0, das Modul klingt wie Phase 11.
+// Phase 13 ergaenzt die Energie- und Netz-Klangschicht (setEnergyMood: gridLoad = sehr dezentes, warmes
+// 50-Hz-Transformator-/Turbinen-Surren, cleanShare = luftige, klare Wind-/Wasser-Obertoene, blackoutRisk =
+// gedaempftes, nervoeses Relais-Knistern erst bei kritischem Risiko > 0.35) und 3 Ereignis-Signale
+// (megaproject_complete, grid_blackout, clean_transition). Ohne Phase-13-Aufrufe haben alle Phase-13-Zweige
+// Gain 0, das Modul klingt wie Phase 12.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -35,7 +40,10 @@ const SFX_TYPES_P9 = ["institution_reform", "pact_signed", "frontline_breakthrou
 const SFX_TYPES_P10 = ["golden_age", "climate_event", "cultural_renaissance"];
 const SFX_TYPES_P11 = ["tech_breakthrough", "financial_crisis", "port_opened"];
 const SFX_TYPES_P12 = ["metropolis_born", "labor_strike", "migration_wave"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12);
+const SFX_TYPES_P13 = ["megaproject_complete", "grid_blackout", "clean_transition"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13);
+const ENERGY_KEYS = ["gridLoad", "cleanShare", "blackoutRisk"];
+const BLACKOUT_THRESHOLD = 0.35;
 const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
 const FIN_KEYS = ["maritimeActivity", "bankStress", "techProgress"];
 const CULT_KEYS = ["literacy", "ecologyHealth", "goldenAgeIntensity"];
@@ -139,7 +147,32 @@ export class StudioAudio {
     // Phase 12
     this._demo = { urbanization: 0, socialTension: 0, migrationIntensity: 0 };
     this._demoEngaged = false; // false = nie gesetzt -> alle Phase-12-Zweige Gain 0 (Phase-11-Klang)
+    // Phase 13
+    this._energy = { gridLoad: 0, cleanShare: 0, blackoutRisk: 0 };
+    this._energyEngaged = false; // false = nie gesetzt -> alle Phase-13-Zweige Gain 0 (Phase-12-Klang)
   }
+
+  // ---------- Phase 13: Energie- und Netz-Klangschicht ----------
+  // setEnergyMood({ gridLoad, cleanShare, blackoutRisk }): alle optional, 0..1 geklemmt;
+  // fehlend, null, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setEnergyMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._energy };
+      let any = false;
+      for (const k of ENERGY_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._energy = next;
+        this._energyEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getEnergyMood();
+  }
+
+  getEnergyMood() { return { ...this._energy, engaged: this._energyEngaged }; }
 
   // ---------- Phase 12: Urbane und demografische Klangschicht ----------
   // setDemographicMood({ urbanization, socialTension, migrationIntensity }): alle optional, 0..1 geklemmt;
@@ -336,6 +369,7 @@ export class StudioAudio {
       culturalMood: this.getCulturalMood(),
       financeMaritimeMood: this.getFinanceMaritimeMood(),
       demographicMood: this.getDemographicMood(),
+      energyMood: this.getEnergyMood(),
     };
   }
 
@@ -383,6 +417,9 @@ export class StudioAudio {
   // playEvent(kind, intensity?): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx;
   // intensity 0..1 optional (Standard 1), skaliert sanft mit 0.4 + 0.6 * intensity
   playEvent(kind, intensity) { return this.playSfx(kind, intensity); }
+
+  // playEventSfx(kind, intensity?): Alias fuer playEvent (Phase 13), gleiche Rate-Limits und Stumm-Regeln
+  playEventSfx(kind, intensity) { return this.playEvent(kind, intensity); }
 
   _applySoon() {
     if (!this.ctx || !this._nodes) return;
@@ -984,6 +1021,62 @@ export class StudioAudio {
     try { migDSwell.start(0); } catch (e) {} sources.push(migDSwell);
     if (migPan) lfo(0.035, 0.8, migPan.pan);
 
+    // ---- Phase 13 ----
+    // Alle Phase-13-Zweige starten mit Gain 0 und bleiben 0, solange setEnergyMood nie aufgerufen wurde.
+    const energyBus = mk(ctx.createGain()); energyBus.gain.value = 1; energyBus.connect(ambBus);
+    const enBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(energyBus); return g; };
+    // Netzlast (gridLoad): sehr dezentes, warmes 50-Hz-Transformator-/Turbinen-Surren (50 Hz Grundton plus
+    // leise 100-Hz- und 150-Hz-Harmonische, tiefpassgefiltert), sehr langsam atmend (~0,04 Hz), subtil
+    const gridG = enBranch();
+    const gridF = mk(ctx.createBiquadFilter()); gridF.type = "lowpass"; gridF.frequency.value = 240; gridF.Q.value = 0.7;
+    gridF.connect(gridG);
+    nOsc(gridF, 50.0, "sine", 0.7, 0);
+    nOsc(gridF, 100.0, "triangle", 0.22, 0);
+    nOsc(gridF, 150.0, "sine", 0.10, 0);
+    const gridBreath = ctx.createOscillator(); gridBreath.type = "sine"; gridBreath.frequency.value = 0.04;
+    const gridBreathG = mk(ctx.createGain()); gridBreathG.gain.value = 0;
+    gridBreath.connect(gridBreathG); gridBreathG.connect(gridG.gain);
+    try { gridBreath.start(0); } catch (e) {} sources.push(gridBreath);
+    // Sauberer Anteil (cleanShare): luftige, klare Wind-/Wasser-Obertoene (Bandpass-Rauschen ~2,6 kHz, langsam
+    // wandernd, leiser hoher Luft-Hauch) mit klaren harmonischen Toenen A5/E6/A6, sanft schimmernd (~0,11 Hz)
+    const cleanG = enBranch();
+    const cleanF = nNoise(cleanG, "bandpass", 2600, 0.7, 1.0);
+    nNoise(cleanG, "highpass", 5200, 0.7, 0.10);
+    lfo(0.035, 600, cleanF.frequency);
+    const cleanT = mk(ctx.createBiquadFilter()); cleanT.type = "lowpass"; cleanT.frequency.value = 6000; cleanT.Q.value = 0.5;
+    cleanT.connect(cleanG);
+    nOsc(cleanT, 880.0, "sine", 0.30, 0);
+    nOsc(cleanT, 1318.51, "sine", 0.18, 3);
+    nOsc(cleanT, 1760.0, "sine", 0.10, -2);
+    const cleanShim = ctx.createOscillator(); cleanShim.type = "sine"; cleanShim.frequency.value = 0.11;
+    const cleanShimG = mk(ctx.createGain()); cleanShimG.gain.value = 0;
+    cleanShim.connect(cleanShimG); cleanShimG.connect(cleanG.gain);
+    try { cleanShim.start(0); } catch (e) {} sources.push(cleanShim);
+    // Blackout-Risiko (blackoutRisk, erst > 0.35): gedaempftes, nervoeses Relais-Knistern (Bandpass-Rauschen
+    // ~1,9 kHz, unregelmaessig moduliert durch zwei nicht harmonische LFOs ~6,3 Hz und ~9,7 Hz) und leichter
+    // Spannungsabfall (50-Hz-Surren mit langsamer Absack-Modulation ~0,45 Hz, Tiefpass 200 Hz)
+    const blackG = enBranch();
+    const crackF = nNoise(blackG, "bandpass", 1900, 1.4, 1.0);
+    const crackMod = mk(ctx.createGain()); crackMod.gain.value = 1;
+    crackF.disconnect(); crackF.connect(crackMod); crackMod.connect(blackG);
+    const crackLfo1 = ctx.createOscillator(); crackLfo1.type = "square"; crackLfo1.frequency.value = 6.3;
+    const crackLfo1G = mk(ctx.createGain()); crackLfo1G.gain.value = 0;
+    crackLfo1.connect(crackLfo1G); crackLfo1G.connect(crackMod.gain);
+    try { crackLfo1.start(0); } catch (e) {} sources.push(crackLfo1);
+    const crackLfo2 = ctx.createOscillator(); crackLfo2.type = "triangle"; crackLfo2.frequency.value = 9.7;
+    const crackLfo2G = mk(ctx.createGain()); crackLfo2G.gain.value = 0;
+    crackLfo2.connect(crackLfo2G); crackLfo2G.connect(crackMod.gain);
+    try { crackLfo2.start(0); } catch (e) {} sources.push(crackLfo2);
+    const sagG = enBranch();
+    const sagF = mk(ctx.createBiquadFilter()); sagF.type = "lowpass"; sagF.frequency.value = 200; sagF.Q.value = 0.7;
+    sagF.connect(sagG);
+    nOsc(sagF, 50.0, "triangle", 0.6, 0);
+    nOsc(sagF, 100.0, "sine", 0.15, 0);
+    const sagLfo = ctx.createOscillator(); sagLfo.type = "sine"; sagLfo.frequency.value = 0.45;
+    const sagLfoG = mk(ctx.createGain()); sagLfoG.gain.value = 0;
+    sagLfo.connect(sagLfoG); sagLfoG.connect(sagG.gain);
+    try { sagLfo.start(0); } catch (e) {} sources.push(sagLfo);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
@@ -991,7 +1084,8 @@ export class StudioAudio {
       farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG,
       cultBus, litG, litShimG, ecoHiG, ecoSwellG, ecoLoG, goldG, goldBreathG,
       finBus, marG, marSwellG, bankG, bankPulseG, techG, techShimG,
-      demoBus, urbG, urbBreathG, socG, socPulseG, socPulse2G, migDG, migDSwellG, migPan };
+      demoBus, urbG, urbBreathG, socG, socPulseG, socPulse2G, migDG, migDSwellG, migPan,
+      energyBus, gridG, gridF, gridBreathG, cleanG, cleanShimG, blackG, crackMod, crackLfo1G, crackLfo2G, sagG, sagLfoG };
     this._applyAmbience(true);
   }
 
@@ -1089,6 +1183,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { d[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._demo = d; this._demoEngaged = true; }
+    }
+    // Phase 13 (optional): gridLoad / cleanShare / blackoutRisk
+    {
+      const e = { ...this._energy };
+      let any = false;
+      for (const k of ENERGY_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { e[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._energy = e; this._energyEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -1257,6 +1361,28 @@ export class StudioAudio {
     const migDLvl = onD ? 0.045 * Math.pow(dm.migrationIntensity, 0.9) : 0;
     set(n.migDG.gain, migDLvl, tc12);
     set(n.migDSwellG.gain, migDLvl * 0.3, tc12);
+
+    // ---- Phase 13 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc13 = initial ? 0.01 : 1.2;
+    const en = this._energy, onE = this._energyEngaged;
+    const cs = en.cleanShare;
+    // cleanShare mildert das Transformator-Surren sanft ab (bis -30 %) und hellt es leicht auf
+    const gridLvl = onE ? 0.05 * Math.pow(en.gridLoad, 0.9) * (1 - 0.3 * cs) : 0;
+    set(n.gridG.gain, gridLvl, tc13);
+    set(n.gridBreathG.gain, gridLvl * 0.2, tc13);
+    set(n.gridF.frequency, 240 + 160 * cs, tc13);
+    const cleanLvl = onE ? 0.035 * Math.pow(cs, 0.9) : 0;
+    set(n.cleanG.gain, cleanLvl, tc13);
+    set(n.cleanShimG.gain, cleanLvl * 0.3, tc13);
+    const br = en.blackoutRisk;
+    const brAmt = onE && br > BLACKOUT_THRESHOLD ? (br - BLACKOUT_THRESHOLD) / (1 - BLACKOUT_THRESHOLD) : 0;
+    const crackLvl = 0.04 * Math.pow(brAmt, 0.85);
+    set(n.blackG.gain, crackLvl * 0.5, tc13);
+    set(n.crackLfo1G.gain, brAmt > 0 ? 0.35 : 0, tc13);
+    set(n.crackLfo2G.gain, brAmt > 0 ? 0.15 : 0, tc13);
+    const sagLvl = 0.035 * Math.pow(brAmt, 0.9);
+    set(n.sagG.gain, sagLvl, tc13);
+    set(n.sagLfoG.gain, sagLvl * 0.6, tc13);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1768,6 +1894,51 @@ export class StudioAudio {
     this._finish(v, done);
   }
 
+  // ---- Phase 13 Ereignis-Signale ----
+  _sfx_megaproject_complete(t, done) {
+    // erhabener, monumentaler Messing-Akkord-Aufschwung: C2-Fundament, C3/G3/C4/E4/G4 (Saegezahn, warm
+    // gefiltert), langsam anschwellend, danach heller Glocken-Glanz C6, sauberer Ausklang; Gesamtdauer <= 2,0 s
+    this._finish([
+      this._tone(t, { f: 65.41, dur: 1.6, peak: 0.07, attack: 0.25, type: "sine" }),
+      this._tone(t, { f: 130.81, dur: 1.55, peak: 0.055, attack: 0.28, type: "sawtooth", lp: 900 }),
+      this._tone(t + 0.04, { f: 196.0, dur: 1.5, peak: 0.045, attack: 0.3, type: "sawtooth", lp: 1100 }),
+      this._tone(t + 0.08, { f: 261.63, dur: 1.45, peak: 0.045, attack: 0.3, type: "sawtooth", lp: 1400 }),
+      this._tone(t + 0.12, { f: 329.63, dur: 1.4, peak: 0.035, attack: 0.32, type: "triangle", lp: 1800 }),
+      this._tone(t + 0.16, { f: 392.0, dur: 1.35, peak: 0.03, attack: 0.32, type: "triangle", lp: 2000 }),
+      this._tone(t + 0.55, { f: 1046.5, dur: 1.1, peak: 0.03, attack: 0.004, type: "sine" }),
+      this._tone(t + 0.55, { f: 1046.5 * 2.76, dur: 0.5, peak: 0.008, attack: 0.003, type: "sine" }),
+    ], done);
+  }
+  _sfx_grid_blackout(t, done) {
+    // dramatischer, gedaempfter Stromabfall: Brummen faellt von 100 Hz auf 35 Hz ab (Tiefpass), dazu zwei
+    // trockene Relais-Klacken (kurzer Bandpass-Schlag plus tiefer Klack) und ein leiser Rest-Hauch;
+    // Gesamtdauer <= 1,8 s
+    const relay = (tt, k) => [
+      this._noiseHit(tt, { f: 1800, q: 1.6, dur: 0.05, peak: 0.06 * k, attack: 0.001, type: "bandpass" }),
+      this._tone(tt, { f: 180.0, f2: 90.0, dur: 0.06, peak: 0.05 * k, attack: 0.001, type: "triangle", lp: 700 }),
+    ];
+    this._finish([
+      this._tone(t, { f: 100.0, f2: 35.0, dur: 1.35, peak: 0.11, attack: 0.02, glide: 1.3, type: "triangle", lp: 380 }),
+      this._tone(t, { f: 200.0, f2: 70.0, dur: 1.2, peak: 0.035, attack: 0.02, glide: 1.2, type: "sine", lp: 500 }),
+      ...relay(t + 0.05, 1),
+      ...relay(t + 0.42, 0.8),
+      this._noiseHit(t + 0.5, { f: 300, q: 0.8, dur: 0.9, peak: 0.02, attack: 0.2, type: "lowpass" }),
+    ], done);
+  }
+  _sfx_clean_transition(t, done) {
+    // heller, harmonischer Aufwaerts-Klang: Glocken-/Windspiel-Akkord D5 - Fis5 - A5 - D6 - Fis6, nacheinander
+    // angeschlagen, mit leisen Glocken-Teiltoenen und luftigem Wind-Hauch; Gesamtdauer <= 1,8 s
+    const notes = [587.33, 739.99, 880.0, 1174.66, 1479.98];
+    const v = [];
+    notes.forEach((f, i) => {
+      const tt = t + i * 0.11, last = i === notes.length - 1;
+      v.push(this._tone(tt, { f, dur: last ? 1.1 : 0.8, peak: 0.05, attack: 0.003, type: "sine" }));
+      v.push(this._tone(tt, { f: f * 2.76, dur: 0.3, peak: 0.010, attack: 0.002, type: "sine" }));
+    });
+    v.push(this._noiseHit(t, { f: 3800, q: 0.6, dur: 1.3, peak: 0.018, attack: 0.35, type: "bandpass" }));
+    this._finish(v, done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1785,8 +1956,9 @@ StudioAudio.SFX_TYPES_P9 = SFX_TYPES_P9.slice();
 StudioAudio.SFX_TYPES_P10 = SFX_TYPES_P10.slice();
 StudioAudio.SFX_TYPES_P11 = SFX_TYPES_P11.slice();
 StudioAudio.SFX_TYPES_P12 = SFX_TYPES_P12.slice();
+StudioAudio.SFX_TYPES_P13 = SFX_TYPES_P13.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

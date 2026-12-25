@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v12.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v13.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -79,6 +79,8 @@ async function boot() {
   viewport.bindPhase11Sim(sim);
   // Chunk 115: Kartenwerk Phase 12 — 3D-Staedte, Migrationsstroeme & Demografie-Overlays (defensiv, falls Engine noch v11)
   if (typeof viewport.bindPhase12Sim === "function") viewport.bindPhase12Sim(sim);
+  // Chunk 119: Kartenwerk Phase 13 — Kraftwerke, Verbundnetz, Megaprojekte & Overlays 26-28
+  if (typeof viewport.bindPhase13Sim === "function") viewport.bindPhase13Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -261,6 +263,26 @@ async function boot() {
       getAudioMood: () => (typeof audio.getDemographicMood === "function" ? audio.getDemographicMood() : null),
       getEvents: () => [...(ui.phase12AudioEvents || [])],
       openPanel: () => { ui.selectInspectorTab("society"); ui.renderSocietyTab(); return Boolean(document.getElementById("p12Cockpit")); },
+    },
+    // Chunk 119: Phase-13-Testhooks (Energie, Kraftwerke, Verbundnetz, Megaprojekte, 4x4 Energiepolitik, Overlays 26-28, Layer energy, Audio)
+    phase13: {
+      hasPhase13: () => sim.hasPhase13(),
+      getPhase13: () => sim.getPhase13(),
+      getNationEnergy: (nid) => sim.getNationEnergy(nid),
+      getProvinceEnergy: (pid) => sim.getProvinceEnergy(pid),
+      buildPowerPlant: (pid, kind) => ui.phase13Energy.buildPowerPlant(pid, kind),
+      startMegaproject: (nid, pid, kind) => { ui.phase13Energy.nationId = Number(nid) || 0; return ui.phase13Energy.startMegaproject(pid, kind); },
+      setEnergyPolicy: (nid, slot, mode) => { ui.phase13Energy.nationId = Number(nid) || 0; return ui.phase13Energy.applyEnergyPolicy(slot, mode); },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setEnergyVisible: (v) => viewport.setEnergyVisible(v),
+      isEnergyVisible: () => viewport.isEnergyVisible(),
+      getEnergyGridState: () => viewport.getEnergyGridState(),
+      getOverlayData: () => viewport.getPhase13OverlayData(),
+      getStats: () => viewport.getPhase13Stats(),
+      hasGraphics: () => viewport.hasPhase13Graphics(),
+      getAudioMood: () => (typeof audio.getEnergyMood === "function" ? audio.getEnergyMood() : null),
+      getEvents: () => [...(ui.phase13AudioEvents || [])],
+      openPanel: () => { ui.selectInspectorTab("energy"); ui.renderEnergyTab(); return Boolean(document.getElementById("pane-energy")); },
     },
   };
 }
