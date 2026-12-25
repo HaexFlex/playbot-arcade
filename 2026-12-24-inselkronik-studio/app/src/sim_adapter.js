@@ -1832,4 +1832,171 @@ export class SimAdapter {
     return this.getPhase11().ports.find((x) => x.prov_id === pid) || null;
   }
 
+
+  // ================================================================
+  // Chunk 115 (Phase 12 — v12.0): Demografie, 5 soziale Klassen, Urbanisierung & Migration
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-12-Exporte bereitstellt. */
+  hasPhase12() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_set_social_policy") &&
+      this._hasPhase2Export("sim_fund_urban_project");
+  }
+
+  /**
+   * Sozialpolitik einer Nation aendern (Phase-12-ABI sim_set_social_policy).
+   * policySlot: 0 = Arbeitsrecht, 1 = Sozialwesen, 2 = Migrationspolitik, 3 = Staedtebau. mode: 0..3.
+   * Kosten 150 Staatskasse, 8 Takte Cooldown.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase12 }
+   */
+  setSocialPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase12: this.getPhase12() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_social_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_social_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "social_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Stadtprojekt in einer Provinz finanzieren (Phase-12-ABI sim_fund_urban_project).
+   * projectKind: 0 = Wohnviertel (180), 1 = Kanalisation & Spital (220), 2 = Gewerbeschule & Universitaet (260).
+   * Provinz-Cooldown 10 Takte.
+   * Rueckgabe: { ok, code, provId, projectKind, phase12 }
+   */
+  fundUrbanProject(provId, projectKind) {
+    const pid = Number(provId);
+    const kind = Number(projectKind);
+    const result = (code) => ({ ok: code === 0, code, provId: pid, projectKind: kind, phase12: this.getPhase12() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_fund_urban_project")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 2) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_fund_urban_project(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "urban_project", provId: pid, projectKind: kind });
+    }
+    return result(rc);
+  }
+
+  /** Liefert den Phase-12-Block aus metrics.phase12 (global, Nationen mit 5 Klassen, Provinzen, Migrationsstroeme). */
+  getPhase12() {
+    const p12 = this.metrics?.phase12;
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const emptyGlobal = { avg_urbanization: 0, total_metropolises: 0, total_migration_volume: 0, avg_social_tension: 0, avg_life_expectancy: 0, active_strikes: 0 };
+    if (!p12 || typeof p12 !== "object") {
+      return { phase12: this.hasPhase12(), has_phase12: false, global: emptyGlobal, nations: [], provinces: [], migration_flows: [] };
+    }
+    const g = p12.global && typeof p12.global === "object" ? p12.global : {};
+    const classKeys = ["peasants", "artisans", "workers", "merchants", "elites"];
+    const normClass = (c) => {
+      const o = c && typeof c === "object" ? c : {};
+      return { share: num(o.share), satisfaction: num(o.satisfaction), income: num(o.income), clout: num(o.clout) };
+    };
+    return {
+      phase12: this.hasPhase12(),
+      has_phase12: p12.has_phase12 !== false,
+      global: {
+        avg_urbanization: num(g.avg_urbanization),
+        total_metropolises: num(g.total_metropolises),
+        total_migration_volume: num(g.total_migration_volume),
+        avg_social_tension: num(g.avg_social_tension),
+        avg_life_expectancy: num(g.avg_life_expectancy),
+        active_strikes: num(g.active_strikes),
+      },
+      nations: Array.isArray(p12.nations) ? p12.nations.map((n) => {
+        const classes = {};
+        for (const k of classKeys) classes[k] = normClass(n?.classes?.[k]);
+        const pol = Array.isArray(n?.social_policies) ? n.social_policies.map((x) => num(x)) : [1, 1, 1, 1];
+        while (pol.length < 4) pol.push(1);
+        return {
+          nation_id: num(n?.nation_id),
+          urban_share: num(n?.urban_share),
+          avg_life_expectancy: num(n?.avg_life_expectancy),
+          net_migration: num(n?.net_migration),
+          diaspora_share: num(n?.diaspora_share),
+          social_tension: num(n?.social_tension),
+          active_strikes: num(n?.active_strikes),
+          metropolis_count: num(n?.metropolis_count),
+          social_policies: pol.slice(0, 4),
+          policy_cooldown: num(n?.policy_cooldown),
+          classes,
+        };
+      }) : [],
+      provinces: Array.isArray(p12.provinces) ? p12.provinces.map((p, i) => ({
+        prov_id: Number.isInteger(Number(p?.prov_id)) ? Number(p.prov_id) : i,
+        nation_id: num(p?.nation_id),
+        urbanization_rate: num(p?.urbanization_rate),
+        city_tier: num(p?.city_tier),
+        housing_stress: num(p?.housing_stress),
+        life_expectancy: num(p?.life_expectancy),
+        birth_rate: num(p?.birth_rate),
+        death_rate: num(p?.death_rate),
+        net_migration: num(p?.net_migration),
+        social_tension: num(p?.social_tension),
+        strike_active: Boolean(p?.strike_active),
+        project_cooldown: num(p?.project_cooldown),
+      })) : [],
+      migration_flows: Array.isArray(p12.migration_flows) ? p12.migration_flows.map((f) => ({
+        from_prov: num(f?.from_prov),
+        to_prov: num(f?.to_prov),
+        volume: num(f?.volume),
+        kind: ["economic", "refugee", "urban_pull"].includes(f?.kind) ? f.kind : "economic",
+        cross_border: Boolean(f?.cross_border),
+      })) : [],
+    };
+  }
+
+  /** Demografie einer Nation aus metrics.phase12.nations. */
+  getNationDemographics(nationId) {
+    const nid = Number(nationId);
+    if (!Number.isInteger(nid) || nid < 0) return null;
+    return this.getPhase12().nations.find((x) => x.nation_id === nid) || null;
+  }
+
+  /**
+   * Demografie einer Provinz: metrics.phase12.provinces plus additive province_detail-Felder
+   * (urban_city_tier 0..4, urbanization_rate, housing_stress, life_expectancy, birth_rate, death_rate,
+   * social_tension, strike_active, project_cooldown). Liefert null bei ungueltiger ID.
+   */
+  getProvinceDemographics(provId) {
+    const pid = Number(provId);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || pid >= provCount) return null;
+    const base = this.getPhase12().provinces.find((x) => x.prov_id === pid) || null;
+    const det = typeof this.getProvinceDetail === "function" ? this.getProvinceDetail(pid) : null;
+    if (!base && !det) return null;
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const pick = (k, d) => (det && det[k] !== undefined && det[k] !== null ? det[k] : d);
+    const out = {
+      prov_id: pid,
+      nation_id: base ? base.nation_id : num(det?.owner),
+      urbanization_rate: num(pick("urbanization_rate", base?.urbanization_rate)),
+      urban_city_tier: num(pick("urban_city_tier", base?.city_tier)),
+      city_tier: num(pick("urban_city_tier", base?.city_tier)),
+      legacy_city_tier: num(det?.city_tier),
+      housing_stress: num(pick("housing_stress", base?.housing_stress)),
+      life_expectancy: num(pick("life_expectancy", base?.life_expectancy)),
+      birth_rate: num(pick("birth_rate", base?.birth_rate)),
+      death_rate: num(pick("death_rate", base?.death_rate)),
+      net_migration: num(base?.net_migration),
+      social_tension: num(pick("social_tension", base?.social_tension)),
+      strike_active: Boolean(pick("strike_active", base?.strike_active)),
+      project_cooldown: num(pick("project_cooldown", base?.project_cooldown)),
+    };
+    return out;
+  }
+
 }

@@ -72,6 +72,8 @@ export const WORKSTATION_PRESETS = {
   culture: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "culture", minimapCollapsed: null, kpiVisible: true, overlay: "cultural_influence", cultureCockpit: true },
   // Chunk 113 (UI-v7): Finanzen-&-Tech-Workstation — Inspektor-Tab «Finanzen» mit Phase-11-Cockpit (Zentralbank 4x4, Seehandel/Haefen/Blockaden, 12-Knoten-Technologiebaum), Overlay Finanzen, Layer maritime aktiv
   finance: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "finance", minimapCollapsed: null, kpiVisible: true, overlay: "finance", maritimeLayer: true, financeCockpit: true },
+  // Chunk 115 (Phase 12): Gesellschaft-&-Staedte-Workstation — Inspektor-Tab «Gesellschaft» mit Phase-12-Cockpit (Demografie, 5 Klassen, 4x4 Sozialpolitik, Stadtprojekte, Migration), Overlay Urbanisierung, Layer demographics aktiv
+  society: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "society", minimapCollapsed: null, kpiVisible: true, overlay: "urbanization", demographicsLayer: true, societyCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -432,7 +434,7 @@ export class UiV2Lab {
       layoutPreset: "custom",
     };
     // Chunk 106: Auf schmalen Bildschirmen (< 760 px) wuerde das linke Panel das Geopolitik-Cockpit aus dem Sichtbereich schieben
-    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
+    if ((p.geopoliticsCockpit || p.cultureCockpit || p.financeCockpit || p.societyCockpit) && typeof window !== "undefined" && window.innerWidth <= 760) ui.layout.leftCollapsed = true;
     ui._saveLayout?.();
     ui.applyLayout?.();
     if (p.inspectorTab) ui.selectInspectorTab?.(p.inspectorTab);
@@ -447,6 +449,7 @@ export class UiV2Lab {
     if (p.geopoliticsCockpit) this._openGeopoliticsCockpit();
     if (p.cultureCockpit) this._openCultureCockpit();
     if (p.financeCockpit) this._openFinanceCockpit();
+    if (p.societyCockpit) this._openSocietyCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -512,6 +515,28 @@ export class UiV2Lab {
     const cockpit = document.getElementById("p11Cockpit");
     const pane = document.getElementById("pane-finance");
     if (pane) pane.dataset.p11Preset = "finance";
+    if (!cockpit) return;
+    const scroller = pane && pane.scrollHeight > pane.clientHeight ? pane : (cockpit.closest(".inspector-body") || pane);
+    if (scroller && typeof scroller.scrollTo === "function") {
+      const top = cockpit.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, top - 4), behavior: "auto" });
+    } else {
+      cockpit.scrollIntoView?.({ block: "start" });
+    }
+  }
+
+  /** Chunk 115: Phase-12-Cockpit «Gesellschaft» im rechten Inspektor sichtbar machen (Tab Gesellschaft aktiv, Layer demographics aktiv, Cockpit an den Anfang scrollen). */
+  _openSocietyCockpit() {
+    const ui = this.ui;
+    ui.phase12Demographics?.mountTab?.();
+    if (ui.activeInspectorTab !== "society") ui.selectInspectorTab?.("society");
+    if (ui.viewport && typeof ui.viewport.setDemographicsVisible === "function") ui.viewport.setDemographicsVisible(true);
+    const gfxChk = document.getElementById("gfxDemographicsChk");
+    if (gfxChk) gfxChk.checked = true;
+    ui.renderSocietyTab?.();
+    const cockpit = document.getElementById("p12Cockpit");
+    const pane = document.getElementById("pane-society");
+    if (pane) pane.dataset.p12Preset = "society";
     if (!cockpit) return;
     const scroller = pane && pane.scrollHeight > pane.clientHeight ? pane : (cockpit.closest(".inspector-body") || pane);
     if (scroller && typeof scroller.scrollTo === "function") {
@@ -671,7 +696,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "11.0",
+      version: "12.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -698,7 +723,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v11.0.json";
+    a.download = "inselkronik-workspace-v12.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

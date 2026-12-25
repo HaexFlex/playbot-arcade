@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -78,7 +78,22 @@ export const OVERLAYS = [
   "finance",
   "maritime_trade",
   "tech_level",
+  "urbanization",
+  "social_unrest",
+  "migration",
 ];
+
+// Phase 12: Aliase. "unrest" bleibt das bestehende Overlay (Index 7) und wird daher NICHT umgeleitet.
+export const OVERLAY_ALIASES_P12 = {
+  urban: "urbanization",
+  urbanisation: "urbanization",
+  urbanization_rate: "urbanization",
+  urbanizationRate: "urbanization",
+  socialUnrest: "social_unrest",
+  social_tension: "social_unrest",
+  net_migration: "migration",
+  netMigration: "migration",
+};
 
 // Phase 11: Aliase. "tech" war in den Indizes 0..19 nicht belegt und zeigt daher auf tech_level.
 export const OVERLAY_ALIASES_P11 = {
@@ -677,6 +692,8 @@ export class MapEngine {
       strat: program(gl, STRAT_VS, STRAT_FS, "strat"),
       p9: program(gl, P9_VS, P9_FS, "p9"),
       p11: program(gl, P11_VS, P11_FS, "p11"),
+      p12city: program(gl, P12_CITY_VS, P12_CITY_FS, "p12city"),
+      p12arc: program(gl, P12_ARC_VS, P12_ARC_FS, "p12arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1488,6 +1505,30 @@ export class MapEngine {
       else this.setMaritimeRoutes(mr11 !== undefined ? mr11 : this.maritimeRoutes11, mp11 !== undefined ? mp11 : this.maritimePorts11);
     }
     if (f8.maritimeVisible !== undefined) this.setLayerVisibility("maritime", f8.maritimeVisible);
+    // Phase 12
+    this._p12State();
+    const p12 = f8.phase12 && typeof f8.phase12 === "object" ? f8.phase12 : {};
+    const dc12 = f8.demographicCities ?? f8.demographic_cities ?? p12.cities ?? p12.demographicCities ?? p12.demographic_cities;
+    // frame.migrationFlows bleibt Phase 5; Phase-12-Stroeme nur ueber demographicMigrationFlows oder phase12.*
+    const df12 = f8.demographicMigrationFlows ?? f8.demographic_migration_flows ?? p12.migrationFlows ?? p12.migration_flows ?? p12.demographicMigrationFlows;
+    if (dc12 !== undefined || df12 !== undefined) {
+      if (dc12 !== undefined && dc12 !== null && !Array.isArray(dc12) && typeof dc12 === "object") this.setDemographicState(dc12, df12);
+      else this.setDemographicState(dc12 !== undefined ? dc12 : this.demographicCities12, df12);
+    }
+    const dov12 = f8.demographicOverlayData ?? f8.demographic_overlay_data ?? p12.overlayData ?? p12.overlay_data;
+    if (dov12 !== undefined) this.setDemographicOverlayData(dov12);
+    let ov12 = false;
+    const src12 = [f8, p12, f8.provinces || {}];
+    const pick12 = (...keys) => { for (const s of src12) for (const k of keys) if (s && s[k] !== undefined && (s[k] === null || isNumList(s[k]))) return s[k]; return undefined; };
+    const ur12 = pick12("urbanization", "urbanization_rate", "urbanizationRate");
+    if (ur12 !== undefined) { this.setDemographicOverlayData({ urbanization: ur12 }); ov12 = true; }
+    const su12 = pick12("socialUnrest", "social_unrest");
+    if (su12 !== undefined) { this.setDemographicOverlayData({ socialUnrest: su12 }); ov12 = true; }
+    const nm12 = pick12("netMigration", "net_migration");
+    if (nm12 !== undefined) { this.setDemographicOverlayData({ migration: nm12 }); ov12 = true; }
+    if (ov12) this._p12TexDirty = true;
+    const dv12 = f8.demographicsVisible ?? f8.demographics_visible ?? p12.visible ?? p12.demographicsVisible;
+    if (dv12 !== undefined) this.setLayerVisibility("demographics", dv12);
     return this;
   }
 
@@ -1893,6 +1934,7 @@ export class MapEngine {
   setOverlay(layerId) {
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -2170,6 +2212,7 @@ export class MapEngine {
     bindTex(4, this.tex.provData, pr.u.uProvData);
     this._p10BindTerrain(pr); // Phase 10
     this._p11BindTerrain(pr); // Phase 11
+    this._p12BindTerrain(pr); // Phase 12
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2374,6 +2417,7 @@ export class MapEngine {
     }
 
     { const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst; } // Phase 11: Seehandelsrouten & Haefen
+    { this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst; } // Phase 12: Demografie
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4315,6 +4359,7 @@ export class MapEngine {
     else if (kl === "tradeflows" || kl === "trade_flows") this.setShowTradeFlows(on);
     else if (kl === "ecologyfx" || kl === "ecology_fx") { this._p10State(); this.ecologyFXVisible = on; }
     else if (kl === "maritime" || kl === "maritimeroutes" || kl === "maritime_routes" || kl === "ports") { this._p11State(); this.maritimeVisible = on; }
+    else if (kl === "demographics" || kl === "demographic" || kl === "demografie" || kl === "demography") { this._p12State(); this.demographicsVisible = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4334,6 +4379,7 @@ export class MapEngine {
       tradeFlows: !!this.showTradeFlows,
       ecologyFX: (this._p10State(), !!this.ecologyFXVisible),
       maritime: (this._p11State(), !!this.maritimeVisible),
+      demographics: (this._p12State(), !!this.demographicsVisible),
     };
   }
 
@@ -5366,6 +5412,471 @@ export class MapEngine {
     this.texP11 = null;
   }
 
+  // ================================================================ Phase 12 API
+  _p12State() {
+    if (this._p12Ready) return;
+    this._p12Ready = true;
+    this.demographicCities12 = [];
+    this.demographicFlows12 = [];
+    this.demographicsVisible = true;
+    this._p12OverlayData = {};
+    this._p12MigrationSigned = null;
+    this.texP12 = null;
+    this._p12TexDirty = true;
+    this.p12Meshes = {};
+    this.p12Arcs = null;
+    this._p12Built = null;
+    this._p12ArcDraws = 0;
+  }
+
+  _p12Num01(v, def) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  _p12Flag(v) { return v === true || v === 1 || v === "true" || v === "1"; }
+
+  _p12Kind(k) {
+    const s = String(k ?? "economic").toLowerCase().replace(/[\s-]+/g, "_");
+    if (s === "refugee" || s === "refugees" || s === "flucht" || s === "war" || s === "1") return "refugee";
+    if (s === "urban_pull" || s === "urbanpull" || s === "urban" || s === "2") return "urban_pull";
+    return "economic";
+  }
+
+  /**
+   * Phase 12: Demografie-Zustand.
+   * cities: [{ provId|prov_id, cityTier|city_tier 0..4, urbanization|urbanization_rate, housingStress|housing_stress, nationId|nation_id }]
+   * migrationFlows: [{ fromProv|from_prov, toProv|to_prov, volume, kind: economic|refugee|urban_pull, crossBorder|cross_border }]
+   * Auch setDemographicState({ cities, migrationFlows }). [] / null loescht den jeweiligen Teil; migrationFlows === undefined behaelt die bisherigen Stroeme.
+   */
+  setDemographicState(cities, migrationFlows) {
+    this._p12State();
+    if (cities && !Array.isArray(cities) && typeof cities === "object") {
+      const o = cities;
+      migrationFlows = migrationFlows ?? o.migrationFlows ?? o.migration_flows ?? o.flows;
+      cities = o.cities ?? o.demographicCities ?? o.demographic_cities ?? [];
+    }
+    if (cities === undefined) cities = this.demographicCities12;
+    if (cities === null) cities = [];
+    if (migrationFlows === undefined) migrationFlows = this.demographicFlows12;
+    if (migrationFlows === null) migrationFlows = [];
+    const C = [];
+    if (Array.isArray(cities)) {
+      for (const c of cities.slice(0, 600)) {
+        if (!c || typeof c !== "object") continue;
+        const pid = this._p5ValidProv(c.provId ?? c.prov_id ?? c.provinceId ?? c.province_id ?? c.province ?? c.id);
+        if (pid < 0) continue;
+        let tier = Math.round(+(c.cityTier ?? c.city_tier ?? c.tier ?? 0));
+        if (!isFinite(tier)) tier = 0;
+        const nid = c.nationId ?? c.nation_id ?? c.nation;
+        C.push({
+          provId: pid,
+          cityTier: clamp(tier, 0, 4),
+          urbanization: this._p12Num01(c.urbanization ?? c.urbanization_rate ?? c.urbanizationRate, 0.5),
+          housingStress: this._p12Num01(c.housingStress ?? c.housing_stress ?? c.stress, 0),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+          nationColor: this._parseColor(c.nationColor ?? c.nation_color),
+        });
+      }
+    }
+    const F = [];
+    const rawVol = [];
+    if (Array.isArray(migrationFlows)) {
+      for (const f of migrationFlows.slice(0, 400)) {
+        if (!f || typeof f !== "object") continue;
+        const a = this._p5ValidProv(f.fromProv ?? f.from_prov ?? f.from ?? f.a);
+        const b = this._p5ValidProv(f.toProv ?? f.to_prov ?? f.to ?? f.b);
+        if (a < 0 || b < 0 || a === b) continue;
+        let v = +(f.volume ?? f.migrants ?? f.value ?? f.count ?? 0.5);
+        if (!isFinite(v)) v = 0.5;
+        rawVol.push(Math.max(0, v));
+        let cross = f.crossBorder ?? f.cross_border;
+        if (cross === undefined && this.world) cross = this.world.provinces[a].realm !== this.world.provinces[b].realm;
+        F.push({ fromProv: a, toProv: b, volume: Math.max(0, v), kind: this._p12Kind(f.kind ?? f.type ?? f.cause), crossBorder: this._p12Flag(cross) });
+      }
+    }
+    const vmax = Math.max(0, ...rawVol);
+    for (const f of F) {
+      let v = f.volume;
+      if (vmax > 1.001) v = v / (vmax > 100 && v <= 100 ? 100 : vmax);
+      f.volume = clamp(v, 0, 1);
+    }
+    this.demographicCities12 = C;
+    this.demographicFlows12 = F;
+    this._p12Built = null;
+    return this;
+  }
+
+  getDemographicState() {
+    this._p12State();
+    return {
+      cities: this.demographicCities12.map((c) => ({ ...c, nationColor: c.nationColor ? c.nationColor.slice() : null })),
+      migrationFlows: this.demographicFlows12.map((f) => ({ ...f })),
+      visible: !!this.demographicsVisible,
+    };
+  }
+
+  getPhase12Stats() {
+    this._p12State();
+    const vis = this.demographicCities12.filter((c) => c.cityTier >= 1);
+    const kinds = { economic: 0, refugee: 0, urban_pull: 0 };
+    for (const f of this.demographicFlows12) kinds[f.kind]++;
+    return {
+      cityCount: this.demographicCities12.length,
+      visibleCityCount: vis.length,
+      stressedCityCount: vis.filter((c) => c.housingStress > 0.55).length,
+      tierHistogram: [0, 1, 2, 3, 4].map((t) => this.demographicCities12.filter((c) => c.cityTier === t).length),
+      flowCount: this.demographicFlows12.length,
+      flowKinds: kinds,
+      crossBorderFlowCount: this.demographicFlows12.filter((f) => f.crossBorder).length,
+      buildingInstances: this.p12Meshes.box ? this.p12Meshes.box.instances : 0,
+      ringInstances: this.p12Meshes.ring ? this.p12Meshes.ring.instances : 0,
+      demographicsVisible: !!this.demographicsVisible,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 12: Overlay-Daten { urbanization, socialUnrest|social_unrest, migration }. null setzt auf den Demo-Fallback zurueck. */
+  setDemographicOverlayData(data) {
+    this._p12State();
+    if (data === null) { this._p12OverlayData = {}; this._p12MigrationSigned = null; this._p12TexDirty = true; return this; }
+    if (!data || typeof data !== "object") return this;
+    const put = (key, v) => {
+      if (v === undefined) return;
+      if (v === null) delete this._p12OverlayData[key];
+      else if (typeof v.length === "number") this._p12OverlayData[key] = Array.from(v, (x) => +x);
+    };
+    put("urbanization", data.urbanization ?? data.urbanization_rate ?? data.urbanizationRate);
+    put("social_unrest", data.socialUnrest ?? data.social_unrest ?? data.unrest_social);
+    put("migration", data.migration ?? data.netMigration ?? data.net_migration);
+    const sg = data.migrationSigned ?? data.migration_signed;
+    if (sg !== undefined) this._p12MigrationSigned = sg === null ? null : !!sg;
+    this._p12TexDirty = true;
+    return this;
+  }
+
+  getDemographicOverlayData() {
+    this._p12State();
+    if (!this.world) return null;
+    return { urbanization: Array.from(this._p12OverlayValues("urbanization")), socialUnrest: Array.from(this._p12OverlayValues("social_unrest")), migration: Array.from(this._p12OverlayValues("migration")) };
+  }
+
+  _p12OverlayValues(key) {
+    this._p12State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      urbanization: ["urbanization", "urbanization_rate", "urbanizationRate", "urban_share", "urbanShare"],
+      social_unrest: ["social_unrest", "socialUnrest", "class_tension", "classTension", "social_tension", "socialTension"],
+      migration: ["net_migration", "netMigration", "migration_balance", "migrationBalance", "migration_net"],
+    }[key];
+    const ov = this._p12OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    const demoCity = (i) => this.demographicCities12.find((c) => c.provId === i);
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        const dc = demoCity(i);
+        if (key === "urbanization") {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.037 + 0.8) * Math.cos(cz * 0.043 - 0.3) + 0.16 * (hsh(r + 1, 1.9) - 0.5) + 0.14 * (clamp(pr.prosperity ?? 0.5, 0, 1) - 0.5) + 0.07 * (hsh(i + 1, 2.3) - 0.5);
+          if (dc) v = 0.55 * v + 0.45 * (dc.cityTier / 4);
+        } else if (key === "social_unrest") {
+          v = 0.5 + 0.33 * Math.cos(cx * 0.045 - cz * 0.031 + 1.7) + 0.17 * (hsh(r + 1, 6.1) - 0.5) + 0.12 * (clamp(pr.unrest ?? 0.3, 0, 1) - 0.3) + 0.07 * (hsh(i + 1, 9.4) - 0.5);
+          if (dc) v = 0.6 * v + 0.4 * dc.housingStress;
+        } else {
+          v = 0.5 + 0.40 * Math.sin(cx * 0.028 - 1.1) * Math.sin(cz * 0.034 + 0.6) + 0.15 * (hsh(r + 1, 4.4) - 0.5) + 0.08 * (hsh(i + 1, 5.2) - 0.5);
+        }
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      if (key === "migration") {
+        let neg = false, mx = 0, mn = Infinity;
+        for (let i = 0; i < P; i++) { if (vals[i] < -1e-6) neg = true; mx = Math.max(mx, Math.abs(vals[i])); mn = Math.min(mn, vals[i]); }
+        const signed = this._p12MigrationSigned !== null && this._p12MigrationSigned !== undefined ? this._p12MigrationSigned : neg;
+        if (signed) {
+          const sc = mx > 1.001 ? (mx > 100 ? 100 : mx) : 1;
+          for (let i = 0; i < P; i++) vals[i] = (clamp(vals[i] / sc, -1, 1) + 1) * 0.5;
+        } else if (mx > 1.001) {
+          for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+        }
+      } else {
+        let mx = 0;
+        for (let i = 0; i < P; i++) mx = Math.max(mx, vals[i]);
+        if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+      }
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p12Upload() {
+    this._p12State();
+    const gl = this.gl;
+    if (!this.texP12 || !gl.isTexture(this.texP12)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP12 = t;
+      this._p12TexDirty = true;
+    }
+    if (!this._p12TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const u = this._p12OverlayValues("urbanization"), s = this._p12OverlayValues("social_unrest"), m = this._p12OverlayValues("migration");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(u[i]); data[o + 1] = b(s[i]); data[o + 2] = b(m[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP12);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p12TexDirty = false;
+  }
+
+  _p12BindTerrain(pr) {
+    this._p12Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP12);
+    if (pr.u.uP12) gl.uniform1i(pr.u.uP12, 7);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p12Init() {
+    this._p12State();
+    const gl = this.gl;
+    if (this.p12Meshes.box && gl.isVertexArray(this.p12Meshes.box.vao)) return;
+    this.p12Meshes = {
+      box: this._createInstancedMesh(meshP12Building()),
+      ring: this._createInstancedMesh(meshP12Ring()),
+    };
+  }
+
+  _buildDemographicsP12() {
+    this._p12Init();
+    const boxes = [], rings = [];
+    if (this.world) {
+      for (const c of this.demographicCities12) {
+        if (c.cityTier < 1) continue;
+        const an = this._provAnchor(c.provId);
+        if (!an) continue;
+        const tier = c.cityTier;
+        const rng = this._rngFactory(12007 + c.provId * 131 + tier * 17);
+        let col = c.nationColor;
+        if (!col) {
+          const nid = Number.isInteger(+c.nationId) ? +c.nationId : an.realm;
+          const realm = this.world.realms ? this.world.realms[nid] : null;
+          col = realm ? rgbArrToFloat(realm.color) : [0.8, 0.72, 0.6];
+        }
+        // Gebaeudefarbe: heller Stein mit leichtem Reichsfarbanteil, hoehere Stufen kuehler/moderner
+        const stone = [0.95, 0.86, 0.66], modern = [0.70, 0.78, 0.90];
+        const mixT = (tier - 1) / 3;
+        const base = [0, 1, 2].map((k) => (stone[k] * (1 - mixT) + modern[k] * mixT) * 0.78 + col[k] * 0.22);
+        const count = [0, 2, 4, 6, 9][tier];
+        const spread = [0, 1.8, 2.6, 3.5, 4.6][tier];
+        const hBase = [0, 2.2, 3.6, 5.2, 7.2][tier];
+        const gy = (x, z) => Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+        const rot0 = rng() * Math.PI;
+        for (let k = 0; k < count; k++) {
+          let x = an.x, z = an.z;
+          if (k > 0) {
+            const a = rot0 + (k - 1) / Math.max(1, count - 1) * Math.PI * 2 + (rng() - 0.5) * 0.5;
+            const rr = spread * (0.55 + 0.45 * rng());
+            x += Math.cos(a) * rr; z += Math.sin(a) * rr;
+          }
+          if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + (x - an.x) * 0.4; z = an.z + (z - an.z) * 0.4; }
+          const central = k === 0 ? 1 : 0.45 + 0.4 * rng();
+          const h = hBase * central * (0.85 + 0.3 * rng()) + (k === 0 ? tier * 0.6 : 0);
+          const fw = (1.05 + 0.32 * tier) * (k === 0 ? 1.0 : 0.7 + 0.3 * rng());
+          const fd = fw * (0.75 + 0.4 * rng());
+          const tint = base.map((v) => clamp(v * (0.9 + 0.2 * rng()), 0, 1));
+          boxes.push([x, gy(x, z), z, rng() * 0.6 - 0.3, fw, h, fd, tier, tint[0], tint[1], tint[2], c.housingStress]);
+          // abgestufte Aufbauten auf hoeheren Tuermen
+          if (tier >= 3 && (k === 0 || rng() > 0.55)) {
+            const h2 = h * (0.35 + 0.2 * rng());
+            boxes.push([x, gy(x, z) + h, z, 0, fw * 0.62, h2, fd * 0.62, tier, tint[0] * 0.95, tint[1] * 0.95, tint[2] * 0.95, c.housingStress]);
+            if (tier >= 4 && k === 0) boxes.push([x, gy(x, z) + h + h2, z, 0, fw * 0.34, h2 * 0.8, fd * 0.34, tier, tint[0], tint[1], tint[2], c.housingStress]);
+          }
+        }
+        if (c.housingStress > 0.55) {
+          const rs = (spread + 1.8) / 2.6;
+          rings.push([an.x, Math.max(SEA_Y, this.heightAt(an.x, an.z)) + 0.12, an.z, 0, rs, 1, rs, tier, 1, 0.5, 0.1, c.housingStress]);
+        }
+      }
+    }
+    this._uploadInstances(this.p12Meshes.box, new Float32Array(boxes.flat()));
+    this._uploadInstances(this.p12Meshes.ring, new Float32Array(rings.flat()));
+
+    // Migrationsboegen
+    const out = [];
+    const KIND_COL = { economic: [1.0, 0.72, 0.22], refugee: [1.0, 0.36, 0.30], urban_pull: [0.20, 0.88, 1.0] };
+    const KIND_ID = { economic: 0, refugee: 1, urban_pull: 2 };
+    if (this.world) {
+      for (const f of this.demographicFlows12) {
+        const a = this._provAnchor(f.fromProv), b = this._provAnchor(f.toProv);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1.0) continue;
+        const vol = clamp(isFinite(f.volume) ? f.volume : 0.5, 0, 1);
+        const ya = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 1.2, yb = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 1.2;
+        const apex = clamp(len * (0.16 + 0.10 * Math.sqrt(vol)), 5, 34);
+        const bez = (p0, p1, p2, t) => { const u = 1 - t; return u * u * p0 + 2 * u * t * p1 + t * t * p2; };
+        // Kontrollhoehe so waehlen, dass der Bogen ueber dem hoechsten Gelaende entlang der Strecke bleibt
+        let cy = (ya + yb) * 0.5 + 2 * apex;
+        for (let it = 0; it < 4; it++) {
+          let worst = 0;
+          for (let k = 1; k < 24; k++) {
+            const t = k / 24;
+            const x = bez(a.x, (a.x + b.x) * 0.5, b.x, t), z = bez(a.z, (a.z + b.z) * 0.5, b.z, t);
+            const y = bez(ya, cy, yb, t);
+            const need = Math.max(SEA_Y, this.heightAt(x, z)) + 1.6 + apex * 0.25 * Math.sin(Math.PI * t);
+            if (need - y > worst) worst = need - y;
+          }
+          if (worst <= 0) break;
+          cy += worst * 2.0;
+        }
+        const n = Math.max(20, Math.min(80, Math.ceil(len / 1.5)));
+        const hw = 0.55 + 1.15 * Math.sqrt(vol);
+        const pts = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          pts.push([bez(a.x, (a.x + b.x) * 0.5, b.x, t), bez(ya, cy, yb, t), bez(a.z, (a.z + b.z) * 0.5, b.z, t), t]);
+        }
+        const col = KIND_COL[f.kind] || KIND_COL.economic;
+        const info = [KIND_ID[f.kind] ?? 0, vol, col[0], col[1]];
+        const colv = [col[0], col[1], col[2], f.crossBorder ? 1 : 0];
+        const rows = pts.map((p, k) => {
+          const p0 = pts[Math.max(0, k - 1)], p1 = pts[Math.min(n, k + 1)];
+          let tx = p1[0] - p0[0], tz = p1[2] - p0[2];
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl; tz /= tl;
+          return { p, nx: -tz, nz: tx };
+        });
+        const tri = (A, B, C) => out.push(...A, ...B, ...C);
+        const V = (r, side) => [r.p[0] + r.nx * hw * side, r.p[1], r.p[2] + r.nz * hw * side, side, r.p[3], info[0], info[1], ...colv];
+        for (let k = 0; k < n; k++) {
+          const L0 = V(rows[k], 1), R0 = V(rows[k], -1), L1 = V(rows[k + 1], 1), R1 = V(rows[k + 1], -1);
+          tri(L0, R0, L1);
+          tri(R0, R1, L1);
+        }
+      }
+    }
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p12Arcs;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 28);
+      gl.bindVertexArray(null);
+      rb = this.p12Arcs = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 11;
+    this._p12Built = this.world;
+  }
+
+  _drawPhase12(L) {
+    this._p12State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const hasCities = this.demographicCities12.some((c) => c.cityTier >= 1);
+    const hasFlows = this.demographicFlows12.length > 0;
+    if (!this.demographicsVisible || (!hasCities && !hasFlows)) {
+      for (const m of Object.values(this.p12Meshes || {})) if (m) m.instances = 0;
+      this._p12Built = null; // beim Wiedereinschalten neu aufbauen
+      return res;
+    }
+    if (this._p12Built !== this.world || !this.p12Arcs) this._buildDemographicsP12();
+    const gl = this.gl;
+    if (hasCities) {
+      const cp = this.prog.p12city;
+      const mood = this.lightingMood;
+      const glow = mood === "dusk" ? 1.0 : mood === "golden" ? 0.55 : 0.10;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p12SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uGlow, glow);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      const bx = this.p12Meshes.box;
+      if (bx && bx.instances) {
+        gl.bindVertexArray(bx.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, bx.count, gl.UNSIGNED_SHORT, 0, bx.instances);
+        res.draws++; res.tris += bx.triangles * bx.instances; res.inst += bx.instances;
+      }
+      const rg = this.p12Meshes.ring;
+      if (rg && rg.instances) {
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+        gl.bindVertexArray(rg.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, rg.count, gl.UNSIGNED_SHORT, 0, rg.instances);
+        res.draws++; res.tris += rg.triangles * rg.instances; res.inst += rg.instances;
+        gl.depthMask(true); gl.disable(gl.BLEND);
+      }
+    }
+    const rb = this.p12Arcs;
+    if (hasFlows && rb && rb.count) {
+      const sp = this.prog.p12arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.uniform3fv(sp.u.uFogColor, L.fog);
+      gl.uniform3fv(sp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(sp.u.uFogDensity, L.fogDensity);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase12() {
+    const gl = this.gl;
+    if (!this._p12Ready) return;
+    for (const m of Object.values(this.p12Meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
+    if (this.p12Arcs && this.p12Arcs.vao) gl.deleteVertexArray(this.p12Arcs.vao);
+    if (this.texP12) gl.deleteTexture(this.texP12);
+    this.p12Meshes = {};
+    this.p12Arcs = null;
+    this.texP12 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -5382,6 +5893,7 @@ export class MapEngine {
     this._disposePhase9();
     this._disposePhase10();
     this._disposePhase11();
+    this._disposePhase12();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -5601,6 +6113,29 @@ function meshP11Ring() {
     const p = (r, a) => [Math.cos(a) * r, 0.02, Math.sin(a) * r];
     m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], 6);
     m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], 6);
+  }
+  return m.data();
+}
+
+// ============================ Phase 12: Stadtcluster-Quader & Stressring ============================
+function meshP12Building() {
+  const m = new MeshBuilder();
+  const x0 = -0.5, x1 = 0.5, z0 = -0.5, z1 = 0.5, y0 = 0.0, y1 = 1.0;
+  m.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], 0);
+  m.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], 0);
+  m.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], 0);
+  m.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], 0);
+  m.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], 1);
+  return m.data();
+}
+function meshP12Ring() {
+  const m = new MeshBuilder();
+  const seg = 40, r0 = 2.15, r1 = 2.6;
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const p = (r, a) => [Math.cos(a) * r, 0.0, Math.sin(a) * r];
+    m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], 2);
+    m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], 2);
   }
   return m.data();
 }

@@ -13,6 +13,7 @@ import { Phase8Economy } from "./phase8_economy.js";
 import { Phase9Geopolitics } from "./phase9_geopolitics.js";
 import { Phase10CultureEditor } from "./phase10_culture_editor.js";
 import { Phase11FinanceTech } from "./phase11_finance_tech.js";
+import { Phase12Demographics } from "./phase12_demographics.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -297,6 +298,9 @@ export class StudioUI {
     this.phase10CultureEditor.mountTab();
     this.phase11FinanceTech = new Phase11FinanceTech(this);
     this.phase11FinanceTech.mountTab();
+    // Chunk 115: Phase-12-Cockpit «Gesellschaft»
+    this.phase12Demographics = new Phase12Demographics(this);
+    this.phase12Demographics.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -654,6 +658,12 @@ export class StudioUI {
       this._syncGraphicsControls();
       this.renderFinanceTab();
     });
+    // Chunk 115: 3D-Layer «Demografie» (Staedte & Migration)
+    document.getElementById("gfxDemographicsChk")?.addEventListener("change", (e) => {
+      vp.setDemographicsVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderSocietyTab();
+    });
     document.getElementById("gfxBrushChk")?.addEventListener("change", (e) => {
       const cur = vp.getBrushMode?.() || {};
       vp.setBrushMode?.({ active: e.target.checked, tool: cur.tool || "raise", radius: cur.radius || 6, applyEdits: true });
@@ -803,6 +813,9 @@ export class StudioUI {
 
     const marChk = document.getElementById("gfxMaritimeChk");
     if (marChk) marChk.checked = vp.isMaritimeVisible ? vp.isMaritimeVisible() : true;
+
+    const demoChk = document.getElementById("gfxDemographicsChk");
+    if (demoChk) demoChk.checked = vp.isDemographicsVisible ? vp.isDemographicsVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -970,7 +983,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v11.0 Scenario",
+        description: "Inselkronik Studio v12.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1428,6 +1441,10 @@ export class StudioUI {
     if (this.viewport && typeof this.viewport.syncPhase11State === "function") this.viewport.syncPhase11State(this.sim);
     this.syncPhase11Audio();
     this.renderFinanceTab();
+    // Chunk 115: Phase-12-Demografie (3D-Staedte, Migration, Overlays 23-25) & demografische Klangschicht
+    this.syncPhase12Viewport();
+    this.syncPhase12Audio();
+    this.renderSocietyTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1443,6 +1460,7 @@ export class StudioUI {
     if (tab === "diplomacy") this.renderDiplomacyTab();
     if (tab === "culture") this.renderCultureTab();
     if (tab === "finance") this.renderFinanceTab();
+    if (tab === "society") this.renderSocietyTab();
     if (tab === "editor") this.phase4?.renderEditor();
     if (tab === "lab") this.uiv2?.renderLabTab();
   }
@@ -3647,6 +3665,88 @@ export class StudioUI {
     if (!this.phase11AudioEvents) this.phase11AudioEvents = [];
     this.phase11AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
     if (this.phase11AudioEvents.length > 50) this.phase11AudioEvents.shift();
+    const audio = this.audio;
+    if (!audio || typeof audio.playEvent !== "function") return false;
+    if (intensity === undefined) audio.playEvent(kind);
+    else audio.playEvent(kind, intensity);
+    return true;
+  }
+
+
+  renderSocietyTab() {
+    this.phase12Demographics?.render();
+  }
+
+  /** Speist Phase-12-Demografie (Staedte, Migrationsstroeme, Overlays 23-25) in den Viewport. */
+  syncPhase12Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase12State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase12 && typeof sim?.getPhase12 !== "function") return vp.syncPhase12State(metrics.phase12);
+    return vp.syncPhase12State(sim);
+  }
+
+  /** Berechnet Klangwerk-Phase-12-Demografiestimmung (0..1) aus metrics.phase12. */
+  computePhase12AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase12 !== "function") return null;
+    const p12 = sim.getPhase12();
+    if (!p12 || !p12.has_phase12 || !p12.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const g = p12.global || {};
+    const pop = Math.max(1, Number(sim.metrics?.world_pop) || 1);
+    return {
+      urbanization: clamp01(Number(g.avg_urbanization) || 0),
+      socialTension: clamp01(Number(g.avg_social_tension) || 0),
+      // Migrationsvolumen relativ zur Weltbevoelkerung (Promille-Skala, 4 Promille = volle Intensitaet)
+      migrationIntensity: clamp01(((Number(g.total_migration_volume) || 0) / pop) * 250),
+      metropolises: Number(g.total_metropolises) || 0,
+      strikes: Number(g.active_strikes) || 0,
+      migrationVolume: Number(g.total_migration_volume) || 0,
+    };
+  }
+
+  /** Phase-12-Demografie-Klangschicht & Ereignissignale (ohne Dauerfeuer: Schwellen-Uebergaenge + 6 s Sperre). */
+  syncPhase12Audio(metrics) {
+    const mood = this.computePhase12AudioMood();
+    if (!mood) return null;
+    const audio = this.audio;
+    if (audio && typeof audio.setDemographicMood === "function") {
+      audio.setDemographicMood({
+        urbanization: mood.urbanization,
+        socialTension: mood.socialTension,
+        migrationIntensity: mood.migrationIntensity,
+      });
+    }
+    this.phase12AudioMood = mood;
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p12EventCooldowns) this._p12EventCooldowns = {};
+    const canFire = (k) => now - (this._p12EventCooldowns[k] ?? -1e9) >= 6000;
+    const prev = this._p12PrevMood;
+    if (prev) {
+      if (mood.metropolises > prev.metropolises && canFire("metropolis_born")) {
+        this._p12EventCooldowns.metropolis_born = now;
+        this.onPhase12Event("metropolis_born", 0.85);
+      }
+      if (mood.strikes > prev.strikes && canFire("labor_strike")) {
+        this._p12EventCooldowns.labor_strike = now;
+        this.onPhase12Event("labor_strike", Math.max(0.4, Math.min(1, (mood.strikes - prev.strikes) / 5)));
+      }
+      const jump = mood.migrationVolume - prev.migrationVolume;
+      if (prev.migrationVolume > 0 && jump > Math.max(8, prev.migrationVolume * 0.35) && canFire("migration_wave")) {
+        this._p12EventCooldowns.migration_wave = now;
+        this.onPhase12Event("migration_wave", 0.8);
+      }
+    }
+    this._p12PrevMood = mood;
+    return mood;
+  }
+
+  /** Phase-12-Ereignissignal (metropolis_born | labor_strike | migration_wave) abspielen & protokollieren. */
+  onPhase12Event(kind, intensity) {
+    if (!this.phase12AudioEvents) this.phase12AudioEvents = [];
+    this.phase12AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase12AudioEvents.length > 50) this.phase12AudioEvents.shift();
     const audio = this.audio;
     if (!audio || typeof audio.playEvent !== "function") return false;
     if (intensity === undefined) audio.playEvent(kind);

@@ -262,11 +262,12 @@ export class Phase10CultureEditor {
     return { payload, json };
   }
 
-  /** Strukturierter Epochen-Zusammenfassungs-Report fuer JSON, CSV & eigenstaendiges HTML (0 CDN). */
+  /** Strukturierter Epochen-Zusammenfassungs-Report fuer JSON, CSV & eigenstaendiges HTML (0 CDN, inkl. Phase-12-Demografie). */
   buildEpochReport() {
     const sim = this.ui.sim;
     const snap = sim?.snapshot;
     const p10 = sim?.getPhase10 ? sim.getPhase10() : { climate_anomaly: 0, nations: [], provinces: [] };
+    const p12 = sim?.getPhase12 ? sim.getPhase12() : { has_phase12: false, global: {}, nations: [], provinces: [], migration_flows: [] };
     const provs = p10.provinces || [];
     const avg = (arr, fn) => arr.length ? arr.reduce((s, x) => s + fn(x), 0) / arr.length : 0;
     const avgForest = avg(provs, (p) => Number(p.forest_cover) || 0);
@@ -275,15 +276,55 @@ export class Phase10CultureEditor {
     const avgLit = avg(p10.nations || [], (n) => Number(n.literacy_rate) || 0);
     const avgCult = avg(p10.nations || [], (n) => Number(n.cultural_influence) || 0);
     const avgInnov = avg(p10.nations || [], (n) => Number(n.innovation_index) || 0);
+    const worldPop = Number(sim?.metrics?.world_pop ?? snap?.worldPop ?? 0) || 0;
+    const g12 = p12.global || {};
+    const classKeys = ["peasants", "artisans", "workers", "merchants", "elites"];
+    const normClasses = (cls) => {
+      const out = {};
+      for (const k of classKeys) {
+        const c = cls?.[k] || {};
+        out[k] = {
+          share: Number((Number(c.share) || 0).toFixed(4)),
+          satisfaction: Number((Number(c.satisfaction) || 0).toFixed(4)),
+          income: Number((Number(c.income) || 0).toFixed(3)),
+          clout: Number((Number(c.clout) || 0).toFixed(4)),
+        };
+      }
+      return out;
+    };
+    const p12Nations = (p12.nations || []).map((n) => ({
+      nation_id: n.nation_id,
+      name: this._nationName(n.nation_id),
+      urban_share: Number((Number(n.urban_share) || 0).toFixed(4)),
+      avg_life_expectancy: Number((Number(n.avg_life_expectancy) || 0).toFixed(2)),
+      net_migration: Number((Number(n.net_migration) || 0).toFixed(2)),
+      diaspora_share: Number((Number(n.diaspora_share) || 0).toFixed(4)),
+      social_tension: Number((Number(n.social_tension) || 0).toFixed(4)),
+      active_strikes: Number(n.active_strikes) || 0,
+      metropolis_count: Number(n.metropolis_count) || 0,
+      social_policies: Array.isArray(n.social_policies) ? n.social_policies.slice(0, 4).map((v) => Number(v) || 0) : [1, 1, 1, 1],
+      classes: normClasses(n.classes),
+    }));
+    const topFlows = (p12.migration_flows || [])
+      .slice()
+      .sort((a, b) => (Number(b.volume) || 0) - (Number(a.volume) || 0) || (Number(a.from_prov) || 0) - (Number(b.from_prov) || 0))
+      .slice(0, 8)
+      .map((f) => ({
+        from_prov: Number(f.from_prov) || 0,
+        to_prov: Number(f.to_prov) || 0,
+        volume: Number((Number(f.volume) || 0).toFixed(2)),
+        kind: String(f.kind || "economic"),
+        cross_border: Boolean(f.cross_border),
+      }));
     return {
-      studio_version: "10.0",
+      studio_version: "12.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,
       epoch: this.ui.viewport?.getEpoch ? this.ui.viewport.getEpoch() : "antiquity",
-      world_pop: snap?.worldPop ?? 0,
+      world_pop: worldPop,
       world_gdp: snap?.worldGdp ?? 0,
       climate_anomaly: Number(p10.climate_anomaly || 0),
       averages: {
@@ -303,47 +344,105 @@ export class Phase10CultureEditor {
         golden_age_ticks: n.golden_age_ticks || 0,
         culture_policies: n.culture_policies || [0, 0, 0, 0],
       })),
+      phase12_demographics: {
+        has_phase12: Boolean(p12.has_phase12 || p12Nations.length > 0),
+        global: {
+          world_pop: worldPop,
+          avg_urbanization: Number((Number(g12.avg_urbanization) || 0).toFixed(4)),
+          avg_life_expectancy: Number((Number(g12.avg_life_expectancy) || 0).toFixed(2)),
+          avg_social_tension: Number((Number(g12.avg_social_tension) || 0).toFixed(4)),
+          active_strikes: Number(g12.active_strikes) || 0,
+          total_metropolises: Number(g12.total_metropolises) || 0,
+          total_migration_volume: Number((Number(g12.total_migration_volume) || 0).toFixed(2)),
+        },
+        nations: p12Nations,
+        top_migration_flows: topFlows,
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
 
   exportEpochReport(format = "json", download = true) {
     const rep = this.buildEpochReport();
+    const demo = rep.phase12_demographics || { global: {}, nations: [], top_migration_flows: [] };
+    const demoByNation = new Map((demo.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v10.0.json";
+    let filename = "inselkronik-epoch-report-v12.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
-      const header = ["nation_id", "name", "literacy_rate", "cultural_influence", "innovation_index", "golden_age_ticks", "policies"].join(",");
-      const rows = rep.nations.map((n) => [
-        n.nation_id,
-        '"' + String(n.name).replace(/"/g, '""') + '"',
-        n.literacy_rate,
-        n.cultural_influence,
-        n.innovation_index,
-        n.golden_age_ticks,
-        '"' + n.culture_policies.join(";") + '"',
-      ].join(","));
+      const header = [
+        "nation_id", "name", "literacy_rate", "cultural_influence", "innovation_index", "golden_age_ticks", "policies",
+        "urban_share", "avg_life_expectancy", "net_migration", "social_tension", "active_strikes", "metropolis_count",
+        "social_policies", "peasants_share", "artisans_share", "workers_share", "merchants_share", "elites_share",
+      ].join(",");
+      const rows = rep.nations.map((n) => {
+        const d = demoByNation.get(n.nation_id);
+        const cls = d?.classes || {};
+        return [
+          n.nation_id,
+          '"' + String(n.name).replace(/"/g, '""') + '"',
+          n.literacy_rate,
+          n.cultural_influence,
+          n.innovation_index,
+          n.golden_age_ticks,
+          '"' + n.culture_policies.join(";") + '"',
+          d ? d.urban_share : 0,
+          d ? d.avg_life_expectancy : 0,
+          d ? d.net_migration : 0,
+          d ? d.social_tension : 0,
+          d ? d.active_strikes : 0,
+          d ? d.metropolis_count : 0,
+          '"' + (d?.social_policies || [1, 1, 1, 1]).join(";") + '"',
+          cls.peasants?.share ?? 0,
+          cls.artisans?.share ?? 0,
+          cls.workers?.share ?? 0,
+          cls.merchants?.share ?? 0,
+          cls.elites?.share ?? 0,
+        ].join(",");
+      });
+      const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v10.0 Epoch Report",
-        "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly,
+        "# Inselkronik Studio v12.0 Epoch Report",
+        "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
+        "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
         header,
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v10.0.csv";
+      filename = "inselkronik-epoch-report-v12.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       const rows = rep.nations.map((n) =>
         "<tr><td>" + esc(n.name) + "</td><td>" + Math.round(n.literacy_rate * 100) + "%</td><td>" + Math.round(n.cultural_influence * 100) + "%</td><td>" + Math.round(n.innovation_index * 100) + "%</td><td>" + n.golden_age_ticks + "</td></tr>"
       ).join("");
+      const clsLabels = [
+        ["peasants", this._t("p12ClassPeasants")],
+        ["artisans", this._t("p12ClassArtisans")],
+        ["workers", this._t("p12ClassWorkers")],
+        ["merchants", this._t("p12ClassMerchants")],
+        ["elites", this._t("p12ClassElites")],
+      ];
+      const slotModeKeys = [
+        ["p12Labor0", "p12Labor1", "p12Labor2", "p12Labor3"],
+        ["p12Welfare0", "p12Welfare1", "p12Welfare2", "p12Welfare3"],
+        ["p12MigPol0", "p12MigPol1", "p12MigPol2", "p12MigPol3"],
+        ["p12UrbanPol0", "p12UrbanPol1", "p12UrbanPol2", "p12UrbanPol3"],
+      ];
+      const demoRows = (demo.nations || []).map((d) => {
+        const clsSummary = clsLabels.map(([k, lbl]) => lbl + " " + Math.round((d.classes?.[k]?.share || 0) * 100) + "%").join(" · ");
+        const polSummary = (d.social_policies || [1, 1, 1, 1]).map((m, idx) => this._t(slotModeKeys[idx]?.[m] || slotModeKeys[idx]?.[1])).join(" / ");
+        const migSign = d.net_migration > 0 ? "+" : "";
+        return "<tr><td>" + esc(d.name) + "</td><td>" + Math.round(d.urban_share * 100) + "% (" + d.metropolis_count + ")</td><td>" + esc(clsSummary) + "</td><td>" + migSign + d.net_migration.toFixed(1) + " / " + Math.round(d.social_tension * 100) + "% (" + d.active_strikes + ")</td><td>" + esc(polSummary) + "</td></tr>";
+      }).join("");
+      const dg = demo.global || {};
       const anomTxt = this._fmtAnomaly(rep.climate_anomaly, rep.lang);
       content = [
         "<!doctype html>",
         '<html lang="' + esc(rep.lang) + '">',
-        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v10.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
-        "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2{margin:0 0 10px;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
-        "<h1>Inselkronik Studio v10.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
+        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v12.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
+        "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2,h3{margin:18px 0 10px;}h1{margin-top:0;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;margin-bottom:18px;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
+        "<h1>Inselkronik Studio v12.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
         '<div class="meta">' + esc(this._t("p10ReportMeta", { year: rep.year, tick: rep.tick, epoch: rep.epoch })) + "</div>",
         '<div class="kpis">',
         '<div class="kpi"><span>' + esc(this._t("p10ClimateAnomaly")) + "</span><b>" + anomTxt + "</b></div>",
@@ -354,10 +453,21 @@ export class Phase10CultureEditor {
         "</div>",
         "<h2>" + esc(this._t("p10ReportNations")) + "</h2>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10KpiLiteracy")) + "</th><th>" + esc(this._t("p10KpiInfluence")) + "</th><th>" + esc(this._t("p10KpiInnovation")) + "</th><th>" + esc(this._t("p10KpiGoldenAge")) + "</th></tr></thead><tbody>" + rows + "</tbody></table>",
+        "<h2>" + esc(this._t("p10ReportDemoTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p12KpiWorldPop")) + "</span><b>" + Math.round(dg.world_pop || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p12KpiUrbanGlobal")) + "</span><b>" + Math.round((dg.avg_urbanization || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p12KpiMetros")) + "</span><b>" + (dg.total_metropolises || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p12GlobalTension")) + "</span><b>" + Math.round((dg.avg_social_tension || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p12KpiStrikes")) + "</span><b>" + (dg.active_strikes || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p12KpiMigVolume")) + "</span><b>" + (dg.total_migration_volume || 0).toFixed(1) + "</b></div>",
+        "</div>",
+        "<h3>" + esc(this._t("p10ReportDemoNations")) + "</h3>",
+        "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColUrban")) + "</th><th>" + esc(this._t("p10ReportColClasses")) + "</th><th>" + esc(this._t("p10ReportColMigUnrest")) + "</th><th>" + esc(this._t("p10ReportColSocialPol")) + "</th></tr></thead><tbody>" + demoRows + "</tbody></table>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v10.0.html";
+      filename = "inselkronik-epoch-report-v12.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);

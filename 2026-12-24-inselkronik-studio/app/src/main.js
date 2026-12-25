@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v11.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v12.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -77,6 +77,8 @@ async function boot() {
   viewport.bindPhase10Sim(sim);
   // Chunk 112: Kartenwerk Phase 11 — Finanzen, 3D-Seehandel/Haefen & Tech-Overlays
   viewport.bindPhase11Sim(sim);
+  // Chunk 115: Kartenwerk Phase 12 — 3D-Staedte, Migrationsstroeme & Demografie-Overlays (defensiv, falls Engine noch v11)
+  if (typeof viewport.bindPhase12Sim === "function") viewport.bindPhase12Sim(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -240,6 +242,25 @@ async function boot() {
       getAudioMood: () => (typeof audio.getFinanceMaritimeMood === "function" ? audio.getFinanceMaritimeMood() : null),
       getEvents: () => [...(ui.phase11AudioEvents || [])],
       openPanel: () => { ui.selectInspectorTab("finance"); ui.renderFinanceTab(); return Boolean(document.getElementById("p11Cockpit")); },
+    },
+    // Chunk 115: Phase-12-Testhooks (Demografie, 5 Klassen, 4x4 Sozialpolitik, Stadtprojekte, Overlays 23-25, Layer demographics, Audio)
+    phase12: {
+      hasPhase12: () => sim.hasPhase12(),
+      getPhase12: () => sim.getPhase12(),
+      getNationDemographics: (nid) => sim.getNationDemographics(nid),
+      getProvinceDemographics: (pid) => sim.getProvinceDemographics(pid),
+      setSocialPolicy: (nid, slot, mode) => { ui.phase12Demographics.nationId = Number(nid) || 0; return ui.phase12Demographics.applySocialPolicy(slot, mode); },
+      fundUrbanProject: (pid, kind) => ui.phase12Demographics.fundUrbanProject(pid, kind),
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setDemographicsVisible: (v) => viewport.setDemographicsVisible(v),
+      isDemographicsVisible: () => viewport.isDemographicsVisible(),
+      getDemographicState: () => viewport.getDemographicState(),
+      getOverlayData: () => viewport.getPhase12OverlayData(),
+      getStats: () => viewport.getPhase12Stats(),
+      hasGraphics: () => viewport.hasPhase12Graphics(),
+      getAudioMood: () => (typeof audio.getDemographicMood === "function" ? audio.getDemographicMood() : null),
+      getEvents: () => [...(ui.phase12AudioEvents || [])],
+      openPanel: () => { ui.selectInspectorTab("society"); ui.renderSocietyTab(); return Boolean(document.getElementById("p12Cockpit")); },
     },
   };
 }

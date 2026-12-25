@@ -1,5 +1,12 @@
 // viewport_adapter.js — Kopplung von Weltarchitekt IKS3 an Kartenwerk WebGL2-3D (mit 2D-Canvas-Fallback, 11 Layer, 0 Eszett)
-import { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, OVERLAY_ALIASES_P11, BRUSH_TOOLS } from "./webgl/map_engine.js";
+import * as MapEngineModule from "./webgl/map_engine.js";
+const { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, OVERLAY_ALIASES_P11, BRUSH_TOOLS } = MapEngineModule;
+// Chunk 115: Phase-12-Aliase nur vorhanden, wenn Kartenwerk v12 integriert ist (defensiv).
+const OVERLAY_ALIASES_P12 = MapEngineModule.OVERLAY_ALIASES_P12 || {
+  urban: "urbanization", urbanisation: "urbanization", urbanization_rate: "urbanization", urbanizationRate: "urbanization",
+  socialUnrest: "social_unrest", social_tension: "social_unrest", net_migration: "migration", netMigration: "migration",
+};
+export const PHASE12_OVERLAYS = ["urbanization", "social_unrest", "migration"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -17,7 +24,8 @@ export const QUALITY_STORAGE_KEY = "iks3-quality-preset";
 const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-export const ALL_LAYERS = OVERLAYS;
+// Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -729,6 +737,7 @@ export class ViewportAdapter {
       if (this._phase9Sim) this.syncPhase9Graphics();
       if (this._phase10Sim) this.syncPhase10State();
       if (this._phase11Sim) this.syncPhase11State();
+      if (this._phase12Sim) this.syncPhase12State();
       if (geoChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
@@ -739,7 +748,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -2325,6 +2334,8 @@ export class ViewportAdapter {
       if (kl === "military" || kl === "garrisons" || kl === "fronts") this._phase9Layers.military = Boolean(val);
       else if (kl === "pacts" || kl === "diplomaticpacts" || kl === "diplomatic_pacts") this._phase9Layers.pacts = Boolean(val);
       else this._phase9Layers[keyOrObj] = Boolean(val);
+      // Chunk 115: Layer «demographics» lokal mitfuehren (auch ohne Kartenwerk-v12-Engine)
+      if (kl === "demographics" || kl === "demographic" || kl === "demografie" || kl === "demography") this._phase12DemographicsVisible = Boolean(val);
     }
     if (this.engine && typeof this.engine.setLayerVisibility === "function") this.engine.setLayerVisibility(keyOrObj, val);
     if (!this.engine) { this._dirtyRaster = true; this.render(); }
@@ -2712,6 +2723,176 @@ export class ViewportAdapter {
       portCount: (this._phase11Ports || []).length,
       maritimeVisible: this._phase11MaritimeVisible !== false,
       syncCount: this._phase11SyncCount || 0,
+    };
+  }
+
+
+  // ================================================================
+  // Chunk 115 (Phase 12 — v12.0): Demografie, 3D-Staedte & Migration, Overlays 23-25
+  // ================================================================
+
+  /** true, wenn map_engine.js die Phase-12-API (setDemographicState) bereitstellt. */
+  hasPhase12Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setDemographicState === "function");
+  }
+
+  /** Simulations-Adapter anbinden; danach synchronisiert jeder loadSnapshot Phase 12 automatisch. */
+  bindPhase12Sim(sim) {
+    this._phase12Sim = sim || null;
+    return this.syncPhase12State();
+  }
+
+  /**
+   * Phase 12: 3D-Staedte & Migrationsstroeme an map_engine.js uebergeben.
+   * cities: [{ prov_id, city_tier 0..4, urbanization_rate, housing_stress, nation_id }]
+   * migrationFlows: [{ from_prov, to_prov, volume, kind, cross_border }]
+   * Defensiv: ohne setDemographicState im Engine wird der Zustand nur lokal gehalten.
+   */
+  setDemographicState(cities, migrationFlows) {
+    if (cities && !Array.isArray(cities) && typeof cities === "object") {
+      const o = cities;
+      migrationFlows = migrationFlows ?? o.migrationFlows ?? o.migration_flows ?? o.flows;
+      cities = o.cities ?? o.provinces ?? [];
+    }
+    if (cities !== undefined && cities !== null) this._phase12Cities = Array.isArray(cities) ? cities.slice() : [];
+    if (migrationFlows !== undefined && migrationFlows !== null) this._phase12Flows = Array.isArray(migrationFlows) ? migrationFlows.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setDemographicState === "function") {
+      try { e.setDemographicState(this._phase12Cities || [], this._phase12Flows || []); } catch (err) { this._phase12EngineError = String(err && err.message || err); }
+    }
+    return this.getDemographicState();
+  }
+
+  getDemographicState() {
+    const e = this.engine;
+    if (e && typeof e.getDemographicState === "function") {
+      try { return { ...e.getDemographicState(), engineSupported: true }; } catch { /* fallback unten */ }
+    }
+    return {
+      cities: (this._phase12Cities || []).map((c) => ({ ...c })),
+      migrationFlows: (this._phase12Flows || []).map((f) => ({ ...f })),
+      visible: this._phase12DemographicsVisible !== false,
+      engineSupported: Boolean(e && typeof e.setDemographicState === "function"),
+    };
+  }
+
+  /**
+   * Synchronisiert Phase-12-Demografie (Staedte, Migrationsstroeme) und Overlays 23-25
+   * (urbanization, social_unrest, migration) aus SimAdapter oder metrics.phase12.
+   */
+  syncPhase12State(phase12OrSim) {
+    let p12 = null;
+    if (phase12OrSim && typeof phase12OrSim.getPhase12 === "function") {
+      this._phase12Sim = phase12OrSim;
+      p12 = phase12OrSim.getPhase12();
+    } else if (phase12OrSim && typeof phase12OrSim === "object" && (Array.isArray(phase12OrSim.provinces) || Array.isArray(phase12OrSim.migration_flows))) {
+      p12 = phase12OrSim;
+    } else if (this._phase12Sim && typeof this._phase12Sim.getPhase12 === "function") {
+      p12 = this._phase12Sim.getPhase12();
+    }
+    if (!p12) return this.getPhase12Stats();
+    const snap = this._phase12Sim?.snapshot || this.snapshot;
+    const provs = Array.isArray(snap?.provinces) ? snap.provinces : [];
+    const provCount = Math.max(provs.length, Array.isArray(p12.provinces) ? p12.provinces.length : 0);
+
+    const byId = new Map();
+    for (const p of (p12.provinces || [])) {
+      const pid = Number(p?.prov_id);
+      if (Number.isInteger(pid) && pid >= 0) byId.set(pid, p);
+    }
+    const ovUrb = new Array(provCount).fill(0);
+    const ovUnrest = new Array(provCount).fill(0);
+    const ovMig = new Array(provCount).fill(0);
+    let maxNet = 1;
+    for (const p of byId.values()) maxNet = Math.max(maxNet, Math.abs(Number(p.net_migration) || 0));
+    const cities = [];
+    for (let pid = 0; pid < provCount; pid++) {
+      const p = byId.get(pid);
+      if (!p) continue;
+      ovUrb[pid] = clamp(Number(p.urbanization_rate) || 0, 0, 1);
+      const strike = p.strike_active ? 0.25 : 0;
+      ovUnrest[pid] = clamp((Number(p.social_tension) || 0) + strike, 0, 1);
+      ovMig[pid] = clamp(0.5 + 0.5 * (Number(p.net_migration) || 0) / maxNet, 0, 1);
+      cities.push({
+        prov_id: pid,
+        provId: pid,
+        city_tier: clamp(Math.round(Number(p.city_tier) || 0), 0, 4),
+        urbanization_rate: ovUrb[pid],
+        housing_stress: clamp(Number(p.housing_stress) || 0, 0, 1),
+        nation_id: Number(p.nation_id) || 0,
+      });
+    }
+    const flows = (p12.migration_flows || []).map((f) => ({
+      from_prov: Number(f.from_prov) || 0,
+      to_prov: Number(f.to_prov) || 0,
+      volume: Math.max(0, Number(f.volume) || 0),
+      kind: f.kind || "economic",
+      cross_border: Boolean(f.cross_border),
+    })).filter((f) => f.from_prov !== f.to_prov);
+
+    this._phase12Overlay = { urbanization: ovUrb, social_unrest: ovUnrest, migration: ovMig };
+    this.setDemographicState(cities, flows);
+
+    const e = this.engine;
+    if (e) {
+      if (typeof e.setDemographicOverlayData === "function") {
+        try { e.setDemographicOverlayData({ urbanization: ovUrb, social_unrest: ovUnrest, migration: ovMig }); } catch (err) { this._phase12EngineError = String(err && err.message || err); }
+      } else if (typeof e.updateFrame === "function" && this.hasPhase12Graphics()) {
+        try { e.updateFrame({ urbanization: ovUrb, social_unrest: ovUnrest, net_migration: ovMig }); } catch (err) { this._phase12EngineError = String(err && err.message || err); }
+      }
+      if (typeof e.setLayerVisibility === "function" && this.hasPhase12Graphics()) {
+        try { e.setLayerVisibility("demographics", this._phase12DemographicsVisible !== false); } catch { /* defensiv */ }
+      }
+    }
+    this._phase12SyncCount = (this._phase12SyncCount || 0) + 1;
+    return this.getPhase12Stats();
+  }
+
+  setDemographicsVisible(visible) {
+    this._phase12DemographicsVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility("demographics", this._phase12DemographicsVisible); } catch { /* defensiv */ }
+    }
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this._phase12DemographicsVisible;
+  }
+
+  isDemographicsVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase12Graphics()) {
+      try {
+        const lv = this.engine.getLayerVisibility();
+        if (lv && typeof lv.demographics === "boolean") return lv.demographics;
+      } catch { /* defensiv */ }
+    }
+    return this._phase12DemographicsVisible !== false;
+  }
+
+  getPhase12OverlayData() {
+    const o = this._phase12Overlay || { urbanization: [], social_unrest: [], migration: [] };
+    return {
+      urbanization: o.urbanization.slice(),
+      social_unrest: o.social_unrest.slice(),
+      migration: o.migration.slice(),
+    };
+  }
+
+  getPhase12Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase12Stats === "function") {
+      try { return { ...e.getPhase12Stats(), syncCount: this._phase12SyncCount || 0, engineSupported: true }; } catch { /* fallback */ }
+    }
+    const cities = this._phase12Cities || [];
+    const flows = this._phase12Flows || [];
+    return {
+      cityCount: cities.length,
+      visibleCityCount: cities.filter((c) => (Number(c.city_tier) || 0) >= 1).length,
+      tierHistogram: [0, 1, 2, 3, 4].map((t) => cities.filter((c) => Math.round(Number(c.city_tier) || 0) === t).length),
+      flowCount: flows.length,
+      crossBorderFlowCount: flows.filter((f) => f.cross_border).length,
+      demographicsVisible: this._phase12DemographicsVisible !== false,
+      syncCount: this._phase12SyncCount || 0,
+      engineSupported: this.hasPhase12Graphics(),
     };
   }
 

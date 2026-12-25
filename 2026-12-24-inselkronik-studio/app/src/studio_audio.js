@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 11 (v11.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 12 (v12.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -19,6 +19,11 @@
 // subtiler tiefer Puls mit leichter harmonischer Spannung, techProgress = klare moderne Oberton-Akzente)
 // und 3 Ereignis-Signale (tech_breakthrough, financial_crisis, port_opened). Ohne Phase-11-Aufrufe haben
 // alle Phase-11-Zweige Gain 0, das Modul klingt wie Phase 10.
+// Phase 12 ergaenzt die urbane und demografische Klangschicht (setDemographicMood: urbanization = warmes,
+// fernes Stadt-Summen mit dezenten Glocken-Obertoenen, socialTension = gedaempfte, rhythmisch-tiefe
+// Unruhe-Pulse, migrationIntensity = weiche, langsam wandernde Stereo-Wind-/Streicher-Textur) und
+// 3 Ereignis-Signale (metropolis_born, labor_strike, migration_wave). Ohne Phase-12-Aufrufe haben alle
+// Phase-12-Zweige Gain 0, das Modul klingt wie Phase 11.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -29,7 +34,9 @@ const SFX_TYPES_P8 = ["rail_complete", "supply_bottleneck", "labor_crisis"];
 const SFX_TYPES_P9 = ["institution_reform", "pact_signed", "frontline_breakthrough"];
 const SFX_TYPES_P10 = ["golden_age", "climate_event", "cultural_renaissance"];
 const SFX_TYPES_P11 = ["tech_breakthrough", "financial_crisis", "port_opened"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11);
+const SFX_TYPES_P12 = ["metropolis_born", "labor_strike", "migration_wave"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12);
+const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
 const FIN_KEYS = ["maritimeActivity", "bankStress", "techProgress"];
 const CULT_KEYS = ["literacy", "ecologyHealth", "goldenAgeIntensity"];
 const GEO_KEYS = ["warIntensity", "allianceDensity", "institutionStability"];
@@ -129,7 +136,32 @@ export class StudioAudio {
     // Phase 11
     this._fin = { maritimeActivity: 0, bankStress: 0, techProgress: 0 };
     this._finEngaged = false; // false = nie gesetzt -> alle Phase-11-Zweige Gain 0 (Phase-10-Klang)
+    // Phase 12
+    this._demo = { urbanization: 0, socialTension: 0, migrationIntensity: 0 };
+    this._demoEngaged = false; // false = nie gesetzt -> alle Phase-12-Zweige Gain 0 (Phase-11-Klang)
   }
+
+  // ---------- Phase 12: Urbane und demografische Klangschicht ----------
+  // setDemographicMood({ urbanization, socialTension, migrationIntensity }): alle optional, 0..1 geklemmt;
+  // fehlend, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setDemographicMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._demo };
+      let any = false;
+      for (const k of DEMO_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._demo = next;
+        this._demoEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getDemographicMood();
+  }
+
+  getDemographicMood() { return { ...this._demo, engaged: this._demoEngaged }; }
 
   // ---------- Phase 11: Finanz-, Seehandels- und Technologie-Klangschicht ----------
   // setFinanceMaritimeMood({ maritimeActivity, bankStress, techProgress }): alle optional, 0..1 geklemmt;
@@ -303,6 +335,7 @@ export class StudioAudio {
       geopolitical: this.getGeopoliticalTension(),
       culturalMood: this.getCulturalMood(),
       financeMaritimeMood: this.getFinanceMaritimeMood(),
+      demographicMood: this.getDemographicMood(),
     };
   }
 
@@ -885,13 +918,80 @@ export class StudioAudio {
     techShim.connect(techShimG); techShimG.connect(techG.gain);
     try { techShim.start(0); } catch (e) {} sources.push(techShim);
 
+    // ---- Phase 12 ----
+    // Alle Phase-12-Zweige starten mit Gain 0 und bleiben 0, solange setDemographicMood nie aufgerufen wurde.
+    const demoBus = mk(ctx.createGain()); demoBus.gain.value = 1; demoBus.connect(ambBus);
+    const dBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(demoBus); return g; };
+    // Stereo-Panner mit Fallback: fehlt createStereoPanner, wird direkt verbunden (kein Pan, sonst gleich)
+    const panNode = () => {
+      if (typeof ctx.createStereoPanner !== "function") return null;
+      try { const p = mk(ctx.createStereoPanner()); p.pan.value = 0; return p; } catch (e) { return null; }
+    };
+    // Urbanisierung (urbanization): warmes, fernes Stadt-Summen (tiefpassgefiltertes Rauschen ~300 Hz plus
+    // leiser Grundton D2/A2/D3, Dreieck/Sinus) mit dezenten harmonischen Glocken-Obertoenen (D6, A6, D7,
+    // leise, bandpassgefiltert), sehr langsam atmend (~0,05 Hz), subtil
+    const urbG = dBranch();
+    const urbF = mk(ctx.createBiquadFilter()); urbF.type = "lowpass"; urbF.frequency.value = 420; urbF.Q.value = 0.6;
+    urbF.connect(urbG);
+    nNoise(urbF, "lowpass", 300, 0.7, 1.0);
+    nOsc(urbF, 73.42, "sine", 0.35, 0);
+    nOsc(urbF, 110.0, "triangle", 0.22, 2);
+    nOsc(urbF, 146.83, "sine", 0.14, -3);
+    const urbBell = mk(ctx.createBiquadFilter()); urbBell.type = "bandpass"; urbBell.frequency.value = 1900; urbBell.Q.value = 0.7;
+    urbBell.connect(urbG);
+    nOsc(urbBell, 1174.66, "sine", 0.10, 0);
+    nOsc(urbBell, 1760.0, "sine", 0.06, 3);
+    nOsc(urbBell, 2349.32, "sine", 0.03, -2);
+    const urbBreath = ctx.createOscillator(); urbBreath.type = "sine"; urbBreath.frequency.value = 0.05;
+    const urbBreathG = mk(ctx.createGain()); urbBreathG.gain.value = 0;
+    urbBreath.connect(urbBreathG); urbBreathG.connect(urbG.gain);
+    try { urbBreath.start(0); } catch (e) {} sources.push(urbBreath);
+    // Soziale Spannung (socialTension): gedaempfte, rhythmisch-tiefe Unruhe-Pulse im unteren Mittenbereich
+    // (G2/D3/G3, Dreieck/Sinus, Tiefpass 600 Hz), Puls ~1,3 Hz mit leisem Gegenpuls, dazu ein matter
+    // Moll-Schatten B2 gegen A2 (sehr leise)
+    const socG = dBranch();
+    const socF = mk(ctx.createBiquadFilter()); socF.type = "lowpass"; socF.frequency.value = 600; socF.Q.value = 0.8;
+    socF.connect(socG);
+    nOsc(socF, 98.0, "triangle", 0.45, 0);
+    nOsc(socF, 146.83, "triangle", 0.30, 3);
+    nOsc(socF, 196.0, "sine", 0.18, -2);
+    nOsc(socF, 116.54, "sine", 0.10, 0); // B2: matter Moll-Schatten
+    const socPulse = ctx.createOscillator(); socPulse.type = "sine"; socPulse.frequency.value = 1.3;
+    const socPulseG = mk(ctx.createGain()); socPulseG.gain.value = 0;
+    socPulse.connect(socPulseG); socPulseG.connect(socG.gain);
+    try { socPulse.start(0); } catch (e) {} sources.push(socPulse);
+    const socPulse2 = ctx.createOscillator(); socPulse2.type = "triangle"; socPulse2.frequency.value = 0.65;
+    const socPulse2G = mk(ctx.createGain()); socPulse2G.gain.value = 0;
+    socPulse2.connect(socPulse2G); socPulse2G.connect(socG.gain);
+    try { socPulse2.start(0); } catch (e) {} sources.push(socPulse2);
+    // Migration (migrationIntensity): weiche, langsam wandernde Stereo-Wind-/Streicher-Textur
+    // (Bandpass-Rauschen ~800 Hz, langsam gleitend, plus Streicher-Flaeche D4/A4/E5, Saegezahn/Dreieck,
+    // warm gefiltert), per StereoPanner mit langsamer LFO-Pan-Modulation (~0,035 Hz) von links nach rechts
+    const migDG = dBranch();
+    const migPan = panNode();
+    const migIn = migPan || migDG;
+    if (migPan) migPan.connect(migDG);
+    const migDF = mk(ctx.createBiquadFilter()); migDF.type = "lowpass"; migDF.frequency.value = 2200; migDF.Q.value = 0.5;
+    migDF.connect(migIn);
+    const migDWindF = nNoise(migDF, "bandpass", 800, 0.7, 0.9);
+    lfo(0.028, 220, migDWindF.frequency);
+    nOsc(migDF, 293.66, "sawtooth", 0.16, -5);
+    nOsc(migDF, 440.0, "triangle", 0.22, 4);
+    nOsc(migDF, 659.25, "sawtooth", 0.08, -3);
+    const migDSwell = ctx.createOscillator(); migDSwell.type = "sine"; migDSwell.frequency.value = 0.06;
+    const migDSwellG = mk(ctx.createGain()); migDSwellG.gain.value = 0;
+    migDSwell.connect(migDSwellG); migDSwellG.connect(migDG.gain);
+    try { migDSwell.start(0); } catch (e) {} sources.push(migDSwell);
+    if (migPan) lfo(0.035, 0.8, migPan.pan);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
       seasonG, autTremG, droughtG, droughtTremG, stormG, gustLfoG, coldG, coldLfoG, harvestG, epochG, ep2PulseG,
       farBus, nearBus, railG, railPulseG, railPulse2G, cityG, citySwellG, indG, indPulseG,
       cultBus, litG, litShimG, ecoHiG, ecoSwellG, ecoLoG, goldG, goldBreathG,
-      finBus, marG, marSwellG, bankG, bankPulseG, techG, techShimG };
+      finBus, marG, marSwellG, bankG, bankPulseG, techG, techShimG,
+      demoBus, urbG, urbBreathG, socG, socPulseG, socPulse2G, migDG, migDSwellG, migPan };
     this._applyAmbience(true);
   }
 
@@ -979,6 +1079,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { f[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._fin = f; this._finEngaged = true; }
+    }
+    // Phase 12 (optional): urbanization / socialTension / migrationIntensity
+    {
+      const d = { ...this._demo };
+      let any = false;
+      for (const k of DEMO_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { d[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._demo = d; this._demoEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -1133,6 +1243,20 @@ export class StudioAudio {
     const techLvl = onF ? 0.028 * Math.pow(fm.techProgress, 0.85) : 0;
     set(n.techG.gain, techLvl, tc11);
     set(n.techShimG.gain, techLvl * 0.3, tc11);
+
+    // ---- Phase 12 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc12 = initial ? 0.01 : 1.2;
+    const dm = this._demo, onD = this._demoEngaged;
+    const urbLvl = onD ? 0.04 * Math.pow(dm.urbanization, 0.9) : 0;
+    set(n.urbG.gain, urbLvl, tc12);
+    set(n.urbBreathG.gain, urbLvl * 0.25, tc12);
+    const socLvl = onD ? 0.05 * Math.pow(dm.socialTension, 0.85) : 0;
+    set(n.socG.gain, socLvl, tc12);
+    set(n.socPulseG.gain, socLvl * 0.6, tc12);
+    set(n.socPulse2G.gain, socLvl * 0.2, tc12);
+    const migDLvl = onD ? 0.045 * Math.pow(dm.migrationIntensity, 0.9) : 0;
+    set(n.migDG.gain, migDLvl, tc12);
+    set(n.migDSwellG.gain, migDLvl * 0.3, tc12);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1586,6 +1710,64 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 12 Ereignis-Signale ----
+  _sfx_metropolis_born(t, done) {
+    // warmer, feierlicher Dur-Akkord G3/D4/G4/B4, weich angesetzt, mit sanftem Glocken-Schimmer
+    // (Glocke D6 mit leisem Teilton 2.76x), Gesamtdauer <= 1,6 s
+    this._finish([
+      this._tone(t, { f: 196.0, dur: 1.4, peak: 0.06, attack: 0.08, type: "triangle", lp: 900 }),
+      this._tone(t + 0.03, { f: 293.66, dur: 1.4, peak: 0.06, attack: 0.09, type: "triangle", lp: 1600 }),
+      this._tone(t + 0.06, { f: 392.0, dur: 1.35, peak: 0.055, attack: 0.1, type: "sine" }),
+      this._tone(t + 0.09, { f: 493.88, dur: 1.3, peak: 0.045, attack: 0.11, type: "sine" }),
+      this._tone(t + 0.3, { f: 1174.66, dur: 1.1, peak: 0.035, attack: 0.004, type: "sine" }),
+      this._tone(t + 0.3, { f: 1174.66 * 2.76, dur: 0.5, peak: 0.010, attack: 0.003, type: "sine" }),
+      this._tone(t + 0.62, { f: 1567.98, dur: 0.8, peak: 0.018, attack: 0.004, type: "sine" }),
+    ], done);
+  }
+  _sfx_labor_strike(t, done) {
+    // trockener, markanter Metall-/Amboss-Doppelschlag (kurzer bandpassgefilterter Schlag plus
+    // inharmonische Metall-Teiltoene) und tiefer Moll-Resonanzpuls D2/F2/A2, Gesamtdauer <= 1,4 s
+    const hit = (tt, k) => [
+      this._noiseHit(tt, { f: 2600, q: 2.2, dur: 0.09, peak: 0.07 * k, attack: 0.002, type: "bandpass" }),
+      this._tone(tt, { f: 1046.5, dur: 0.16, peak: 0.05 * k, attack: 0.002, type: "square", lp: 3200 }),
+      this._tone(tt, { f: 1046.5 * 2.76, dur: 0.11, peak: 0.025 * k, attack: 0.002, type: "sine" }),
+      this._tone(tt, { f: 1046.5 * 5.4, dur: 0.06, peak: 0.010 * k, attack: 0.002, type: "sine" }),
+    ];
+    this._finish([
+      ...hit(t, 1),
+      ...hit(t + 0.19, 0.85),
+      this._tone(t + 0.2, { f: 73.42, dur: 1.0, peak: 0.10, attack: 0.03, type: "sine" }),
+      this._tone(t + 0.22, { f: 87.31, dur: 0.95, peak: 0.06, attack: 0.04, type: "triangle", lp: 400 }),
+      this._tone(t + 0.24, { f: 110.0, dur: 0.9, peak: 0.045, attack: 0.05, type: "sine" }),
+    ], done);
+  }
+  _sfx_migration_wave(t, done) {
+    // schwebender, weich wandernder Stereo-Choral-/Streicher-Bogen: D4 - F4 - A4 - D5, langsam anschwellend,
+    // mit sanfter Stereo-Pan-Bewegung von links nach rechts (Fallback ohne createStereoPanner: mittig),
+    // Gesamtdauer <= 1,7 s
+    const ctx = this.ctx;
+    let pan = null, out;
+    if (typeof ctx.createStereoPanner === "function") {
+      try {
+        pan = ctx.createStereoPanner();
+        pan.pan.setValueAtTime(-0.75, t);
+        pan.pan.linearRampToValueAtTime(0.75, t + 1.3);
+        pan.connect(this._nodes.sfxBus);
+      } catch (e) { pan = null; }
+    }
+    out = pan || this._nodes.sfxBus;
+    const k = pan ? this._sfxScale : 1; // mit eigenem Ziel wendet _tone die Intensitaet nicht selbst an
+    const v = [
+      this._tone(t, { f: 293.66, dur: 1.2, peak: 0.06 * k, attack: 0.3, type: "sawtooth", lp: 1400, out: pan ? out : undefined }),
+      this._tone(t + 0.08, { f: 349.23, dur: 1.12, peak: 0.05 * k, attack: 0.32, type: "triangle", lp: 1600, out: pan ? out : undefined }),
+      this._tone(t + 0.16, { f: 440.0, dur: 1.06, peak: 0.05 * k, attack: 0.34, type: "sawtooth", lp: 1500, out: pan ? out : undefined }),
+      this._tone(t + 0.24, { f: 587.33, dur: 1.0, peak: 0.035 * k, attack: 0.34, type: "triangle", lp: 1800, out: pan ? out : undefined }),
+      this._tone(t, { f: 146.83, dur: 1.2, peak: 0.035 * k, attack: 0.36, type: "sine", out: pan ? out : undefined }),
+    ];
+    if (pan) v[0].parts.push(pan);
+    this._finish(v, done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -1602,8 +1784,9 @@ StudioAudio.SFX_TYPES_P8 = SFX_TYPES_P8.slice();
 StudioAudio.SFX_TYPES_P9 = SFX_TYPES_P9.slice();
 StudioAudio.SFX_TYPES_P10 = SFX_TYPES_P10.slice();
 StudioAudio.SFX_TYPES_P11 = SFX_TYPES_P11.slice();
+StudioAudio.SFX_TYPES_P12 = SFX_TYPES_P12.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

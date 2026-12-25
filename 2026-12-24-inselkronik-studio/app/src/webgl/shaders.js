@@ -108,6 +108,7 @@ uniform float uMoodSat;             // Phase 4: Saettigung der Lichtstimmung (1 
 uniform float uAtlasMode;           // Phase 9: 1 = strategischer Atlas-Modus (scharfe Grenzen, Hoehenlinien)
 // ---- Phase 10
 uniform sampler2D uP11;             // Phase 11: 512x1 RGBA8: Finanzen, Seehandel, Technologiestufe, Reserve
+uniform sampler2D uP12;             // Phase 12: 512x1 RGBA8: Urbanisierung, Soziale Unruhe, Netto-Migration, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -510,6 +511,26 @@ void main() {
       // 22: Phase 11 Technologiestufe (tiefes Indigo -> elektrisches Cyan/Weissgold)
       vec4 f11 = texelFetch(uP11, ivec2(int(min(pid, 511u)), 0), 0);
       vec3 heat = ramp3(vec3(0.16, 0.05, 0.42), vec3(0.10, 0.72, 0.98), vec3(1.00, 0.96, 0.78), f11.z);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 23) {
+      // 23: Phase 12 Urbanisierung (tiefes Schieferblau -> leuchtendes Bernstein/Gold)
+      vec4 d12 = texelFetch(uP12, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.10, 0.14, 0.26), vec3(0.36, 0.40, 0.62), vec3(1.00, 0.74, 0.20), d12.x);
+      heat += vec3(0.12, 0.08, 0.0) * smoothstep(0.75, 1.0, d12.x);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 24) {
+      // 24: Phase 12 Soziale Unruhe (ruhiges Gruenblau -> Warnorange -> Karmesinrot)
+      vec4 d12 = texelFetch(uP12, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat = ramp3(vec3(0.08, 0.52, 0.52), vec3(0.98, 0.58, 0.12), vec3(0.74, 0.04, 0.16), d12.y);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 25) {
+      // 25: Phase 12 Netto-Migration (Abwanderung Rot/Orange <-> Neutral hell <-> Zuwanderung Cyan/Smaragd), 0.5 = neutral
+      vec4 d12 = texelFetch(uP12, ivec2(int(min(pid, 511u)), 0), 0);
+      float mv = clamp(d12.z, 0.0, 1.0);
+      vec3 heat = mv < 0.5
+        ? mix(vec3(0.80, 0.10, 0.12), vec3(0.93, 0.91, 0.84), smoothstep(0.0, 0.5, mv))
+        : mix(vec3(0.93, 0.91, 0.84), vec3(0.02, 0.66, 0.56), smoothstep(0.5, 1.0, mv));
+      if (mv < 0.25) heat = mix(heat, vec3(0.98, 0.45, 0.10), 0.35 * (1.0 - mv / 0.25));
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
     }
 
@@ -1454,5 +1475,141 @@ void main() {
   col = mix(col, uFogColor, fog * 0.3);
   if (alpha < 0.012) discard;
   fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 12: Demografie-Stadtcluster & Stressringe
+export const P12_CITY_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;     // Einheitsquader x,z -0.5..0.5, y 0..1
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;   // 0 = Wand, 1 = Dach, 2 = Ring
+layout(location=3) in vec4 aInst0;   // x, y, z, Rotation
+layout(location=4) in vec4 aInst1;   // sx, sy, sz, Stadtstufe
+layout(location=5) in vec4 aInst2;   // Farbe rgb, Stress 0..1
+uniform mat4 uViewProj;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out float vPart;
+out vec4 vInst1;
+out vec4 vCol;
+void main() {
+  float c = cos(aInst0.w), s = sin(aInst0.w);
+  vec3 lp = aPos * aInst1.xyz;
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 rn = normalize(vec3(c * aNormal.x + s * aNormal.z, aNormal.y, -s * aNormal.x + c * aNormal.z));
+  vec3 wp = rp + aInst0.xyz;
+  vWorld = wp; vNormal = rn; vLocal = aPos; vPart = aPart; vInst1 = aInst1; vCol = aInst2;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P12_CITY_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in float vPart;
+in vec4 vInst1;
+in vec4 vCol;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uGlow;     // Daemmerung/Nacht-Anteil 0..1
+uniform float uTime;
+void main() {
+  int part = int(vPart + 0.5);
+  if (part == 2) {
+    // Ueberlastungs-Ring: pulsierender orange-roter Rand
+    float pulse = 0.5 + 0.5 * sin(uTime * 3.2);
+    float stress = clamp(vCol.a, 0.0, 1.0);
+    vec3 rc = mix(vec3(1.0, 0.55, 0.12), vec3(0.95, 0.12, 0.10), smoothstep(0.55, 1.0, stress));
+    float a = (0.70 + 0.28 * stress) * (0.80 + 0.20 * pulse);
+    fragColor = vec4(rc * (1.0 + 0.3 * pulse), a);
+    return;
+  }
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 base = part == 1 ? vCol.rgb * 0.72 : vCol.rgb;
+  float ndl = dot(n, uSunDir);
+  float diff = max(ndl, 0.0);
+  float wrap = clamp((ndl + 0.4) / 1.4, 0.0, 1.0);
+  vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+  vec3 col = base * (hemi * 0.55 + uSunColor * mix(diff, wrap, 0.3) * 0.95 + 0.06);
+  // Fensterreihen auf den Waenden, Kronenlicht auf dem Dach
+  if (part == 0) {
+    float horiz = abs(n.x) > 0.5 ? vLocal.z : vLocal.x;
+    float cols = step(0.42, fract(horiz * 3.0 + 0.5));
+    float rows = step(0.38, fract(vWorld.y * 1.35));
+    float lit = step(0.30, fract(sin(floor(horiz * 3.0 + 0.5) * 12.9 + floor(vWorld.y * 1.35) * 78.2 + vInst1.w * 3.7) * 4375.5));
+    float win = cols * rows * lit * (1.0 - smoothstep(0.86, 0.98, vLocal.y));
+    col += vec3(1.0, 0.76, 0.38) * uGlow * win * 2.2;
+  } else {
+    float crown = 1.0 - smoothstep(0.25, 0.5, max(abs(vLocal.x), abs(vLocal.z)));
+    col += vec3(1.0, 0.66, 0.28) * uGlow * (0.25 + 0.75 * crown) * (0.35 + 0.16 * vInst1.w);
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.85);
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- Phase 12: animierte Migrationsboegen
+export const P12_ARC_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs 0..1, z = Art (0 economic, 1 refugee, 2 urban_pull), w = Volumen
+layout(location=2) in vec4 aCol;   // Farbe, w = grenzueberschreitend
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec4 vCol;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vCol = aCol; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P12_ARC_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec4 vCol;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+uniform vec3 uFogColor;
+uniform vec3 uCamPos;
+uniform float uFogDensity;
+void main() {
+  float s = abs(vUV.x);
+  float t = vUV.y;
+  float vol = clamp(vUV.w, 0.0, 1.0);
+  float core = 1.0 - smoothstep(0.35, 0.9, s);
+  float edge = 1.0 - smoothstep(0.8, 1.0, s);
+  vec3 base = vCol.rgb;
+  vec3 col = mix(base * 0.6, base, core);
+  // wandernde Lichtpartikel in Flussrichtung (von -> nach)
+  float sp = 0.16;
+  float speed = 0.16 + 0.10 * vol;
+  float ph = fract(t / sp - uTime * speed);
+  float head = smoothstep(0.72, 0.95, ph) * (1.0 - smoothstep(0.95, 1.0, ph));
+  float tail = smoothstep(0.30, 0.90, ph) * 0.30;
+  float part = (head + tail) * (1.0 - smoothstep(0.2, 0.8, s));
+  col = mix(col, vec3(1.0, 0.99, 0.94), clamp(part * 1.5, 0.0, 1.0));
+  float alpha = edge * (0.50 + 0.25 * vol) + part * 0.55;
+  if (vCol.a > 0.5 && s > 0.62) col = mix(col, vec3(1.0), 0.35 * smoothstep(0.62, 0.8, s)); // grenzueberschreitend: heller Saum
+  // Enden weich ausblenden
+  alpha *= smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t)) + 0.0 + 0.0;
+  alpha = min(alpha, 0.98);
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.3);
+  if (alpha < 0.012) discard;
+  fragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }
 `;
