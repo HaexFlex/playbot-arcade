@@ -2406,4 +2406,246 @@ export class SimAdapter {
   resetPhase14Events() {
     this._p14EventPrev = null;
   }
+
+  // ================================================================
+  // Chunk 125 (Phase 15 — v15.0): Medien, Öffentliche Meinung, Cybersicherheit & Aufklärung
+  // ================================================================
+
+  /** Prueft, ob das geladene WASM-Modul die Phase-15-Exporte bereitstellt. */
+  hasPhase15() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_info_infra") &&
+      this._hasPhase2Export("sim_launch_intel_op") &&
+      this._hasPhase2Export("sim_set_info_policy");
+  }
+
+  /**
+   * Informations-Infrastruktur in einer Provinz ausbauen (Phase-15-ABI sim_build_info_infra).
+   * infraKind: 0 = broadcast_tower (120), 1 = fact_center (135), 2 = cyber_shield (155), 3 = intel_station (165). Stufen 0..3, Provinz-Cooldown 6.
+   * Rueckgabecodes: 0 Erfolg, -1 Handle/Provinz, -2 Typ, -3 Budget, -4 Cooldown, -5 Maximalstufe 3.
+   * Rueckgabe: { ok, code, provId, infraKind, level, phase15 }
+   */
+  buildInfoInfra(provId, infraKind) {
+    const pid = Number(provId);
+    const kind = Number(infraKind);
+    const result = (code) => {
+      const lv = code === 0 ? (this.getProvinceInfo(pid)?.infra?.[kind] ?? 0) : 0;
+      return { ok: code === 0, code, provId: pid, infraKind: kind, level: lv, phase15: this.getPhase15() };
+    };
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_info_infra")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-1);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_build_info_infra(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "info_infra_built", provId: pid, infraKind: kind });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Aufklärungs- oder Medien-Operation starten (Phase-15-ABI sim_launch_intel_op).
+   * opKind: 0 = counter_intel (110, 8 Takte, Selbstziel erlaubt), 1 = tech_espionage (160, 10 Takte),
+   * 2 = media_diplomacy (130, 8 Takte), 3 = cyber_disruption (180, 8 Takte); 1..3 nur gegen fremde Nation. Nation-Cooldown 6.
+   * Rueckgabecodes: 0 Erfolg, -1 Handle/Nation/Ziel, -2 Typ oder unzulaessiges Selbstziel, -3 Budget, -4 Cooldown.
+   * Rueckgabe: { ok, code, nationId, targetNationId, opKind, phase15 }
+   */
+  launchIntelOp(nationId, targetNationId, opKind) {
+    const nid = Number(nationId);
+    const tid = Number(targetNationId);
+    const kind = Number(opKind);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, targetNationId: tid, opKind: kind, phase15: this.getPhase15() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_launch_intel_op")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-1);
+    if (!Number.isInteger(tid) || tid < 0 || (n > 0 && tid >= n)) return result(-1);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-2);
+    if (kind >= 1 && nid === tid) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_launch_intel_op(this.handle, nid | 0, tid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "intel_op_launched", nationId: nid, targetNationId: tid, opKind: kind });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Medien- & Informationspolitik einer Nation setzen (Phase-15-ABI sim_set_info_policy).
+   * policySlot: 0 = Medienordnung, 1 = Cybersicherheit, 2 = Aufklärungsdoktrin, 3 = Transparenz & Open Data. mode: 0..3.
+   * Rueckgabecodes: 0 Erfolg, -1 Handle/Nation, -2 Slot/Mode.
+   * Rueckgabe: { ok, code, nationId, policySlot, mode, phase15 }
+   */
+  setInfoPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const md = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: md, phase15: this.getPhase15() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_info_policy")) return result(-1);
+    const n = this._nationCountP7();
+    if (!Number.isInteger(nid) || nid < 0 || (n > 0 && nid >= n)) return result(-1);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(md) || md < 0 || md > 3) return result(-2);
+    let rc;
+    try { rc = this.wasm.sim_set_info_policy(this.handle, nid | 0, slot | 0, md | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify({ type: "info_policy", nationId: nid, policySlot: slot, mode: md });
+    }
+    return result(rc);
+  }
+
+  /** Liefert den Phase-15-Block aus metrics.phase15 (summary, Provinzen, Nationen, aktive Operationen, jüngste Ereignisse). */
+  getPhase15() {
+    const p15 = this.metrics?.phase15;
+    const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const c01 = (v) => Math.max(0, Math.min(1, num(v)));
+    const OPS = ["counter_intel", "tech_espionage", "media_diplomacy", "cyber_disruption"];
+    const opKind = (k) => {
+      if (typeof k === "number" || (typeof k === "string" && /^\d+$/.test(k))) return OPS[Math.round(Number(k))] || "counter_intel";
+      return OPS.includes(String(k)) ? String(k) : "counter_intel";
+    };
+    const emptySummary = {
+      avg_public_trust: 0, avg_info_security: 0, avg_media_reach: 0, avg_disinfo: 0, press_freedom_avg: 0,
+      active_ops: 0, cyber_incidents_total: 0, detected_ops_total: 0, infra_total: 0,
+    };
+    if (!p15 || typeof p15 !== "object") {
+      return { phase15: this.hasPhase15(), has_phase15: false, summary: emptySummary, provinces: [], nations: [], active_ops: [], recent_events: [] };
+    }
+    const sm = p15.summary || {};
+    const normInfra = (inf) => {
+      if (Array.isArray(inf)) return [0, 1, 2, 3].map((i) => Math.max(0, Math.min(3, Math.round(num(inf[i])))));
+      if (inf && typeof inf === "object") return ["broadcast_tower", "fact_center", "cyber_shield", "intel_station"].map((k) => Math.max(0, Math.min(3, Math.round(num(inf[k])))));
+      return [0, 0, 0, 0];
+    };
+    const provinces = Array.isArray(p15.provinces) ? p15.provinces.map((p) => ({
+      prov_id: Math.round(num(p.prov_id)),
+      nation_id: Math.round(num(p.nation_id)),
+      public_trust: c01(p.public_trust),
+      info_security: c01(p.info_security),
+      media_reach: c01(p.media_reach),
+      disinfo_pressure: c01(p.disinfo_pressure),
+      infra: normInfra(p.infra),
+      build_cooldown: Math.max(0, Math.round(num(p.build_cooldown))),
+    })) : [];
+    const nations = Array.isArray(p15.nations) ? p15.nations.map((n) => ({
+      nation_id: Math.round(num(n.nation_id)),
+      press_freedom: c01(n.press_freedom),
+      avg_public_trust: c01(n.avg_public_trust),
+      avg_info_security: c01(n.avg_info_security),
+      avg_media_reach: c01(n.avg_media_reach),
+      avg_disinfo: c01(n.avg_disinfo),
+      intel_budget_spent: num(n.intel_budget_spent),
+      op_cooldown: Math.max(0, Math.round(num(n.op_cooldown))),
+      active_ops_count: Math.max(0, Math.round(num(n.active_ops_count))),
+      detected_ops_count: Math.max(0, Math.round(num(n.detected_ops_count))),
+      cyber_incidents_count: Math.max(0, Math.round(num(n.cyber_incidents_count))),
+      policies: Array.isArray(n.policies) && n.policies.length >= 4 ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Math.round(num(x, 1))))) : [1, 1, 1, 1],
+    })) : [];
+    const active_ops = Array.isArray(p15.active_ops) ? p15.active_ops.map((o) => ({
+      id: Math.round(num(o.id)),
+      nation_id: Math.round(num(o.nation_id)),
+      target_nation_id: Math.round(num(o.target_nation_id)),
+      kind: opKind(o.kind),
+      ticks_left: Math.max(0, Math.round(num(o.ticks_left))),
+      intensity: c01(o.intensity),
+      detected: Boolean(o.detected),
+    })) : [];
+    const recent_events = Array.isArray(p15.recent_events) ? p15.recent_events.map((e) => ({
+      tick: Math.max(0, Math.round(num(e.tick))),
+      nation_id: Math.round(num(e.nation_id)),
+      target_nation_id: Math.round(num(e.target_nation_id)),
+      kind: opKind(e.kind),
+      outcome: String(e.outcome ?? ""),
+      summary: String(e.summary ?? ""),
+    })) : [];
+    return {
+      phase15: this.hasPhase15(),
+      has_phase15: Boolean(p15.has_phase15 ?? (nations.length > 0 || provinces.length > 0)),
+      summary: {
+        avg_public_trust: c01(sm.avg_public_trust),
+        avg_info_security: c01(sm.avg_info_security),
+        avg_media_reach: c01(sm.avg_media_reach),
+        avg_disinfo: c01(sm.avg_disinfo),
+        press_freedom_avg: c01(sm.press_freedom_avg),
+        active_ops: Math.max(0, Math.round(num(sm.active_ops, active_ops.length))),
+        cyber_incidents_total: Math.max(0, Math.round(num(sm.cyber_incidents_total))),
+        detected_ops_total: Math.max(0, Math.round(num(sm.detected_ops_total))),
+        infra_total: Math.max(0, Math.round(num(sm.infra_total))),
+      },
+      provinces,
+      nations,
+      active_ops,
+      recent_events,
+    };
+  }
+
+  /** Liefert den Phase-15-Informationszustand einer einzelnen Nation (oder null). */
+  getNationInfo(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase15().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  /** Liefert den Phase-15-Informationszustand einer einzelnen Provinz (oder null). */
+  getProvinceInfo(provId) {
+    const pid = Number(provId);
+    return this.getPhase15().provinces.find((p) => p.prov_id === pid) || null;
+  }
+
+  /**
+   * Phase-15-Ereigniserkennung für Audio-SFX (Vergleich mit dem vorherigen Aufruf):
+   * - intel_op_launched: neue aktive Operation (id) oder neues Ereignis mit outcome "launched"
+   * - cyber_alert: cyber_incidents_total gestiegen, detected_ops_total gestiegen oder Operation neu als entdeckt markiert
+   * - trust_milestone: avg_public_trust überquert 0,80 von unten
+   * Rueckgabe: [{ type, nationId, targetNationId, kind, intensity, tick }]
+   */
+  detectPhase15Events() {
+    const p15 = this.getPhase15();
+    const tick = Number(this.snapshot?.tick ?? this.metrics?.tick) || 0;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const cur = {
+      tick,
+      opIds: new Set(p15.active_ops.map((o) => o.id)),
+      detectedIds: new Set(p15.active_ops.filter((o) => o.detected).map((o) => o.id)),
+      launched: new Set(p15.recent_events.filter((e) => e.outcome === "launched").map((e) => e.tick + ":" + e.nation_id + ":" + e.target_nation_id + ":" + e.kind)),
+      cyber: p15.summary.cyber_incidents_total,
+      detected: p15.summary.detected_ops_total,
+      trust: p15.summary.avg_public_trust,
+    };
+    const prev = this._p15EventPrev;
+    const events = [];
+    if (prev && p15.has_phase15 && tick !== prev.tick) {
+      let launched = false;
+      for (const o of p15.active_ops) {
+        if (!prev.opIds.has(o.id)) {
+          launched = true;
+          events.push({ type: "intel_op_launched", nationId: o.nation_id, targetNationId: o.target_nation_id, kind: o.kind, intensity: clamp01(Math.max(0.4, o.intensity)), tick });
+        }
+      }
+      if (!launched) {
+        for (const key of cur.launched) {
+          if (!prev.launched.has(key)) {
+            const [, nid, tid, kind] = key.split(":");
+            events.push({ type: "intel_op_launched", nationId: Number(nid), targetNationId: Number(tid), kind, intensity: 0.7, tick });
+            break;
+          }
+        }
+      }
+      const newlyDetected = [...cur.detectedIds].some((id) => !prev.detectedIds.has(id));
+      if (cur.cyber > prev.cyber || cur.detected > prev.detected || newlyDetected) {
+        events.push({ type: "cyber_alert", nationId: -1, targetNationId: -1, kind: cur.cyber > prev.cyber ? "cyber_incident" : "detected_op", intensity: 0.85, tick });
+      }
+      if (prev.trust < 0.8 && cur.trust >= 0.8) {
+        events.push({ type: "trust_milestone", nationId: -1, targetNationId: -1, kind: "public_trust", intensity: clamp01(cur.trust), tick });
+      }
+    }
+    if (!prev || tick !== prev.tick) this._p15EventPrev = cur;
+    return events;
+  }
+
+  /** Setzt die Phase-15-Ereigniserkennung zurueck (z. B. nach Welt-Neuaufbau). */
+  resetPhase15Events() {
+    this._p15EventPrev = null;
+  }
 }

@@ -111,6 +111,7 @@ uniform sampler2D uP11;             // Phase 11: 512x1 RGBA8: Finanzen, Seehande
 uniform sampler2D uP12;             // Phase 12: 512x1 RGBA8: Urbanisierung, Soziale Unruhe, Netto-Migration, Reserve
 uniform sampler2D uP13;             // Phase 13: 512x1 RGBA8: Energiebilanz, Emissionen, Netzstress, Reserve
 uniform sampler2D uP14;             // Phase 14: 512x1 RGBA8: Gefahrenrisiko, Katastrophenschaden, Resilienzindex, Reserve
+uniform sampler2D uP15;             // Phase 15: 512x1 RGBA8: Institutionenvertrauen, Informationssicherheit, Medienreichweite, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -576,6 +577,27 @@ void main() {
       vec3 heat = ramp3(vec3(0.84, 0.24, 0.12), vec3(0.12, 0.78, 0.76), vec3(0.06, 0.94, 0.36), rv);
       if (rv > 0.8) heat = mix(heat, vec3(0.45, 1.0, 0.55), 0.35 * (rv - 0.8) / 0.2);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.88);
+    } else if (uOverlay == 32) {
+      // 32: Phase 15 Institutionenvertrauen (Schiefer/Rot bei Vertrauenskrise -> warmes Smaragd/Gold bei hohem Vertrauen)
+      vec4 d15 = texelFetch(uP15, ivec2(int(min(pid, 511u)), 0), 0);
+      float tv = clamp(d15.x, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.50, 0.04, 0.10), vec3(0.40, 0.44, 0.54), vec3(0.06, 0.92, 0.48), tv);
+      if (tv > 0.75) heat = mix(heat, vec3(1.0, 0.88, 0.22), 0.7 * (tv - 0.75) / 0.25);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay == 33) {
+      // 33: Phase 15 Informationssicherheit (Bernstein/Rot bei Verwundbarkeit -> klares Cyan/Indigo bei starker Abschirmung)
+      vec4 d15 = texelFetch(uP15, ivec2(int(min(pid, 511u)), 0), 0);
+      float sv = clamp(d15.y, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.90, 0.16, 0.12), vec3(0.98, 0.66, 0.14), vec3(0.10, 0.86, 0.94), sv);
+      if (sv > 0.75) heat = mix(heat, vec3(0.30, 0.30, 0.96), 0.6 * (sv - 0.75) / 0.25);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay == 34) {
+      // 34: Phase 15 Medien- und Datenreichweite (dunkles Grau bei Funkloechern -> helles Violett/Himmelblau bei hoher Vernetzung)
+      vec4 d15 = texelFetch(uP15, ivec2(int(min(pid, 511u)), 0), 0);
+      float mv = clamp(d15.z, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.07, 0.07, 0.09), vec3(0.40, 0.26, 0.76), vec3(0.78, 0.56, 1.0), mv);
+      if (mv > 0.7) heat = mix(heat, vec3(0.50, 0.86, 1.0), 0.7 * (mv - 0.7) / 0.3);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
     }
 
     // Phase 10: Oekologie-Relief-Modulation (nur Terrain-Layer, vor den Grenzen -> Grenzen bleiben lesbar)
@@ -2097,6 +2119,227 @@ void main() {
   float mark = 1.0 - smoothstep(0.0, 0.035, abs(t - prog));
   col += vec3(1.0) * mark * 0.8;
   float alpha = (0.72 + 0.22 * core) * (1.0 - smoothstep(0.8, 1.0, s)) + pulse * 0.15;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 15: Relais, Cyber-Schilde, Signal-Spires, Medien-Pulse
+export const P15_OBJ_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;   // x, y, z, Rotation
+layout(location=4) in vec4 aInst1;   // sx, sy, sz, Code
+layout(location=5) in vec4 aInst2;   // Stufe/Intensitaet, Zusatz (Art/Desinfo), Phase, Warnung
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out float vPart;
+out vec4 vInst1;
+out vec4 vData;
+void main() {
+  int part = int(aPart + 0.5);
+  int code = int(aInst1.w + 0.5);
+  bool keep = false;
+  if (code >= 0 && code <= 3) keep = part / 10 == code;
+  else if (code == 10) keep = part / 10 == 4;
+  else if (code == 11) keep = part / 10 == 5;
+  vInst1 = aInst1; vData = aInst2; vPart = aPart;
+  if (!keep) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = aInst0.xyz; vNormal = vec3(0.0, 1.0, 0.0); vLocal = aPos; return; }
+  vec3 lp = aPos;
+  vec3 ln = aNormal;
+  if (part == 4) {
+    // Signalringe des Sendemasts breiten sich aus
+    float ph = fract(uTime * 0.45 + aInst2.z * 0.31 + (aPos.y > 13.5 ? 0.5 : 0.0));
+    float s = 0.55 + ph * 1.9;
+    lp.xz *= s;
+  }
+  if (part == 33) {
+    float spin = uTime * 1.3 + aInst2.z;
+    float c = cos(spin), s = sin(spin);
+    lp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  }
+  if (part == 41 || part == 42) {
+    float ph = fract(uTime * 0.55 + aInst2.z * 0.27 + (part == 42 ? 0.5 : 0.0));
+    lp.xz *= 0.6 + ph * 1.3;
+  }
+  if (part == 50 || part == 51) {
+    float ph = fract(uTime * 0.38 + aInst2.z * 0.23 + (part == 51 ? 0.5 : 0.0));
+    lp.xz *= 0.65 + ph * 0.9;
+  }
+  vLocal = lp;
+  lp *= aInst1.xyz;
+  float rot = aInst0.w;
+  float c = cos(rot), s = sin(rot);
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 rn = normalize(vec3(c * ln.x + s * ln.z, ln.y, -s * ln.x + c * ln.z));
+  vec3 wp = rp + aInst0.xyz;
+  vWorld = wp; vNormal = rn;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P15_OBJ_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in float vPart;
+in vec4 vInst1;
+in vec4 vData;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlow;
+vec3 opColor(int kind) {
+  if (kind == 1) return vec3(0.72, 0.36, 1.0);   // tech_espionage: Violett
+  if (kind == 2) return vec3(0.30, 0.72, 1.0);   // media_diplomacy: Himmelblau
+  if (kind == 3) return vec3(1.0, 0.22, 0.16);   // cyber_disruption: Karmesin
+  return vec3(0.10, 0.92, 0.62);                 // counter_intel: Smaragd
+}
+void main() {
+  int part = int(vPart + 0.5);
+  float lvl = clamp(vData.x, 0.0, 1.0);
+  float ph = vData.z;
+  float warn = vData.w;
+  float r = length(vLocal.xz);
+  vec3 n = normalize(vNormal);
+  vec3 emis = vec3(0.0);
+  vec3 base = vec3(0.7);
+  float alpha = 1.0;
+  bool flatFx = false;
+  if (part <= 4) {
+    // Sendemast: Himmelblau/Violett
+    if (part == 0) { base = vec3(0.42, 0.46, 0.58); }
+    else if (part == 1) { base = mix(vec3(0.55, 0.72, 1.0), vec3(0.70, 0.52, 1.0), clamp(vLocal.y / 17.0, 0.0, 1.0)); emis = base * 0.25; }
+    else if (part == 2) { base = vec3(0.78, 0.84, 1.0); emis = base * 0.2; }
+    else if (part == 3) { float bl = 0.5 + 0.5 * sin(uTime * 4.0 + ph); base = vec3(0.85, 0.70, 1.0); emis = vec3(0.75, 0.55, 1.0) * (0.8 + 0.8 * bl); }
+    else {
+      flatFx = true;
+      float ring = fract(uTime * 0.45 + ph * 0.31);
+      base = mix(vec3(0.35, 0.75, 1.0), vec3(0.72, 0.45, 1.0), 0.5 + 0.5 * sin(uTime * 1.5 + ph));
+      emis = base * 0.9;
+      alpha = 0.85 * (1.0 - smoothstep(3.0, 9.5, r));
+    }
+  } else if (part >= 10 && part <= 13) {
+    // Medien-Pavillon: warmes Smaragd/Gold
+    if (part == 10) base = vec3(0.86, 0.84, 0.74);
+    else if (part == 11) { base = vec3(0.16, 0.70, 0.48); emis = base * 0.25; }
+    else if (part == 12) { base = vec3(0.95, 0.76, 0.26); emis = base * 0.35; }
+    else { float bl = 0.5 + 0.5 * sin(uTime * 3.0 + ph); base = vec3(1.0, 0.86, 0.35); emis = mix(vec3(0.2, 0.95, 0.55), vec3(1.0, 0.82, 0.25), 0.5) * (0.9 + 0.7 * bl); }
+  } else if (part >= 20 && part <= 23) {
+    // Cyber-Schild: Cyan/Indigo, schimmernd
+    float sh = 0.5 + 0.5 * sin(uTime * 2.4 + vLocal.y * 1.6 + atan(vLocal.z, vLocal.x) * 3.0 + ph);
+    if (part == 22) {
+      base = mix(vec3(0.10, 0.85, 0.95), vec3(0.30, 0.28, 0.95), sh);
+      emis = base * (0.45 + 0.35 * sh);
+      float grid = step(0.86, fract(atan(vLocal.z, vLocal.x) * 6.0 / 6.2831 * 6.0)) + step(0.88, fract(vLocal.y * 0.9));
+      emis += vec3(0.5, 0.9, 1.0) * clamp(grid, 0.0, 1.0) * 0.35;
+      alpha = 0.42 + 0.18 * sh;
+    } else if (part == 23) { base = vec3(0.55, 0.95, 1.0); emis = base * (0.6 + 0.4 * sh); }
+    else { base = mix(vec3(0.12, 0.80, 0.92), vec3(0.36, 0.32, 0.98), part == 21 ? 0.8 : 0.25); emis = base * (0.5 + 0.45 * sh); alpha = 0.95; }
+  } else if (part >= 30 && part <= 33) {
+    // Aufklaerungsstation: tiefes Indigo/Silber mit Sweep
+    if (part == 33) { flatFx = true; base = vec3(0.62, 0.60, 0.98); emis = base * 0.7; alpha = 0.55 * (1.0 - 0.5 * smoothstep(1.0, 6.4, r)); }
+    else if (part == 32) { base = vec3(0.82, 0.84, 0.92); emis = vec3(0.35, 0.32, 0.85) * 0.35; }
+    else if (part == 31) { base = vec3(0.30, 0.26, 0.70); emis = base * 0.35; }
+    else { base = vec3(0.36, 0.36, 0.52); }
+  } else if (part >= 40 && part <= 42) {
+    // Lokale Signal-Spire
+    int kind = int(vData.y + 0.5);
+    vec3 kc = opColor(kind);
+    if (warn > 0.5) kc = mix(kc, vec3(1.0, 0.15, 0.12), 0.55 + 0.35 * (0.5 + 0.5 * sin(uTime * 6.0 + ph)));
+    if (part == 40) {
+      float up = fract(vLocal.y * 0.25 - uTime * 0.8 + ph);
+      base = kc; emis = kc * (0.6 + 0.5 * lvl + 0.5 * smoothstep(0.7, 1.0, up));
+      alpha = 0.9;
+    } else {
+      flatFx = true;
+      base = kc; emis = kc * 0.9;
+      alpha = 0.85 * (1.0 - smoothstep(2.5, 6.5, r));
+    }
+  } else {
+    // Medien-Pulse: Vertrauen (Smaragd/Gold) vs. Desinformation (Karmesin/Bernstein)
+    flatFx = true;
+    float trust = clamp(vData.x, 0.0, 1.0);
+    float dis = clamp(vData.y, 0.0, 1.0);
+    vec3 tc = mix(vec3(0.10, 0.85, 0.50), vec3(1.0, 0.82, 0.28), 0.35);
+    vec3 dc = mix(vec3(0.95, 0.18, 0.22), vec3(1.0, 0.62, 0.15), 0.35);
+    float w = dis / max(trust + dis, 1e-3);
+    vec3 kc = mix(tc, dc, w);
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.6 + ph);
+    base = kc; emis = kc * (0.6 + 0.4 * pulse);
+    alpha = (0.55 + 0.35 * max(trust, dis)) * (1.0 - smoothstep(4.0, 9.5, r)) * (part == 51 ? 0.75 : 1.0);
+  }
+  vec3 col;
+  if (flatFx) {
+    col = base * 0.85 + emis;
+  } else {
+    float ndl = dot(n, uSunDir);
+    float diff = max(ndl, 0.0);
+    float wrap = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+    vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+    col = base * (hemi * 0.6 + uSunColor * mix(diff, wrap, 0.35) + 0.10) + emis;
+    col += base * uGlow * 0.12;
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.7);
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 15: Signalboegen
+export const P15_ARC_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs 0..1, z = Intensitaet, w = Art + 4 * Warnung
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P15_ARC_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+void main() {
+  float s = abs(vUV.x);
+  float t = vUV.y;
+  float inten = clamp(vUV.z, 0.0, 1.0);
+  float kw = vUV.w;
+  int kind = int(mod(kw, 4.0) + 0.5);
+  bool warn = kw >= 3.5;
+  vec3 kc = kind == 1 ? vec3(0.70, 0.36, 1.0) : (kind == 2 ? vec3(0.32, 0.74, 1.0) : (kind == 3 ? vec3(1.0, 0.24, 0.16) : vec3(0.10, 0.92, 0.62)));
+  vec3 ac = kind == 1 ? vec3(1.0, 0.74, 0.25) : (kind == 2 ? vec3(1.0, 0.84, 0.32) : (kind == 3 ? vec3(1.0, 0.55, 0.18) : vec3(0.35, 0.95, 1.0)));
+  float core = 1.0 - smoothstep(0.15, 0.95, s);
+  // wandernde Datenpulse von Quelle zu Ziel
+  float ph = fract(t * 6.0 - uTime * 0.85);
+  float pulse = smoothstep(0.62, 0.9, ph) * (1.0 - smoothstep(0.9, 1.0, ph));
+  // gestrichelte Datenpakete
+  float dash = 0.75 + 0.25 * step(0.5, fract(t * 14.0 - uTime * 0.5));
+  vec3 col = kc * (0.65 + 0.4 * core) * dash * (0.75 + 0.35 * inten) + ac * pulse * (0.8 + 0.3 * core);
+  float alpha = (0.68 + 0.25 * core) * (1.0 - smoothstep(0.8, 1.0, s)) + pulse * 0.15;
+  if (warn) {
+    float blink = 0.5 + 0.5 * sin(uTime * 7.0 + t * 10.0);
+    float edge = smoothstep(0.45, 0.95, s);
+    col = mix(col, vec3(1.0, 0.12, 0.10), 0.35 * edge + 0.25 * blink * edge);
+    alpha = min(0.98, alpha + 0.1 * edge);
+  }
   fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
 }
 `;

@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v14.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v15.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -84,6 +84,9 @@ async function boot() {
   // Chunk 122: Kartenwerk Phase 14 — Katastrophenherde, Zivilschutz, Hilfseinsätze & Overlays 29-31
   if (typeof viewport.bindPhase14Sim === "function") viewport.bindPhase14Sim(sim);
   if (typeof viewport.bindPhase14Audio === "function") viewport.bindPhase14Audio(audio);
+  // Chunk 125: Kartenwerk Phase 15 — 3D-Relais, Cyber-Schilde, Signalbögen & Overlays 32-34
+  if (typeof viewport.bindPhase15Sim === "function") viewport.bindPhase15Sim(sim);
+  if (typeof viewport.bindPhase15Audio === "function") viewport.bindPhase15Audio(audio);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -310,6 +313,30 @@ async function boot() {
       getEvents: () => [...(ui.phase14AudioEvents || [])],
       detectEvents: () => sim.detectPhase14Events(),
       openPanel: () => { ui.selectInspectorTab("crisis"); ui.renderCrisisTab(); return Boolean(document.getElementById("pane-crisis")); },
+    },
+    // Chunk 125: Phase-15-Testhooks (Medien, Vertrauen, Cybersicherheit, Aufklärung, 4x4 Informationspolitik, Overlays 32-34, Layer intel, Audio)
+    phase15: {
+      hasPhase15: () => sim.hasPhase15(),
+      getPhase15: () => sim.getPhase15(),
+      getNationInfo: (nid) => sim.getNationInfo(nid),
+      getProvinceInfo: (pid) => sim.getProvinceInfo(pid),
+      buildInfoInfra: (pid, kind) => ui.phase15Intel.buildInfoInfra(pid, kind),
+      launchIntelOp: (nid, tid, kind) => { ui.phase15Intel.nationId = Number(nid) || 0; ui.phase15Intel.targetNationId = Number(tid); return ui.phase15Intel.launchIntelOp(Number(tid), kind); },
+      setInfoPolicy: (nid, slot, mode) => { ui.phase15Intel.nationId = Number(nid) || 0; return ui.phase15Intel.applyInfoPolicy(slot, mode); },
+      selectProvince: (pid) => { ui.phase15Intel.selectProvince(pid, true); return ui.phase15Intel.selectedProv; },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setInfoState: (s, o, m) => viewport.setInfoState(s, o, m),
+      getInfoState: () => viewport.getInfoState(),
+      setIntelLayerVisible: (v) => viewport.setIntelLayerVisible(v),
+      setLayerVisible: (k, v) => viewport.setLayerVisible(k, v),
+      isIntelLayerVisible: () => viewport.isIntelLayerVisible(),
+      getOverlayData: () => viewport.getPhase15OverlayData(),
+      getStats: () => viewport.getPhase15Stats(),
+      hasGraphics: () => viewport.hasPhase15Graphics(),
+      getAudioMood: () => (typeof audio.getInfoMood === "function" ? audio.getInfoMood() : null),
+      getEvents: () => [...(ui.phase15AudioEvents || [])],
+      detectEvents: () => sim.detectPhase15Events(),
+      openPanel: () => { ui.selectInspectorTab("intel"); ui.renderIntelTab(); return Boolean(document.getElementById("pane-intel")); },
     },
   };
 }

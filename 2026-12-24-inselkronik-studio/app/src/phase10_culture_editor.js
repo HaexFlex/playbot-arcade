@@ -271,6 +271,23 @@ export class Phase10CultureEditor {
     const p13 = sim?.getPhase13 ? sim.getPhase13() : { has_phase13: false, global: {}, nations: [], provinces: [], grid_lines: [], megaprojects: [] };
     const g13 = p13.global || {};
     const p14 = sim?.getPhase14 ? sim.getPhase14() : { has_phase14: false, global: {}, nations: [], provinces: [], hazards: [], relief_ops: [] };
+    const p15 = sim?.getPhase15 ? sim.getPhase15() : { has_phase15: false, summary: {}, nations: [], provinces: [], active_ops: [], recent_events: [] };
+    const s15 = p15.summary || {};
+    const f4 = (v) => Number((Number(v) || 0).toFixed(4));
+    const p15Nations = (p15.nations || []).map((n) => ({
+      nation_id: n.nation_id,
+      name: this._nationName(n.nation_id),
+      press_freedom: f4(n.press_freedom),
+      avg_public_trust: f4(n.avg_public_trust),
+      avg_info_security: f4(n.avg_info_security),
+      avg_media_reach: f4(n.avg_media_reach),
+      avg_disinfo: f4(n.avg_disinfo),
+      intel_budget_spent: Number((Number(n.intel_budget_spent) || 0).toFixed(2)),
+      active_ops_count: Number(n.active_ops_count) || 0,
+      detected_ops_count: Number(n.detected_ops_count) || 0,
+      cyber_incidents_count: Number(n.cyber_incidents_count) || 0,
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
+    }));
     const g14 = p14.global || {};
     const p14Nations = (p14.nations || []).map((n) => ({
       nation_id: n.nation_id,
@@ -345,7 +362,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "14.0",
+      studio_version: "15.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -416,6 +433,23 @@ export class Phase10CultureEditor {
         hazards: (p14.hazards || []).slice(0, 24),
         relief_ops: (p14.relief_ops || []).slice(0, 16),
       },
+      phase15_intel: {
+        has_phase15: Boolean(p15.has_phase15 || p15Nations.length > 0),
+        summary: {
+          avg_public_trust: f4(s15.avg_public_trust),
+          avg_info_security: f4(s15.avg_info_security),
+          avg_media_reach: f4(s15.avg_media_reach),
+          avg_disinfo: f4(s15.avg_disinfo),
+          press_freedom_avg: f4(s15.press_freedom_avg),
+          active_ops: Number(s15.active_ops) || 0,
+          cyber_incidents_total: Number(s15.cyber_incidents_total) || 0,
+          detected_ops_total: Number(s15.detected_ops_total) || 0,
+          infra_total: Number(s15.infra_total) || 0,
+        },
+        nations: p15Nations,
+        active_ops: (p15.active_ops || []).slice(0, 24),
+        recent_events: (p15.recent_events || []).slice(0, 12),
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
@@ -428,8 +462,10 @@ export class Phase10CultureEditor {
     const energyByNation = new Map((energy.nations || []).map((n) => [n.nation_id, n]));
     const crisis = rep.phase14_crisis || { global: {}, nations: [], hazards: [], relief_ops: [] };
     const crisisByNation = new Map((crisis.nations || []).map((n) => [n.nation_id, n]));
+    const info = rep.phase15_intel || { summary: {}, nations: [], active_ops: [], recent_events: [] };
+    const infoByNation = new Map((info.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v14.0.json";
+    let filename = "inselkronik-epoch-report-v15.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
@@ -438,6 +474,7 @@ export class Phase10CultureEditor {
         "social_policies", "peasants_share", "artisans_share", "workers_share", "merchants_share", "elites_share",
         "energy_supply_mw", "energy_demand_mw", "grid_balance_mw", "clean_share", "emissions_mt", "blackout_risk", "completed_megaprojects", "energy_policies",
         "crisis_active_disasters", "hazard_risk", "disaster_damage", "resilience_index", "relief_fund_spend", "crisis_policies",
+        "public_trust", "info_security", "media_reach", "disinfo_pressure", "press_freedom", "intel_budget_spent", "info_policies",
       ].join(",");
       const rows = rep.nations.map((n) => {
         const d = demoByNation.get(n.nation_id);
@@ -477,20 +514,28 @@ export class Phase10CultureEditor {
           (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.resilience_index : 0; })(),
           (() => { const c14 = crisisByNation.get(n.nation_id); return c14 ? c14.relief_fund_spend : 0; })(),
           '"' + ((crisisByNation.get(n.nation_id)?.policies) || [1, 1, 1, 1]).join(";") + '"',
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.avg_public_trust : 0; })(),
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.avg_info_security : 0; })(),
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.avg_media_reach : 0; })(),
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.avg_disinfo : 0; })(),
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.press_freedom : 0; })(),
+          (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.intel_budget_spent : 0; })(),
+          '"' + ((infoByNation.get(n.nation_id)?.policies) || [1, 1, 1, 1]).join(";") + '"',
         ].join(",");
       });
       const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v14.0 Epoch Report",
+        "# Inselkronik Studio v15.0 Epoch Report",
         "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
         "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
         "# phase13_energy: total_supply_mw=" + (energy.global?.total_supply_mw ?? 0) + ",total_demand_mw=" + (energy.global?.total_demand_mw ?? 0) + ",clean_share=" + (energy.global?.clean_share ?? 0) + ",total_emissions_mt=" + (energy.global?.total_emissions_mt ?? 0) + ",completed_megaprojects=" + (energy.global?.completed_megaprojects ?? 0),
         "# phase14_crisis: active_disasters=" + (crisis.global?.active_disasters ?? 0) + ",total_disasters_seen=" + (crisis.global?.total_disasters_seen ?? 0) + ",mean_hazard_risk=" + (crisis.global?.mean_hazard_risk ?? 0) + ",mean_damage=" + (crisis.global?.mean_damage ?? 0) + ",mean_resilience=" + (crisis.global?.mean_resilience ?? 0) + ",climate_hazard_multiplier=" + (crisis.global?.climate_hazard_multiplier ?? 1),
+        "# phase15_intel: avg_public_trust=" + (info.summary?.avg_public_trust ?? 0) + ",avg_info_security=" + (info.summary?.avg_info_security ?? 0) + ",avg_media_reach=" + (info.summary?.avg_media_reach ?? 0) + ",avg_disinfo=" + (info.summary?.avg_disinfo ?? 0) + ",press_freedom_avg=" + (info.summary?.press_freedom_avg ?? 0) + ",active_ops=" + (info.summary?.active_ops ?? 0) + ",cyber_incidents_total=" + (info.summary?.cyber_incidents_total ?? 0),
         header,
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v14.0.csv";
+      filename = "inselkronik-epoch-report-v15.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -522,6 +567,9 @@ export class Phase10CultureEditor {
         const balSign = e13.grid_balance_mw > 0 ? "+" : "";
         return "<tr><td>" + esc(e13.name) + "</td><td>" + e13.energy_supply_mw.toFixed(0) + " / " + e13.energy_demand_mw.toFixed(0) + " MW (" + balSign + e13.grid_balance_mw.toFixed(0) + ")</td><td>" + Math.round(e13.clean_share * 100) + "% / " + e13.emissions_mt.toFixed(1) + " Mt / " + Math.round(e13.blackout_risk * 100) + "%</td><td>" + e13.completed_megaprojects + "</td><td>" + esc((e13.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>";
       }).join("");
+      const infoRows = (info.nations || []).map((i15) =>
+        "<tr><td>" + esc(i15.name) + "</td><td>" + Math.round(i15.avg_public_trust * 100) + "% / " + Math.round(i15.avg_info_security * 100) + "% / " + Math.round(i15.avg_media_reach * 100) + "%</td><td>" + Math.round(i15.avg_disinfo * 100) + "% / " + Math.round(i15.press_freedom * 100) + "%</td><td>" + i15.active_ops_count + " / " + i15.detected_ops_count + " / " + i15.cyber_incidents_count + "</td><td>" + esc((i15.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>"
+      ).join("");
       const crisisRows = (crisis.nations || []).map((c14) =>
         "<tr><td>" + esc(c14.name) + "</td><td>" + c14.active_disasters + "</td><td>" + Math.round(c14.mean_hazard_risk * 100) + "% / " + Math.round(c14.mean_damage * 100) + "% / " + Math.round(c14.resilience_index * 100) + "%</td><td>" + c14.relief_fund_spend.toFixed(0) + "</td><td>" + esc((c14.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>"
       ).join("");
@@ -529,9 +577,9 @@ export class Phase10CultureEditor {
       content = [
         "<!doctype html>",
         '<html lang="' + esc(rep.lang) + '">',
-        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v14.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
+        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v15.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
         "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2,h3{margin:18px 0 10px;}h1{margin-top:0;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;margin-bottom:18px;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
-        "<h1>Inselkronik Studio v14.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
+        "<h1>Inselkronik Studio v15.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
         '<div class="meta">' + esc(this._t("p10ReportMeta", { year: rep.year, tick: rep.tick, epoch: rep.epoch })) + "</div>",
         '<div class="kpis">',
         '<div class="kpi"><span>' + esc(this._t("p10ClimateAnomaly")) + "</span><b>" + anomTxt + "</b></div>",
@@ -575,10 +623,22 @@ export class Phase10CultureEditor {
         "</div>",
         "<h3>" + esc(this._t("p10ReportCrisisNations")) + "</h3>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColCrisisActive")) + "</th><th>" + esc(this._t("p10ReportColCrisisRisk")) + "</th><th>" + esc(this._t("p10ReportColCrisisFund")) + "</th><th>" + esc(this._t("p10ReportColCrisisPol")) + "</th></tr></thead><tbody>" + crisisRows + "</tbody></table>",
+        "<h2>" + esc(this._t("p10ReportIntelTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p15KpiTrust")) + "</span><b>" + Math.round((info.summary?.avg_public_trust || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiSecurity")) + "</span><b>" + Math.round((info.summary?.avg_info_security || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiReach")) + "</span><b>" + Math.round((info.summary?.avg_media_reach || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiDisinfo")) + "</span><b>" + Math.round((info.summary?.avg_disinfo || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiPress")) + "</span><b>" + Math.round((info.summary?.press_freedom_avg || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiActiveOps")) + "</span><b>" + (info.summary?.active_ops || 0) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p15KpiCyber")) + "</span><b>" + (info.summary?.cyber_incidents_total || 0) + "</b></div>",
+        "</div>",
+        "<h3>" + esc(this._t("p10ReportIntelNations")) + "</h3>",
+        "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColIntelTrust")) + "</th><th>" + esc(this._t("p10ReportColIntelDisinfo")) + "</th><th>" + esc(this._t("p10ReportColIntelOps")) + "</th><th>" + esc(this._t("p10ReportColIntelPol")) + "</th></tr></thead><tbody>" + infoRows + "</tbody></table>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v14.0.html";
+      filename = "inselkronik-epoch-report-v15.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);

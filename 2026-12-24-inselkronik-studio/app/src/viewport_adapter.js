@@ -19,6 +19,13 @@ const OVERLAY_ALIASES_P14 = MapEngineModule.OVERLAY_ALIASES_P14 || {
   hazardRisk: "hazard_risk", disasterDamage: "disaster_damage", resilienceIndex: "resilience_index",
 };
 export const PHASE14_OVERLAYS = ["hazard_risk", "disaster_damage", "resilience_index"];
+// Chunk 125: Phase-15-Aliase & Overlays 32-34 (public_trust, info_security, media_reach).
+const OVERLAY_ALIASES_P15 = MapEngineModule.OVERLAY_ALIASES_P15 || {
+  publicTrust: "public_trust", institutional_trust: "public_trust",
+  infoSecurity: "info_security", cybersecurity: "info_security",
+  mediaReach: "media_reach", media_connectivity: "media_reach",
+};
+export const PHASE15_OVERLAYS = ["public_trust", "info_security", "media_reach"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -37,7 +44,7 @@ const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
-export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -760,7 +767,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P14 && OVERLAY_ALIASES_P14[id]) || (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P15 && OVERLAY_ALIASES_P15[id]) || (OVERLAY_ALIASES_P14 && OVERLAY_ALIASES_P14[id]) || (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -3233,6 +3240,7 @@ export class ViewportAdapter {
   setLayerVisible(key, visible) {
     const k = String(key || "").toLowerCase();
     if (k === "crisis" || k === "crises" || k === "disaster" || k === "disasters") return this.setCrisisLayerVisible(visible);
+    if (k === "intel" || k === "intelligence" || k === "info" || k === "media") return this.setIntelLayerVisible(visible);
     if (k === "energy") return this.setEnergyVisible(visible);
     if (this.engine && typeof this.engine.setLayerVisibility === "function") {
       try { this.engine.setLayerVisibility(key, Boolean(visible)); } catch { /* defensiv */ }
@@ -3279,6 +3287,206 @@ export class ViewportAdapter {
 
   playPhase14Sfx(type, intensity) {
     const audio = this._phase14Audio || this.audio || null;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
+    if (typeof play !== "function") return false;
+    try { return play.call(audio, type, intensity); } catch { return false; }
+  }
+
+  // ================================================================
+  // Chunk 125 (Phase 15 — v15.0): Medien, Cybersicherheit, Aufklärung & Overlays 32-34
+  // ================================================================
+
+  hasPhase15Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setInfoState === "function");
+  }
+
+  bindPhase15Sim(sim) {
+    this._phase15Sim = sim || null;
+    if (sim) this.syncPhase15State(sim);
+  }
+
+  /** Phase 15: Informations-Zustand an die 3D-Engine (Info-Standorte, Aufklärungs-Bögen, Medien-Pulse). */
+  setInfoState(infoSites, intelOps, mediaPulses) {
+    if (infoSites && !Array.isArray(infoSites) && typeof infoSites === "object") {
+      const o = infoSites;
+      intelOps = intelOps ?? o.intelOps ?? o.intel_ops ?? o.ops;
+      mediaPulses = mediaPulses ?? o.mediaPulses ?? o.media_pulses ?? o.pulses;
+      infoSites = o.infoSites ?? o.info_sites ?? o.sites ?? [];
+    }
+    if (infoSites !== undefined && infoSites !== null) this._phase15Sites = Array.isArray(infoSites) ? infoSites.slice() : [];
+    if (intelOps !== undefined && intelOps !== null) this._phase15Ops = Array.isArray(intelOps) ? intelOps.slice() : [];
+    if (mediaPulses !== undefined && mediaPulses !== null) this._phase15Pulses = Array.isArray(mediaPulses) ? mediaPulses.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setInfoState === "function") {
+      try {
+        e.setInfoState(this._phase15Sites || [], this._phase15Ops || [], this._phase15Pulses || []);
+      } catch (err) {
+        this._phase15EngineError = String(err && err.message || err);
+      }
+    }
+    return this.getInfoState();
+  }
+
+  getInfoState() {
+    const e = this.engine;
+    if (e && typeof e.getInfoState === "function") {
+      try { return e.getInfoState(); } catch { /* fallback */ }
+    }
+    return {
+      infoSites: (this._phase15Sites || []).map((s) => ({ ...s })),
+      intelOps: (this._phase15Ops || []).map((o) => ({ ...o })),
+      mediaPulses: (this._phase15Pulses || []).map((p) => ({ ...p })),
+      visible: this._phase15IntelVisible !== false,
+    };
+  }
+
+  /** Hauptstadt (falls im Snapshot markiert) oder erste Provinz einer Nation. */
+  _phase15HomeProv(nationId, provinces) {
+    const nid = Number(nationId);
+    const snapProvs = (this._phase15Sim?.snapshot || this.snapshot)?.provinces || [];
+    const own = (provinces || []).filter((p) => Number(p.nation_id) === nid);
+    const cap = own.find((p) => {
+      const sp = snapProvs[Number(p.prov_id)];
+      return sp && (sp.isCapital || sp.capital || sp.is_capital);
+    });
+    if (cap) return Number(cap.prov_id);
+    return own.length ? Number(own[0].prov_id) : -1;
+  }
+
+  syncPhase15State(phase15OrSim) {
+    let p15 = null;
+    if (phase15OrSim && typeof phase15OrSim.getPhase15 === "function") {
+      this._phase15Sim = phase15OrSim;
+      p15 = phase15OrSim.getPhase15();
+    } else if (phase15OrSim && typeof phase15OrSim === "object" && (Array.isArray(phase15OrSim.provinces) || Array.isArray(phase15OrSim.active_ops))) {
+      p15 = phase15OrSim;
+    } else if (this._phase15Sim && typeof this._phase15Sim.getPhase15 === "function") {
+      p15 = this._phase15Sim.getPhase15();
+    }
+    if (!p15) return this.getPhase15Stats();
+    const snap = this._phase15Sim?.snapshot || this.snapshot;
+    const provCount = Math.max(snap?.provinces?.length || 0, p15.provinces?.length || 0);
+    const KINDS = ["broadcast_tower", "fact_center", "cyber_shield", "intel_station"];
+    const infoSites = [];
+    for (const p of (p15.provinces || [])) {
+      const inf = Array.isArray(p.infra) ? p.infra : [];
+      for (let k = 0; k < 4; k++) {
+        const lv = Math.round(Number(inf[k]) || 0);
+        if (lv > 0) infoSites.push({ provId: Number(p.prov_id), kind: KINDS[k], level: Math.min(3, lv), nationId: Number(p.nation_id) });
+      }
+    }
+    const intelOps = (p15.active_ops || []).map((o) => ({
+      id: o.id,
+      fromProvId: this._phase15HomeProv(o.nation_id, p15.provinces),
+      toProvId: this._phase15HomeProv(o.target_nation_id, p15.provinces),
+      kind: o.kind || "counter_intel",
+      intensity: clamp(Number(o.intensity) || 0, 0, 1),
+      detected: Boolean(o.detected),
+      nationId: Number(o.nation_id),
+      targetNationId: Number(o.target_nation_id),
+    })).filter((o) => o.fromProvId >= 0 && o.toProvId >= 0);
+    const mediaPulses = (p15.provinces || []).map((p) => ({
+      provId: Number(p.prov_id),
+      trust: clamp(Number(p.public_trust) || 0, 0, 1),
+      disinfo: clamp(Number(p.disinfo_pressure) || 0, 0, 1),
+    }));
+    this.setInfoState(infoSites, intelOps, mediaPulses);
+
+    const ovTrust = new Array(provCount).fill(0);
+    const ovSec = new Array(provCount).fill(0);
+    const ovReach = new Array(provCount).fill(0);
+    for (const p of (p15.provinces || [])) {
+      const pid = Math.trunc(Number(p.prov_id));
+      if (pid < 0 || pid >= provCount) continue;
+      ovTrust[pid] = clamp(Number(p.public_trust) || 0, 0, 1);
+      ovSec[pid] = clamp(Number(p.info_security) || 0, 0, 1);
+      ovReach[pid] = clamp(Number(p.media_reach) || 0, 0, 1);
+    }
+    this._phase15Overlay = { public_trust: ovTrust, info_security: ovSec, media_reach: ovReach };
+    const e = this.engine;
+    if (e && typeof e.setInfoOverlayData === "function") {
+      try {
+        e.setInfoOverlayData({ public_trust: ovTrust, info_security: ovSec, media_reach: ovReach });
+      } catch (err) {
+        this._phase15EngineError = String(err && err.message || err);
+      }
+    } else if (e && typeof e.setProvinceOverlayValues === "function") {
+      try {
+        e.setProvinceOverlayValues("public_trust", ovTrust);
+        e.setProvinceOverlayValues("info_security", ovSec);
+        e.setProvinceOverlayValues("media_reach", ovReach);
+      } catch (err) {
+        this._phase15EngineError = String(err && err.message || err);
+      }
+    }
+    if (e && typeof e.setLayerVisibility === "function" && this.hasPhase15Graphics()) {
+      try { e.setLayerVisibility("intel", this._phase15IntelVisible !== false); } catch { /* defensiv */ }
+    }
+    this._phase15SyncCount = (this._phase15SyncCount || 0) + 1;
+    return this.getPhase15Stats();
+  }
+
+  /** 3D-Layer «intel» (Relais, Cyber-Schilde, Signalbögen) ein-/ausblenden. */
+  setIntelLayerVisible(visible) {
+    this._phase15IntelVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility("intel", this._phase15IntelVisible); } catch { /* defensiv */ }
+    }
+    if (!this.engine) { this._dirtyRaster = true; this.render(); }
+    return this._phase15IntelVisible;
+  }
+
+  isIntelLayerVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase15Graphics()) {
+      try {
+        const lv = this.engine.getLayerVisibility();
+        if (lv && typeof lv.intel === "boolean") return lv.intel;
+      } catch { /* defensiv */ }
+    }
+    return this._phase15IntelVisible !== false;
+  }
+
+  getPhase15OverlayData() {
+    const o = this._phase15Overlay || { public_trust: [], info_security: [], media_reach: [] };
+    return {
+      public_trust: o.public_trust.slice(),
+      info_security: o.info_security.slice(),
+      media_reach: o.media_reach.slice(),
+    };
+  }
+
+  getPhase15Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase15Stats === "function") {
+      try { return { ...e.getPhase15Stats(), syncCount: this._phase15SyncCount || 0, engineSupported: true }; } catch { /* fallback */ }
+    }
+    return {
+      infoSiteCount: (this._phase15Sites || []).length,
+      intelOpCount: (this._phase15Ops || []).length,
+      mediaPulseCount: (this._phase15Pulses || []).length,
+      intelVisible: this._phase15IntelVisible !== false,
+      syncCount: this._phase15SyncCount || 0,
+      engineSupported: this.hasPhase15Graphics(),
+    };
+  }
+
+  /** Klangwerk Phase 15: Informations-Klangschicht (Audio-Instanz wird von main.js/studio_ui gebunden). */
+  bindPhase15Audio(audio) {
+    this._phase15Audio = audio || null;
+  }
+
+  setInfoMood(mood) {
+    const audio = this._phase15Audio || this.audio || null;
+    if (audio && typeof audio.setInfoMood === "function") {
+      try { return audio.setInfoMood(mood || {}); } catch { /* defensiv */ }
+    }
+    return null;
+  }
+
+  playPhase15Sfx(type, intensity) {
+    const audio = this._phase15Audio || this.audio || null;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;

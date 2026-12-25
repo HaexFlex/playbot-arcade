@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 14 (v14.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 15 (v15.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -34,6 +34,12 @@
 // gedaempfter Zivilschutz-Warnton-Puls erst ab > 0.35, recoveryMomentum = warmer, aufhellender
 // Dur-Obertonteppich) und 3 Ereignis-Signale (disaster_strike, emergency_mobilized,
 // reconstruction_complete). Ohne Phase-14-Aufrufe haben alle Phase-14-Zweige Gain 0, das Modul klingt wie Phase 13.
+// Phase 15 ergaenzt die Informations-, Signal- und Cybersicherheits-Klangschicht (setInfoMood:
+// signalDensity = sehr dezente, warme Kurzwellen-/Telemetrie-Obertoene, cyberTension = sanfte, dunkle
+// elektronische Puls-Textur, civicHarmony = heller, beruhigender konsonanter Schimmer) und 3 Ereignis-Signale
+// (intel_op_launched, cyber_alert, trust_milestone). playEvent/playEventSfx/playSfx nehmen neben einer
+// numerischen Intensitaet auch ein Options-Objekt { intensity } an. Ohne Phase-15-Aufrufe ist der
+// Phase-15-Summenknoten vom Ambienz-Bus getrennt, das Modul klingt wie Phase 14.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -47,10 +53,12 @@ const SFX_TYPES_P11 = ["tech_breakthrough", "financial_crisis", "port_opened"];
 const SFX_TYPES_P12 = ["metropolis_born", "labor_strike", "migration_wave"];
 const SFX_TYPES_P13 = ["megaproject_complete", "grid_blackout", "clean_transition"];
 const SFX_TYPES_P14 = ["disaster_strike", "emergency_mobilized", "reconstruction_complete"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14);
+const SFX_TYPES_P15 = ["intel_op_launched", "cyber_alert", "trust_milestone"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15);
 const ENERGY_KEYS = ["gridLoad", "cleanShare", "blackoutRisk"];
 const BLACKOUT_THRESHOLD = 0.35;
 const CRISIS_KEYS = ["stormIntensity", "hazardAlert", "recoveryMomentum"];
+const INFO_KEYS = ["signalDensity", "cyberTension", "civicHarmony"];
 const STORM_THRESHOLD = 0.10;
 const HAZARD_THRESHOLD = 0.35;
 const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
@@ -163,7 +171,33 @@ export class StudioAudio {
     this._crisis = { stormIntensity: 0, hazardAlert: 0, recoveryMomentum: 0 };
     this._crisisEngaged = false; // false = nie gesetzt -> alle Phase-14-Zweige Gain 0 (Phase-13-Klang)
     this._crisisLinked = false; // true = crisisBus haengt am Ambienz-Bus
+    // Phase 15
+    this._info = { signalDensity: 0, cyberTension: 0, civicHarmony: 0 };
+    this._infoEngaged = false; // false = nie gesetzt -> Phase-15-Summenknoten getrennt (Phase-14-Klang)
+    this._infoLinked = false; // true = infoBus haengt am Ambienz-Bus
   }
+
+  // ---------- Phase 15: Informations-, Signal- und Cybersicherheits-Klangschicht ----------
+  // setInfoMood({ signalDensity, cyberTension, civicHarmony }): alle optional, 0..1 geklemmt;
+  // fehlend, null, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setInfoMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._info };
+      let any = false;
+      for (const k of INFO_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._info = next;
+        this._infoEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getInfoMood();
+  }
+
+  getInfoMood() { return { ...this._info, engaged: this._infoEngaged }; }
 
   // ---------- Phase 14: Extremwetter-, Zivilschutz- und Wiederaufbau-Klangschicht ----------
   // setCrisisMood({ stormIntensity, hazardAlert, recoveryMomentum }): alle optional, 0..1 geklemmt;
@@ -406,6 +440,7 @@ export class StudioAudio {
       demographicMood: this.getDemographicMood(),
       energyMood: this.getEnergyMood(),
       crisisMood: this.getCrisisMood(),
+      infoMood: this.getInfoMood(),
     };
   }
 
@@ -452,9 +487,11 @@ export class StudioAudio {
   // playEvent(kind): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx
   // playEvent(kind, intensity?): Einstieg fuer Ereignis-Signale, gleiche Rate-Limits wie playSfx;
   // intensity 0..1 optional (Standard 1), skaliert sanft mit 0.4 + 0.6 * intensity
+  // Phase 15: statt der Zahl auch ein Options-Objekt { intensity } (playEvent(name, opts))
   playEvent(kind, intensity) { return this.playSfx(kind, intensity); }
 
-  // playEventSfx(kind, intensity?): Alias fuer playEvent (Phase 13), gleiche Rate-Limits und Stumm-Regeln
+  // playEventSfx(kind, intensity?): Alias fuer playEvent (Phase 13), gleiche Rate-Limits und Stumm-Regeln;
+  // Phase 15: auch Options-Objekt { intensity }
   playEventSfx(kind, intensity) { return this.playEvent(kind, intensity); }
 
   _applySoon() {
@@ -1181,6 +1218,65 @@ export class StudioAudio {
     recBreath.connect(recBreathG); recBreathG.connect(recG.gain);
     try { recBreath.start(0); } catch (e) {} sources.push(recBreath);
 
+    // ---- Phase 15 ----
+    // Alle Phase-15-Zweige starten mit Gain 0 und bleiben 0, solange setInfoMood nie aufgerufen wurde.
+    // Der Phase-15-Summenknoten haengt erst am Ambienz-Bus, wenn Phase 15 aktiviert wurde (engaged);
+    // vorher ist er getrennt, damit das Rendering exakt v14.0 entspricht.
+    const infoBus = mk(ctx.createGain()); infoBus.gain.value = 1;
+    this._infoLinked = false;
+    const inBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(infoBus); return g; };
+    // Signaldichte (signalDensity): sehr dezente, warme Kurzwellen-/Telemetrie-Obertoene. Weiches,
+    // bandpassgefiltertes Kurzwellen-Rauschen (~1,1 kHz, langsam wandernd) plus warme Sinus-/Dreieck-Toene
+    // E4/A4/E5, alles tiefpassgefiltert (1,5 kHz), damit es nie piepsig wird; sanftes Telemetrie-Atmen
+    // (~0,23 Hz) und leiser Schimmer (~0,37 Hz)
+    const sigG = inBranch();
+    const sigF = mk(ctx.createBiquadFilter()); sigF.type = "lowpass"; sigF.frequency.value = 1500; sigF.Q.value = 0.6;
+    sigF.connect(sigG);
+    const sigNF = nNoise(sigF, "bandpass", 1100, 1.2, 0.45);
+    lfo(0.041, 160, sigNF.frequency);
+    nOsc(sigF, 329.63, "triangle", 0.22, -2);
+    nOsc(sigF, 440.0, "sine", 0.30, 0);
+    nOsc(sigF, 659.25, "sine", 0.14, 3);
+    const sigPulse = ctx.createOscillator(); sigPulse.type = "sine"; sigPulse.frequency.value = 0.23;
+    const sigPulseG = mk(ctx.createGain()); sigPulseG.gain.value = 0;
+    sigPulse.connect(sigPulseG); sigPulseG.connect(sigG.gain);
+    try { sigPulse.start(0); } catch (e) {} sources.push(sigPulse);
+    // Cyber-Spannung (cyberTension): sanfte, dunkle elektronische Puls-Textur. Tiefe, leicht verstimmte
+    // Saegezahn-/Dreieck-Toene D2/A2/Eb3 (kleine None als leise Spannung), dunkel tiefpassgefiltert (420 Hz),
+    // ruhig pulsierend (~0.8 Hz) mit langsamer Filterwanderung (~0,06 Hz)
+    const cybG = inBranch();
+    const cybF = mk(ctx.createBiquadFilter()); cybF.type = "lowpass"; cybF.frequency.value = 420; cybF.Q.value = 0.9;
+    cybF.connect(cybG);
+    lfo(0.06, 90, cybF.frequency);
+    nOsc(cybF, 73.42, "sawtooth", 0.30, -4);
+    nOsc(cybF, 73.42, "sine", 0.45, 4);
+    nOsc(cybF, 110.0, "triangle", 0.28, 0);
+    nOsc(cybF, 155.56, "sine", 0.10, 2);
+    const cybPulse = ctx.createOscillator(); cybPulse.type = "sine"; cybPulse.frequency.value = 0.8;
+    const cybPulseG = mk(ctx.createGain()); cybPulseG.gain.value = 0;
+    cybPulse.connect(cybPulseG); cybPulseG.connect(cybG.gain);
+    try { cybPulse.start(0); } catch (e) {} sources.push(cybPulse);
+    // Buergerharmonie (civicHarmony): heller, beruhigender konsonanter Schimmer (F-Dur: F4/A4/C5/F5/A5,
+    // Sinus, sanfter Tiefpass 5 kHz) mit langsamem Atmen (~0,045 Hz) und leisem Schimmer der oberen Toene
+    // (~0,12 Hz), Offenheit und Vertrauen
+    const civG = inBranch();
+    const civF = mk(ctx.createBiquadFilter()); civF.type = "lowpass"; civF.frequency.value = 5000; civF.Q.value = 0.5;
+    civF.connect(civG);
+    nOsc(civF, 349.23, "sine", 0.30, 0);
+    nOsc(civF, 440.0, "triangle", 0.20, 2);
+    nOsc(civF, 523.25, "sine", 0.24, -2);
+    const civHi = mk(ctx.createGain()); civHi.gain.value = 1; civHi.connect(civF);
+    nOsc(civHi, 698.46, "sine", 0.14, 3);
+    nOsc(civHi, 880.0, "sine", 0.08, -3);
+    const civShim = ctx.createOscillator(); civShim.type = "sine"; civShim.frequency.value = 0.12;
+    const civShimG = mk(ctx.createGain()); civShimG.gain.value = 0;
+    civShim.connect(civShimG); civShimG.connect(civHi.gain);
+    try { civShim.start(0); } catch (e) {} sources.push(civShim);
+    const civBreath = ctx.createOscillator(); civBreath.type = "sine"; civBreath.frequency.value = 0.045;
+    const civBreathG = mk(ctx.createGain()); civBreathG.gain.value = 0;
+    civBreath.connect(civBreathG); civBreathG.connect(civG.gain);
+    try { civBreath.start(0); } catch (e) {} sources.push(civBreath);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
@@ -1190,7 +1286,8 @@ export class StudioAudio {
       finBus, marG, marSwellG, bankG, bankPulseG, techG, techShimG,
       demoBus, urbG, urbBreathG, socG, socPulseG, socPulse2G, migDG, migDSwellG, migPan,
       energyBus, gridG, gridF, gridBreathG, cleanG, cleanShimG, blackG, crackMod, crackLfo1G, crackLfo2G, sagG, sagLfoG,
-      crisisBus, stormCG, stormGustG, stormGust2G, hazG, hazAltG, hazPulseG, recG, recShimG, recBreathG };
+      crisisBus, stormCG, stormGustG, stormGust2G, hazG, hazAltG, hazPulseG, recG, recShimG, recBreathG,
+      infoBus, sigG, sigPulseG, cybG, cybPulseG, civG, civShimG, civBreathG };
     this._applyAmbience(true);
   }
 
@@ -1308,6 +1405,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { c[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._crisis = c; this._crisisEngaged = true; }
+    }
+    // Phase 15 (optional): signalDensity / cyberTension / civicHarmony
+    {
+      const i = { ...this._info };
+      let any = false;
+      for (const k of INFO_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { i[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._info = i; this._infoEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -1517,6 +1624,21 @@ export class StudioAudio {
     set(n.recG.gain, recLvl, tc14);
     set(n.recShimG.gain, recLvl > 0 ? 0.25 : 0, tc14);
     set(n.recBreathG.gain, recLvl * 0.25, tc14);
+
+    // ---- Phase 15 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc15 = initial ? 0.01 : 1.2;
+    const infM = this._info, onI = this._infoEngaged;
+    if (onI && !this._infoLinked) { try { n.infoBus.connect(n.ambBus); this._infoLinked = true; } catch (e) {} }
+    const sigLvl = onI ? 0.035 * Math.pow(infM.signalDensity, 0.9) : 0;
+    set(n.sigG.gain, sigLvl, tc15);
+    set(n.sigPulseG.gain, sigLvl * 0.35, tc15);
+    const cybLvl = onI ? 0.04 * Math.pow(infM.cyberTension, 0.9) : 0;
+    set(n.cybG.gain, cybLvl, tc15);
+    set(n.cybPulseG.gain, cybLvl * 0.45, tc15);
+    const civLvl = onI ? 0.03 * Math.pow(infM.civicHarmony, 0.9) : 0;
+    set(n.civG.gain, civLvl, tc15);
+    set(n.civShimG.gain, civLvl > 0 ? 0.3 : 0, tc15);
+    set(n.civBreathG.gain, civLvl * 0.25, tc15);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -1669,6 +1791,8 @@ export class StudioAudio {
     this._voices++;
     const done = () => { this._voices = Math.max(0, this._voices - 1); };
     // Phase 9: optionale Intensitaet 0..1 (weggelassen/ungueltig = 1), sanft skaliert
+    // Phase 15: Options-Objekt { intensity } wird wie die Zahl gelesen; alles andere wie bisher
+    if (intensity && typeof intensity === "object") intensity = intensity.intensity;
     this._sfxScale = typeof intensity === "number" && Number.isFinite(intensity) ? 0.4 + 0.6 * clamp(intensity, 0, 1) : 1;
     try { this["_sfx_" + type](now + 0.005, done); } catch (e) { done(); return false; }
     finally { this._sfxScale = 1; }
@@ -2116,6 +2240,46 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 15 Ereignis-Signale ----
+  _sfx_intel_op_launched(t, done) {
+    // praegnanter, gedaempfter Zwei-Ton-Datenimpuls: E4 - B4, zwei kurze, weich gefilterte Impulse
+    // (Dreieck, Tiefpass 1,2 kHz) mit leisem Daten-Rascheln (Bandpass ~1,4 kHz); Gesamtdauer <= 1,2 s
+    this._finish([
+      this._tone(t, { f: 329.63, dur: 0.16, peak: 0.075, attack: 0.008, type: "triangle", lp: 1200 }),
+      this._tone(t, { f: 659.25, dur: 0.10, peak: 0.014, attack: 0.006, type: "sine" }),
+      this._tone(t + 0.17, { f: 493.88, dur: 0.42, peak: 0.07, attack: 0.01, type: "triangle", lp: 1400 }),
+      this._tone(t + 0.17, { f: 987.77, dur: 0.22, peak: 0.012, attack: 0.008, type: "sine" }),
+      this._noiseHit(t + 0.02, { f: 1400, q: 1.2, dur: 0.3, peak: 0.018, attack: 0.01, type: "bandpass" }),
+      this._tone(t, { f: 164.81, dur: 0.55, peak: 0.025, attack: 0.03, type: "sine" }),
+    ], done);
+  }
+  _sfx_cyber_alert(t, done) {
+    // klarer, nicht schriller Warn-Akkord: zwei gedaempfte Akkord-Stoesse (A3 + C4 + Es4, verminderter
+    // Dreiklang als Warnfarbe, Dreieck/Sinus, Tiefpass 1,1 kHz) ueber dunklem Grundton A2; Gesamtdauer <= 1,6 s
+    const chord = (tt, k, dur) => [
+      this._tone(tt, { f: 220.0, dur, peak: 0.06 * k, attack: 0.02, type: "triangle", lp: 1100 }),
+      this._tone(tt, { f: 261.63, dur, peak: 0.05 * k, attack: 0.02, type: "sine" }),
+      this._tone(tt, { f: 311.13, dur: dur * 0.9, peak: 0.04 * k, attack: 0.025, type: "triangle", lp: 1100 }),
+    ];
+    this._finish([
+      ...chord(t, 1, 0.34),
+      ...chord(t + 0.42, 0.9, 0.8),
+      this._tone(t, { f: 110.0, dur: 1.25, peak: 0.04, attack: 0.04, type: "sine" }),
+    ], done);
+  }
+  _sfx_trust_milestone(t, done) {
+    // warmer, offener Dreiklang: F-Dur F3 / C4 / F4 / A4 / C5, offen gesetzt, weich angesetzt und
+    // nacheinander aufgebaut, mit leisem Glanz F6; Gesamtdauer <= 1,9 s
+    this._finish([
+      this._tone(t, { f: 174.61, dur: 1.55, peak: 0.055, attack: 0.08, type: "triangle", lp: 900 }),
+      this._tone(t + 0.04, { f: 261.63, dur: 1.5, peak: 0.05, attack: 0.09, type: "sine" }),
+      this._tone(t + 0.1, { f: 349.23, dur: 1.44, peak: 0.045, attack: 0.09, type: "triangle", lp: 1800 }),
+      this._tone(t + 0.17, { f: 440.0, dur: 1.37, peak: 0.04, attack: 0.09, type: "sine" }),
+      this._tone(t + 0.24, { f: 523.25, dur: 1.3, peak: 0.035, attack: 0.08, type: "sine" }),
+      this._tone(t + 0.48, { f: 1396.91, dur: 0.9, peak: 0.018, attack: 0.005, type: "sine" }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -2135,8 +2299,9 @@ StudioAudio.SFX_TYPES_P11 = SFX_TYPES_P11.slice();
 StudioAudio.SFX_TYPES_P12 = SFX_TYPES_P12.slice();
 StudioAudio.SFX_TYPES_P13 = SFX_TYPES_P13.slice();
 StudioAudio.SFX_TYPES_P14 = SFX_TYPES_P14.slice();
+StudioAudio.SFX_TYPES_P15 = SFX_TYPES_P15.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

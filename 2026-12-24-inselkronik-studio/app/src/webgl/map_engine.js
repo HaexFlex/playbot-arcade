@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -87,7 +87,20 @@ export const OVERLAYS = [
   "hazard_risk",
   "disaster_damage",
   "resilience_index",
+  "public_trust",
+  "info_security",
+  "media_reach",
 ];
+
+// Phase 15: Aliase
+export const OVERLAY_ALIASES_P15 = {
+  publicTrust: "public_trust",
+  institutional_trust: "public_trust",
+  infoSecurity: "info_security",
+  cybersecurity: "info_security",
+  mediaReach: "media_reach",
+  media_connectivity: "media_reach",
+};
 
 // Phase 14: Aliase
 export const OVERLAY_ALIASES_P14 = {
@@ -724,6 +737,8 @@ export class MapEngine {
       p13line: program(gl, P13_LINE_VS, P13_LINE_FS, "p13line"),
       p14obj: program(gl, P14_OBJ_VS, P14_OBJ_FS, "p14obj"),
       p14arc: program(gl, P14_ARC_VS, P14_ARC_FS, "p14arc"),
+      p15obj: program(gl, P15_OBJ_VS, P15_OBJ_FS, "p15obj"),
+      p15arc: program(gl, P15_ARC_VS, P15_ARC_FS, "p15arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1608,6 +1623,31 @@ export class MapEngine {
     if (ri14 !== undefined) this.setCrisisOverlayData({ resilienceIndex: ri14 });
     const cv14 = f8.crisisVisible ?? f8.crisis_visible ?? p14.visible ?? p14.crisisVisible;
     if (cv14 !== undefined) this.setLayerVisibility("crisis", cv14);
+    // Phase 15
+    this._p15State();
+    const p15 = f8.phase15 && typeof f8.phase15 === "object" ? f8.phase15 : {};
+    const is15 = f8.infoSites ?? f8.info_sites ?? p15.infoSites ?? p15.info_sites ?? p15.sites;
+    const io15 = f8.intelOps ?? f8.intel_ops ?? p15.intelOps ?? p15.intel_ops ?? p15.ops;
+    const mp15 = f8.mediaPulses ?? f8.media_pulses ?? p15.mediaPulses ?? p15.media_pulses ?? p15.pulses;
+    if (is15 !== undefined || io15 !== undefined || mp15 !== undefined) {
+      this.setInfoState(is15 !== undefined ? is15 : this.infoSites15, io15, mp15);
+    } else if (f8.infoState && typeof f8.infoState === "object") {
+      this.setInfoState(f8.infoState);
+    } else if (f8.info_state && typeof f8.info_state === "object") {
+      this.setInfoState(f8.info_state);
+    }
+    const iov15 = f8.infoOverlayData ?? f8.info_overlay_data ?? p15.overlayData ?? p15.overlay_data;
+    if (iov15 !== undefined) this.setInfoOverlayData(iov15);
+    const src15 = [f8, p15, f8.provinces || {}];
+    const pick15 = (...keys) => { for (const s of src15) for (const k of keys) if (s && s[k] !== undefined && (s[k] === null || isNumList(s[k]))) return s[k]; return undefined; };
+    const pt15 = pick15("publicTrust", "public_trust");
+    if (pt15 !== undefined) this.setInfoOverlayData({ publicTrust: pt15 });
+    const isc15 = pick15("infoSecurity", "info_security");
+    if (isc15 !== undefined) this.setInfoOverlayData({ infoSecurity: isc15 });
+    const mr15 = pick15("mediaReach", "media_reach");
+    if (mr15 !== undefined) this.setInfoOverlayData({ mediaReach: mr15 });
+    const iv15 = f8.intelVisible ?? f8.intel_visible ?? p15.visible ?? p15.intelVisible;
+    if (iv15 !== undefined) this.setLayerVisibility("intel", iv15);
     return this;
   }
 
@@ -2023,6 +2063,7 @@ export class MapEngine {
     if (OVERLAY_ALIASES_P12[id]) id = OVERLAY_ALIASES_P12[id];
     if (OVERLAY_ALIASES_P13[id]) id = OVERLAY_ALIASES_P13[id];
     if (OVERLAY_ALIASES_P14[id]) id = OVERLAY_ALIASES_P14[id];
+    if (OVERLAY_ALIASES_P15[id]) id = OVERLAY_ALIASES_P15[id];
     return OVERLAYS.includes(id) ? id : null;
   }
 
@@ -2037,6 +2078,7 @@ export class MapEngine {
     }
     if (typeof layerId === "string" && OVERLAY_ALIASES_P13[layerId]) layerId = OVERLAY_ALIASES_P13[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P14[layerId]) layerId = OVERLAY_ALIASES_P14[layerId];
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P15[layerId]) layerId = OVERLAY_ALIASES_P15[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
@@ -2320,6 +2362,7 @@ export class MapEngine {
     this._p12BindTerrain(pr); // Phase 12
     this._p13BindTerrain(pr); // Phase 13
     this._p14BindTerrain(pr); // Phase 14
+    this._p15BindTerrain(pr); // Phase 15
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2527,6 +2570,7 @@ export class MapEngine {
     { this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst; } // Phase 12: Demografie
     { this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst; } // Phase 13: Energie
     { const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst; } // Phase 14: Krise
+    { const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst; } // Phase 15: Intel
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4471,6 +4515,7 @@ export class MapEngine {
     else if (kl === "demographics" || kl === "demographic" || kl === "demografie" || kl === "demography") { this._p12State(); this.demographicsVisible = on; }
     else if (kl === "energy" || kl === "energygrid" || kl === "energy_grid" || kl === "power" || kl === "energie") { this._p13State(); this.energyVisible13 = on; }
     else if (kl === "crisis" || kl === "crises" || kl === "disaster" || kl === "disasters" || kl === "krise") { this._p14State(); this.crisisVisible14 = on; }
+    else if (kl === "intel" || kl === "intelligence" || kl === "info" || kl === "media" || kl === "aufklaerung") { this._p15State(); this.intelVisible15 = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4496,6 +4541,7 @@ export class MapEngine {
       demographics: (this._p12State(), !!this.demographicsVisible),
       energy: (this._p13State(), !!this.energyVisible13),
       crisis: (this._p14State(), !!this.crisisVisible14),
+      intel: (this._p15State(), !!this.intelVisible15),
     };
   }
 
@@ -6192,6 +6238,7 @@ export class MapEngine {
       const arr = maybeArray;
       if (mode === "energy_balance" || mode === "emissions" || mode === "grid_stress") return this.setEnergyOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "hazard_risk" || mode === "disaster_damage" || mode === "resilience_index") return this.setCrisisOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "public_trust" || mode === "info_security" || mode === "media_reach") return this.setInfoOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
       if (values === null) return this;
       return this;
@@ -6205,6 +6252,9 @@ export class MapEngine {
     const p14 = {};
     for (const k of ["hazardRisk", "hazard_risk", "disasterDamage", "disaster_damage", "resilienceIndex", "resilience_index"]) if (values[k] !== undefined) p14[k] = values[k];
     if (Object.keys(p14).length) this.setCrisisOverlayData(p14);
+    const p15 = {};
+    for (const k of ["publicTrust", "public_trust", "infoSecurity", "info_security", "mediaReach", "media_reach"]) if (values[k] !== undefined) p15[k] = values[k];
+    if (Object.keys(p15).length) this.setInfoOverlayData(p15);
     return this;
   }
 
@@ -6965,6 +7015,450 @@ export class MapEngine {
     this.texP14 = null;
   }
 
+  // ================================================================ Phase 15 API
+  _p15State() {
+    if (this._p15Ready) return;
+    this._p15Ready = true;
+    this.infoSites15 = [];
+    this.intelOps15 = [];
+    this.mediaPulses15 = [];
+    this.intelVisible15 = true;
+    this._p15OverlayData = {};
+    this.texP15 = null;
+    this._p15TexDirty = true;
+    this.p15Mesh = null;
+    this.p15Arcs = null;
+    this._p15Built = null;
+    this._p15Counts = { sites: 0, spires: 0, pulses: 0, arcs: 0 };
+  }
+
+  _p15Num01(v, def) {
+    if (v === undefined || v === null || v === "" || typeof v === "boolean" || !isFinite(+v)) return def;
+    let x = +v;
+    if (x > 1) x = x / 100;
+    return clamp(x, 0, 1);
+  }
+
+  _p15Kind(k, names, aliases) {
+    if (typeof k === "number" || (typeof k === "string" && /^\s*\d+\s*$/.test(k))) {
+      const n = Math.round(+k);
+      return names[clamp(isFinite(n) ? n : 0, 0, names.length - 1)];
+    }
+    const s = String(k ?? names[0]).toLowerCase().replace(/[\s\-/]+/g, "_");
+    if (names.includes(s)) return s;
+    if (aliases[s]) return aliases[s];
+    return names[0];
+  }
+
+  _p15SiteKind(k) {
+    return this._p15Kind(k, ["broadcast_tower", "fact_center", "cyber_shield", "intel_station"], { broadcast: "broadcast_tower", relay: "broadcast_tower", tower: "broadcast_tower", sendemast: "broadcast_tower", fact: "fact_center", factcheck: "fact_center", fact_check: "fact_center", media_center: "fact_center", cyber: "cyber_shield", shield: "cyber_shield", intel: "intel_station", station: "intel_station" });
+  }
+
+  _p15OpKind(k) {
+    return this._p15Kind(k, ["counter_intel", "tech_espionage", "media_diplomacy", "cyber_disruption"], { counterintel: "counter_intel", counter: "counter_intel", espionage: "tech_espionage", tech: "tech_espionage", diplomacy: "media_diplomacy", media: "media_diplomacy", disruption: "cyber_disruption", cyber: "cyber_disruption", cyberattack: "cyber_disruption", cyber_attack: "cyber_disruption" });
+  }
+
+  _p15Bool(v) {
+    if (typeof v === "string") return !["", "0", "false", "no", "nein"].includes(v.trim().toLowerCase());
+    return !!v;
+  }
+
+  /**
+   * Phase 15: Informations-Zustand.
+   * infoSites: [{ provId|prov_id, kind, level, nationId|nation_id }]
+   * intelOps: [{ fromProvId|from_prov_id|fromProv|from_prov, toProvId|to_prov_id|toProv|to_prov, kind, intensity, detected }]
+   * mediaPulses: [{ provId|prov_id, trust, disinfo }]
+   * Auch setInfoState({ infoSites, intelOps, mediaPulses }).
+   * [] / null loescht den jeweiligen Teil; undefined behaelt die bisherigen Eintraege.
+   */
+  setInfoState(infoSites, intelOps, mediaPulses) {
+    this._p15State();
+    if (infoSites && !Array.isArray(infoSites) && typeof infoSites === "object") {
+      const o = infoSites;
+      intelOps = intelOps ?? o.intelOps ?? o.intel_ops ?? o.ops;
+      mediaPulses = mediaPulses ?? o.mediaPulses ?? o.media_pulses ?? o.pulses;
+      infoSites = o.infoSites ?? o.info_sites ?? o.sites ?? [];
+    }
+    if (infoSites === undefined) infoSites = this.infoSites15;
+    if (infoSites === null) infoSites = [];
+    if (intelOps === undefined) intelOps = this.intelOps15;
+    if (intelOps === null) intelOps = [];
+    if (mediaPulses === undefined) mediaPulses = this.mediaPulses15;
+    if (mediaPulses === null) mediaPulses = [];
+    const S = [];
+    if (Array.isArray(infoSites)) {
+      for (const s of infoSites.slice(0, 800)) {
+        if (!s || typeof s !== "object") continue;
+        const pid = this._p5ValidProv(s.provId ?? s.prov_id ?? s.provinceId ?? s.province_id ?? s.province ?? s.id);
+        if (pid < 0) continue;
+        let lv = +(s.level ?? s.tier ?? s.stufe ?? 1);
+        if (!isFinite(lv)) lv = 1;
+        const nid = s.nationId ?? s.nation_id ?? s.nation;
+        S.push({
+          provId: pid,
+          kind: this._p15SiteKind(s.kind ?? s.siteKind ?? s.site_kind ?? s.type ?? s.infra),
+          level: clamp(Math.round(lv), 1, 3),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+        });
+      }
+    }
+    const O = [];
+    if (Array.isArray(intelOps)) {
+      for (const o of intelOps.slice(0, 800)) {
+        if (!o || typeof o !== "object") continue;
+        const a = this._p5ValidProv(o.fromProvId ?? o.from_prov_id ?? o.fromProv ?? o.from_prov ?? o.from ?? o.source);
+        const b = this._p5ValidProv(o.toProvId ?? o.to_prov_id ?? o.toProv ?? o.to_prov ?? o.to ?? o.target);
+        if (a < 0 || b < 0) continue;
+        const nid = o.nationId ?? o.nation_id ?? o.nation;
+        O.push({
+          fromProvId: a,
+          toProvId: b,
+          kind: this._p15OpKind(o.kind ?? o.opKind ?? o.op_kind ?? o.type),
+          intensity: this._p15Num01(o.intensity ?? o.strength ?? o.power, 0.7),
+          detected: this._p15Bool(o.detected ?? o.isDetected ?? o.is_detected ?? o.discovered ?? false),
+          nationId: nid ?? null,
+        });
+      }
+    }
+    const M = [];
+    if (Array.isArray(mediaPulses)) {
+      for (const p of mediaPulses.slice(0, 800)) {
+        if (!p || typeof p !== "object") continue;
+        const pid = this._p5ValidProv(p.provId ?? p.prov_id ?? p.provinceId ?? p.province_id ?? p.province ?? p.id);
+        if (pid < 0) continue;
+        M.push({
+          provId: pid,
+          trust: this._p15Num01(p.trust ?? p.publicTrust ?? p.public_trust, 0.5),
+          disinfo: this._p15Num01(p.disinfo ?? p.disinformation ?? p.disinfoPressure ?? p.disinfo_pressure, 0.2),
+        });
+      }
+    }
+    this.infoSites15 = S;
+    this.intelOps15 = O;
+    this.mediaPulses15 = M;
+    this._p15Built = null;
+    this._p15TexDirty = true;
+    return this;
+  }
+
+  getInfoState() {
+    this._p15State();
+    return {
+      infoSites: this.infoSites15.map((s) => ({ ...s })),
+      intelOps: this.intelOps15.map((o) => ({ ...o })),
+      mediaPulses: this.mediaPulses15.map((p) => ({ ...p })),
+      visible: !!this.intelVisible15,
+    };
+  }
+
+  getPhase15Stats() {
+    this._p15State();
+    const sk = { broadcast_tower: 0, fact_center: 0, cyber_shield: 0, intel_station: 0 };
+    for (const s of this.infoSites15) sk[s.kind]++;
+    const ok = { counter_intel: 0, tech_espionage: 0, media_diplomacy: 0, cyber_disruption: 0 };
+    for (const o of this.intelOps15) ok[o.kind]++;
+    const c = this._p15Counts;
+    return {
+      infoSiteCount: this.infoSites15.length,
+      infoSiteKinds: sk,
+      intelOpCount: this.intelOps15.length,
+      intelOpKinds: ok,
+      detectedOpCount: this.intelOps15.filter((o) => o.detected).length,
+      intelArcCount: this.intelOps15.filter((o) => o.fromProvId !== o.toProvId).length,
+      intelSpireCount: this.intelOps15.filter((o) => o.fromProvId === o.toProvId).length,
+      mediaPulseCount: this.mediaPulses15.length,
+      objectInstances: this.p15Mesh ? this.p15Mesh.instances : 0,
+      siteInstances: c.sites,
+      arcVertices: this.p15Arcs ? this.p15Arcs.count : 0,
+      intelVisible: !!this.intelVisible15,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 15: Overlay-Daten { publicTrust|public_trust, infoSecurity|info_security, mediaReach|media_reach }. null setzt auf den Demo-Fallback zurueck. */
+  setInfoOverlayData(data) {
+    this._p15State();
+    if (data === null) { this._p15OverlayData = {}; this._p15TexDirty = true; return this; }
+    if (!data || typeof data !== "object") return this;
+    const put = (key, v) => {
+      if (v === undefined) return;
+      if (v === null) delete this._p15OverlayData[key];
+      else if (typeof v.length === "number") this._p15OverlayData[key] = Array.from(v, (x) => +x);
+    };
+    put("public_trust", data.publicTrust ?? data.public_trust ?? data.trust);
+    put("info_security", data.infoSecurity ?? data.info_security ?? data.cybersecurity ?? data.cyber_security);
+    put("media_reach", data.mediaReach ?? data.media_reach ?? data.reach);
+    this._p15TexDirty = true;
+    return this;
+  }
+
+  getInfoOverlayData() {
+    this._p15State();
+    if (!this.world) return null;
+    return { publicTrust: Array.from(this._p15OverlayValues("public_trust")), infoSecurity: Array.from(this._p15OverlayValues("info_security")), mediaReach: Array.from(this._p15OverlayValues("media_reach")) };
+  }
+
+  _p15OverlayValues(key) {
+    this._p15State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      public_trust: ["public_trust", "publicTrust", "trust"],
+      info_security: ["info_security", "infoSecurity", "cybersecurity", "cyber_security"],
+      media_reach: ["media_reach", "mediaReach", "reach"],
+    }[key];
+    const ov = this._p15OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        const site = this.infoSites15.find((s) => s.provId === i);
+        const pulse = this.mediaPulses15.find((p) => p.provId === i);
+        if (key === "public_trust") {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.033 + 0.7) * Math.cos(cz * 0.028 + 1.3) + 0.15 * (hsh(r + 1, 5.1) - 0.5) + 0.08 * (hsh(i + 1, 2.3) - 0.5);
+          if (pulse) v = 0.35 * v + 0.65 * pulse.trust;
+          if (site && site.kind === "fact_center") v = Math.max(v, 0.55 + 0.12 * site.level);
+        } else if (key === "info_security") {
+          v = 0.5 + 0.35 * Math.cos(cx * 0.026 - cz * 0.039 + 0.9) + 0.16 * (hsh(r + 1, 7.7) - 0.5) + 0.08 * (hsh(i + 1, 6.1) - 0.5);
+          if (site && site.kind === "cyber_shield") v = 0.35 * v + 0.65 * (0.55 + 0.15 * site.level);
+        } else {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.041 + cz * 0.022 - 0.6) + 0.15 * (hsh(r + 1, 3.3) - 0.5) + 0.08 * (hsh(i + 1, 9.4) - 0.5);
+          if (site && site.kind === "broadcast_tower") v = 0.35 * v + 0.65 * (0.55 + 0.15 * site.level);
+        }
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) if (isFinite(vals[i])) mx = Math.max(mx, Math.abs(vals[i]));
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p15Upload() {
+    this._p15State();
+    const gl = this.gl;
+    if (!this.texP15 || !gl.isTexture(this.texP15)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP15 = t;
+      this._p15TexDirty = true;
+    }
+    if (!this._p15TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p15OverlayValues("public_trust"), b2 = this._p15OverlayValues("info_security"), c = this._p15OverlayValues("media_reach");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(a[i]); data[o + 1] = b(b2[i]); data[o + 2] = b(c[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP15);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p15TexDirty = false;
+  }
+
+  _p15BindTerrain(pr) {
+    this._p15Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP15);
+    if (pr.u.uP15) gl.uniform1i(pr.u.uP15, 10);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p15Init() {
+    this._p15State();
+    const gl = this.gl;
+    if (this.p15Mesh && gl.isVertexArray(this.p15Mesh.vao)) return;
+    this.p15Mesh = this._createInstancedMesh(meshP15Objects());
+  }
+
+  _buildInfoP15() {
+    this._p15Init();
+    const inst = [];
+    const counts = { sites: 0, spires: 0, pulses: 0, arcs: 0 };
+    const SK = { broadcast_tower: 0, fact_center: 1, cyber_shield: 2, intel_station: 3 };
+    const OK = { counter_intel: 0, tech_espionage: 1, media_diplomacy: 2, cyber_disruption: 3 };
+    const gy = (x, z) => Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+    // Ankerversatz: eigene Richtung (gegenueber Phase-13/14-Markern), damit bestehende Marker nicht ueberdeckt werden
+    const place = (pid, radius, angOff) => {
+      const an = this._provAnchor(pid);
+      if (!an) return null;
+      const ang = (pid * 2.39996) % (Math.PI * 2) + angOff;
+      let x = an.x + Math.cos(ang) * radius, z = an.z + Math.sin(ang) * radius;
+      if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + Math.cos(ang) * radius * 0.4; z = an.z + Math.sin(ang) * radius * 0.4; }
+      if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x; z = an.z; }
+      return { x, z, ang };
+    };
+    if (this.world) {
+      const perProv = new Map();
+      for (const s of this.infoSites15) {
+        const j = perProv.get(s.provId) ?? 0;
+        perProv.set(s.provId, j + 1);
+        const p = place(s.provId, 6.4 + j * 3.2, -Math.PI * 0.15 + j * 0.9);
+        if (!p) continue;
+        const sc = (1.55 + 0.38 * (s.level - 1)) * (s.kind === "intel_station" ? 1.5 : 1.0);
+        inst.push([p.x, gy(p.x, p.z), p.z, -p.ang, sc, sc, sc, SK[s.kind] ?? 0, s.level / 3, 0, s.provId * 0.53 + j, 0]);
+        counts.sites++;
+      }
+      for (const o of this.intelOps15) {
+        if (o.fromProvId !== o.toProvId) continue;
+        const p = place(o.toProvId, 5.6, Math.PI * 1.05);
+        if (!p) continue;
+        const sc = 1.7 + 0.6 * o.intensity;
+        const warn = o.detected || o.kind === "cyber_disruption" ? 1 : 0;
+        inst.push([p.x, gy(p.x, p.z), p.z, 0, sc, sc, sc, 10, o.intensity, OK[o.kind] ?? 0, o.toProvId * 0.8, warn]);
+        counts.spires++;
+      }
+      for (const mp of this.mediaPulses15) {
+        const an = this._provAnchor(mp.provId);
+        if (!an) continue;
+        const sc = 1.5 + 0.5 * Math.max(mp.trust, mp.disinfo);
+        inst.push([an.x, gy(an.x, an.z) + 0.12, an.z, 0, sc, sc, sc, 11, mp.trust, mp.disinfo, mp.provId * 0.37, 0]);
+        counts.pulses++;
+      }
+    }
+    this._uploadInstances(this.p15Mesh, new Float32Array(inst.flat()));
+
+    // Signalboegen
+    const out = [];
+    const tri = (a, b, c) => { out.push(...a, ...b, ...c); };
+    if (this.world) {
+      for (const o of this.intelOps15) {
+        if (o.fromProvId === o.toProvId) continue;
+        const a = this._provAnchor(o.fromProvId), b = this._provAnchor(o.toProvId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1.0) continue;
+        const n = Math.max(12, Math.min(96, Math.ceil(len / 1.4)));
+        const nx = -dz / len, nz = dx / len;
+        const ay = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 2.0, by = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 2.0;
+        let maxH = Math.max(ay, by);
+        for (let k = 0; k <= n; k++) { const t = k / n; maxH = Math.max(maxH, this.heightAt(a.x + dx * t, a.z + dz * t)); }
+        const apex = Math.max(maxH + 8.0, (ay + by) * 0.5 + 7.0) + Math.min(26, len * 0.26);
+        const cy = 2 * apex - 0.5 * (ay + by);
+        const kind = OK[o.kind] ?? 0;
+        const warn = o.detected || o.kind === "cyber_disruption" ? 4 : 0;
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n, u = 1 - t;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          let y = u * u * ay + 2 * u * t * cy + t * t * by;
+          y = Math.max(y, Math.max(SEA_Y, this.heightAt(x, z)) + 2.2);
+          rows.push({ x, y, z, t });
+        }
+        const hw = 1.15 + 0.7 * o.intensity;
+        const H = (r, side) => [r.x + nx * hw * side, r.y, r.z + nz * hw * side, side, r.t, o.intensity, kind + warn];
+        const V = (r, up) => [r.x, r.y + hw * up, r.z, up, r.t, o.intensity, kind + warn];
+        for (let k = 0; k < n; k++) {
+          const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+          tri(L0, R0, L1); tri(R0, R1, L1);
+          const U0 = V(rows[k], 1), D0 = V(rows[k], -1), U1 = V(rows[k + 1], 1), D1 = V(rows[k + 1], -1);
+          tri(U0, D0, U1); tri(D0, D1, U1);
+        }
+        counts.arcs++;
+      }
+    }
+    this._p15Counts = counts;
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p15Arcs;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+      rb = this.p15Arcs = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 7;
+    this._p15Built = this.world;
+  }
+
+  _drawPhase15(L) {
+    this._p15State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this.infoSites15.length > 0 || this.intelOps15.length > 0 || this.mediaPulses15.length > 0;
+    if (!this.intelVisible15 || !any || !this.world) return res;
+    if (this._p15Built !== this.world) this._buildInfoP15();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const m = this.p15Mesh;
+    if (m && m.instances > 0) {
+      const cp = this.prog.p15obj;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p15Arcs;
+    if (rb && rb.count > 0) {
+      const sp = this.prog.p15arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase15() {
+    const gl = this.gl;
+    if (!this._p15Ready) return;
+    if (this.p15Mesh && this.p15Mesh.vao) gl.deleteVertexArray(this.p15Mesh.vao);
+    if (this.p15Arcs && this.p15Arcs.vao) gl.deleteVertexArray(this.p15Arcs.vao);
+    if (this.texP15) gl.deleteTexture(this.texP15);
+    this.p15Mesh = null;
+    this.p15Arcs = null;
+    this.texP15 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -6984,6 +7478,7 @@ export class MapEngine {
     this._disposePhase12();
     this._disposePhase13();
     this._disposePhase14();
+    this._disposePhase15();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -7508,5 +8003,132 @@ function meshP14Objects() {
   p14Lathe(m, 0, 0, [[0.9, 0.0], [0.55, 9.5], [0.2, 11.0]], 12, 90);
   p14Ring(m, 1.6, 2.3, 0.2, 32, 91);
   p14Ring(m, 2.8, 3.4, 0.2, 36, 92);
+  return m.data();
+}
+
+// ============================ Phase 15: Relais, Medien-Pavillon, Cyber-Schild, Aufklaerungsstation, Signal-Spire, Medien-Pulse ============================
+function p15Lathe(m, cx, cz, prof, seg, part) {
+  for (let j = 0; j < prof.length - 1; j++) {
+    const [r0, y0] = prof[j], [r1, y1] = prof[j + 1];
+    const dr = r1 - r0, dy = y1 - y0;
+    const nl = Math.hypot(dy, dr) || 1;
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2, am = (a0 + a1) * 0.5;
+      const n = [Math.cos(am) * dy / nl, -dr / nl, Math.sin(am) * dy / nl];
+      const A = [cx + Math.cos(a0) * r0, y0, cz + Math.sin(a0) * r0], B = [cx + Math.cos(a1) * r0, y0, cz + Math.sin(a1) * r0];
+      const C = [cx + Math.cos(a1) * r1, y1, cz + Math.sin(a1) * r1], D = [cx + Math.cos(a0) * r1, y1, cz + Math.sin(a0) * r1];
+      if (r0 < 1e-4) m.tri(A, C, D, n, part);
+      else if (r1 < 1e-4) m.tri(A, B, C, n, part);
+      else { m.quad(A, B, C, D, n, part); m.quad(D, C, B, A, [-n[0], -n[1], -n[2]], part); }
+    }
+  }
+}
+function p15Ring(m, r0, r1, y, seg, part) {
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const p = (r, a) => [Math.cos(a) * r, y, Math.sin(a) * r];
+    m.quad(p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1), [0, 1, 0], part);
+    m.quad(p(r0, a1), p(r1, a1), p(r1, a0), p(r0, a0), [0, -1, 0], part);
+  }
+}
+function p15Disc(m, r, y, seg, part) {
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    m.tri([0, y, 0], [Math.cos(a0) * r, y, Math.sin(a0) * r], [Math.cos(a1) * r, y, Math.sin(a1) * r], [0, 1, 0], part);
+    m.tri([0, y, 0], [Math.cos(a1) * r, y, Math.sin(a1) * r], [Math.cos(a0) * r, y, Math.sin(a0) * r], [0, -1, 0], part);
+  }
+}
+// Hexagonales Band: 6 Seiten, Aussenradius R, Innenradius ri, Hoehe y0..y1
+function p15HexBand(m, R, ri, y0, y1, part, rot = Math.PI / 6) {
+  for (let k = 0; k < 6; k++) {
+    const a0 = rot + k / 6 * Math.PI * 2, a1 = rot + (k + 1) / 6 * Math.PI * 2, am = (a0 + a1) / 2;
+    const o = (r, a, y) => [Math.cos(a) * r, y, Math.sin(a) * r];
+    const no = [Math.cos(am), 0, Math.sin(am)];
+    m.quad(o(R, a0, y0), o(R, a1, y0), o(R, a1, y1), o(R, a0, y1), no, part);
+    m.quad(o(ri, a1, y0), o(ri, a0, y0), o(ri, a0, y1), o(ri, a1, y1), [-no[0], 0, -no[1]], part);
+    m.quad(o(ri, a0, y1), o(R, a0, y1), o(R, a1, y1), o(ri, a1, y1), [0, 1, 0], part);
+    m.quad(o(ri, a1, y0), o(R, a1, y0), o(R, a0, y0), o(ri, a0, y0), [0, -1, 0], part);
+  }
+}
+// Hexagonale Kuppel (Halbkugel aus 6 Segmenten, Ringe)
+function p15HexDome(m, R, y, h, rings, part) {
+  const seg = 6, rot = Math.PI / 6;
+  const P = (t, k) => { const a = rot + k / seg * Math.PI * 2; const rr = Math.cos(t * Math.PI / 2) * R; return [Math.cos(a) * rr, y + Math.sin(t * Math.PI / 2) * h, Math.sin(a) * rr]; };
+  for (let j = 0; j < rings; j++) {
+    const t0 = j / rings, t1 = (j + 1) / rings;
+    for (let k = 0; k < seg; k++) {
+      const am = rot + (k + 0.5) / seg * Math.PI * 2;
+      const n = [Math.cos(am), 0.7, Math.sin(am)];
+      if (j === rings - 1) m.tri(P(t0, k), P(t0, k + 1), [0, y + h, 0], n, part);
+      else m.quad(P(t0, k), P(t0, k + 1), P(t1, k + 1), P(t1, k), n, part);
+    }
+  }
+}
+function meshP15Objects() {
+  const m = new MeshBuilder();
+  // ---- 0..4 broadcast_tower: Sockel, hoher Gittermast, Querstreben, Spitzen-Bake, Signalringe
+  p15Lathe(m, 0, 0, [[2.2, 0.0], [2.0, 0.9], [1.2, 1.2]], 12, 0);
+  p15Lathe(m, 0, 0, [[0.85, 1.0], [0.55, 9.0], [0.32, 15.5], [0.12, 17.0]], 8, 1);
+  for (let k = 0; k < 4; k++) {
+    const y = 4.0 + k * 3.0;
+    const w = 1.9 - k * 0.32;
+    m.box(-w, y, -0.16, w, y + 0.34, 0.16, 2);
+    m.box(-0.16, y + 0.1, -w, 0.16, y + 0.44, w, 2);
+  }
+  p15Lathe(m, 0, 0, [[0.55, 17.0], [0.75, 17.8], [0.0, 19.2]], 10, 3);
+  p15Ring(m, 2.6, 3.5, 12.5, 36, 4);
+  p15Ring(m, 2.6, 3.5, 14.6, 36, 4);
+  // ---- 10..13 fact_center: Pavillon mit Saeulen, Satteldach, Dach-Bake
+  m.box(-3.2, 0.0, -2.4, 3.2, 0.5, 2.4, 10);
+  m.box(-2.8, 0.5, -2.0, 2.8, 3.4, 2.0, 11);
+  for (const x of [-2.6, -0.9, 0.9, 2.6]) m.box(x - 0.28, 0.5, 2.0, x + 0.28, 3.4, 2.45, 10);
+  m.gableRoof(-3.5, 3.5, -2.7, 2.7, 3.4, 1.9, 12, 11);
+  m.box(-0.22, 5.3, -0.22, 0.22, 6.6, 0.22, 13);
+  p15Lathe(m, 0, 0, [[0.95, 6.6], [0.7, 7.6], [0.0, 8.4]], 12, 13);
+  // ---- 20..23 cyber_shield: hexagonaler Schutzring, Kuppel, Kern, Eckpfeiler
+  p15HexBand(m, 5.6, 4.4, 0.0, 1.1, 20);
+  p15HexBand(m, 5.9, 5.3, 1.1, 1.5, 21);
+  p15HexDome(m, 4.6, 0.2, 4.6, 5, 22);
+  p15Lathe(m, 0, 0, [[1.3, 0.0], [1.1, 1.6], [0.6, 2.2]], 6, 23);
+  for (let k = 0; k < 6; k++) {
+    const a = Math.PI / 6 + k / 6 * Math.PI * 2;
+    const x = Math.cos(a) * 5.0, z = Math.sin(a) * 5.0;
+    m.box(x - 0.45, 0.0, z - 0.45, x + 0.45, 2.6, z + 0.45, 21);
+  }
+  // ---- 30..33 intel_station: Gebaeude, Kuppel, geneigte Schuessel, Sweep-Sektor
+  m.box(-2.6, 0.0, -2.2, 2.6, 2.2, 2.2, 30);
+  m.box(-2.9, 2.2, -2.5, 2.9, 2.6, 2.5, 30);
+  p7Dome(m, -0.9, 0.0, 1.9, 2.6, 1.9, 18, 31);
+  m.box(1.4, 2.6, -0.2, 1.8, 4.6, 0.2, 30);
+  {
+    const seg = 18, tilt = 0.75;
+    const P = (r, a) => {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, y = r * r * 0.14;
+      return [1.6 + x, 4.6 + y * Math.cos(tilt) - z * Math.sin(tilt) + 0.4, y * Math.sin(tilt) + z * Math.cos(tilt)];
+    };
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+      m.tri(P(0, 0), P(2.3, a0), P(2.3, a1), [0, 0.6, 0.8], 32);
+      m.tri(P(0, 0), P(2.3, a1), P(2.3, a0), [0, -0.6, -0.8], 32);
+    }
+  }
+  {
+    // Sweep-Sektor (flacher Faecher), dreht im Vertex-Shader
+    const seg = 10, a0 = -0.42, a1 = 0.42;
+    for (let k = 0; k < seg; k++) {
+      const A0 = a0 + (a1 - a0) * k / seg, A1 = a0 + (a1 - a0) * (k + 1) / seg;
+      const p = (r, a) => [Math.cos(a) * r, 0.18, Math.sin(a) * r];
+      m.tri([0, 0.18, 0], p(6.4, A0), p(6.4, A1), [0, 1, 0], 33);
+      m.tri([0, 0.18, 0], p(6.4, A1), p(6.4, A0), [0, -1, 0], 33);
+    }
+  }
+  p15Ring(m, 5.8, 6.4, 0.14, 36, 30);
+  // ---- 40..42 Signal-Spire (lokale Operation fromProv === toProv): Saeule + zwei Ringe
+  p15Lathe(m, 0, 0, [[1.1, 0.0], [0.7, 10.0], [0.25, 13.5], [0.0, 14.5]], 12, 40);
+  p15Ring(m, 1.8, 2.7, 0.22, 32, 41);
+  p15Ring(m, 3.2, 4.1, 0.22, 36, 42);
+  // ---- 50..51 Medien-Pulse: zwei Ringe
+  p15Ring(m, 3.6, 4.6, 0.2, 40, 50);
+  p15Ring(m, 5.4, 6.2, 0.2, 44, 51);
   return m.data();
 }

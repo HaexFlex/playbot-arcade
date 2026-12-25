@@ -16,6 +16,7 @@ import { Phase11FinanceTech } from "./phase11_finance_tech.js";
 import { Phase12Demographics } from "./phase12_demographics.js";
 import { Phase13Energy } from "./phase13_energy.js";
 import { Phase14Crisis } from "./phase14_crisis.js";
+import { Phase15Intel } from "./phase15_intel.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -308,6 +309,9 @@ export class StudioUI {
     this.phase13Energy.mountTab();
     this.phase14Crisis = new Phase14Crisis(this);
     this.phase14Crisis.mountTab();
+    // Chunk 125: Phase-15-Cockpit «Medien & Sicherheit»
+    this.phase15Intel = new Phase15Intel(this);
+    this.phase15Intel.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -671,6 +675,12 @@ export class StudioUI {
       this._syncGraphicsControls();
       this.renderCrisisTab();
     });
+    // Chunk 125: 3D-Layer «intel» (Relais, Cyber-Schilde, Signalbögen)
+    document.getElementById("gfxIntelLayerChk")?.addEventListener("change", (e) => {
+      vp.setIntelLayerVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderIntelTab();
+    });
     // Chunk 115: 3D-Layer «Demografie» (Staedte & Migration)
     document.getElementById("gfxDemographicsChk")?.addEventListener("change", (e) => {
       vp.setDemographicsVisible?.(e.target.checked);
@@ -834,6 +844,8 @@ export class StudioUI {
     if (energyChk) energyChk.checked = vp.isEnergyVisible ? vp.isEnergyVisible() : true;
     const crisisLayerChk = document.getElementById("gfxCrisisLayerChk");
     if (crisisLayerChk) crisisLayerChk.checked = vp.isCrisisLayerVisible ? vp.isCrisisLayerVisible() : true;
+    const intelLayerChk = document.getElementById("gfxIntelLayerChk");
+    if (intelLayerChk) intelLayerChk.checked = vp.isIntelLayerVisible ? vp.isIntelLayerVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -1001,7 +1013,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v14.0 Scenario",
+        description: "Inselkronik Studio v15.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1471,6 +1483,10 @@ export class StudioUI {
     this.syncPhase14Viewport();
     this.syncPhase14Audio();
     this.renderCrisisTab();
+    // Chunk 125: Phase-15-Information (Info-Standorte, Aufklärungs-Bögen, Medien-Pulse, Overlays 32-34) & Informations-Klangschicht
+    this.syncPhase15Viewport();
+    this.syncPhase15Audio();
+    this.renderIntelTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -3940,6 +3956,82 @@ export class StudioUI {
     if (this.phase14AudioEvents.length > 50) this.phase14AudioEvents.shift();
     const vp = this.viewport;
     if (vp && typeof vp.playPhase14Sfx === "function" && (vp._phase14Audio || vp.audio)) return vp.playPhase14Sfx(kind, intensity);
+    const audio = this.audio;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent;
+    if (typeof play !== "function") return false;
+    return play.call(audio, kind, intensity);
+  }
+
+
+  renderIntelTab() {
+    this.phase15Intel?.render();
+  }
+
+  /** Speist Phase-15-Information (Info-Standorte, Aufklärungs-Bögen, Medien-Pulse, Overlays 32-34) in den Viewport. */
+  syncPhase15Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase15State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase15 && typeof sim?.getPhase15 !== "function") return vp.syncPhase15State(metrics.phase15);
+    return vp.syncPhase15State(sim);
+  }
+
+  /** Berechnet Klangwerk-Phase-15-Informationsstimmung (0..1) aus metrics.phase15. */
+  computePhase15AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase15 !== "function") return null;
+    const p15 = sim.getPhase15();
+    if (!p15 || !p15.has_phase15 || !p15.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const sm = p15.summary || {};
+    const ops = p15.active_ops || [];
+    const detected = ops.filter((o) => o.detected).length;
+    const cyberOps = ops.filter((o) => o.kind === "cyber_disruption").length;
+    const hostile = ops.filter((o) => o.kind === "tech_espionage" || o.kind === "cyber_disruption").length;
+    return {
+      signalDensity: clamp01((Number(sm.avg_media_reach) || 0) * 0.75 + Math.min(ops.length, 6) * 0.04 + Math.min(Number(sm.infra_total) || 0, 40) * 0.003),
+      cyberTension: clamp01((1 - (Number(sm.avg_info_security) || 0)) * 0.45 + (Number(sm.avg_disinfo) || 0) * 0.35 + Math.min(detected + cyberOps, 4) * 0.08 + Math.min(hostile, 4) * 0.03),
+      civicHarmony: clamp01((Number(sm.avg_public_trust) || 0) * 0.65 + (Number(sm.press_freedom_avg) || 0) * 0.35 - (Number(sm.avg_disinfo) || 0) * 0.25),
+      activeOps: ops.length,
+      cyberIncidents: Math.max(0, Math.round(Number(sm.cyber_incidents_total) || 0)),
+    };
+  }
+
+  /** Phase-15-Informations-Klangschicht & Ereignissignale (intel_op_launched, cyber_alert, trust_milestone). */
+  syncPhase15Audio(metrics) {
+    const mood = this.computePhase15AudioMood();
+    if (!mood) return null;
+    const vp = this.viewport;
+    if (vp && typeof vp.bindPhase15Audio === "function" && this.audio) vp.bindPhase15Audio(this.audio);
+    if (vp && typeof vp.setInfoMood === "function" && vp._phase15Audio) {
+      vp.setInfoMood({ signalDensity: mood.signalDensity, cyberTension: mood.cyberTension, civicHarmony: mood.civicHarmony });
+    } else if (this.audio && typeof this.audio.setInfoMood === "function") {
+      this.audio.setInfoMood({ signalDensity: mood.signalDensity, cyberTension: mood.cyberTension, civicHarmony: mood.civicHarmony });
+    }
+    this.phase15AudioMood = mood;
+    const sim = this.sim;
+    const events = sim && typeof sim.detectPhase15Events === "function" ? sim.detectPhase15Events() : [];
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p15EventCooldowns) this._p15EventCooldowns = {};
+    const fired = new Set();
+    for (const ev of events) {
+      if (fired.has(ev.type)) continue;
+      if (now - (this._p15EventCooldowns[ev.type] || 0) < 4000) continue;
+      fired.add(ev.type);
+      this._p15EventCooldowns[ev.type] = now;
+      this.onPhase15Event(ev.type, ev.intensity);
+    }
+    return mood;
+  }
+
+  /** Phase-15-Ereignissignal (intel_op_launched | cyber_alert | trust_milestone) abspielen & protokollieren. */
+  onPhase15Event(kind, intensity) {
+    if (!this.phase15AudioEvents) this.phase15AudioEvents = [];
+    this.phase15AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase15AudioEvents.length > 50) this.phase15AudioEvents.shift();
+    const vp = this.viewport;
+    if (vp && typeof vp.playPhase15Sfx === "function" && (vp._phase15Audio || vp.audio)) return vp.playPhase15Sfx(kind, intensity);
     const audio = this.audio;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent;
