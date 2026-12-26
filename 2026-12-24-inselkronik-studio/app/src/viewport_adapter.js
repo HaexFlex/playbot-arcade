@@ -34,6 +34,7 @@ const OVERLAY_ALIASES_P16 = MapEngineModule.OVERLAY_ALIASES_P16 || {
 };
 export const PHASE16_OVERLAYS = ["health_index", "epidemic_risk", "care_capacity"];
 export const PHASE17_OVERLAYS = ["rule_of_law", "crime_rate", "corruption_index"];
+export const PHASE18_OVERLAYS = ["human_capital", "research_output", "orbital_coverage"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -52,7 +53,7 @@ const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
-export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE16_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE16_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE17_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE18_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -3822,6 +3823,170 @@ export class ViewportAdapter {
 
   playPhase17Sfx(type, intensity) {
     const audio = this._phase17Audio || this.audio || null;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
+    if (typeof play !== "function") return false;
+    try { return play.call(audio, type, intensity); } catch { return false; }
+  }
+
+  // ================================================================
+  // Phase 18 (v18.0): Bildung, Wissenschaft, Universitäten & Overlays 41-43
+  // ================================================================
+
+  hasPhase18Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setScienceData === "function");
+  }
+
+  bindPhase18Sim(sim) {
+    this._phase18Sim = sim || null;
+    if (sim) this.syncPhase18State(sim);
+  }
+
+  setScienceData(sitesOrPayload, missions, arcs) {
+    const e = this.engine;
+    if (sitesOrPayload && !Array.isArray(sitesOrPayload) && typeof sitesOrPayload === "object") {
+      this._phase18Payload = sitesOrPayload;
+      this._phase18Sites = Array.isArray(sitesOrPayload.sites)
+        ? sitesOrPayload.sites.slice()
+        : (Array.isArray(sitesOrPayload.provinces)
+            ? sitesOrPayload.provinces.filter((p) => (Number(p.infra_mask ?? p.science_infra_mask) || 0) > 0)
+            : []);
+      this._phase18Missions = Array.isArray(sitesOrPayload.missions ?? sitesOrPayload.active_missions)
+        ? (sitesOrPayload.missions ?? sitesOrPayload.active_missions).slice()
+        : [];
+      this._phase18Arcs = Array.isArray(sitesOrPayload.arcs) ? sitesOrPayload.arcs.slice() : [];
+      if (e && typeof e.setScienceData === "function") {
+        try { e.setScienceData(sitesOrPayload); } catch { /* defensiv */ }
+      }
+      return this.getScienceData();
+    }
+    if (sitesOrPayload !== undefined && sitesOrPayload !== null) this._phase18Sites = Array.isArray(sitesOrPayload) ? sitesOrPayload.slice() : [];
+    if (missions !== undefined && missions !== null) this._phase18Missions = Array.isArray(missions) ? missions.slice() : [];
+    if (arcs !== undefined && arcs !== null) this._phase18Arcs = Array.isArray(arcs) ? arcs.slice() : [];
+    if (e && typeof e.setScienceData === "function") {
+      try { e.setScienceData(this._phase18Sites || [], this._phase18Missions || [], this._phase18Arcs || []); } catch { /* defensiv */ }
+    }
+    return this.getScienceData();
+  }
+
+  getScienceData() {
+    if (this.engine && typeof this.engine.getScienceData === "function") {
+      try { return this.engine.getScienceData(); } catch { /* fallback */ }
+    }
+    return {
+      sites: (this._phase18Sites || []).slice(),
+      missions: (this._phase18Missions || []).slice(),
+      arcs: (this._phase18Arcs || []).slice(),
+      visible: this.isScienceLayerVisible(),
+    };
+  }
+
+  setScienceLayerVisible(visible) {
+    const v = Boolean(visible);
+    const e = this.engine;
+    if (e && typeof e.setScienceVisible === "function") {
+      try { e.setScienceVisible(v); } catch { /* defensiv */ }
+    }
+    return this.setLayerVisible("science", v);
+  }
+
+  isScienceLayerVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase18Graphics()) {
+      const vis = this.engine.getLayerVisibility();
+      if (vis && typeof vis.science === "boolean") return vis.science;
+    }
+    return this.layers?.science !== false;
+  }
+
+  setScienceOverlayData(data) {
+    if (!data || typeof data !== "object") return this.getPhase18OverlayData();
+    const cur = this._phase18Overlay || { human_capital: [], research_output: [], orbital_coverage: [] };
+    if (Array.isArray(data.human_capital)) cur.human_capital = data.human_capital.slice();
+    if (Array.isArray(data.research_output)) cur.research_output = data.research_output.slice();
+    if (Array.isArray(data.orbital_coverage)) cur.orbital_coverage = data.orbital_coverage.slice();
+    this._phase18Overlay = cur;
+    const e = this.engine;
+    if (e && typeof e.setScienceOverlayData === "function") {
+      try { e.setScienceOverlayData(cur); } catch { /* defensiv */ }
+    } else if (e && typeof e.setProvinceOverlayValues === "function") {
+      try {
+        e.setProvinceOverlayValues("human_capital", cur.human_capital);
+        e.setProvinceOverlayValues("research_output", cur.research_output);
+        e.setProvinceOverlayValues("orbital_coverage", cur.orbital_coverage);
+      } catch { /* defensiv */ }
+    }
+    return this.getPhase18OverlayData();
+  }
+
+  syncPhase18State(simOrData) {
+    const p18 = simOrData && typeof simOrData.getPhase18 === "function" ? simOrData.getPhase18() : simOrData;
+    if (!p18 || !p18.has_phase18) return null;
+    const ovHc = [];
+    const ovRes = [];
+    const ovOrb = [];
+    const provs = [];
+    for (const p of p18.provinces || []) {
+      const pid = p.prov_id | 0;
+      const hc = Math.max(0, Math.min(1, Number(p.human_capital) || 0));
+      const res = Math.max(0, Math.min(1, Number(p.research_output) || 0));
+      const orb = Math.max(0, Math.min(1, Number(p.orbital_coverage) || 0));
+      ovHc[pid] = hc;
+      ovRes[pid] = res;
+      ovOrb[pid] = orb;
+      provs.push({
+        prov_id: pid,
+        nation_id: p.nation_id | 0,
+        infra_mask: (p.science_infra_mask ?? p.infra_mask ?? 0) & 0x0f,
+        human_capital: hc,
+        research_output: res,
+        orbital_coverage: orb,
+      });
+    }
+    const overlayData = { human_capital: ovHc, research_output: ovRes, orbital_coverage: ovOrb };
+    this.setScienceData({
+      provinces: provs,
+      active_missions: p18.active_missions || [],
+      overlayData,
+    });
+    this.setScienceOverlayData(overlayData);
+    return this.getPhase18Stats();
+  }
+
+  getPhase18OverlayData() {
+    const o = this._phase18Overlay || { human_capital: [], research_output: [], orbital_coverage: [] };
+    return {
+      human_capital: o.human_capital.slice(),
+      research_output: o.research_output.slice(),
+      orbital_coverage: o.orbital_coverage.slice(),
+    };
+  }
+
+  getPhase18Stats() {
+    const eng = this.engine && typeof this.engine.getPhase18Stats === "function" ? this.engine.getPhase18Stats() : null;
+    return {
+      engineSupported: this.hasPhase18Graphics(),
+      scienceLayerVisible: this.isScienceLayerVisible(),
+      sitesCount: eng ? (eng.sites ?? (this._phase18Sites || []).length) : (this._phase18Sites || []).length,
+      missionsCount: eng ? (eng.missions ?? (this._phase18Missions || []).length) : (this._phase18Missions || []).length,
+      arcsCount: eng ? (eng.arcs ?? (this._phase18Arcs || []).length) : (this._phase18Arcs || []).length,
+    };
+  }
+
+  bindPhase18Audio(audio) {
+    this._phase18Audio = audio || null;
+  }
+
+  setScienceMood(mood) {
+    const audio = this._phase18Audio || this.audio || null;
+    if (audio && typeof audio.setScienceMood === "function") {
+      try { return audio.setScienceMood(mood || {}); } catch { /* defensiv */ }
+    }
+    return null;
+  }
+
+  playPhase18Sfx(type, intensity) {
+    const audio = this._phase18Audio || this.audio || null;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;

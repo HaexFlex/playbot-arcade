@@ -3062,4 +3062,259 @@ export class SimAdapter {
   resetPhase17Events() {
     this._p17EventPrev = null;
   }
+
+  // ================================================================
+  // Phase 18 (v18.0): Bildung, Wissenschaft, Universitäten & Raumfahrt
+  // ================================================================
+
+  hasPhase18() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_science_infra") &&
+      this._hasPhase2Export("sim_launch_science_mission") &&
+      this._hasPhase2Export("sim_set_science_policy") &&
+      this._hasPhase2Export("sim_get_science_json");
+  }
+
+  buildScienceInfra(provId, infraKind) {
+    const pid = Number(provId);
+    const kind = Number(infraKind);
+    const result = (code) => {
+      const p18 = this.getPhase18();
+      const pr = p18.provinces.find((p) => p.prov_id === pid);
+      return {
+        ok: code === 0,
+        code,
+        provId: pid,
+        infraKind: kind,
+        infraMask: pr ? pr.science_infra_mask : 0,
+        phase18: p18,
+      };
+    };
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_science_infra")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_build_science_infra(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "science_infra_built", provId: pid, infraKind: kind });
+    }
+    return result(rc);
+  }
+
+  launchScienceMission(nationId, missionKind, targetProvId = -1) {
+    const nid = Number(nationId);
+    const kind = Number(missionKind);
+    const tpid = Number.isInteger(Number(targetProvId)) ? Number(targetProvId) : -1;
+    const result = (code) => ({
+      ok: code === 0,
+      code,
+      nationId: nid,
+      missionKind: kind,
+      targetProvId: tpid,
+      phase18: this.getPhase18(),
+    });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_launch_science_mission")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_launch_science_mission(this.handle, nid | 0, kind | 0, tpid | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "science_mission_launched", nationId: nid, missionKind: kind, targetProvId: tpid });
+    }
+    return result(rc);
+  }
+
+  setSciencePolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const m = Number(mode);
+    const result = (code) => ({
+      ok: code === 0,
+      code,
+      nationId: nid,
+      policySlot: slot,
+      mode: m,
+      phase18: this.getPhase18(),
+    });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_science_policy")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3) return result(-3);
+    if (!Number.isInteger(m) || m < 0 || m > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_set_science_policy(this.handle, nid | 0, slot | 0, m | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "science_policy_changed", nationId: nid, policySlot: slot, mode: m });
+    }
+    return result(rc);
+  }
+
+  getPhase18() {
+    const c01 = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0; };
+    const emptySummary = {
+      avg_literacy_rate: 0,
+      avg_human_capital: 0,
+      avg_research_output: 0,
+      avg_orbital_coverage: 0,
+      avg_brain_drain: 0,
+      orbital_satellites_total: 0,
+      tech_multiplier: 1,
+      active_missions_count: 0,
+      active_breakthroughs_count: 0,
+      total_infra_count: 0,
+      infra_counts: { school_campus: 0, university: 0, research_lab: 0, spaceport: 0 },
+    };
+    if (!this.hasPhase18()) {
+      return {
+        phase18: false, has_phase18: false, summary: emptySummary,
+        provinces: [], nations: [], policies: [1, 1, 1, 1],
+        active_missions: [], active_breakthroughs: [], science_events: [],
+      };
+    }
+    let raw = (this.metrics && this.metrics.phase18 && typeof this.metrics.phase18 === "object") ? this.metrics.phase18 : null;
+    if (!raw) {
+      try {
+        const ptr = this.wasm.sim_get_science_json(this.handle) >>> 0;
+        const len = typeof this.wasm.sim_get_science_json_len === "function" ? (this.wasm.sim_get_science_json_len(this.handle) >>> 0) : 0;
+        if (ptr && len && this.wasm.memory) {
+          const jsonStr = new TextDecoder("utf-8").decode(new Uint8Array(this.wasm.memory.buffer, ptr, len));
+          if (jsonStr) raw = JSON.parse(jsonStr);
+        }
+      } catch { raw = null; }
+    }
+    if (!raw || typeof raw !== "object") {
+      return {
+        phase18: true, has_phase18: false, summary: emptySummary,
+        provinces: [], nations: [], policies: [1, 1, 1, 1],
+        active_missions: [], active_breakthroughs: [], science_events: [],
+      };
+    }
+    const provinces = (Array.isArray(raw.provinces) ? raw.provinces : []).map((p, idx) => {
+      const mask = Number(p.science_infra_mask ?? p.infra_mask ?? 0) & 0x0f;
+      return {
+        prov_id: Number(p.id ?? p.prov_id ?? p.province_idx ?? idx) | 0,
+        nation_id: Number(p.nation_id ?? p.owner ?? 0) | 0,
+        literacy_rate: c01(p.literacy_rate),
+        human_capital: c01(p.human_capital),
+        research_output: c01(p.research_output),
+        orbital_coverage: c01(p.orbital_coverage),
+        brain_drain: c01(p.brain_drain),
+        science_infra_mask: mask,
+        infra_mask: mask,
+        science_build_cooldown: Math.max(0, Number(p.science_build_cooldown ?? 0) | 0),
+      };
+    });
+    const nations = (Array.isArray(raw.nations) ? raw.nations : []).map((n, idx) => ({
+      nation_id: Number(n.id ?? n.nation_id ?? idx) | 0,
+      avg_literacy_rate: c01(n.avg_literacy_rate ?? n.literacy_rate),
+      avg_human_capital: c01(n.avg_human_capital ?? n.human_capital),
+      avg_research_output: c01(n.avg_research_output ?? n.research_output),
+      avg_orbital_coverage: c01(n.avg_orbital_coverage ?? n.orbital_coverage),
+      avg_brain_drain: c01(n.avg_brain_drain ?? n.brain_drain),
+      orbital_satellites: Math.max(0, Number(n.orbital_satellites ?? 0) | 0),
+      deep_space_probes: Math.max(0, Number(n.deep_space_probes ?? 0) | 0),
+      prestige: Number(n.prestige ?? 0) || 0,
+      tech_multiplier: Math.max(1, Math.min(2.2, Number(n.tech_multiplier ?? 1) || 1)),
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Number(x) | 0))) : [1, 1, 1, 1],
+      mission_cooldown: Math.max(0, Number(n.mission_cooldown ?? 0) | 0),
+    }));
+    const active_missions = (Array.isArray(raw.active_missions) ? raw.active_missions : []).slice(0, 6).map((m) => ({
+      id: Number(m.id ?? 0) | 0,
+      nation_id: Number(m.nation_id ?? 0) | 0,
+      target_prov_id: Number(m.target_province ?? m.target_prov_id ?? -1) | 0,
+      target_province: Number(m.target_province ?? m.target_prov_id ?? -1) | 0,
+      kind: m.kind ?? m.kind_id ?? 0,
+      kind_id: Number(m.kind_id ?? 0) | 0,
+      progress: c01(m.progress),
+      duration: Math.max(1, Number(m.duration ?? 8) | 0),
+      ticks_remaining: Math.max(0, Number(m.ticks_remaining ?? m.remaining_ticks ?? 0) | 0),
+      effectiveness: Number(m.effectiveness ?? 1) || 1,
+    }));
+    const active_breakthroughs = (Array.isArray(raw.active_breakthroughs) ? raw.active_breakthroughs : []).slice(0, 4).map((b) => ({
+      id: Number(b.id ?? 0) | 0,
+      nation_id: Number(b.nation_id ?? 0) | 0,
+      prov_id: Number(b.province_idx ?? b.prov_id ?? 0) | 0,
+      kind: String(b.kind ?? "space_science"),
+      label: b.label ? String(b.label) : String(b.kind ?? ""),
+      intensity: c01(b.intensity),
+      ticks_remaining: Math.max(0, Number(b.remaining_ticks ?? b.ticks_remaining ?? 0) | 0),
+    }));
+    const science_events = (Array.isArray(raw.science_events) ? raw.science_events : []).slice(-16);
+    const nat = (raw.national && typeof raw.national === "object") ? raw.national : ((raw.summary && typeof raw.summary === "object") ? raw.summary : {});
+    const avgOf = (arr, k) => (arr.length ? arr.reduce((a, x) => a + (Number(x[k]) || 0), 0) / arr.length : 0);
+    const policiesArr = Array.isArray(raw.policies)
+      ? raw.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Number(x) | 0)))
+      : (raw.policies && Array.isArray(raw.policies.modes)
+          ? raw.policies.modes.slice(0, 4).map((x) => Math.max(0, Math.min(3, Number(x) | 0)))
+          : (nations[0]?.policies ? nations[0].policies.slice(0, 4) : [1, 1, 1, 1]));
+    const ic = nat.infra_counts && typeof nat.infra_counts === "object" ? nat.infra_counts : {
+      school_campus: provinces.filter((p) => (p.science_infra_mask & 1) !== 0).length,
+      university: provinces.filter((p) => (p.science_infra_mask & 2) !== 0).length,
+      research_lab: provinces.filter((p) => (p.science_infra_mask & 4) !== 0).length,
+      spaceport: provinces.filter((p) => (p.science_infra_mask & 8) !== 0).length,
+    };
+    return {
+      phase18: true,
+      has_phase18: true,
+      summary: {
+        avg_literacy_rate: c01(nat.avg_literacy_rate ?? avgOf(provinces, "literacy_rate")),
+        avg_human_capital: c01(nat.avg_human_capital ?? avgOf(provinces, "human_capital")),
+        avg_research_output: c01(nat.avg_research_output ?? avgOf(provinces, "research_output")),
+        avg_orbital_coverage: c01(nat.avg_orbital_coverage ?? avgOf(provinces, "orbital_coverage")),
+        avg_brain_drain: c01(nat.avg_brain_drain ?? avgOf(provinces, "brain_drain")),
+        orbital_satellites_total: Math.max(0, Number(raw.orbital_satellites_total ?? nat.orbital_satellites_total ?? 0) | 0),
+        tech_multiplier: Math.max(1, Math.min(2.2, Number(raw.tech_multiplier ?? nat.tech_multiplier ?? 1) || 1)),
+        active_missions_count: active_missions.length,
+        active_breakthroughs_count: active_breakthroughs.length,
+        total_infra_count: Number(nat.total_infra_count ?? (ic.school_campus + ic.university + ic.research_lab + ic.spaceport)) | 0,
+        infra_counts: ic,
+      },
+      provinces,
+      nations,
+      policies: policiesArr,
+      active_missions,
+      active_breakthroughs,
+      science_events,
+    };
+  }
+
+  getNationScience(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase18().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  detectPhase18Events() {
+    const p18 = this.getPhase18();
+    const tick = Number(this.snapshot?.tick) || 0;
+    const events = [];
+    if (!p18.has_phase18) return events;
+    const cur = {
+      tick,
+      breakthroughs: p18.active_breakthroughs.length,
+      satellites: p18.summary.orbital_satellites_total,
+      brainDrain: p18.summary.avg_brain_drain,
+      eventCount: p18.science_events.length,
+    };
+    const prev = this._p18EventPrev;
+    if (prev && tick !== prev.tick) {
+      if (cur.breakthroughs > prev.breakthroughs) {
+        events.push({ type: "research_breakthrough", nationId: -1, provId: -1, kind: "breakthrough", intensity: Math.max(0.5, p18.summary.avg_research_output), tick });
+      }
+      if (cur.satellites > prev.satellites) {
+        events.push({ type: "rocket_launch", nationId: -1, provId: -1, kind: "satellite", intensity: 0.85, tick });
+      }
+      if (prev.brainDrain < 0.42 && cur.brainDrain >= 0.42) {
+        events.push({ type: "brain_drain_alert", nationId: -1, provId: -1, kind: "brain_drain", intensity: cur.brainDrain, tick });
+      }
+    }
+    if (!prev || tick !== prev.tick) this._p18EventPrev = cur;
+    return events;
+  }
+
+  resetPhase18Events() {
+    this._p18EventPrev = null;
+  }
 }

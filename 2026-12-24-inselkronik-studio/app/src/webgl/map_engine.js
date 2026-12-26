@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS, P17_OBJ_VS, P17_OBJ_FS, P17_ARC_VS, P17_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS, P17_OBJ_VS, P17_OBJ_FS, P17_ARC_VS, P17_ARC_FS, P18_OBJ_VS, P18_OBJ_FS, P18_ARC_VS, P18_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -96,7 +96,17 @@ export const OVERLAYS = [
   "rule_of_law",
   "crime_rate",
   "corruption_index",
+  "human_capital",
+  "research_output",
+  "orbital_coverage",
 ];
+
+// Phase 18: Aliase
+export const OVERLAY_ALIASES_P18 = {
+  humanCapital: "human_capital",
+  researchOutput: "research_output",
+  orbitalCoverage: "orbital_coverage",
+};
 
 // Phase 17: Aliase
 export const OVERLAY_ALIASES_P17 = {
@@ -767,6 +777,8 @@ export class MapEngine {
       p16arc: program(gl, P16_ARC_VS, P16_ARC_FS, "p16arc"),
       p17obj: program(gl, P17_OBJ_VS, P17_OBJ_FS, "p17obj"),
       p17arc: program(gl, P17_ARC_VS, P17_ARC_FS, "p17arc"),
+      p18obj: program(gl, P18_OBJ_VS, P18_OBJ_FS, "p18obj"),
+      p18arc: program(gl, P18_ARC_VS, P18_ARC_FS, "p18arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -868,6 +880,7 @@ export class MapEngine {
   // ------------------------------------------------ Welt laden & inkrementell aktualisieren
   loadWorld(world, geometryChanged = true) {
     if (this._p17Ready) { this._p17Built = null; this._p17TexDirty = true; }
+    if (this._p18Ready) { this._p18Built = null; this._p18TexDirty = true; }
     this.world = world;
     this.roadLines = (world.roads || []).map((r) => prepPolyline(r.points));
     this.seaLines = (world.seaRoutes || []).map((r) => prepPolyline(r.points));
@@ -1709,6 +1722,13 @@ export class MapEngine {
     if (jov17 !== undefined) this.setJusticeOverlayData(jov17);
     const jv17 = f8.justiceVisible ?? f8.justice_visible;
     if (jv17 !== undefined) this.setLayerVisibility("justice", jv17);
+    // Phase 18
+    const p18 = f8.scienceData ?? f8.science_data ?? f8.phase18;
+    if (p18 !== undefined) this.setScienceData(p18);
+    const sov18 = f8.scienceOverlayData ?? f8.science_overlay_data;
+    if (sov18 !== undefined) this.setScienceOverlayData(sov18);
+    const sv18 = f8.scienceVisible ?? f8.science_visible;
+    if (sv18 !== undefined) this.setLayerVisibility("science", sv18);
     return this;
   }
 
@@ -2127,6 +2147,7 @@ export class MapEngine {
     if (OVERLAY_ALIASES_P15[id]) id = OVERLAY_ALIASES_P15[id];
     if (OVERLAY_ALIASES_P16[id]) id = OVERLAY_ALIASES_P16[id];
     if (Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P17, id)) id = OVERLAY_ALIASES_P17[id];
+    if (Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P18, id)) id = OVERLAY_ALIASES_P18[id];
     return OVERLAYS.includes(id) ? id : null;
   }
 
@@ -2150,6 +2171,7 @@ export class MapEngine {
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P16[layerId]) layerId = OVERLAY_ALIASES_P16[layerId];
     if (typeof layerId === "string" && Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P17, layerId)) layerId = OVERLAY_ALIASES_P17[layerId];
+    if (typeof layerId === "string" && Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P18, layerId)) layerId = OVERLAY_ALIASES_P18[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -2433,6 +2455,7 @@ export class MapEngine {
     this._p15BindTerrain(pr); // Phase 15
     this._p16BindTerrain(pr); // Phase 16
     this._p17BindTerrain(pr); // Phase 17
+    this._p18BindTerrain(pr); // Phase 18
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2643,6 +2666,7 @@ export class MapEngine {
     { const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst; } // Phase 15: Intel
     { const m16 = this._drawPhase16(L); draws += m16.draws; tris += m16.tris; inst += m16.inst; } // Phase 16: Gesundheit
     { const m17 = this._drawPhase17(L); draws += m17.draws; tris += m17.tris; inst += m17.inst; } // Phase 17: Justiz
+    { const m18 = this._drawPhase18(L); draws += m18.draws; tris += m18.tris; inst += m18.inst; } // Phase 18: Wissenschaft
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4590,6 +4614,7 @@ export class MapEngine {
     else if (kl === "intel" || kl === "intelligence" || kl === "info" || kl === "media" || kl === "aufklaerung") { this._p15State(); this.intelVisible15 = on; }
     else if (kl === "health" || kl === "healthcare" || kl === "epidemic" || kl === "epidemics" || kl === "gesundheit") { this._p16State(); this.healthVisible16 = on; }
     else if (kl === "justice" || kl === "justiz") { this._p17State(); this.justiceVisible17 = on; }
+    else if (kl === "science" || kl === "wissenschaft") { this._p18State(); this.scienceVisible18 = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4618,6 +4643,7 @@ export class MapEngine {
       intel: (this._p15State(), !!this.intelVisible15),
       health: (this._p16State(), !!this.healthVisible16),
       justice: (this._p17State(), !!this.justiceVisible17),
+      science: (this._p18State(), !!this.scienceVisible18),
     };
   }
 
@@ -6317,6 +6343,7 @@ export class MapEngine {
       if (mode === "public_trust" || mode === "info_security" || mode === "media_reach") return this.setInfoOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "health_index" || mode === "epidemic_risk" || mode === "care_capacity") return this.setHealthOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "rule_of_law" || mode === "crime_rate" || mode === "corruption_index") return this.setJusticeOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "human_capital" || mode === "research_output" || mode === "orbital_coverage") return this.setScienceOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
       if (values === null) return this;
       return this;
@@ -6339,6 +6366,9 @@ export class MapEngine {
     const p17 = {};
     for (const k of ["ruleOfLaw", "rule_of_law", "crimeRate", "crime_rate", "corruptionIndex", "corruption_index"]) if (values[k] !== undefined) p17[k] = values[k];
     if (Object.keys(p17).length) this.setJusticeOverlayData(p17);
+    const p18 = {};
+    for (const k of ["humanCapital", "human_capital", "researchOutput", "research_output", "orbitalCoverage", "orbital_coverage"]) if (values[k] !== undefined) p18[k] = values[k];
+    if (Object.keys(p18).length) this.setScienceOverlayData(p18);
     return this;
   }
 
@@ -8643,6 +8673,736 @@ export class MapEngine {
     this._p17Counts = { sites: 0, hotspots: 0, operations: 0, arcs: 0, auditBeams: 0 };
   }
 
+  // ================================================================ Phase 18 API
+  _p18State() {
+    if (this._p18Ready) return;
+    this._p18Ready = true;
+    this.scienceSites18 = [];
+    this.scienceMissions18 = [];
+    this.scienceArcs18 = [];
+    this.scienceCoverage18 = [];
+    this.scienceVisible18 = true;
+    this._p18OverlayData = {};
+    this.texP18 = null;
+    this._p18TexDirty = true;
+    this.p18Mesh = null;
+    this.p18Arcs = null;
+    this._p18Built = null;
+    this._p18Counts = { sites: 0, missions: 0, arcs: 0, launchBeams: 0 };
+    this._p18Placements = [];
+  }
+
+  setScienceVisible(visible = true) { return this.setLayerVisibility("science", !!visible); }
+
+  _p18HasData() {
+    return this.scienceSites18.length > 0 || this.scienceMissions18.length > 0 || this.scienceArcs18.length > 0 || this.scienceCoverage18.some((c) => c.coverage >= 0.55);
+  }
+
+  _p18LaunchActive(s) {
+    if (s.kind !== "spaceport") return false;
+    if (s.launchActive) return true;
+    for (const c of this.scienceMissions18) {
+      if (c.kind !== "orbital_satellite" && c.kind !== "deep_space_probe") continue;
+      if (c.targetProvId === s.provId) return true;
+      const sameNation = c.nationId !== null && s.nationId !== null && String(c.nationId) === String(s.nationId);
+      if (!sameNation) continue;
+      if (c.national) return true;
+      // Mission ohne eigenen Raumhafen am Ziel startet am ersten Raumhafen derselben Nation
+      if (!this.scienceSites18.some((x) => x.kind === "spaceport" && x.provId === c.targetProvId)) {
+        const firstPort = this.scienceSites18.find((x) => x.kind === "spaceport" && x.nationId !== null && String(x.nationId) === String(c.nationId));
+        if (firstPort === s) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Phase 18: setScienceData(payload) ersetzt den gesamten Wissenschafts-Zustand.
+   * setScienceData(sites, missions, arcs): [] / null loescht den Teil, undefined behaelt ihn.
+   * Ein einzelner Aufruf mit null, undefined oder [] leert den Layer.
+   */
+  setScienceData(payload, missions, arcs) {
+    this._p18State();
+    if (typeof payload === "string") {
+      try { payload = JSON.parse(payload); } catch (_) { payload = null; }
+    }
+    const first = (...vals) => { for (const v of vals) if (v !== undefined && v !== null) return v; return undefined; };
+    const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    const isList = (v) => !!v && (Array.isArray(v) || (ArrayBuffer.isView(v) && typeof v.length === "number"));
+    const fields = [["human_capital", "humanCapital"], ["research_output", "researchOutput"], ["orbital_coverage", "orbitalCoverage"]];
+    let sites, provinces = null, o = null;
+    const positional = (Array.isArray(payload) && payload.length > 0) || arguments.length > 1;
+    if (positional) {
+      sites = payload === undefined ? this.scienceSites18 : payload;
+      if (missions === undefined) missions = this.scienceMissions18;
+      if (arcs === undefined) arcs = this.scienceArcs18;
+    } else if (isObj(payload)) {
+      o = payload;
+      const inner = first(o.science, o.scienceData, o.science_data, o.phase18);
+      if (isObj(inner)) o = inner;
+      sites = first(o.sites, o.scienceSites, o.science_sites);
+      provinces = first(o.provinces);
+      missions = first(o.active_missions, o.activeMissions, o.missions);
+      const ex = [];
+      for (const k of ["telemetryArcs", "orbitalArcs", "telemetry_arcs", "orbital_arcs"]) {
+        if (Array.isArray(o[k])) for (const a of o[k].slice(0, 200)) ex.push(a);
+      }
+      arcs = ex;
+    } else {
+      sites = []; missions = []; arcs = [];
+    }
+
+    const siteKinds = ["school_campus", "university", "research_lab", "spaceport"];
+    const missionKinds = ["literacy_campaign", "open_science_grant", "orbital_satellite", "deep_space_probe"];
+    const kindOf = (raw, names, aliases) => {
+      if (raw !== null && typeof raw === "object") return names[0];
+      if (typeof raw === "string") raw = raw.replace(/([a-z])([A-Z])/g, "$1_$2");
+      if (typeof raw === "string") {
+        const s = raw.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(aliases, s)) return aliases[s];
+      }
+      return this._p15Kind(raw, names, aliases);
+    };
+    const provOf = (s, fallback) => {
+      for (const k of ["provId", "prov_id", "province_idx", "provinceIdx", "provinceId", "province_id", "province", "id"]) {
+        if (s[k] !== undefined && s[k] !== null) return this._p17Prov(s[k]);
+      }
+      return fallback === undefined ? -1 : this._p17Prov(fallback);
+    };
+    const levelOf = (s) => {
+      const v = first(s.level, s.tier, s.stufe);
+      if (v === undefined || typeof v === "object") return 1;
+      const n = +v;
+      return isFinite(n) ? clamp(Math.round(n), 1, 3) : 1;
+    };
+    const truthy = (v) => v === true || v === 1 || v === "true" || v === "1";
+    const num01 = (v, def) => {
+      if (v !== null && typeof v === "object") return def;
+      return this._p15Num01(v, def);
+    };
+    const S = [], seen = new Map();
+    const addSite = (pid, kind, s, nid) => {
+      const key = pid + ":" + kind;
+      const active = truthy(first(s.launchActive, s.launch_active));
+      if (seen.has(key)) { if (active) seen.get(key).launchActive = true; return; }
+      if (S.length >= 2048) return;
+      const site = { provId: pid, kind, level: levelOf(s), nationId: this._p17Nation(nid, pid), launchActive: active };
+      seen.set(key, site);
+      S.push(site);
+    };
+    if (Array.isArray(sites)) {
+      for (const s of sites.slice(0, 2048)) {
+        if (!isObj(s)) continue;
+        const pid = provOf(s);
+        if (pid < 0) continue;
+        const raw = first(s.kind, s.siteKind, s.site_kind, s.infraKind, s.infra_kind, s.type, s.infra);
+        const kind = kindOf(raw, siteKinds, { school: "school_campus", campus: "school_campus", schule: "school_campus", universitaet: "university", uni: "university", lab: "research_lab", research: "research_lab", research_institute: "research_lab", synchrotron: "research_lab", raumhafen: "spaceport", launchpad: "spaceport" });
+        addSite(pid, kind, s, first(s.nationId, s.nation_id, s.nation));
+      }
+    }
+
+    let provList = [];
+    if (Array.isArray(provinces)) provList = provinces;
+    else if (isObj(provinces)) {
+      const keys = ["infra_mask", "infraMask", "nation_id", "nationId", "level", "launch_active", "launchActive", "human_capital", "humanCapital", "research_output", "researchOutput", "orbital_coverage", "orbitalCoverage"];
+      let len = 0;
+      for (const k of keys) if (isList(provinces[k])) len = Math.max(len, provinces[k].length);
+      const ids = first(provinces.prov_id, provinces.provId);
+      for (let i = 0; i < Math.min(len, 2048); i++) {
+        const p = { prov_id: isList(ids) ? (ids[i] === undefined || ids[i] === null ? -1 : ids[i]) : i };
+        for (const k of keys) if (isList(provinces[k])) p[k] = provinces[k][i];
+        provList.push(p);
+      }
+    }
+    const coverage = new Map();
+    const setCoverage = (pid, v) => {
+      if (pid < 0 || v === undefined || v === null) return;
+      const n = num01(v, NaN);
+      if (isFinite(n)) coverage.set(pid, n);
+    };
+    for (let i = 0; i < Math.min(provList.length, 2048); i++) {
+      const p = provList[i];
+      if (!isObj(p)) continue;
+      const pid = provOf(p, i);
+      if (pid < 0) continue;
+      setCoverage(pid, first(p.orbital_coverage, p.orbitalCoverage));
+      const rawMask = first(p.infra_mask, p.infraMask);
+      if (rawMask === undefined || typeof rawMask === "object" || typeof rawMask === "boolean") continue;
+      const mask = Number(rawMask);
+      if (!isFinite(mask) || mask <= 0) continue;
+      for (let k = 0; k < 4; k++) if ((Math.trunc(mask) & (1 << k)) !== 0) addSite(pid, siteKinds[k], p, first(p.nationId, p.nation_id, p.nation));
+    }
+    if (Array.isArray(sites)) {
+      for (const s of sites.slice(0, 2048)) {
+        if (!isObj(s)) continue;
+        const pid = provOf(s);
+        if (pid >= 0 && !coverage.has(pid)) setCoverage(pid, first(s.orbital_coverage, s.orbitalCoverage));
+      }
+    }
+
+    const ov = {};
+    if (o) {
+      for (const [key, camel] of fields) {
+        let v = first(o[key], o[camel]);
+        if (v === undefined && payload !== o) v = first(payload[key], payload[camel]);
+        if (v !== undefined && !isList(v)) v = undefined;
+        if (v === undefined && provList.length) {
+          let found = false;
+          const arr = new Array(this.world ? this.world.provinces.length : 0).fill(NaN);
+          for (let i = 0; i < Math.min(provList.length, 2048); i++) {
+            const p = provList[i];
+            if (!isObj(p)) continue;
+            const pv = first(p[key], p[camel]);
+            if (pv === undefined) continue;
+            const pid = provOf(p, i);
+            if (pid >= 0) { arr[pid] = num01(pv, NaN); found = true; }
+          }
+          if (found) v = arr;
+        }
+        if (v !== undefined) ov[key] = Array.from(v).slice(0, 2048).map((x) => num01(x, NaN));
+      }
+      if (ov.orbital_coverage) {
+        const top = first(o.orbital_coverage, o.orbitalCoverage, payload !== o ? first(payload.orbital_coverage, payload.orbitalCoverage) : undefined);
+        if (isList(top)) {
+          for (let i = 0; i < Math.min(top.length, 2048); i++) setCoverage(this._p17Prov(i), top[i]);
+        }
+      }
+    }
+
+    const M = [];
+    if (Array.isArray(missions)) {
+      for (const c of missions.slice(0, 800)) {
+        if (!isObj(c) || c.active === false) continue;
+        const rawNation = first(c.nationId, c.nation_id, c.nation);
+        let target;
+        for (const k of ["targetProvId", "target_prov_id", "target_province", "targetProvince", "targetProv", "target_prov", "provId", "prov_id", "province_idx", "target"]) {
+          if (c[k] !== undefined && c[k] !== null) { target = c[k]; break; }
+        }
+        const raw = first(c.kind, c.mission_kind, c.missionKind, c.type);
+        const kind = kindOf(raw, missionKinds, { literacy: "literacy_campaign", grant: "open_science_grant", satellite: "orbital_satellite", orbital: "orbital_satellite", probe: "deep_space_probe", deep_space: "deep_space_probe" });
+        let national = !!c.national || c.scope === "nation" || c.scope === "national";
+        let t = this._p17Prov(target);
+        if ((target === undefined || target === -1) && rawNation !== undefined && this.world) {
+          const own = [];
+          for (let i = 0; i < this.world.provinces.length; i++) if (String(this.world.provinces[i].realm) === String(rawNation)) own.push(i);
+          const preferred = ["school_campus", "research_lab", "spaceport", "spaceport"][missionKinds.indexOf(kind)];
+          const site = S.find((s) => s.kind === preferred && s.nationId !== null && String(s.nationId) === String(rawNation));
+          if (site) { t = site.provId; national = true; }
+          else if (own.length) {
+            const cap = (this.world.cities || []).find((city) => city.capital && own.includes(city.province));
+            t = cap ? cap.province : own[0];
+            national = true;
+          }
+        }
+        if (t < 0) continue;
+        const mission = { nationId: this._p17Nation(rawNation, t), targetProvId: t, kind, progress: num01(first(c.progress, c.completion), 0.5) };
+        if (national) mission.national = true;
+        M.push(mission);
+      }
+    }
+
+    const A = [];
+    if (Array.isArray(arcs)) {
+      for (const a of arcs.slice(0, 200)) {
+        if (!a || typeof a !== "object") continue;
+        let from, to;
+        if (Array.isArray(a)) { from = this._p17Prov(a[0]); to = a.length > 1 ? this._p17Prov(a[1]) : from; }
+        else {
+          if (a.active === false) continue;
+          const f = first(a.fromProvId, a.from_prov_id, a.fromProvince, a.from_province, a.fromProv, a.from_prov, a.from, a.source, a.start);
+          const t = first(a.toProvId, a.to_prov_id, a.toProvince, a.to_province, a.toProv, a.to_prov, a.to, a.targetProvId, a.target_prov_id, a.target_province, a.target, a.end);
+          if (f === undefined && t === undefined) { from = provOf(a); to = from; }
+          else {
+            from = f === undefined ? this._p17Prov(t) : this._p17Prov(f);
+            to = t === undefined ? from : this._p17Prov(t);
+          }
+        }
+        if (from < 0 || to < 0) continue;
+        const intensity = Array.isArray(a) ? 0.8 : num01(first(a.intensity, a.coverage, a.orbital_coverage, a.orbitalCoverage), 0.8);
+        A.push({ fromProvId: from, toProvId: to, intensity });
+      }
+    }
+
+    this.scienceSites18 = S;
+    this.scienceMissions18 = M;
+    this.scienceArcs18 = A;
+    if (!positional) this.scienceCoverage18 = Array.from(coverage, ([provId, c]) => ({ provId, coverage: c }));
+    else if (!sites || (Array.isArray(sites) && sites.length === 0)) {
+      if (M.length === 0 && A.length === 0) this.scienceCoverage18 = [];
+    }
+    this._p18Built = null;
+    this._p18TexDirty = true;
+
+    if (o) {
+      const nested = first(o.overlayData, o.overlay_data, o.scienceOverlayData, o.science_overlay_data);
+      if (isObj(nested)) this.setScienceOverlayData(nested);
+      if (Object.keys(ov).length) this.setScienceOverlayData(ov);
+    }
+    return this;
+  }
+
+  getScienceData() {
+    this._p18State();
+    return {
+      sites: this.scienceSites18.map((s) => ({ ...s })),
+      activeMissions: this.scienceMissions18.map((c) => ({ ...c })),
+      missions: this.scienceMissions18.map((c) => ({ ...c })),
+      telemetryArcs: this.scienceArcs18.map((a) => ({ ...a })),
+      provinces: this.scienceCoverage18.map((c) => ({ provId: c.provId, orbitalCoverage: c.coverage })),
+      visible: !!this.scienceVisible18,
+    };
+  }
+
+  getPhase18Stats() {
+    this._p18State();
+    const sk = { school_campus: 0, university: 0, research_lab: 0, spaceport: 0 };
+    let activeLaunches = 0;
+    for (const s of this.scienceSites18) { sk[s.kind]++; if (this._p18LaunchActive(s)) activeLaunches++; }
+    const mk = { literacy_campaign: 0, open_science_grant: 0, orbital_satellite: 0, deep_space_probe: 0 };
+    for (const c of this.scienceMissions18) mk[c.kind]++;
+    const built = this._p18HasData() && this._p18Built === this.world && !!this.world;
+    return {
+      siteCount: this.scienceSites18.length,
+      siteKinds: sk,
+      activeLaunchCount: activeLaunches,
+      missionCount: this.scienceMissions18.length,
+      missionKinds: mk,
+      coverageCount: this.scienceCoverage18.filter((c) => c.coverage >= 0.55).length,
+      objectInstances: built && this.p18Mesh ? this.p18Mesh.instances : 0,
+      arcVertices: built && this.p18Arcs ? this.p18Arcs.count : 0,
+      arcCount: built ? this._p18Counts.arcs : 0,
+      scienceVisible: !!this.scienceVisible18,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 18: { humanCapital|human_capital, researchOutput|research_output, orbitalCoverage|orbital_coverage }. null = Demo-Fallback. */
+  setScienceOverlayData(data, values) {
+    this._p18State();
+    if (data === null) { this._p18OverlayData = {}; this._p18TexDirty = true; return this; }
+    if (typeof data === "string" || typeof data === "number") {
+      const mode = this._p13ResolveOverlay(data);
+      if (mode !== "human_capital" && mode !== "research_output" && mode !== "orbital_coverage") return this;
+      data = { [mode]: values === undefined ? null : values };
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return this;
+    for (const [key, camel] of [["human_capital", "humanCapital"], ["research_output", "researchOutput"], ["orbital_coverage", "orbitalCoverage"]]) {
+      const v = data[camel] !== undefined ? data[camel] : data[key];
+      if (v === undefined) continue;
+      if (v === null) delete this._p18OverlayData[key];
+      else if ((Array.isArray(v) || ArrayBuffer.isView(v)) && typeof v.length === "number") {
+        this._p18OverlayData[key] = Array.from(v, (x) => x === null || x === undefined || x === "" || typeof x === "boolean" || typeof x === "object" ? NaN : +x);
+      }
+    }
+    this._p18TexDirty = true;
+    return this;
+  }
+
+  getScienceOverlayData() {
+    this._p18State();
+    if (!this.world) return null;
+    return {
+      humanCapital: Array.from(this._p18OverlayValues("human_capital")),
+      researchOutput: Array.from(this._p18OverlayValues("research_output")),
+      orbitalCoverage: Array.from(this._p18OverlayValues("orbital_coverage")),
+    };
+  }
+
+  _p18OverlayValues(key) {
+    this._p18State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const camel = { human_capital: "humanCapital", research_output: "researchOutput", orbital_coverage: "orbitalCoverage" }[key];
+    const ov = this._p18OverlayData[key];
+    const vals = new Float32Array(P);
+    const sites = new Map();
+    for (const s of this.scienceSites18) { if (!sites.has(s.provId)) sites.set(s.provId, new Set()); sites.get(s.provId).add(s.kind); }
+    const hsh = (i, s) => { const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return x - Math.floor(x); };
+    const explicit = new Uint8Array(P);
+    let anyExplicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) v = ov[i];
+      else {
+        for (const k of [key, camel]) if (pr[k] !== undefined && pr[k] !== null && isFinite(+pr[k])) { v = +pr[k]; break; }
+      }
+      if (v !== undefined) {
+        explicit[i] = 1; anyExplicit = true;
+      } else {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = +(pr.realm ?? 0) || 0;
+        const st = sites.get(i);
+        if (key === "human_capital") {
+          v = 0.5 + 0.38 * Math.sin(cx * 0.028 + cz * 0.021 + 0.3) + 0.16 * (hsh(r + 1, 2.3) - 0.5) + 0.10 * (hsh(i + 1, 6.1) - 0.5);
+          if (st && (st.has("school_campus") || st.has("university"))) v += 0.22;
+        } else if (key === "research_output") {
+          v = 0.46 + 0.36 * Math.cos(cx * 0.033 - cz * 0.025 + 2.1) + 0.16 * (hsh(r + 1, 4.4) - 0.5) + 0.10 * (hsh(i + 1, 3.7) - 0.5);
+          if (st && (st.has("research_lab") || st.has("university"))) v = Math.max(v, 0.88);
+        } else {
+          v = 0.48 + 0.38 * Math.sin(-cx * 0.024 + cz * 0.035 + 1.2) + 0.16 * (hsh(r + 1, 7.9) - 0.5) + 0.10 * (hsh(i + 1, 5.2) - 0.5);
+          if (st && st.has("spaceport")) v = Math.max(v, 0.9);
+        }
+      }
+      vals[i] = v;
+    }
+    if (anyExplicit) {
+      for (let i = 0; i < P; i++) if (explicit[i] && vals[i] > 1.001) vals[i] /= 100;
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p18Upload() {
+    this._p18State();
+    const gl = this.gl;
+    if (!this.texP18 || !gl.isTexture(this.texP18)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP18 = t;
+      this._p18TexDirty = true;
+    }
+    if (!this._p18TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p18OverlayValues("human_capital"), b = this._p18OverlayValues("research_output"), c = this._p18OverlayValues("orbital_coverage");
+      for (let i = 0; i < P; i++) {
+        const o = i * 4;
+        data[o] = Math.round(a[i] * 255); data[o + 1] = Math.round(b[i] * 255); data[o + 2] = Math.round(c[i] * 255); data[o + 3] = 255;
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP18);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p18TexDirty = false;
+  }
+
+  _p18BindTerrain(pr) {
+    if (this._p18Disposed) return;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE13);
+    this._p18Upload();
+    gl.bindTexture(gl.TEXTURE_2D, this.texP18);
+    if (pr.u.uP18) gl.uniform1i(pr.u.uP18, 13);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  _buildScienceP18() {
+    const gl = this.gl;
+    if (!this.p18Mesh || !gl.isVertexArray(this.p18Mesh.vao)) {
+      const start = this.resources.length;
+      const d18 = meshP18Objects();
+      this.p18Mesh = this._createInstancedMesh(d18);
+      this.p18Mesh.solidCount = d18.solidCount;
+      this.p18Mesh.buffers = this.resources.slice(start).filter((r) => r.type === "buffer").map((r) => r.obj);
+    }
+    const inst = [];
+    const counts = { sites: 0, missions: 0, arcs: 0, launchBeams: 0 };
+    const SK = { school_campus: 0, university: 1, research_lab: 2, spaceport: 3 };
+    const MK = { literacy_campaign: 0, open_science_grant: 1, orbital_satellite: 2, deep_space_probe: 3 };
+    const occupied = new Map();
+    const legacy = new Map();
+    const placements = [];
+    const sitePos = new Map();
+
+    // Eigener Aussenring; bestehende Marker der Phasen 13-17 werden gemieden
+    const legacyOf = (pid, an) => {
+      if (legacy.has(pid)) return legacy.get(pid);
+      const base = (pid * 2.39996) % (Math.PI * 2);
+      const pts = [[an.x, an.z]];
+      const add = (r, a) => pts.push([an.x + Math.cos(base + a) * r, an.z + Math.sin(base + a) * r]);
+      add(3.2, 0); add(4.2, Math.PI);
+      add(4.6, Math.PI * 0.5); add(5.0, Math.PI * 1.6);
+      for (const R of [4.6, 7.2]) for (let j = 0; j < 4; j++) add(R, Math.PI * 0.75 + (j - 1.5) * 0.62);
+      const n15 = Math.max(1, (this.infoSites15 || []).filter((s) => s.provId === pid).length);
+      for (let j = 0; j < n15; j++) add(6.4 + j * 3.2, -Math.PI * 0.15 + j * 0.9);
+      add(5.6, Math.PI * 1.05);
+      const n16 = Math.max(1, (this.healthSites16 || []).filter((s) => s.provId === pid).length);
+      for (let j = 0; j < n16; j++) add(7.4 + j * 3.4, Math.PI * 0.72 + j * 0.8);
+      add(5.2, Math.PI * 1.32);
+      legacy.set(pid, pts);
+      return pts;
+    };
+    // Tatsaechlich platzierte Justiz-Standorte (Phase 17), auch ueber Provinzgrenzen hinweg
+    const justicePts = this._p17Placements || [];
+    const allPlaced = [];
+    const place = (pid, index, radius, angle) => {
+      const an = this._provAnchor(pid);
+      if (!an) return null;
+      const base = (pid * 2.39996) % (Math.PI * 2);
+      const old = legacyOf(pid, an);
+      const used = occupied.get(pid) || [];
+      const near = justicePts.filter((p) => Math.abs(p.x - an.x) < 75 && Math.abs(p.z - an.z) < 75);
+      const nearbyScience = allPlaced.filter((p) => !used.includes(p) && Math.abs(p.x - an.x) < 60 && Math.abs(p.z - an.z) < 60);
+      let best = null, bestScore = -Infinity;
+      for (let ring = 0; ring < 4; ring++) {
+        for (let k = 0; k < 24; k++) {
+          const step = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2);
+          const a = base + angle + step * Math.PI / 12;
+          const r = [radius, radius + 6, radius - 5, radius + 12][ring];
+          const x = an.x + Math.cos(a) * r, z = an.z + Math.sin(a) * r;
+          const h = this.heightAt(x, z);
+          if (Math.abs(x) > 124 || Math.abs(z) > 124 || h < SEA_Y + 0.02) continue;
+          let dOld = Infinity, dUsed = Infinity;
+          for (const p of old) dOld = Math.min(dOld, Math.hypot(x - p[0], z - p[1]));
+          for (const p of near) dOld = Math.min(dOld, Math.hypot(x - p.x, z - p.z));
+          for (const p of used) dUsed = Math.min(dUsed, Math.hypot(x - p.x, z - p.z));
+          for (const p of nearbyScience) dUsed = Math.min(dUsed, Math.hypot(x - p.x, z - p.z));
+          let dry = 0;
+          for (const [dx, dz] of [[-4, 0], [4, 0], [0, -4], [0, 4]]) if (this.heightAt(x + dx, z + dz) >= SEA_Y) dry++;
+          const same = this.provinceAt(x, z) === pid;
+          const relief = Math.abs(this.heightAt(x + 3, z) - this.heightAt(x - 3, z)) + Math.abs(this.heightAt(x, z + 3) - this.heightAt(x, z - 3));
+          const score = (same ? 18 : 0) + Math.min(dOld, 16) * 2.5 + Math.min(dUsed, 14) * 3.5 - k * 0.3 - ring * 2 - relief * 1.5 - (4 - dry) * 12;
+          if (score > bestScore) { bestScore = score; best = { x, z, y: h, ang: a }; }
+        }
+      }
+      if (!best) {
+        const a = base + angle;
+        best = { x: an.x, z: an.z, y: Math.max(SEA_Y, this.heightAt(an.x, an.z)), ang: a };
+        for (const r of [12, 9, 6, 3]) {
+          let found = false;
+          for (let k = 0; k < 12; k++) {
+            const aa = a + k * Math.PI / 6, x = an.x + Math.cos(aa) * r, z = an.z + Math.sin(aa) * r;
+            if (Math.abs(x) <= 124 && Math.abs(z) <= 124 && this.heightAt(x, z) >= SEA_Y + 0.02 && !used.some((p) => Math.hypot(x - p.x, z - p.z) < 4)) {
+              best = { x, z, y: this.heightAt(x, z), ang: aa }; found = true; break;
+            }
+          }
+          if (found) break;
+        }
+      }
+      used.push(best); occupied.set(pid, used);
+      // Auch andere Provinzen sollen diese Standorte meiden
+      allPlaced.push(best);
+      return best;
+    };
+
+    if (this.world) {
+      const perProv = new Map();
+      for (const s of this.scienceSites18) {
+        const j = perProv.get(s.provId) ?? 0;
+        perProv.set(s.provId, j + 1);
+        const p = place(s.provId, j, 30, Math.PI * 0.15 + j * 1.57);
+        if (!p) continue;
+        const sc = 1.30 + 0.18 * (s.level - 1);
+        let hi = p.y;
+        for (const [dx, dz] of [[-3, -2], [3, -2], [-3, 2], [3, 2]]) hi = Math.max(hi, Math.max(SEA_Y, this.heightAt(p.x + dx * sc, p.z + dz * sc)));
+        const y = Math.max(SEA_Y, (hi + p.y) * 0.5) + 0.08;
+        const active = this._p18LaunchActive(s);
+        if (active) counts.launchBeams++;
+        let deep = 0;
+        if (active && this.scienceMissions18.some((c) => c.kind === "deep_space_probe" && (c.targetProvId === s.provId || (c.national && String(c.nationId) === String(s.nationId))))) deep = 1;
+        inst.push([p.x, y, p.z, -0.28, sc, sc, sc, SK[s.kind], s.level / 3, deep, s.provId * 0.53 + j, active ? 1 : 0]);
+        counts.sites++;
+        const pos = { provId: s.provId, kind: s.kind, x: p.x, y, z: p.z, scale: sc };
+        placements.push(pos);
+        if (!sitePos.has(s.provId + ":" + s.kind)) sitePos.set(s.provId + ":" + s.kind, pos);
+      }
+      const preferred = ["school_campus", "research_lab", "spaceport", "spaceport"];
+      const missionProv = new Map();
+      for (const c of this.scienceMissions18) {
+        const j = missionProv.get(c.targetProvId) ?? 0;
+        missionProv.set(c.targetProvId, j + 1);
+        const k = MK[c.kind];
+        let linked = sitePos.get(c.targetProvId + ":" + preferred[k]);
+        if (!linked && k === 1) linked = sitePos.get(c.targetProvId + ":university");
+        if (!linked && k === 0) linked = sitePos.get(c.targetProvId + ":university");
+        let p = linked;
+        if (!p) p = place(c.targetProvId, j, 30, Math.PI * 1.7 + j * 0.8);
+        if (!p) continue;
+        const sc = linked ? linked.scale * (1.0 + 0.12 * j) : 1.0;
+        inst.push([p.x, p.y + 0.45 + j * 0.08, p.z, 0, sc, 1, sc, 10, c.progress, k, c.targetProvId * 0.8 + j, c.progress]);
+        counts.missions++;
+      }
+    }
+    this._p18Placements = placements;
+    this._uploadInstances(this.p18Mesh, new Float32Array(inst.flat()));
+
+    const out = [];
+    const tri = (a, b, c) => { out.push(...a, ...b, ...c); };
+    const endpoint = (pid) => {
+      for (const k of ["spaceport", "research_lab", "university", "school_campus"]) {
+        const p = sitePos.get(pid + ":" + k);
+        if (p) return p;
+      }
+      return this._provAnchor(pid);
+    };
+    const addArc = (a, b, intensity, kind) => {
+      if (!a || !b) return;
+      const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+      if (!isFinite(len) || len < 1) return;
+      const n = Math.max(16, Math.min(96, Math.ceil(len / 1.5)));
+      const nx = -dz / len, nz = dx / len;
+      const ay = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 5.0;
+      const by = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 5.0;
+      let maxH = Math.max(ay, by);
+      for (let k = 0; k <= n; k++) { const t = k / n; maxH = Math.max(maxH, this.heightAt(a.x + dx * t, a.z + dz * t)); }
+      const apex = maxH + 12 + Math.min(24, len * 0.22);
+      const cy = 2 * apex - 0.5 * (ay + by);
+      const rows = [];
+      for (let k = 0; k <= n; k++) {
+        const t = k / n, u = 1 - t;
+        const bend = Math.sin(Math.PI * t) * Math.min(5, len * 0.08);
+        const x = a.x + dx * t + nx * bend, z = a.z + dz * t + nz * bend;
+        const y = Math.max(u * u * ay + 2 * u * t * cy + t * t * by, Math.max(SEA_Y, this.heightAt(x, z)) + 4.0);
+        rows.push({ x, y, z, t });
+      }
+      const hw = 0.24 + 0.16 * intensity;
+      const H = (r, side) => [r.x + nx * hw * side, r.y, r.z + nz * hw * side, side, r.t, intensity, kind];
+      const V = (r, up) => [r.x, r.y + hw * up, r.z, up, r.t, intensity, kind];
+      for (let k = 0; k < n; k++) {
+        const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+        tri(L0, R0, L1); tri(R0, R1, L1);
+        const U0 = V(rows[k], 1), D0 = V(rows[k], -1), U1 = V(rows[k + 1], 1), D1 = V(rows[k + 1], -1);
+        tri(U0, D0, U1); tri(D0, D1, U1);
+      }
+      counts.arcs++;
+    };
+    const localArc = (pid, intensity, kind) => {
+      const p = endpoint(pid);
+      if (!p) return;
+      const a = (pid * 2.39996) % (Math.PI * 2);
+      const dx = Math.cos(a) * 13, dz = Math.sin(a) * 13;
+      addArc({ x: p.x - dx, z: p.z - dz }, { x: p.x + dx, z: p.z + dz }, intensity, kind);
+    };
+
+    if (this.world) {
+      const pairs = new Set();
+      const pairKey = (a, b) => a < b ? a + ":" + b : b + ":" + a;
+      for (const a of this.scienceArcs18) {
+        if (a.fromProvId === a.toProvId) localArc(a.fromProvId, a.intensity, 0);
+        else {
+          const key = pairKey(a.fromProvId, a.toProvId);
+          if (pairs.has(key)) continue;
+          pairs.add(key);
+          addArc(endpoint(a.fromProvId), endpoint(a.toProvId), a.intensity, 0);
+        }
+      }
+      // Automatische Telemetrie: hoechste Abdeckung zuerst, begrenzte Anzahl gegen Karten-Unruhe
+      const high = this.scienceCoverage18.filter((c) => c.coverage >= 0.55 && this._provAnchor(c.provId))
+        .sort((a, b) => b.coverage - a.coverage || a.provId - b.provId).slice(0, 16);
+      if (high.length === 1) localArc(high[0].provId, high[0].coverage, 0);
+      for (let i = 1; i < high.length; i++) {
+        const c = high[i], p = endpoint(c.provId);
+        let best = -1, bd = Infinity;
+        for (let j = 0; j < i; j++) {
+          const q = endpoint(high[j].provId);
+          if (!p || !q) continue;
+          const d = Math.hypot(p.x - q.x, p.z - q.z);
+          if (d < bd) { bd = d; best = j; }
+        }
+        if (best < 0) continue;
+        const other = high[best];
+        const key = pairKey(c.provId, other.provId);
+        if (pairs.has(key)) continue;
+        pairs.add(key);
+        addArc(endpoint(other.provId), p, Math.min(c.coverage, other.coverage), 0);
+      }
+    }
+    this._p18Counts = counts;
+    const verts = new Float32Array(out);
+    let rb = this.p18Arcs;
+    if (verts.length || rb) {
+      if (!rb || !gl.isVertexArray(rb.vao)) {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+        gl.bindVertexArray(null);
+        rb = this.p18Arcs = { vao, buf, count: 0 };
+      } else {
+        gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+        gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      }
+      rb.count = verts.length / 7;
+    }
+    this._p18Built = this.world;
+  }
+
+  _drawPhase18(L) {
+    this._p18State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this._p18HasData();
+    if (this._p18Disposed || !this.scienceVisible18 || !any || !this.world) return res;
+    if (this._p18Built !== this.world) this._buildScienceP18();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const m = this.p18Mesh;
+    if (m && m.instances > 0) {
+      const cp = this.prog.p18obj;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      // Zwei Bereiche: zuerst undurchsichtige Gebaeude, danach transparente Effekte
+      if (m.solidCount > 0) {
+        gl.drawElementsInstanced(gl.TRIANGLES, m.solidCount, gl.UNSIGNED_SHORT, 0, m.instances);
+        res.draws++; res.tris += m.solidCount / 3 * m.instances;
+      }
+      gl.depthMask(false);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count - m.solidCount, gl.UNSIGNED_SHORT, m.solidCount * 2, m.instances);
+      res.draws++; res.tris += (m.count - m.solidCount) / 3 * m.instances;
+      gl.depthMask(true);
+      res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p18Arcs;
+    if (rb && rb.count > 0) {
+      const sp = this.prog.p18arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase18() {
+    const gl = this.gl;
+    this._p18Disposed = true;
+    if (!this._p18Ready) return;
+    if (this.p18Mesh) {
+      if (this.p18Mesh.vao) gl.deleteVertexArray(this.p18Mesh.vao);
+      for (const b of this.p18Mesh.buffers || []) gl.deleteBuffer(b);
+    }
+    if (this.p18Arcs) {
+      if (this.p18Arcs.vao) gl.deleteVertexArray(this.p18Arcs.vao);
+      if (this.p18Arcs.buf) gl.deleteBuffer(this.p18Arcs.buf);
+    }
+    if (this.texP18) gl.deleteTexture(this.texP18);
+    this.p18Mesh = null;
+    this.p18Arcs = null;
+    this.texP18 = null;
+    this._p18Built = null;
+    this._p18Counts = { sites: 0, missions: 0, arcs: 0, launchBeams: 0 };
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -8665,6 +9425,7 @@ export class MapEngine {
     this._disposePhase15();
     this._disposePhase16();
     this._disposePhase17();
+    this._disposePhase18();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -9462,6 +10223,221 @@ function meshP17Objects() {
   p15Ring(m, 4.8, 5.45, 0.10, 48, 42);
   p15Lathe(m, 0, 0, [[0.65, 0.0], [0.35, 12.0]], 12, 50);
   p15Ring(m, 2.8, 3.25, 0.15, 36, 51);
+  const d = m.data();
+  d.solidCount = solidCount;
+  return d;
+}
+
+// ============================ Phase 18: Schulcampus, Universitaet, Forschungsinstitut, Raumhafen ============================
+function meshP18Objects() {
+  const m = new MeshBuilder();
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const strut = (a, b, w, part) => {
+    const d = norm(sub(b, a));
+    const u = norm(cross(d, Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+    const v = cross(d, u);
+    const ring = (p) => [0, 1, 2, 3].map((k) => {
+      const ang = k * Math.PI / 2, c = Math.cos(ang) * w, s = Math.sin(ang) * w;
+      return [p[0] + u[0] * c + v[0] * s, p[1] + u[1] * c + v[1] * s, p[2] + u[2] * c + v[2] * s];
+    });
+    const A = ring(a), B = ring(b);
+    for (let k = 0; k < 4; k++) {
+      const j = (k + 1) % 4;
+      const ang = (k + 0.5) * Math.PI / 2;
+      const n = [u[0] * Math.cos(ang) + v[0] * Math.sin(ang), u[1] * Math.cos(ang) + v[1] * Math.sin(ang), u[2] * Math.cos(ang) + v[2] * Math.sin(ang)];
+      m.quad(A[k], A[j], B[j], B[k], n, part);
+    }
+  };
+
+  // ---- 0..6 Schulcampus: gestufte helle Fluegel um einen begruenten Innenhof
+  m.box(-4.2, -2.5, -3.5, 4.2, 0.30, 3.5, 0);
+  m.box(-4.0, 0.30, -3.3, 4.0, 0.55, -0.6, 0);
+  m.box(-2.25, 0.30, -1.0, 2.25, 0.38, 2.15, 4);
+  // Hinterer, hoechster Fluegel
+  m.box(-3.9, 0.55, -3.2, 3.9, 3.5, -1.45, 1);
+  m.box(-4.05, 3.5, -3.35, 4.05, 3.78, -1.30, 2);
+  m.box(-2.3, 3.78, -3.05, 2.3, 4.65, -1.65, 1);
+  m.box(-2.45, 4.65, -3.20, 2.45, 4.90, -1.50, 6);
+  // Seitenfluegel, nach vorne abgestuft
+  for (const s of [-1, 1]) {
+    const X = (a, b) => s < 0 ? [-b, -a] : [a, b];
+    let [x0, x1] = X(2.25, 3.9);
+    m.box(x0, 0.30, -1.45, x1, 2.65, 0.65, 1);
+    [x0, x1] = X(2.12, 4.03);
+    m.box(x0, 2.65, -1.45, x1, 2.90, 0.75, 2);
+    [x0, x1] = X(2.25, 3.9);
+    m.box(x0, 0.30, 0.65, x1, 1.75, 3.0, 1);
+    [x0, x1] = X(2.12, 4.03);
+    m.box(x0, 1.75, 0.65, x1, 1.98, 3.12, 2);
+    // Vorderfluegel mit offenem Eingang
+    [x0, x1] = X(0.85, 2.25);
+    m.box(x0, 0.30, 2.15, x1, 1.35, 3.0, 1);
+    m.box(x0, 1.35, 2.05, x1, 1.55, 3.10, 6);
+    const inner = s * 2.25;
+    for (const z of [-0.8, 0.0]) m.box(inner - 0.035, 0.85, z - 0.25, inner + 0.035, 2.05, z + 0.25, 3);
+    for (const z of [1.2, 2.2]) m.box(inner - 0.035, 0.70, z - 0.25, inner + 0.035, 1.40, z + 0.25, 3);
+  }
+  for (const x of [-3.0, -1.8, -0.6, 0.6, 1.8, 3.0]) {
+    m.box(x - 0.35, 1.0, -1.45, x + 0.35, 1.85, -1.39, 3);
+    m.box(x - 0.35, 2.25, -1.45, x + 0.35, 3.05, -1.39, 3);
+    m.box(x - 0.35, 1.0, -3.26, x + 0.35, 3.05, -3.20, 3);
+  }
+  m.box(-0.85, 0.30, 2.15, 0.85, 0.40, 3.5, 0);
+  m.cylinder(0, 0.55, 0.65, 0.38, 0.62, 12, 1, 3);
+  for (const [x, z] of [[-1.45, -0.35], [1.45, 1.45]]) {
+    m.cylinder(x, z, 0.12, 0.38, 0.95, 6, 0);
+    p15Lathe(m, x, z, [[0.0, 0.75], [0.55, 1.2], [0.45, 1.7], [0.0, 2.15]], 7, 5);
+  }
+
+  // ---- 10..16 Universitaet: klassische Fluegel, Uhrturm, Kuppel und moderne Glasgalerie
+  m.box(-4.5, -2.5, -3.4, 4.5, 0.35, 3.5, 10);
+  m.box(-4.2, 0.35, -3.1, 4.2, 0.65, 3.0, 11);
+  for (const s of [-1, 1]) {
+    const x0 = s < 0 ? -4.1 : 1.35, x1 = s < 0 ? -1.35 : 4.1;
+    m.box(x0, 0.65, -2.5, x1, 3.6, 0.8, 11);
+    m.gableRoof(x0 - 0.15, x1 + 0.15, -2.65, 0.95, 3.6, 1.05, 12, 11);
+    for (let k = 0; k < 3; k++) {
+      const x = x0 + 0.5 + k * 0.875;
+      m.box(x - 0.22, 1.25, 0.80, x + 0.22, 3.05, 0.86, 15);
+    }
+  }
+  // Zentralbau mit Kuppel
+  m.box(-1.65, 0.65, -2.7, 1.65, 4.6, 0.9, 11);
+  m.cylinder(0, -0.9, 1.55, 4.6, 5.65, 16, 11);
+  p15Lathe(m, 0, -0.9, [[1.75, 5.65], [1.65, 6.25], [1.30, 6.95], [0.75, 7.45], [0.0, 7.70]], 16, 13);
+  m.cylinder(0, -0.9, 0.16, 7.65, 8.45, 8, 14);
+  // Uhrturm vorne links
+  const tx = -2.65, tz = 1.75;
+  m.box(tx - 0.85, 0.65, tz - 0.85, tx + 0.85, 7.0, tz + 0.85, 11);
+  m.box(tx - 1.05, 6.8, tz - 1.05, tx + 1.05, 7.1, tz + 1.05, 10);
+  m.box(tx - 0.95, 7.1, tz - 0.95, tx + 0.95, 8.65, tz + 0.95, 11);
+  m.box(tx - 1.12, 8.65, tz - 1.12, tx + 1.12, 8.90, tz + 1.12, 10);
+  m.pyramid(tx - 1.12, tx + 1.12, tz - 1.12, tz + 1.12, 8.90, 2.15, 12);
+  // Zifferblaetter auf vier Seiten
+  for (let face = 0; face < 4; face++) {
+    const P = (u, v, off = 0) => {
+      const d = 0.97 + off;
+      if (face === 0) return [tx + u, 7.87 + v, tz + d];
+      if (face === 1) return [tx - u, 7.87 + v, tz - d];
+      if (face === 2) return [tx + d, 7.87 + v, tz - u];
+      return [tx - d, 7.87 + v, tz + u];
+    };
+    const n = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]][face];
+    for (let k = 0; k < 16; k++) {
+      const a0 = k / 16 * Math.PI * 2, a1 = (k + 1) / 16 * Math.PI * 2;
+      m.tri(P(0, 0), P(Math.cos(a0) * 0.62, Math.sin(a0) * 0.62), P(Math.cos(a1) * 0.62, Math.sin(a1) * 0.62), n, 14);
+    }
+    strut(P(0, 0, 0.04), P(0, 0.45, 0.04), 0.055, 15);
+    strut(P(0, 0, 0.04), P(0.34, -0.08, 0.04), 0.055, 15);
+  }
+  // Saeulenportikus
+  for (const x of [-1.35, -0.45, 0.45, 1.35]) m.cylinder(x, 1.65, 0.17, 0.65, 3.65, 8, 11);
+  m.box(-1.7, 3.65, 0.85, 1.7, 4.0, 1.95, 11);
+  m.tri([-1.7, 4.0, 1.95], [1.7, 4.0, 1.95], [0, 4.85, 1.95], [0, 0, 1], 11);
+  m.quad([-1.7, 4.0, 1.95], [0, 4.85, 1.95], [0, 4.85, 0.85], [-1.7, 4.0, 0.85], [-0.45, 0.89, 0], 12);
+  m.quad([0, 4.85, 1.95], [1.7, 4.0, 1.95], [1.7, 4.0, 0.85], [0, 4.85, 0.85], [0.45, 0.89, 0], 12);
+  // Moderner Glasfluegel vorne rechts
+  m.box(1.9, 0.65, 1.25, 4.1, 2.55, 2.85, 16);
+  m.box(1.75, 2.55, 1.10, 4.25, 2.78, 3.0, 11);
+  m.box(1.85, 1.55, 1.20, 4.15, 1.67, 2.90, 11);
+
+  // ---- 20..24 Forschungsinstitut: geodaetische Kuppel und Synchrotron-Ring
+  m.cylinder(0, 0, 4.65, -2.5, 0.35, 24, 20);
+  p15Ring(m, 3.55, 4.45, 1.05, 32, 23);
+  p15Lathe(m, 0, 0, [[4.45, 0.55], [4.45, 1.05]], 32, 23);
+  p15Lathe(m, 0, 0, [[3.55, 1.05], [3.55, 0.55]], 32, 23);
+  for (let k = 0; k < 8; k++) {
+    const a = k / 8 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    m.box(c * 4 - 0.22, 0.35, s * 4 - 0.22, c * 4 + 0.22, 0.65, s * 4 + 0.22, 24);
+    strut([c * 2.5, 0.65, s * 2.5], [c * 3.6, 0.75, s * 3.6], 0.16, 24);
+  }
+  m.cylinder(0, 0, 2.75, 0.35, 0.95, 20, 24);
+  {
+    const rings = 4, seg = 12, R = 2.65;
+    const P = (j, k) => {
+      if (j === rings) return [0, 0.95 + 3.65, 0];
+      const lat = j / rings * Math.PI / 2;
+      const a = (k + (j % 2) * 0.5) / seg * Math.PI * 2;
+      return [Math.cos(a) * Math.cos(lat) * R, 0.95 + Math.sin(lat) * 3.65, Math.sin(a) * Math.cos(lat) * R];
+    };
+    const edges = new Set();
+    const edge = (a, b) => {
+      const ka = a.map((x) => x.toFixed(3)).join(","), kb = b.map((x) => x.toFixed(3)).join(",");
+      const key = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+      if (edges.has(key)) return;
+      edges.add(key);
+      strut(a, b, 0.065, 22);
+    };
+    const face = (a, b, c) => {
+      let n = norm(cross(sub(b, a), sub(c, a)));
+      const cx = (a[0] + b[0] + c[0]) / 3, cy = (a[1] + b[1] + c[1]) / 3 - 0.95, cz = (a[2] + b[2] + c[2]) / 3;
+      if (n[0] * cx + n[1] * cy + n[2] * cz < 0) n = n.map((x) => -x);
+      m.tri(a, b, c, n, 21);
+      edge(a, b); edge(b, c); edge(c, a);
+    };
+    for (let j = 0; j < rings; j++) for (let k = 0; k < seg; k++) {
+      const a = P(j, k), b = P(j, k + 1);
+      if (j === rings - 1) face(a, b, P(rings, 0));
+      else if (j % 2 === 0) {
+        face(a, b, P(j + 1, k));
+        face(a, P(j + 1, k), P(j + 1, k - 1));
+      } else {
+        face(a, b, P(j + 1, k + 1));
+        face(a, P(j + 1, k + 1), P(j + 1, k));
+      }
+    }
+  }
+
+  // ---- 30..35 Raumhafen: Startrampe, Rakete, Booster und Startturm
+  m.cylinder(0, 0, 4.5, -2.5, 0.35, 8, 30);
+  m.cylinder(0, 0, 2.65, 0.35, 0.85, 8, 34, 30);
+  for (let k = 0; k < 4; k++) {
+    const a = Math.PI / 4 + k * Math.PI / 2;
+    const x = Math.cos(a) * 1.65, z = Math.sin(a) * 1.65;
+    m.box(x - 0.25, 0.85, z - 0.25, x + 0.25, 1.65, z + 0.25, 34);
+  }
+  // Rakete
+  p15Lathe(m, 0, 0, [[0.48, 1.25], [0.85, 1.75], [0.90, 7.5], [0.78, 8.45], [0.48, 9.35], [0.0, 10.15]], 14, 31);
+  p15Lathe(m, 0, 0, [[0.92, 5.65], [0.92, 6.05]], 14, 32);
+  p15Lathe(m, 0, 0, [[0.80, 8.43], [0.49, 9.36], [0.0, 10.20]], 14, 32);
+  for (const s of [-1, 1]) {
+    const x = s * 1.35;
+    p15Lathe(m, x, 0, [[0.30, 1.35], [0.43, 1.70], [0.43, 5.25], [0.0, 6.35]], 10, 31);
+    p15Lathe(m, x, 0, [[0.445, 3.9], [0.445, 4.25]], 10, 32);
+    m.box(Math.min(0, x), 2.5, -0.15, Math.max(0, x), 2.85, 0.15, 34);
+  }
+  for (const s of [-1, 1]) {
+    const a = [0, 1.55, s * 0.75], b = [0, 3.65, s * 0.75], c = [0, 1.35, s * 1.85];
+    m.tri(a, b, c, [1, 0, 0], 32);
+    m.tri(a, c, b, [-1, 0, 0], 32);
+  }
+  // Gitter-Startturm
+  const gx = -2.85, gz = -1.45, gw = 0.62;
+  const corners = [[gx - gw, gz - gw], [gx + gw, gz - gw], [gx + gw, gz + gw], [gx - gw, gz + gw]];
+  for (const [x, z] of corners) strut([x, 0.35, z], [x, 9.1, z], 0.12, 33);
+  for (let j = 0; j < 5; j++) {
+    const y0 = 0.45 + j * 1.72, y1 = y0 + 1.72;
+    for (let k = 0; k < 4; k++) {
+      const a = corners[k], b = corners[(k + 1) % 4];
+      strut([a[0], y1, a[1]], [b[0], y1, b[1]], 0.08, 33);
+      strut([a[0], y0, a[1]], [b[0], y1, b[1]], 0.065, 33);
+    }
+  }
+  for (const y of [4.0, 7.0]) strut([gx + gw, y, gz + gw], [-0.65, y, -0.35], 0.16, 33);
+  strut([gx, 9.1, gz], [gx, 10.5, gz], 0.09, 34);
+  // Treibstofftanks und Kontrollgebaeude
+  for (const z of [1.5, 2.8]) p15Lathe(m, -2.8, z, [[0.0, 0.35], [0.52, 0.65], [0.52, 1.65], [0.0, 2.05]], 10, 31);
+  m.box(2.65, 0.35, 1.25, 3.85, 1.45, 2.65, 35);
+  m.box(2.55, 1.45, 1.15, 3.95, 1.62, 2.75, 34);
+
+  const solidCount = m.i.length;
+  // Transparente Effekte
+  p15Ring(m, 3.05, 3.32, 2.0, 48, 28);
+  p15Lathe(m, 0, 0, [[1.15, 0.9], [0.72, 10.5], [0.30, 23.0]], 16, 38);
+  p15Ring(m, 1.45, 1.85, 1.0, 36, 39);
+  p15Ring(m, 4.75, 5.05, 0.10, 48, 40);
   const d = m.data();
   d.solidCount = solidCount;
   return d;

@@ -19,6 +19,7 @@ import { Phase14Crisis } from "./phase14_crisis.js";
 import { Phase15Intel } from "./phase15_intel.js";
 import { Phase16Health } from "./phase16_health.js";
 import { Phase17Justice } from "./phase17_justice.js";
+import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -318,6 +319,8 @@ export class StudioUI {
     this.phase16Health.mountTab();
     this.phase17Justice = new Phase17Justice(this);
     this.phase17Justice.mountTab();
+    this.phase18Science = new Phase18Science(this);
+    this.phase18Science.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -574,6 +577,7 @@ export class StudioUI {
         this.viewport.setOverlay(id);
         this._syncViewportButtons();
         if (this.activeInspectorTab === "justice") this.renderJusticeTab();
+        if (this.activeInspectorTab === "science") this.renderScienceTab();
       });
     });
     document.querySelectorAll("[data-epoch]").forEach((btn) => {
@@ -693,6 +697,16 @@ export class StudioUI {
       vp.setHealthLayerVisible?.(e.target.checked);
       this._syncGraphicsControls();
       this.renderHealthTab();
+    });
+    document.getElementById("gfxJusticeChk")?.addEventListener("change", (e) => {
+      vp.setJusticeLayerVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderJusticeTab();
+    });
+    document.getElementById("gfxScienceChk")?.addEventListener("change", (e) => {
+      vp.setScienceLayerVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderScienceTab();
     });
     // Chunk 115: 3D-Layer «Demografie» (Staedte & Migration)
     document.getElementById("gfxDemographicsChk")?.addEventListener("change", (e) => {
@@ -861,6 +875,10 @@ export class StudioUI {
     if (intelLayerChk) intelLayerChk.checked = vp.isIntelLayerVisible ? vp.isIntelLayerVisible() : true;
     const healthLayerChk = document.getElementById("gfxHealthChk");
     if (healthLayerChk) healthLayerChk.checked = vp.isHealthLayerVisible ? vp.isHealthLayerVisible() : true;
+    const justiceLayerChk = document.getElementById("gfxJusticeChk");
+    if (justiceLayerChk) justiceLayerChk.checked = vp.isJusticeLayerVisible ? vp.isJusticeLayerVisible() : true;
+    const scienceLayerChk = document.getElementById("gfxScienceChk");
+    if (scienceLayerChk) scienceLayerChk.checked = vp.isScienceLayerVisible ? vp.isScienceLayerVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -1028,7 +1046,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v17.0 Scenario",
+        description: "Inselkronik Studio v18.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1506,8 +1524,11 @@ export class StudioUI {
     this.syncPhase16Audio();
     this.syncPhase17Viewport();
     this.syncPhase17Audio();
+    this.syncPhase18Viewport();
+    this.syncPhase18Audio();
     this.renderHealthTab();
     this.renderJusticeTab();
+    this.renderScienceTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -1524,6 +1545,8 @@ export class StudioUI {
     if (tab === "culture") this.renderCultureTab();
     if (tab === "finance") this.renderFinanceTab();
     if (tab === "society") this.renderSocietyTab();
+    if (tab === "justice") this.renderJusticeTab();
+    if (tab === "science") this.renderScienceTab();
     if (tab === "editor") this.phase4?.renderEditor();
     if (tab === "lab") this.uiv2?.renderLabTab();
   }
@@ -3823,6 +3846,7 @@ export class StudioUI {
     this.viewport?.setOverlay?.(id);
     this._syncViewportButtons?.();
     if (this.activeInspectorTab === "justice") this.renderJusticeTab();
+    if (this.activeInspectorTab === "science") this.renderScienceTab();
     return this.viewport?.overlay;
   }
 
@@ -4193,6 +4217,66 @@ export class StudioUI {
     const audio = this.audio;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent;
+    if (typeof play !== "function") return false;
+    return play.call(audio, kind, intensity);
+  }
+
+  renderScienceTab() {
+    this.phase18Science?.render();
+  }
+
+  syncPhase18Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase18State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase18 && typeof sim?.getPhase18 !== "function") {
+      return vp.syncPhase18State(metrics.phase18);
+    }
+    return vp.syncPhase18State(sim);
+  }
+
+  computePhase18AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase18 !== "function") return null;
+    const p18 = sim.getPhase18();
+    if (!p18 || !p18.has_phase18 || !p18.nations.length) return null;
+    const sm = p18.summary || {};
+    const c01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    return {
+      humanCapital: c01(sm.avg_human_capital),
+      researchOutput: c01(sm.avg_research_output),
+      orbitalActive: Boolean((Number(sm.orbital_satellites_total) || 0) > 0 || c01(sm.avg_orbital_coverage) >= 0.25),
+      brainDrain: c01(sm.avg_brain_drain),
+    };
+  }
+
+  syncPhase18Audio(metrics, explicitEvents) {
+    const mood = this.computePhase18AudioMood();
+    const vp = this.viewport;
+    if (vp && typeof vp.bindPhase18Audio === "function" && this.audio) vp.bindPhase18Audio(this.audio);
+    if (mood && vp && typeof vp.setScienceMood === "function" && vp._phase18Audio) {
+      vp.setScienceMood(mood);
+    }
+    this.phase18AudioMood = mood;
+    const sim = this.sim;
+    const evs = Array.isArray(explicitEvents)
+      ? explicitEvents
+      : (sim && typeof sim.detectPhase18Events === "function" ? sim.detectPhase18Events() : []);
+    for (const ev of evs) {
+      this.triggerPhase18Sfx(ev.type, ev.intensity);
+    }
+    return mood;
+  }
+
+  triggerPhase18Sfx(kind, intensity) {
+    if (!this.phase18AudioEvents) this.phase18AudioEvents = [];
+    this.phase18AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase18AudioEvents.length > 50) this.phase18AudioEvents.shift();
+    const vp = this.viewport;
+    if (vp && typeof vp.playPhase18Sfx === "function" && (vp._phase18Audio || vp.audio)) return vp.playPhase18Sfx(kind, intensity);
+    const audio = this.audio;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;
     return play.call(audio, kind, intensity);
   }

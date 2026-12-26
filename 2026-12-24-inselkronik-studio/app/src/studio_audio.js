@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 17 (v17.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 18 (v18.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -51,6 +51,11 @@
 // scandalActive = dezente tiefe Spannungsharmonik mit gedaempften Impulsen) und 3 Ereignis-Signale
 // (corruption_scandal, court_verdict, justice_milestone). Ohne Phase-17-Aufrufe ist der Phase-17-Summenknoten
 // vom Ambienz-Bus getrennt, das Modul klingt wie Phase 16.
+// Phase 18 ergaenzt die Wissenschafts-, Campus- und Orbital-Telemetrie-Klangschicht (setScienceMood:
+// humanCapital / researchOutput = kristalline Oberton-Harmonik, orbitalActive = entfernte Telemetrie-Impulse,
+// brainDrain = verhaltene Moll-Faerbung) und 3 Ereignis-Signale (research_breakthrough, rocket_launch,
+// brain_drain_alert). Ohne Phase-18-Aufrufe ist der Phase-18-Summenknoten vom Ambienz-Bus getrennt, das
+// Modul klingt wie Phase 17.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -67,13 +72,15 @@ const SFX_TYPES_P14 = ["disaster_strike", "emergency_mobilized", "reconstruction
 const SFX_TYPES_P15 = ["intel_op_launched", "cyber_alert", "trust_milestone"];
 const SFX_TYPES_P16 = ["outbreak_alert", "vaccine_breakthrough", "health_milestone"];
 const SFX_TYPES_P17 = ["corruption_scandal", "court_verdict", "justice_milestone"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17);
+const SFX_TYPES_P18 = ["research_breakthrough", "rocket_launch", "brain_drain_alert"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17, SFX_TYPES_P18);
 const ENERGY_KEYS = ["gridLoad", "cleanShare", "blackoutRisk"];
 const BLACKOUT_THRESHOLD = 0.35;
 const CRISIS_KEYS = ["stormIntensity", "hazardAlert", "recoveryMomentum"];
 const INFO_KEYS = ["signalDensity", "cyberTension", "civicHarmony"];
 const HEALTH_KEYS = ["vitality", "outbreakTension", "careResilience"];
 const JUSTICE_KEYS = ["ruleOfLaw", "crimeRate", "corruptionIndex"];
+const SCIENCE_KEYS = ["humanCapital", "researchOutput", "brainDrain"];
 const STORM_THRESHOLD = 0.10;
 const HAZARD_THRESHOLD = 0.35;
 const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
@@ -198,6 +205,10 @@ export class StudioAudio {
     this._justice = { ruleOfLaw: 0, crimeRate: 0, corruptionIndex: 0, scandalActive: false };
     this._justiceEngaged = false;
     this._justiceLinked = false;
+    // Phase 18
+    this._science = { humanCapital: 0, researchOutput: 0, orbitalActive: false, brainDrain: 0 };
+    this._scienceEngaged = false;
+    this._scienceLinked = false;
   }
 
   _mergeJustice(metrics) {
@@ -212,6 +223,27 @@ export class StudioAudio {
     if (any) { this._justice = next; this._justiceEngaged = true; }
     return any;
   }
+
+  // ---------- Phase 18: Wissenschaft, Campus und Orbital-Telemetrie ----------
+  _mergeScience(metrics) {
+    if (!metrics || typeof metrics !== "object") return false;
+    const next = { ...this._science };
+    let any = false;
+    for (const k of SCIENCE_KEYS) {
+      const v = metrics[k];
+      if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+    }
+    if (typeof metrics.orbitalActive === "boolean") { next.orbitalActive = metrics.orbitalActive; any = true; }
+    if (any) { this._science = next; this._scienceEngaged = true; }
+    return any;
+  }
+
+  setScienceMood(metrics) {
+    if (!this._disposed && this._mergeScience(metrics)) this._applySoon();
+    return this.getScienceMood();
+  }
+
+  getScienceMood() { return { ...this._science, engaged: this._scienceEngaged }; }
 
   // ---------- Phase 17: Rechtsstaat, Ordnung und Antikorruption ----------
   setJusticeMood(metrics) {
@@ -509,6 +541,7 @@ export class StudioAudio {
       infoMood: this.getInfoMood(),
       healthMood: this.getHealthMood(),
       justiceMood: this.getJusticeMood(),
+      scienceMood: this.getScienceMood(),
     };
   }
 
@@ -1473,6 +1506,64 @@ export class StudioAudio {
         crimeG: crime.g, crimePulseG, corrG: corr.g, corrPulseG, scandG: scand.g, scandPulseG };
     };
 
+    // ---- Phase 18 ----
+    // Der Summenknoten wird erst bei engaged mit dem Ambienz-Bus verbunden.
+    this._scienceLinked = false;
+    const buildScience = () => {
+      const scienceBus = mk(ctx.createGain()); scienceBus.gain.value = 1;
+      const scBranch = (freq) => {
+        const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(scienceBus);
+        const f = mk(ctx.createBiquadFilter()); f.type = "lowpass"; f.frequency.value = freq; f.Q.value = 0.5;
+        f.connect(g);
+        return { g, f };
+      };
+      const scLfo = (dst, freq, wave) => {
+        const o = ctx.createOscillator();
+        if (wave) o.setPeriodicWave(wave); else o.type = "sine";
+        o.frequency.value = freq;
+        const g = mk(ctx.createGain()); g.gain.value = 0;
+        o.connect(g); g.connect(dst.gain);
+        try { o.start(ctx.currentTime); } catch (e) {} sources.push(o);
+        return g;
+      };
+      // Campus: sanfte, kristalline Glocken in D-Dur (D5, A5, F#6)
+      const campus = scBranch(4200);
+      nOsc(campus.f, 587.33, "sine", 0.36, -2);
+      nOsc(campus.f, 880.00, "sine", 0.28, 2);
+      nOsc(campus.f, 1479.98, "sine", 0.16, 0);
+      nOsc(campus.f, 1760.00, "sine", 0.10, 0);
+      const campusPulseG = scLfo(campus.g, 0.31);
+      // Forschung: schwebende Obertonsynthese (D4-Obertonreihe)
+      const research = scBranch(5200);
+      nOsc(research.f, 293.66, "triangle", 0.12, 0);
+      nOsc(research.f, 587.33, "sine", 0.20, 3);
+      nOsc(research.f, 880.00, "sine", 0.20, -3);
+      nOsc(research.f, 1174.66, "sine", 0.22, 0);
+      nOsc(research.f, 1468.33, "sine", 0.16, 2);
+      nOsc(research.f, 2349.32, "sine", 0.08, -2);
+      const researchPulseG = scLfo(research.g, 0.19);
+      // Orbital: entfernte Telemetrie-Impulse alle 2,5 s, mit leisem Echo
+      const real = new Float32Array([0, 0.46875, 0.1875, 0.03125]);
+      const imag = new Float32Array(4);
+      const wave = ctx.createPeriodicWave(real, imag, { disableNormalization: true });
+      const orbit = scBranch(3600);
+      nOsc(orbit.f, 1567.98, "sine", 0.42, 0);
+      nOsc(orbit.f, 2093.00, "sine", 0.18, 0);
+      const orbitPulseG = scLfo(orbit.g, 0.4, wave);
+      const echo = mk(ctx.createDelay(1.0)); echo.delayTime.value = 0.28;
+      const echoG = mk(ctx.createGain()); echoG.gain.value = 0.35;
+      orbit.g.connect(echo); echo.connect(echoG); echoG.connect(scienceBus);
+      // Brain Drain: gedaempftes, leicht schwebendes D-Moll
+      const drain = scBranch(650);
+      nOsc(drain.f, 146.83, "triangle", 0.34, -5);
+      nOsc(drain.f, 174.61, "triangle", 0.28, 5);
+      nOsc(drain.f, 220.00, "sine", 0.26, -3);
+      nOsc(drain.f, 349.23, "sine", 0.12, 4);
+      const drainPulseG = scLfo(drain.g, 0.11);
+      return { scienceBus, campusG: campus.g, campusPulseG, researchG: research.g, researchPulseG,
+        orbitG: orbit.g, orbitPulseG, drainG: drain.g, drainPulseG };
+    };
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
@@ -1485,7 +1576,7 @@ export class StudioAudio {
       crisisBus, stormCG, stormGustG, stormGust2G, hazG, hazAltG, hazPulseG, recG, recShimG, recBreathG,
       infoBus, sigG, sigPulseG, cybG, cybPulseG, civG, civShimG, civBreathG,
       healthBus, vitG, vitPulseG, vitBreathG, outG, outPulseG, almG, almPulseG, carG, carShimG, carBreathG,
-      buildJustice };
+      buildJustice, buildScience };
     this._applyAmbience(true);
   }
 
@@ -1494,7 +1585,14 @@ export class StudioAudio {
     const t = this.ctx.currentTime;
     const target = this._muted ? 0 : this._volume * this._master;
     const g = this._nodes.master.gain;
-    try { g.cancelScheduledValues(t); g.setTargetAtTime(target, t, tc); } catch (e) {}
+    try {
+      g.cancelScheduledValues(t);
+      if (this._muted && this._scienceEngaged) {
+        // Phase 18: weich ausblenden und exakt auf Stille beenden
+        g.setValueAtTime(g.value, t);
+        g.linearRampToValueAtTime(0, t + 0.4);
+      } else g.setTargetAtTime(target, t, tc);
+    } catch (e) {}
   }
 
   _clearSuspend() { if (this._suspendTimer) { clearTimeout(this._suspendTimer); this._suspendTimer = null; } }
@@ -1626,6 +1724,8 @@ export class StudioAudio {
     }
     // Phase 17 (optional): ruleOfLaw / crimeRate / corruptionIndex / scandalActive
     this._mergeJustice(s);
+    // Phase 18 (optional): humanCapital / researchOutput / orbitalActive / brainDrain
+    this._mergeScience(s);
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
     const now = this.ctx.currentTime;
@@ -1886,6 +1986,24 @@ export class StudioAudio {
       set(g.gain, lvl, tc17);
       set(pulse.gain, lvl * 0.55, tc17);
     }
+    }
+    // ---- Phase 18 ---- (Zeitkonstante 1,2 s, sanfte Uebergaenge ohne Knacken)
+    if (this._scienceEngaged) {
+      const tc18 = initial ? 0.01 : 1.2;
+      const sc = this._science;
+      if (!this._scienceLinked) { try { if (!n.scienceBus) Object.assign(n, n.buildScience()); n.scienceBus.connect(n.ambBus); this._scienceLinked = true; } catch (e) {} }
+      const campusLvl = 0.034 * sc.humanCapital;
+      const researchLvl = 0.034 * sc.researchOutput;
+      const orbitLvl = sc.orbitalActive ? 0.022 : 0;
+      const drainLvl = 0.034 * sc.brainDrain;
+      set(n.campusG.gain, campusLvl, tc18);
+      set(n.campusPulseG.gain, campusLvl * 0.35, tc18);
+      set(n.researchG.gain, researchLvl, tc18);
+      set(n.researchPulseG.gain, researchLvl * 0.30, tc18);
+      set(n.orbitG.gain, orbitLvl * 0.3125, tc18);
+      set(n.orbitPulseG.gain, orbitLvl, tc18);
+      set(n.drainG.gain, drainLvl, tc18);
+      set(n.drainPulseG.gain, drainLvl * 0.20, tc18);
     }
   }
 
@@ -2605,6 +2723,46 @@ export class StudioAudio {
     this._finish(v, done);
   }
 
+  // ---- Phase 18 Ereignis-Signale ----
+  _sfx_research_breakthrough(t, done) {
+    // klarer, aufsteigender kristalliner Durchbruchs-Akkord (D5, F#5, A5, D6, E6)
+    const v = [];
+    [587.33, 739.99, 880.00, 1174.66, 1318.51].forEach((f, i) => {
+      const tt = t + i * 0.11;
+      v.push(this._tone(tt, { f, dur: 1.45 - i * 0.08, peak: 0.048, attack: 0.008, type: "sine" }));
+      v.push(this._tone(tt, { f: f * 2, dur: 0.65, peak: 0.012, attack: 0.006, type: "sine" }));
+    });
+    v.push(this._tone(t + 0.44, { f: 293.66, dur: 1.2, peak: 0.035, attack: 0.04, type: "triangle", lp: 1600 }));
+    v.sort((x, y) => y.end - x.end);
+    this._finish(v, done);
+  }
+  _sfx_rocket_launch(t, done) {
+    // gefilterter Schub-Rausch-Sweep, tiefes Grollen und praeziser Telemetrie-Abschluss-Ping
+    const thrust = this._noiseHit(t, { f: 180, q: 0.8, dur: 1.35, peak: 0.20, attack: 0.35, type: "bandpass" });
+    thrust.osc.loop = true;
+    const fl = thrust.parts[1];
+    fl.frequency.setValueAtTime(180, t);
+    fl.frequency.exponentialRampToValueAtTime(2600, t + 0.8);
+    fl.frequency.exponentialRampToValueAtTime(420, t + 1.7);
+    const rumble = this._noiseHit(t, { f: 240, q: 0.6, dur: 1.25, peak: 0.12, attack: 0.20, type: "lowpass" });
+    rumble.osc.loop = true;
+    const body = this._tone(t, { f: 55, f2: 110, glide: 1.1, dur: 1.3, peak: 0.045, attack: 0.2, type: "triangle", lp: 300 });
+    const ping = this._tone(t + 1.75, { f: 1760, dur: 0.32, peak: 0.055, attack: 0.004, type: "sine" });
+    const ping2 = this._tone(t + 1.75, { f: 3520, dur: 0.12, peak: 0.010, attack: 0.004, type: "sine" });
+    const v = [thrust, rumble, body, ping, ping2];
+    v.sort((x, y) => y.end - x.end);
+    this._finish(v, done);
+  }
+  _sfx_brain_drain_alert(t, done) {
+    // kurzer, gedaempfter absteigender Warn-Doppelton (F4 -> D4)
+    const v = [
+      this._tone(t, { f: 349.23, dur: 0.24, peak: 0.075, attack: 0.018, type: "triangle", lp: 850 }),
+      this._tone(t + 0.23, { f: 293.66, f2: 285, glide: 0.28, dur: 0.36, peak: 0.070, attack: 0.018, type: "triangle", lp: 650 }),
+    ];
+    v.sort((x, y) => y.end - x.end);
+    this._finish(v, done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -2627,8 +2785,9 @@ StudioAudio.SFX_TYPES_P14 = SFX_TYPES_P14.slice();
 StudioAudio.SFX_TYPES_P15 = SFX_TYPES_P15.slice();
 StudioAudio.SFX_TYPES_P16 = SFX_TYPES_P16.slice();
 StudioAudio.SFX_TYPES_P17 = SFX_TYPES_P17.slice();
+StudioAudio.SFX_TYPES_P18 = SFX_TYPES_P18.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17, SFX_TYPES_P18, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

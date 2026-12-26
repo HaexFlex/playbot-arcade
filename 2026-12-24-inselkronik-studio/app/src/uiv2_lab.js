@@ -84,6 +84,8 @@ export const WORKSTATION_PRESETS = {
   health: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "health", minimapCollapsed: null, kpiVisible: true, overlay: "health_index", healthLayer: true, healthCockpit: true },
   // Phase 17 (UI-v13): Rechtsstaat-&-Justiz-Workstation — Tab «Justiz», Overlay Rechtsstaat, 3D-Layer justice aktiv
   justice: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "justice", minimapCollapsed: null, kpiVisible: true, overlay: "rule_of_law", justiceLayer: true, justiceCockpit: true },
+  // Phase 18 (UI-v14): Bildung-&-Raumfahrt-Workstation — Tab «Wissenschaft», Overlay Humankapital, 3D-Layer science aktiv
+  science: { leftWidth: 260, rightWidth: 440, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, timelineOpen: true, inspectorTab: "science", minimapCollapsed: null, kpiVisible: true, overlay: "human_capital", scienceLayer: true, scienceCockpit: true },
 };
 export const WORKSTATION_PRESET_IDS = Object.keys(WORKSTATION_PRESETS);
 
@@ -465,6 +467,7 @@ export class UiV2Lab {
     if (p.intelCockpit) this._openIntelCockpit();
     if (p.healthCockpit) this._openHealthCockpit();
     if (p.justiceCockpit) this._openJusticeCockpit();
+    if (p.scienceCockpit) this._openScienceCockpit();
     if (ui.phase5 && typeof ui.phase5.setOpen === "function") ui.phase5.setOpen(p.timelineOpen);
     if (p.minimapCollapsed !== null && ui.phase4 && typeof ui.phase4.setMinimapCollapsed === "function") ui.phase4.setMinimapCollapsed(p.minimapCollapsed);
     const kpi = document.getElementById("topKpiBar");
@@ -553,6 +556,21 @@ export class UiV2Lab {
     const pane = document.getElementById("pane-health");
     if (pane) {
       pane.dataset.p16Preset = "health";
+      if (typeof pane.scrollTo === "function") pane.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
+
+  _openScienceCockpit() {
+    const ui = this.ui;
+    ui.phase18Science?.mountTab?.();
+    if (ui.activeInspectorTab !== "science") ui.selectInspectorTab?.("science");
+    if (ui.viewport && typeof ui.viewport.setScienceLayerVisible === "function") ui.viewport.setScienceLayerVisible(true);
+    const gfxChk = document.getElementById("gfxScienceChk");
+    if (gfxChk) gfxChk.checked = true;
+    ui.renderScienceTab?.();
+    const pane = document.getElementById("pane-science");
+    if (pane) {
+      pane.dataset.p18Preset = "science";
       if (typeof pane.scrollTo === "function") pane.scrollTo({ top: 0, behavior: "auto" });
     }
   }
@@ -791,7 +809,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "17.0",
+      version: "18.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -818,7 +836,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v17.0.json";
+    a.download = "inselkronik-workspace-v18.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

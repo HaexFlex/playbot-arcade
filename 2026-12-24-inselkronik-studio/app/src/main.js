@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v17.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v18.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -92,6 +92,8 @@ async function boot() {
   if (typeof viewport.bindPhase16Audio === "function") viewport.bindPhase16Audio(audio);
   if (typeof viewport.bindPhase17Sim === "function") viewport.bindPhase17Sim(sim);
   if (typeof viewport.bindPhase17Audio === "function") viewport.bindPhase17Audio(audio);
+  if (typeof viewport.bindPhase18Sim === "function") viewport.bindPhase18Sim(sim);
+  if (typeof viewport.bindPhase18Audio === "function") viewport.bindPhase18Audio(audio);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -387,6 +389,28 @@ async function boot() {
       getEvents: () => [...(ui.phase17AudioEvents || [])],
       detectEvents: () => sim.detectPhase17Events(),
       openPanel: () => { ui.selectInspectorTab("justice"); ui.renderJusticeTab(); return Boolean(document.getElementById("pane-justice")); },
+    },
+    // Phase 18: Bildung, Wissenschaft, Universitäten & Raumfahrt (Overlays 41-43, Layer science, Audio)
+    phase18: {
+      hasPhase18: () => sim.hasPhase18(),
+      getPhase18: () => sim.getPhase18(),
+      getNationScience: (nid) => sim.getNationScience(nid),
+      buildScienceInfra: (pid, kind) => ui.phase18Science.buildScienceInfra(pid, kind),
+      launchScienceMission: (nid, kind, tpid = -1) => { ui.phase18Science.nationId = Number(nid) || 0; return ui.phase18Science.launchScienceMission(kind, tpid); },
+      setSciencePolicy: (nid, slot, mode) => { ui.phase18Science.nationId = Number(nid) || 0; return ui.phase18Science.applySciencePolicy(slot, mode); },
+      selectProvince: (pid) => { ui.phase18Science.selectProvince(pid, true); return ui.phase18Science.selectedProv; },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setScienceData: (s, m, a) => viewport.setScienceData(s, m, a),
+      getScienceData: () => viewport.getScienceData(),
+      setScienceLayerVisible: (v) => viewport.setScienceLayerVisible(v),
+      isScienceLayerVisible: () => viewport.isScienceLayerVisible(),
+      getOverlayData: () => viewport.getPhase18OverlayData(),
+      getStats: () => viewport.getPhase18Stats(),
+      hasGraphics: () => viewport.hasPhase18Graphics(),
+      getAudioMood: () => (typeof audio.getScienceMood === "function" ? audio.getScienceMood() : null),
+      getEvents: () => [...(ui.phase18AudioEvents || [])],
+      detectEvents: () => sim.detectPhase18Events(),
+      openPanel: () => { ui.selectInspectorTab("science"); ui.renderScienceTab(); return Boolean(document.getElementById("pane-science")); },
     },
   };
 }
