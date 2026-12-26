@@ -670,6 +670,17 @@ export function initPhase20UI(opts = {}) {
       const r = perf.getBoundingClientRect();
       if (r.height) lower = Math.max(lower, Math.ceil(sr.bottom - r.top) + 6);
     }
+    if (perf) {
+      const pr = perf.getBoundingClientRect();
+      stage.style.setProperty("--p21-perf-height", Math.ceil(pr.height) + "px");
+    }
+    if (window.innerWidth <= 760) {
+      const mm = document.getElementById("p4MinimapOverlay");
+      if (mm) {
+        const mr = mm.getBoundingClientRect();
+        if (mr.width && mr.height) lower = Math.max(lower, Math.ceil(sr.bottom - mr.top) + 6);
+      }
+    }
     stage.style.setProperty("--p20-pop-bottom", lower + "px");
     const available = Math.max(80, Math.floor(sr.height - top - lower));
     stage.style.setProperty("--p20-pop-available", available + "px");

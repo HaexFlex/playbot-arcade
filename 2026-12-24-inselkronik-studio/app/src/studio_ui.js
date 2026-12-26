@@ -1,6 +1,7 @@
 // studio_ui.js — Schema-driven 62-parameter Studio, dockable panels, inspectors, World Generator & Save/Load
 import { I18N, saveLang } from "./i18n.js";
 import { initPhase20UI } from "./phase20_ui.js";
+import { attachPhase21ToStudio } from "./phase21_ui.js";
 import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
 import { Phase4UI } from "./phase4_ui.js";
@@ -23,8 +24,8 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "20.0";
-export const STUDIO_UI_VERSION = "UI-v16";
+export const STUDIO_VERSION = "21.0";
+export const STUDIO_UI_VERSION = "UI-v17";
 
 export const PRESETS = {
   classic: {
@@ -351,6 +352,7 @@ export class StudioUI {
     this.renderParamList();
     this.addLog(this.t("chronicleStart"), { msgKey: "chronicleStart" });
     this.updateLiveViews();
+    attachPhase21ToStudio(this, this.viewport);
   }
 
   _bindSplitters() {
@@ -1044,6 +1046,7 @@ export class StudioUI {
       btn.addEventListener("click", () => {
         if (this.compareOpen) this.setCompareOpen(false, { rerender: false });
         this.activeInspectorTab = btn.dataset.itab;
+        this.phase21?.notifyActiveTab(btn.dataset.itab);
         document.querySelectorAll("[data-itab]").forEach((b) => b.classList.toggle("active", b.dataset.itab === this.activeInspectorTab));
         document.querySelectorAll(".itab-pane").forEach((p) => p.classList.toggle("active", p.id === `pane-${this.activeInspectorTab}`));
         if (this.activeInspectorTab === "world") this.renderWorldTab();
@@ -1169,7 +1172,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v20.0 Scenario",
+        description: "Inselkronik Studio v21.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1284,6 +1287,10 @@ export class StudioUI {
     document.documentElement.lang = this.lang;
     document.title = "Inselkronik Studio v" + STUDIO_VERSION;
     this.phase20?.refreshTexts();
+    if (this.phase21) {
+      this.phase21.setLang(this.lang === "en" ? "en" : "de");
+      this.phase21.refreshProvince();
+    }
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
     });
@@ -1658,11 +1665,13 @@ export class StudioUI {
     this.uiv2?.update();
     this.phase5?.update();
     this.phase6?.update();
+    this.phase21?.syncSelection();
   }
 
   selectInspectorTab(tab) {
     if (this.compareOpen) this.setCompareOpen(false, { rerender: false });
     this.activeInspectorTab = tab;
+    this.phase21?.notifyActiveTab(tab);
     document.querySelectorAll("[data-itab]").forEach((b) => b.classList.toggle("active", b.dataset.itab === tab));
     document.querySelectorAll(".itab-pane").forEach((p) => p.classList.toggle("active", p.id === `pane-${tab}`));
     if (tab === "world") this.renderWorldTab();
@@ -1677,6 +1686,11 @@ export class StudioUI {
   }
 
   renderProvinceInspector() {
+    this._renderProvinceInspectorContent();
+    this.phase21?.syncSelection();
+  }
+
+  _renderProvinceInspectorContent() {
     const host = document.getElementById("pane-province");
     const s = this.sim.snapshot;
     const pid = this.viewport.selectedProv;
