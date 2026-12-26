@@ -606,7 +606,8 @@ export function attachPhase21ToStudio(studioUi, viewportAdapter) {
       p20.overlayPicker.setPopoverOpen(false);
       p20.layersPopover.setPanelOpen(false);
     }
-    for (const id of ["p20OverlayPopover", "p20LayersPanel", "settlementLegendPanel"]) {
+    if (ui.phase22) ui.phase22.closeAll();
+    for (const id of ["p20OverlayPopover", "p20LayersPanel", "settlementLegendPanel", "p22ChronicleDrawer", "p22NationCard", "p22BookmarksPopover"]) {
       const el = document.getElementById(id);
       if (el) el.hidden = true;
     }
@@ -719,7 +720,7 @@ export function attachPhase21ToStudio(studioUi, viewportAdapter) {
   if (tabs) tabObserver.observe(tabs, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 
   // Gegenseitiger Ausschluss mit Phase-20-Popovers und Siedlungslegende.
-  const otherIds = ["p20OverlayPopover", "p20LayersPanel", "settlementLegendPanel"];
+  const otherIds = ["p20OverlayPopover", "p20LayersPanel", "settlementLegendPanel", "p22ChronicleDrawer", "p22NationCard", "p22BookmarksPopover"];
   const panelObserver = new MutationObserver((records) => {
     const opened = records.some((r) => r.target && !r.target.hidden);
     if (opened) {

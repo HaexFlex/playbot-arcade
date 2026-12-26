@@ -2,6 +2,7 @@
 import { I18N, saveLang } from "./i18n.js";
 import { initPhase20UI } from "./phase20_ui.js";
 import { attachPhase21ToStudio } from "./phase21_ui.js";
+import { attachPhase22ToStudio } from "./phase22_ui.js";
 import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
 import { Phase4UI } from "./phase4_ui.js";
@@ -24,8 +25,8 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "21.0";
-export const STUDIO_UI_VERSION = "UI-v17";
+export const STUDIO_VERSION = "22.0";
+export const STUDIO_UI_VERSION = "UI-v18";
 
 export const PRESETS = {
   classic: {
@@ -353,6 +354,7 @@ export class StudioUI {
     this.addLog(this.t("chronicleStart"), { msgKey: "chronicleStart" });
     this.updateLiveViews();
     attachPhase21ToStudio(this, this.viewport);
+    attachPhase22ToStudio(this, this.viewport);
   }
 
   _bindSplitters() {
@@ -1172,7 +1174,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v21.0 Scenario",
+        description: "Inselkronik Studio v22.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1290,6 +1292,9 @@ export class StudioUI {
     if (this.phase21) {
       this.phase21.setLang(this.lang === "en" ? "en" : "de");
       this.phase21.refreshProvince();
+    }
+    if (this.phase22) {
+      this.phase22.setLang(this.lang === "en" ? "en" : "de");
     }
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
