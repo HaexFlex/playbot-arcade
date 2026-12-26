@@ -17,6 +17,7 @@ import { Phase12Demographics } from "./phase12_demographics.js";
 import { Phase13Energy } from "./phase13_energy.js";
 import { Phase14Crisis } from "./phase14_crisis.js";
 import { Phase15Intel } from "./phase15_intel.js";
+import { Phase16Health } from "./phase16_health.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -312,6 +313,8 @@ export class StudioUI {
     // Chunk 125: Phase-15-Cockpit «Medien & Sicherheit»
     this.phase15Intel = new Phase15Intel(this);
     this.phase15Intel.mountTab();
+    this.phase16Health = new Phase16Health(this);
+    this.phase16Health.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -681,6 +684,12 @@ export class StudioUI {
       this._syncGraphicsControls();
       this.renderIntelTab();
     });
+    // Chunk 128: 3D-Layer «health» (Kliniken, Labore, Ausbrüche & Kampagnen)
+    document.getElementById("gfxHealthChk")?.addEventListener("change", (e) => {
+      vp.setHealthLayerVisible?.(e.target.checked);
+      this._syncGraphicsControls();
+      this.renderHealthTab();
+    });
     // Chunk 115: 3D-Layer «Demografie» (Staedte & Migration)
     document.getElementById("gfxDemographicsChk")?.addEventListener("change", (e) => {
       vp.setDemographicsVisible?.(e.target.checked);
@@ -846,6 +855,8 @@ export class StudioUI {
     if (crisisLayerChk) crisisLayerChk.checked = vp.isCrisisLayerVisible ? vp.isCrisisLayerVisible() : true;
     const intelLayerChk = document.getElementById("gfxIntelLayerChk");
     if (intelLayerChk) intelLayerChk.checked = vp.isIntelLayerVisible ? vp.isIntelLayerVisible() : true;
+    const healthLayerChk = document.getElementById("gfxHealthChk");
+    if (healthLayerChk) healthLayerChk.checked = vp.isHealthLayerVisible ? vp.isHealthLayerVisible() : true;
 
     const brush = vp.getBrushMode?.() || { active: false, tool: "raise", radius: 6, strokes: 0 };
     const brushChk = document.getElementById("gfxBrushChk");
@@ -1013,7 +1024,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v15.0 Scenario",
+        description: "Inselkronik Studio v16.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1487,6 +1498,9 @@ export class StudioUI {
     this.syncPhase15Viewport();
     this.syncPhase15Audio();
     this.renderIntelTab();
+    this.syncPhase16Viewport();
+    this.syncPhase16Audio();
+    this.renderHealthTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -4032,6 +4046,82 @@ export class StudioUI {
     if (this.phase15AudioEvents.length > 50) this.phase15AudioEvents.shift();
     const vp = this.viewport;
     if (vp && typeof vp.playPhase15Sfx === "function" && (vp._phase15Audio || vp.audio)) return vp.playPhase15Sfx(kind, intensity);
+    const audio = this.audio;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent;
+    if (typeof play !== "function") return false;
+    return play.call(audio, kind, intensity);
+  }
+
+
+  renderHealthTab() {
+    this.phase16Health?.render();
+  }
+
+  /** Speist Phase-16-Gesundheitswesen (Standorte, Ausbrüche, Kampagnen, Overlays 35-37) in den Viewport. */
+  syncPhase16Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase16State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase16 && typeof sim?.getPhase16 !== "function") return vp.syncPhase16State(metrics.phase16);
+    return vp.syncPhase16State(sim);
+  }
+
+  /** Berechnet Klangwerk-Phase-16-Gesundheitsstimmung (0..1) aus metrics.phase16. */
+  computePhase16AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase16 !== "function") return null;
+    const p16 = sim.getPhase16();
+    if (!p16 || !p16.has_phase16 || !p16.nations.length) return null;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const sm = p16.summary || {};
+    const outbreaks = p16.active_outbreaks || [];
+    const maxSev = outbreaks.reduce((m, o) => Math.max(m, Number(o.severity) || 0), 0);
+    return {
+      vitality: clamp01((Number(sm.avg_health_index) || 0) * 0.65 + (Number(sm.avg_sanitation) || 0) * 0.25 + (Number(sm.global_vaccination_rate) || 0) * 0.1),
+      outbreakTension: clamp01((Number(sm.avg_epidemic_risk) || 0) * 0.55 + Math.min(outbreaks.length, 5) * 0.07 + maxSev * 0.25),
+      careResilience: clamp01((Number(sm.avg_care_capacity) || 0) * 0.6 + (Number(sm.global_vaccination_rate) || 0) * 0.25 + Math.min(Number(sm.active_campaigns_count) || 0, 6) * 0.025),
+      activeOutbreaks: outbreaks.length,
+      activeCampaigns: Math.max(0, Math.round(Number(sm.active_campaigns_count) || 0)),
+    };
+  }
+
+  /** Phase-16-Gesundheits-Klangschicht & Ereignissignale (outbreak_alert, vaccine_breakthrough, health_milestone). */
+  syncPhase16Audio(metrics, explicitEvents) {
+    const mood = this.computePhase16AudioMood();
+    if (!mood) return null;
+    const vp = this.viewport;
+    if (vp && typeof vp.bindPhase16Audio === "function" && this.audio) vp.bindPhase16Audio(this.audio);
+    if (vp && typeof vp.setHealthMood === "function" && vp._phase16Audio) {
+      vp.setHealthMood({ vitality: mood.vitality, outbreakTension: mood.outbreakTension, careResilience: mood.careResilience });
+    } else if (this.audio && typeof this.audio.setHealthMood === "function") {
+      this.audio.setHealthMood({ vitality: mood.vitality, outbreakTension: mood.outbreakTension, careResilience: mood.careResilience });
+    }
+    this.phase16AudioMood = mood;
+    const sim = this.sim;
+    const events = Array.isArray(explicitEvents)
+      ? explicitEvents
+      : (sim && typeof sim.detectPhase16Events === "function" ? sim.detectPhase16Events() : []);
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!this._p16EventCooldowns) this._p16EventCooldowns = {};
+    const fired = new Set();
+    for (const ev of events) {
+      if (fired.has(ev.type)) continue;
+      if (now - (this._p16EventCooldowns[ev.type] || 0) < 4000) continue;
+      fired.add(ev.type);
+      this._p16EventCooldowns[ev.type] = now;
+      this.triggerPhase16Sfx(ev.type, ev.intensity);
+    }
+    return mood;
+  }
+
+  /** Phase-16-Ereignissignal (outbreak_alert | vaccine_breakthrough | health_milestone) abspielen & protokollieren. */
+  triggerPhase16Sfx(kind, intensity) {
+    if (!this.phase16AudioEvents) this.phase16AudioEvents = [];
+    this.phase16AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase16AudioEvents.length > 50) this.phase16AudioEvents.shift();
+    const vp = this.viewport;
+    if (vp && typeof vp.playPhase16Sfx === "function" && (vp._phase16Audio || vp.audio)) return vp.playPhase16Sfx(kind, intensity);
     const audio = this.audio;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent;

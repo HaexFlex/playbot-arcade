@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -90,7 +90,21 @@ export const OVERLAYS = [
   "public_trust",
   "info_security",
   "media_reach",
+  "health_index",
+  "epidemic_risk",
+  "care_capacity",
 ];
+
+// Phase 16: Overlay-Modi (Alias der Overlay-Liste, Indizes 0..37)
+export const OVERLAY_MODES = OVERLAYS;
+
+// Phase 16: Aliase
+export const OVERLAY_ALIASES_P16 = {
+  healthIndex: "health_index",
+  epidemicRisk: "epidemic_risk",
+  outbreak_risk: "epidemic_risk",
+  careCapacity: "care_capacity",
+};
 
 // Phase 15: Aliase
 export const OVERLAY_ALIASES_P15 = {
@@ -739,6 +753,8 @@ export class MapEngine {
       p14arc: program(gl, P14_ARC_VS, P14_ARC_FS, "p14arc"),
       p15obj: program(gl, P15_OBJ_VS, P15_OBJ_FS, "p15obj"),
       p15arc: program(gl, P15_ARC_VS, P15_ARC_FS, "p15arc"),
+      p16obj: program(gl, P16_OBJ_VS, P16_OBJ_FS, "p16obj"),
+      p16arc: program(gl, P16_ARC_VS, P16_ARC_FS, "p16arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -1648,6 +1664,31 @@ export class MapEngine {
     if (mr15 !== undefined) this.setInfoOverlayData({ mediaReach: mr15 });
     const iv15 = f8.intelVisible ?? f8.intel_visible ?? p15.visible ?? p15.intelVisible;
     if (iv15 !== undefined) this.setLayerVisibility("intel", iv15);
+    // Phase 16
+    this._p16State();
+    const p16 = f8.phase16 && typeof f8.phase16 === "object" ? f8.phase16 : {};
+    const hs16 = f8.healthSites ?? f8.health_sites ?? p16.healthSites ?? p16.health_sites ?? p16.sites;
+    const ob16 = f8.outbreaks ?? p16.outbreaks;
+    const cp16 = f8.healthCampaigns ?? f8.health_campaigns ?? p16.campaigns ?? p16.healthCampaigns ?? p16.health_campaigns;
+    if (hs16 !== undefined || ob16 !== undefined || cp16 !== undefined) {
+      this.setHealthState(hs16 !== undefined ? hs16 : this.healthSites16, ob16, cp16);
+    } else if (f8.healthState && typeof f8.healthState === "object") {
+      this.setHealthState(f8.healthState);
+    } else if (f8.health_state && typeof f8.health_state === "object") {
+      this.setHealthState(f8.health_state);
+    }
+    const hov16 = f8.healthOverlayData ?? f8.health_overlay_data ?? p16.overlayData ?? p16.overlay_data;
+    if (hov16 !== undefined) this.setHealthOverlayData(hov16);
+    const src16 = [f8, p16, f8.provinces || {}];
+    const pick16 = (...keys) => { for (const q of src16) for (const k of keys) if (q && q[k] !== undefined && (q[k] === null || isNumList(q[k]))) return q[k]; return undefined; };
+    const hi16 = pick16("healthIndex", "health_index");
+    if (hi16 !== undefined) this.setHealthOverlayData({ healthIndex: hi16 });
+    const er16 = pick16("epidemicRisk", "epidemic_risk");
+    if (er16 !== undefined) this.setHealthOverlayData({ epidemicRisk: er16 });
+    const cc16 = pick16("careCapacity", "care_capacity");
+    if (cc16 !== undefined) this.setHealthOverlayData({ careCapacity: cc16 });
+    const hv16 = f8.healthVisible ?? f8.health_visible ?? p16.visible ?? p16.healthVisible;
+    if (hv16 !== undefined) this.setLayerVisibility("health", hv16);
     return this;
   }
 
@@ -2064,11 +2105,15 @@ export class MapEngine {
     if (OVERLAY_ALIASES_P13[id]) id = OVERLAY_ALIASES_P13[id];
     if (OVERLAY_ALIASES_P14[id]) id = OVERLAY_ALIASES_P14[id];
     if (OVERLAY_ALIASES_P15[id]) id = OVERLAY_ALIASES_P15[id];
+    if (OVERLAY_ALIASES_P16[id]) id = OVERLAY_ALIASES_P16[id];
     return OVERLAYS.includes(id) ? id : null;
   }
 
   /** Phase 13: Alias fuer setOverlay (numerisch und String). */
   setOverlayMode(mode) { return this.setOverlay(mode); }
+
+  /** Phase 16: aktueller Overlay-Schluessel. */
+  getOverlayMode() { return this.overlay; }
 
   setOverlay(layerId) {
     if (typeof layerId === "number" || (typeof layerId === "string" && /^\s*\d+\s*$/.test(layerId))) {
@@ -2082,6 +2127,7 @@ export class MapEngine {
     if (typeof layerId === "string" && OVERLAY_ALIASES_P10[layerId]) layerId = OVERLAY_ALIASES_P10[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
+    if (typeof layerId === "string" && OVERLAY_ALIASES_P16[layerId]) layerId = OVERLAY_ALIASES_P16[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -2363,6 +2409,7 @@ export class MapEngine {
     this._p13BindTerrain(pr); // Phase 13
     this._p14BindTerrain(pr); // Phase 14
     this._p15BindTerrain(pr); // Phase 15
+    this._p16BindTerrain(pr); // Phase 16
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2571,6 +2618,7 @@ export class MapEngine {
     { this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst; } // Phase 13: Energie
     { const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst; } // Phase 14: Krise
     { const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst; } // Phase 15: Intel
+    { const m16 = this._drawPhase16(L); draws += m16.draws; tris += m16.tris; inst += m16.inst; } // Phase 16: Gesundheit
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4516,6 +4564,7 @@ export class MapEngine {
     else if (kl === "energy" || kl === "energygrid" || kl === "energy_grid" || kl === "power" || kl === "energie") { this._p13State(); this.energyVisible13 = on; }
     else if (kl === "crisis" || kl === "crises" || kl === "disaster" || kl === "disasters" || kl === "krise") { this._p14State(); this.crisisVisible14 = on; }
     else if (kl === "intel" || kl === "intelligence" || kl === "info" || kl === "media" || kl === "aufklaerung") { this._p15State(); this.intelVisible15 = on; }
+    else if (kl === "health" || kl === "healthcare" || kl === "epidemic" || kl === "epidemics" || kl === "gesundheit") { this._p16State(); this.healthVisible16 = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4542,6 +4591,7 @@ export class MapEngine {
       energy: (this._p13State(), !!this.energyVisible13),
       crisis: (this._p14State(), !!this.crisisVisible14),
       intel: (this._p15State(), !!this.intelVisible15),
+      health: (this._p16State(), !!this.healthVisible16),
     };
   }
 
@@ -6239,6 +6289,7 @@ export class MapEngine {
       if (mode === "energy_balance" || mode === "emissions" || mode === "grid_stress") return this.setEnergyOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "hazard_risk" || mode === "disaster_damage" || mode === "resilience_index") return this.setCrisisOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "public_trust" || mode === "info_security" || mode === "media_reach") return this.setInfoOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "health_index" || mode === "epidemic_risk" || mode === "care_capacity") return this.setHealthOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
       if (values === null) return this;
       return this;
@@ -6255,6 +6306,9 @@ export class MapEngine {
     const p15 = {};
     for (const k of ["publicTrust", "public_trust", "infoSecurity", "info_security", "mediaReach", "media_reach"]) if (values[k] !== undefined) p15[k] = values[k];
     if (Object.keys(p15).length) this.setInfoOverlayData(p15);
+    const p16 = {};
+    for (const k of ["healthIndex", "health_index", "epidemicRisk", "epidemic_risk", "careCapacity", "care_capacity"]) if (values[k] !== undefined) p16[k] = values[k];
+    if (Object.keys(p16).length) this.setHealthOverlayData(p16);
     return this;
   }
 
@@ -7459,6 +7513,446 @@ export class MapEngine {
     this.texP15 = null;
   }
 
+
+  // ================================================================ Phase 16 API
+  _p16State() {
+    if (this._p16Ready) return;
+    this._p16Ready = true;
+    this.healthSites16 = [];
+    this.outbreaks16 = [];
+    this.campaigns16 = [];
+    this.healthVisible16 = true;
+    this._p16OverlayData = {};
+    this.texP16 = null;
+    this._p16TexDirty = true;
+    this.p16Mesh = null;
+    this.p16Arcs = null;
+    this._p16Built = null;
+    this._p16Counts = { sites: 0, outbreaks: 0, spires: 0, arcs: 0 };
+  }
+
+  _p16SiteKind(k) {
+    return this._p15Kind(k, ["clinic", "research_hospital", "water_sanitation", "biotech_lab"], { regionalklinik: "clinic", klinik: "clinic", hospital: "research_hospital", university_hospital: "research_hospital", universitaetsspital: "research_hospital", spital: "research_hospital", water: "water_sanitation", sanitation: "water_sanitation", hygiene: "water_sanitation", biotech: "biotech_lab", lab: "biotech_lab", biotech_dome: "biotech_lab" });
+  }
+
+  _p16CampaignKind(k) {
+    return this._p15Kind(k, ["vaccination_drive", "quarantine_protocol", "medical_aid", "biotech_grant"], { vaccination: "vaccination_drive", vaccine: "vaccination_drive", impfung: "vaccination_drive", quarantine: "quarantine_protocol", quarantaene: "quarantine_protocol", aid: "medical_aid", relief: "medical_aid", grant: "biotech_grant", biotech: "biotech_grant" });
+  }
+
+  /**
+   * Phase 16: Gesundheits-Zustand.
+   * healthSites: [{ provId|prov_id, kind, nationId|nation_id, level }]
+   * outbreaks: [{ provId|prov_id, severity, kind }]
+   * campaigns: [{ nationId|nation_id, targetProvId|target_prov_id, kind, progress }]
+   * Auch setHealthState({ healthSites, outbreaks, campaigns }).
+   * [] / null loescht den jeweiligen Teil; undefined behaelt die bisherigen Eintraege.
+   */
+  setHealthState(healthSites, outbreaks, campaigns) {
+    this._p15State();
+    this._p16State();
+    if (healthSites && !Array.isArray(healthSites) && typeof healthSites === "object") {
+      const o = healthSites;
+      outbreaks = outbreaks ?? o.outbreaks ?? o.epidemics;
+      campaigns = campaigns ?? o.campaigns ?? o.healthCampaigns ?? o.health_campaigns;
+      healthSites = o.healthSites ?? o.health_sites ?? o.sites ?? [];
+    }
+    if (healthSites === undefined) healthSites = this.healthSites16;
+    if (healthSites === null) healthSites = [];
+    if (outbreaks === undefined) outbreaks = this.outbreaks16;
+    if (outbreaks === null) outbreaks = [];
+    if (campaigns === undefined) campaigns = this.campaigns16;
+    if (campaigns === null) campaigns = [];
+    const S = [];
+    if (Array.isArray(healthSites)) {
+      for (const s of healthSites.slice(0, 800)) {
+        if (!s || typeof s !== "object") continue;
+        const pid = this._p5ValidProv(s.provId ?? s.prov_id ?? s.provinceId ?? s.province_id ?? s.province ?? s.id);
+        if (pid < 0) continue;
+        let lv = +(s.level ?? s.tier ?? s.stufe ?? 1);
+        if (!isFinite(lv)) lv = 1;
+        const nid = s.nationId ?? s.nation_id ?? s.nation;
+        S.push({
+          provId: pid,
+          kind: this._p16SiteKind(s.kind ?? s.siteKind ?? s.site_kind ?? s.infraKind ?? s.infra_kind ?? s.type ?? s.infra),
+          level: clamp(Math.round(lv), 1, 3),
+          nationId: nid === undefined || nid === null ? (this.world ? this.world.provinces[pid].realm : null) : nid,
+        });
+      }
+    }
+    const O = [];
+    if (Array.isArray(outbreaks)) {
+      for (const o of outbreaks.slice(0, 800)) {
+        if (!o || typeof o !== "object") continue;
+        const pid = this._p5ValidProv(o.provId ?? o.prov_id ?? o.provinceId ?? o.province_id ?? o.province ?? o.id);
+        if (pid < 0) continue;
+        const kd = o.kind ?? o.outbreakKind ?? o.outbreak_kind ?? o.type;
+        O.push({
+          provId: pid,
+          severity: this._p15Num01(o.severity ?? o.outbreakSeverity ?? o.outbreak_severity ?? o.intensity, 0.5),
+          kind: kd === undefined || kd === null ? "epidemic" : (typeof kd === "number" ? kd : String(kd)),
+        });
+      }
+    }
+    const C = [];
+    if (Array.isArray(campaigns)) {
+      for (const c of campaigns.slice(0, 800)) {
+        if (!c || typeof c !== "object") continue;
+        const t = this._p5ValidProv(c.targetProvId ?? c.target_prov_id ?? c.targetProv ?? c.target_prov ?? c.provId ?? c.prov_id ?? c.target);
+        if (t < 0) continue;
+        let nid = c.nationId ?? c.nation_id ?? c.nation;
+        if (nid === undefined || nid === null) nid = this.world ? this.world.provinces[t].realm : null;
+        C.push({
+          nationId: nid,
+          targetProvId: t,
+          kind: this._p16CampaignKind(c.kind ?? c.campaignKind ?? c.campaign_kind ?? c.type),
+          progress: this._p15Num01(c.progress ?? c.completion ?? c.fortschritt, 0.5),
+        });
+      }
+    }
+    this.healthSites16 = S;
+    this.outbreaks16 = O;
+    this.campaigns16 = C;
+    this._p16Built = null;
+    this._p16TexDirty = true;
+    return this;
+  }
+
+  getHealthState() {
+    this._p16State();
+    return {
+      healthSites: this.healthSites16.map((s) => ({ ...s })),
+      outbreaks: this.outbreaks16.map((o) => ({ ...o })),
+      campaigns: this.campaigns16.map((c) => ({ ...c, originProvId: this._p16Origin(c) })),
+      visible: !!this.healthVisible16,
+    };
+  }
+
+  /** Phase 16: Ursprungsprovinz einer Kampagne (Hauptstadt, sonst groesste, sonst erste Provinz der Nation != Ziel), sonst -1. */
+  _p16Origin(c) {
+    const w = this.world;
+    if (!w) return -1;
+    const t = c.targetProvId;
+    const nid = c.nationId;
+    const same = (r) => nid !== null && nid !== undefined && (r === nid || String(r) === String(nid));
+    const own = [];
+    for (let i = 0; i < w.provinces.length; i++) if (same(w.provinces[i].realm) && i !== t) own.push(i);
+    if (!own.length) return -1;
+    for (const city of w.cities || []) if (city.capital && own.includes(city.province)) return city.province;
+    let best = own[0], bestA = -1;
+    for (const i of own) { const a = +(w.provinces[i].area ?? 0); if (isFinite(a) && a > bestA) { bestA = a; best = i; } }
+    return best;
+  }
+
+  getPhase16Stats() {
+    this._p16State();
+    const sk = { clinic: 0, research_hospital: 0, water_sanitation: 0, biotech_lab: 0 };
+    for (const s of this.healthSites16) sk[s.kind]++;
+    const ck = { vaccination_drive: 0, quarantine_protocol: 0, medical_aid: 0, biotech_grant: 0 };
+    for (const c of this.campaigns16) ck[c.kind]++;
+    let arcs = 0, spires = 0;
+    for (const c of this.campaigns16) { if (this._p16Origin(c) >= 0) arcs++; else spires++; }
+    const cn = this._p16Counts;
+    return {
+      healthSiteCount: this.healthSites16.length,
+      healthSiteKinds: sk,
+      outbreakCount: this.outbreaks16.length,
+      maxOutbreakSeverity: this.outbreaks16.reduce((m, o) => Math.max(m, o.severity), 0),
+      campaignCount: this.campaigns16.length,
+      campaignKinds: ck,
+      campaignArcCount: arcs,
+      campaignSpireCount: spires,
+      objectInstances: this.p16Mesh ? this.p16Mesh.instances : 0,
+      siteInstances: cn.sites,
+      arcVertices: this.p16Arcs ? this.p16Arcs.count : 0,
+      healthVisible: !!this.healthVisible16,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 16: Overlay-Daten { healthIndex|health_index, epidemicRisk|epidemic_risk, careCapacity|care_capacity }. null setzt auf den Demo-Fallback zurueck. */
+  setHealthOverlayData(data) {
+    this._p16State();
+    if (data === null) { this._p16OverlayData = {}; this._p16TexDirty = true; return this; }
+    if (!data || typeof data !== "object") return this;
+    const put = (key, v) => {
+      if (v === undefined) return;
+      if (v === null) delete this._p16OverlayData[key];
+      else if (typeof v.length === "number") this._p16OverlayData[key] = Array.from(v, (x) => +x);
+    };
+    put("health_index", data.healthIndex ?? data.health_index);
+    put("epidemic_risk", data.epidemicRisk ?? data.epidemic_risk ?? data.outbreakRisk ?? data.outbreak_risk);
+    put("care_capacity", data.careCapacity ?? data.care_capacity ?? data.sanitation);
+    this._p16TexDirty = true;
+    return this;
+  }
+
+  getHealthOverlayData() {
+    this._p16State();
+    if (!this.world) return null;
+    return { healthIndex: Array.from(this._p16OverlayValues("health_index")), epidemicRisk: Array.from(this._p16OverlayValues("epidemic_risk")), careCapacity: Array.from(this._p16OverlayValues("care_capacity")) };
+  }
+
+  _p16OverlayValues(key) {
+    this._p16State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const props = {
+      health_index: ["health_index", "healthIndex"],
+      epidemic_risk: ["epidemic_risk", "epidemicRisk", "outbreak_risk"],
+      care_capacity: ["care_capacity", "careCapacity", "sanitation"],
+    }[key];
+    const ov = this._p16OverlayData[key];
+    const vals = new Float32Array(P);
+    const hsh = (i, s) => ((Math.sin(i * 12.9898 + s * 78.233) * 43758.5453) % 1 + 1) % 1;
+    let explicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) { v = ov[i]; explicit = true; }
+      else {
+        for (const k of props) if (pr[k] !== undefined && isFinite(+pr[k])) { v = +pr[k]; explicit = true; break; }
+      }
+      if (v === undefined) {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = pr.realm ?? 0;
+        const site = this.healthSites16.find((s) => s.provId === i);
+        const ob = this.outbreaks16.find((o) => o.provId === i);
+        if (key === "health_index") {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.029 + 1.1) * Math.cos(cz * 0.035 - 0.4) + 0.15 * (hsh(r + 1, 4.2) - 0.5) + 0.08 * (hsh(i + 1, 8.8) - 0.5);
+          if (site && (site.kind === "clinic" || site.kind === "research_hospital")) v = Math.max(v, 0.55 + 0.12 * site.level);
+          if (ob) v -= 0.35 * ob.severity;
+        } else if (key === "epidemic_risk") {
+          v = 0.5 + 0.35 * Math.cos(cx * 0.037 + cz * 0.024 + 2.1) + 0.16 * (hsh(r + 1, 1.9) - 0.5) + 0.08 * (hsh(i + 1, 5.5) - 0.5);
+          if (ob) v = 0.3 * v + 0.7 * (0.45 + 0.55 * ob.severity);
+          if (site && site.kind === "water_sanitation") v -= 0.2;
+        } else {
+          v = 0.5 + 0.36 * Math.sin(cx * 0.023 - cz * 0.031 + 0.3) + 0.15 * (hsh(r + 1, 6.6) - 0.5) + 0.08 * (hsh(i + 1, 3.7) - 0.5);
+          if (site) v = 0.35 * v + 0.65 * (0.5 + 0.15 * site.level);
+        }
+      }
+      vals[i] = v;
+    }
+    if (explicit) {
+      let mx = 0;
+      for (let i = 0; i < P; i++) if (isFinite(vals[i])) mx = Math.max(mx, Math.abs(vals[i]));
+      if (mx > 1.001) for (let i = 0; i < P; i++) vals[i] = vals[i] / (mx > 100 ? 100 : mx);
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p16Upload() {
+    this._p16State();
+    const gl = this.gl;
+    if (!this.texP16 || !gl.isTexture(this.texP16)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP16 = t;
+      this._p16TexDirty = true;
+    }
+    if (!this._p16TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p16OverlayValues("health_index"), b2 = this._p16OverlayValues("epidemic_risk"), c = this._p16OverlayValues("care_capacity");
+      const b = (v) => Math.round(clamp(v, 0, 1) * 255);
+      for (let i = 0; i < P; i++) { const o = i * 4; data[o] = b(a[i]); data[o + 1] = b(b2[i]); data[o + 2] = b(c[i]); data[o + 3] = 255; }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP16);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p16TexDirty = false;
+  }
+
+  _p16BindTerrain(pr) {
+    this._p16Upload();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE11);
+    gl.bindTexture(gl.TEXTURE_2D, this.texP16);
+    if (pr.u.uP16) gl.uniform1i(pr.u.uP16, 11);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _p16Init() {
+    this._p16State();
+    const gl = this.gl;
+    if (this.p16Mesh && gl.isVertexArray(this.p16Mesh.vao)) return;
+    this.p16Mesh = this._createInstancedMesh(meshP16Objects());
+  }
+
+  _buildHealthP16() {
+    this._p16Init();
+    const inst = [];
+    const counts = { sites: 0, outbreaks: 0, spires: 0, arcs: 0 };
+    const SK = { clinic: 0, research_hospital: 1, water_sanitation: 2, biotech_lab: 3 };
+    const CK = { vaccination_drive: 0, quarantine_protocol: 1, medical_aid: 2, biotech_grant: 3 };
+    const gy = (x, z) => Math.max(SEA_Y, this.heightAt(x, z)) - 0.05;
+    // Ankerversatz: eigene Richtung (zwischen Phase-13/14/15-Richtungen versetzt), damit bestehende Marker nicht ueberdeckt werden
+    const place = (pid, radius, angOff) => {
+      const an = this._provAnchor(pid);
+      if (!an) return null;
+      const ang = (pid * 2.39996) % (Math.PI * 2) + angOff;
+      let x = an.x + Math.cos(ang) * radius, z = an.z + Math.sin(ang) * radius;
+      if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x + Math.cos(ang) * radius * 0.4; z = an.z + Math.sin(ang) * radius * 0.4; }
+      if (this.heightAt(x, z) < SEA_Y + 0.02) { x = an.x; z = an.z; }
+      return { x, z, ang };
+    };
+    if (this.world) {
+      const perProv = new Map();
+      for (const s of this.healthSites16) {
+        const j = perProv.get(s.provId) ?? 0;
+        perProv.set(s.provId, j + 1);
+        const p = place(s.provId, 7.4 + j * 3.4, Math.PI * 0.72 + j * 0.8);
+        if (!p) continue;
+        const sc = (1.5 + 0.36 * (s.level - 1)) * (s.kind === "research_hospital" ? 1.15 : 1.0);
+        inst.push([p.x, gy(p.x, p.z), p.z, -p.ang, sc, sc, sc, SK[s.kind] ?? 0, s.level / 3, 0, s.provId * 0.53 + j, 0]);
+        counts.sites++;
+      }
+      for (const o of this.outbreaks16) {
+        const an = this._provAnchor(o.provId);
+        if (!an) continue;
+        const sc = 1.15 + 1.25 * o.severity;
+        inst.push([an.x, gy(an.x, an.z) + 0.75, an.z, 0, sc, 1, sc, 10, o.severity, 0, o.provId * 0.41, 0]);
+        counts.outbreaks++;
+      }
+      for (const c of this.campaigns16) {
+        if (this._p16Origin(c) >= 0) continue;
+        const p = place(c.targetProvId, 5.2, Math.PI * 1.32);
+        if (!p) continue;
+        const sc = 1.6 + 0.6 * c.progress;
+        inst.push([p.x, gy(p.x, p.z), p.z, 0, sc, sc, sc, 11, c.progress, CK[c.kind] ?? 0, c.targetProvId * 0.8, c.progress]);
+        counts.spires++;
+      }
+    }
+    this._uploadInstances(this.p16Mesh, new Float32Array(inst.flat()));
+
+    // Versorgungs-/Impf-Boegen
+    const out = [];
+    const tri = (a, b, c) => { out.push(...a, ...b, ...c); };
+    if (this.world) {
+      for (const c of this.campaigns16) {
+        const from = this._p16Origin(c);
+        if (from < 0) continue;
+        const a = this._provAnchor(from), b = this._provAnchor(c.targetProvId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1.0) continue;
+        const n = Math.max(12, Math.min(96, Math.ceil(len / 1.4)));
+        const nx = -dz / len, nz = dx / len;
+        const ay = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 2.4, by = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 2.4;
+        let maxH = Math.max(ay, by);
+        for (let k = 0; k <= n; k++) { const t = k / n; maxH = Math.max(maxH, this.heightAt(a.x + dx * t, a.z + dz * t)); }
+        const apex = Math.max(maxH + 7.0, (ay + by) * 0.5 + 6.0) + Math.min(22, len * 0.22);
+        const cy = 2 * apex - 0.5 * (ay + by);
+        const kind = CK[c.kind] ?? 0;
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n, u = 1 - t;
+          const x = a.x + dx * t, z = a.z + dz * t;
+          let y = u * u * ay + 2 * u * t * cy + t * t * by;
+          y = Math.max(y, Math.max(SEA_Y, this.heightAt(x, z)) + 2.4);
+          rows.push({ x, y, z, t });
+        }
+        const hw = 0.85 + 0.55 * c.progress;
+        const H = (r, side) => [r.x + nx * hw * side, r.y, r.z + nz * hw * side, side, r.t, c.progress, kind];
+        const V = (r, up) => [r.x, r.y + hw * up, r.z, up, r.t, c.progress, kind];
+        for (let k = 0; k < n; k++) {
+          const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+          tri(L0, R0, L1); tri(R0, R1, L1);
+          const U0 = V(rows[k], 1), D0 = V(rows[k], -1), U1 = V(rows[k + 1], 1), D1 = V(rows[k + 1], -1);
+          tri(U0, D0, U1); tri(D0, D1, U1);
+        }
+        counts.arcs++;
+      }
+    }
+    this._p16Counts = counts;
+    const gl = this.gl;
+    const verts = new Float32Array(out);
+    let rb = this.p16Arcs;
+    if (!rb || !gl.isVertexArray(rb.vao)) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+      rb = this.p16Arcs = { vao, buf, count: 0 };
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    }
+    rb.count = verts.length / 7;
+    this._p16Built = this.world;
+  }
+
+  _drawPhase16(L) {
+    this._p16State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this.healthSites16.length > 0 || this.outbreaks16.length > 0 || this.campaigns16.length > 0;
+    if (!this.healthVisible16 || !any || !this.world) return res;
+    if (this._p16Built !== this.world) this._buildHealthP16();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const m = this.p16Mesh;
+    if (m && m.instances > 0) {
+      const cp = this.prog.p16obj;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p16Arcs;
+    if (rb && rb.count > 0) {
+      const sp = this.prog.p16arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase16() {
+    const gl = this.gl;
+    if (!this._p16Ready) return;
+    if (this.p16Mesh && this.p16Mesh.vao) gl.deleteVertexArray(this.p16Mesh.vao);
+    if (this.p16Arcs && this.p16Arcs.vao) gl.deleteVertexArray(this.p16Arcs.vao);
+    if (this.texP16) gl.deleteTexture(this.texP16);
+    this.p16Mesh = null;
+    this.p16Arcs = null;
+    this.texP16 = null;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -7479,6 +7973,7 @@ export class MapEngine {
     this._disposePhase13();
     this._disposePhase14();
     this._disposePhase15();
+    this._disposePhase16();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -8130,5 +8625,67 @@ function meshP15Objects() {
   // ---- 50..51 Medien-Pulse: zwei Ringe
   p15Ring(m, 3.6, 4.6, 0.2, 40, 50);
   p15Ring(m, 5.4, 6.2, 0.2, 44, 51);
+  return m.data();
+}
+
+// ============================ Phase 16: Klinik, Universitaetsspital, Hygienewerk, Biotech-Kuppel, Epidemie-Ringe, Fokus-Spire ============================
+// Facettierte Kuppel (flach schattiert) fuer die Biotech-Kuppel
+function p16FacetDome(m, R, y, h, rings, seg, part) {
+  const P = (t, k) => { const a = k / seg * Math.PI * 2; const rr = Math.cos(t * Math.PI / 2) * R; return [Math.cos(a) * rr, y + Math.sin(t * Math.PI / 2) * h, Math.sin(a) * rr]; };
+  const face = (pts) => {
+    const [a, b, c] = pts;
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const l = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map((x) => x / l);
+    const cx = pts.reduce((s, p) => s + p[0], 0), cz = pts.reduce((s, p) => s + p[2], 0);
+    if (n[0] * cx + n[2] * cz + n[1] * 0.5 < 0) { n = n.map((x) => -x); pts = pts.slice().reverse(); }
+    if (pts.length === 3) m.tri(pts[0], pts[1], pts[2], n, part);
+    else { m.tri(pts[0], pts[1], pts[2], n, part); m.tri(pts[0], pts[2], pts[3], n, part); }
+  };
+  for (let j = 0; j < rings; j++) {
+    const t0 = j / rings, t1 = (j + 1) / rings;
+    for (let k = 0; k < seg; k++) {
+      const kk = k + (j % 2) * 0.5;
+      if (j === rings - 1) face([P(t0, kk), P(t0, kk + 1), [0, y + h, 0]]);
+      else face([P(t0, kk), P(t0, kk + 1), P(t1, kk + 1), P(t1, kk)]);
+    }
+  }
+}
+function meshP16Objects() {
+  const m = new MeshBuilder();
+  // ---- 0..4 clinic: Sockel, weisses Gebaeude, Dach, Mast, rotes Leuchtkreuz
+  m.box(-2.6, 0.0, -2.2, 2.6, 0.4, 2.2, 0);
+  m.box(-2.2, 0.4, -1.8, 2.2, 3.2, 1.8, 1);
+  m.box(-2.5, 3.2, -2.1, 2.5, 3.6, 2.1, 2);
+  m.box(-0.18, 3.6, -0.18, 0.18, 5.2, 0.18, 2);
+  m.box(-0.42, 5.2, -0.16, 0.42, 7.6, 0.16, 3);
+  m.box(-1.25, 6.0, -0.16, 1.25, 6.85, 0.16, 3);
+  m.box(-0.42, 5.2, -0.16, 0.42, 7.6, 0.16, 4);
+  // ---- 10..14 research_hospital: Campus, Turm, Fluegel, Kreuz-Signet, Halo
+  m.box(-4.2, 0.0, -3.2, 4.2, 0.4, 3.2, 10);
+  m.box(-3.9, 0.4, -1.4, -1.3, 3.0, 2.6, 11);
+  m.box(1.3, 0.4, -1.4, 3.9, 3.0, 2.6, 11);
+  m.box(-1.5, 0.4, -2.6, 1.5, 8.2, 1.2, 11);
+  m.box(-1.7, 8.2, -2.8, 1.7, 8.6, 1.4, 12);
+  m.box(-0.38, 5.4, 1.2, 0.38, 7.6, 1.45, 13);
+  m.box(-1.15, 6.1, 1.2, 1.15, 6.9, 1.45, 13);
+  p15Ring(m, 2.6, 3.6, 9.4, 32, 14);
+  // ---- 20..23 water_sanitation: Sockel, zylindrischer Turm, zwei Tanks, Deckel
+  p15Lathe(m, 0, 0, [[3.4, 0.0], [3.2, 0.5]], 16, 20);
+  p15Lathe(m, 0, 0, [[1.25, 0.5], [1.15, 6.2], [1.7, 6.6], [1.7, 7.6], [0.0, 8.4]], 16, 21);
+  p15Lathe(m, -2.3, 1.4, [[1.15, 0.4], [1.15, 2.6], [0.0, 3.1]], 12, 22);
+  p15Lathe(m, 2.3, 1.4, [[1.15, 0.4], [1.15, 2.6], [0.0, 3.1]], 12, 22);
+  p15Ring(m, 1.75, 2.05, 7.0, 20, 23);
+  // ---- 30..32 biotech_lab: Sockelring, facettierte Kuppel, Kern-Bake
+  p15Lathe(m, 0, 0, [[4.2, 0.0], [4.0, 0.7], [3.6, 0.9]], 12, 30);
+  p16FacetDome(m, 3.6, 0.9, 4.2, 4, 10, 31);
+  p15Lathe(m, 0, 0, [[0.45, 5.1], [0.3, 6.0], [0.0, 6.6]], 8, 32);
+  // ---- 40..42 outbreak: Bodenring + zwei sich ausbreitende Ringe
+  p15Ring(m, 4.6, 5.4, 0.05, 48, 40);
+  p15Ring(m, 5.6, 6.6, 0.1, 56, 41);
+  p15Ring(m, 7.0, 7.8, 0.1, 60, 42);
+  // ---- 50..51 Fokus-Spire: Saeule + Ring
+  p15Lathe(m, 0, 0, [[1.0, 0.0], [0.6, 9.0], [0.22, 12.5], [0.0, 13.5]], 12, 50);
+  p15Ring(m, 1.6, 2.5, 0.22, 32, 51);
   return m.data();
 }

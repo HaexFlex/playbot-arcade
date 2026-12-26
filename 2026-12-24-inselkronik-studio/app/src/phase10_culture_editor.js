@@ -272,6 +272,8 @@ export class Phase10CultureEditor {
     const g13 = p13.global || {};
     const p14 = sim?.getPhase14 ? sim.getPhase14() : { has_phase14: false, global: {}, nations: [], provinces: [], hazards: [], relief_ops: [] };
     const p15 = sim?.getPhase15 ? sim.getPhase15() : { has_phase15: false, summary: {}, nations: [], provinces: [], active_ops: [], recent_events: [] };
+    const p16 = sim?.getPhase16 ? sim.getPhase16() : { has_phase16: false, summary: {}, nations: [], provinces: [], active_outbreaks: [], active_campaigns: [], health_events: [] };
+    const s16 = p16.summary || {};
     const s15 = p15.summary || {};
     const f4 = (v) => Number((Number(v) || 0).toFixed(4));
     const p15Nations = (p15.nations || []).map((n) => ({
@@ -286,6 +288,18 @@ export class Phase10CultureEditor {
       active_ops_count: Number(n.active_ops_count) || 0,
       detected_ops_count: Number(n.detected_ops_count) || 0,
       cyber_incidents_count: Number(n.cyber_incidents_count) || 0,
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
+    }));
+    const p16Nations = (p16.nations || []).map((n) => ({
+      nation_id: n.nation_id,
+      name: this._nationName(n.nation_id),
+      avg_health_index: f4(n.avg_health_index),
+      avg_epidemic_risk: f4(n.avg_epidemic_risk),
+      care_coverage: f4(n.care_coverage),
+      vaccination_rate: f4(n.vaccination_rate),
+      health_spending: Number((Number(n.health_spending) || 0).toFixed(2)),
+      biotech_progress: f4(n.biotech_progress),
+      outbreak_count: Number(n.outbreak_count) || 0,
       policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
     }));
     const g14 = p14.global || {};
@@ -362,7 +376,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "15.0",
+      studio_version: "16.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -450,6 +464,24 @@ export class Phase10CultureEditor {
         active_ops: (p15.active_ops || []).slice(0, 24),
         recent_events: (p15.recent_events || []).slice(0, 12),
       },
+      phase16_health: {
+        has_phase16: Boolean(p16.has_phase16 || p16Nations.length > 0),
+        summary: {
+          avg_health_index: f4(s16.avg_health_index),
+          avg_epidemic_risk: f4(s16.avg_epidemic_risk),
+          avg_care_capacity: f4(s16.avg_care_capacity),
+          avg_sanitation: f4(s16.avg_sanitation),
+          avg_life_expectancy: Number((Number(s16.avg_life_expectancy) || 0).toFixed(2)),
+          active_outbreaks_count: Number(s16.active_outbreaks_count) || 0,
+          active_campaigns_count: Number(s16.active_campaigns_count) || 0,
+          total_infra_count: Number(s16.total_infra_count) || 0,
+          global_vaccination_rate: f4(s16.global_vaccination_rate),
+        },
+        nations: p16Nations,
+        active_outbreaks: (p16.active_outbreaks || []).slice(0, 24),
+        active_campaigns: (p16.active_campaigns || []).slice(0, 12),
+        health_events: (p16.health_events || []).slice(0, 16),
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
@@ -464,8 +496,10 @@ export class Phase10CultureEditor {
     const crisisByNation = new Map((crisis.nations || []).map((n) => [n.nation_id, n]));
     const info = rep.phase15_intel || { summary: {}, nations: [], active_ops: [], recent_events: [] };
     const infoByNation = new Map((info.nations || []).map((n) => [n.nation_id, n]));
+    const health = rep.phase16_health || { summary: {}, nations: [], active_outbreaks: [], active_campaigns: [] };
+    const healthByNation = new Map((health.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v15.0.json";
+    let filename = "inselkronik-epoch-report-v16.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
@@ -475,6 +509,7 @@ export class Phase10CultureEditor {
         "energy_supply_mw", "energy_demand_mw", "grid_balance_mw", "clean_share", "emissions_mt", "blackout_risk", "completed_megaprojects", "energy_policies",
         "crisis_active_disasters", "hazard_risk", "disaster_damage", "resilience_index", "relief_fund_spend", "crisis_policies",
         "public_trust", "info_security", "media_reach", "disinfo_pressure", "press_freedom", "intel_budget_spent", "info_policies",
+        "health_index", "epidemic_risk", "care_coverage", "vaccination_rate", "biotech_progress", "health_policies",
       ].join(",");
       const rows = rep.nations.map((n) => {
         const d = demoByNation.get(n.nation_id);
@@ -521,21 +556,28 @@ export class Phase10CultureEditor {
           (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.press_freedom : 0; })(),
           (() => { const i15 = infoByNation.get(n.nation_id); return i15 ? i15.intel_budget_spent : 0; })(),
           '"' + ((infoByNation.get(n.nation_id)?.policies) || [1, 1, 1, 1]).join(";") + '"',
+          (() => { const h16 = healthByNation.get(n.nation_id); return h16 ? h16.avg_health_index : 0; })(),
+          (() => { const h16 = healthByNation.get(n.nation_id); return h16 ? h16.avg_epidemic_risk : 0; })(),
+          (() => { const h16 = healthByNation.get(n.nation_id); return h16 ? h16.care_coverage : 0; })(),
+          (() => { const h16 = healthByNation.get(n.nation_id); return h16 ? h16.vaccination_rate : 0; })(),
+          (() => { const h16 = healthByNation.get(n.nation_id); return h16 ? h16.biotech_progress : 0; })(),
+          '"' + ((healthByNation.get(n.nation_id)?.policies) || [1, 1, 1, 1]).join(";") + '"',
         ].join(",");
       });
       const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v15.0 Epoch Report",
+        "# Inselkronik Studio v16.0 Epoch Report",
         "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
         "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
         "# phase13_energy: total_supply_mw=" + (energy.global?.total_supply_mw ?? 0) + ",total_demand_mw=" + (energy.global?.total_demand_mw ?? 0) + ",clean_share=" + (energy.global?.clean_share ?? 0) + ",total_emissions_mt=" + (energy.global?.total_emissions_mt ?? 0) + ",completed_megaprojects=" + (energy.global?.completed_megaprojects ?? 0),
         "# phase14_crisis: active_disasters=" + (crisis.global?.active_disasters ?? 0) + ",total_disasters_seen=" + (crisis.global?.total_disasters_seen ?? 0) + ",mean_hazard_risk=" + (crisis.global?.mean_hazard_risk ?? 0) + ",mean_damage=" + (crisis.global?.mean_damage ?? 0) + ",mean_resilience=" + (crisis.global?.mean_resilience ?? 0) + ",climate_hazard_multiplier=" + (crisis.global?.climate_hazard_multiplier ?? 1),
         "# phase15_intel: avg_public_trust=" + (info.summary?.avg_public_trust ?? 0) + ",avg_info_security=" + (info.summary?.avg_info_security ?? 0) + ",avg_media_reach=" + (info.summary?.avg_media_reach ?? 0) + ",avg_disinfo=" + (info.summary?.avg_disinfo ?? 0) + ",press_freedom_avg=" + (info.summary?.press_freedom_avg ?? 0) + ",active_ops=" + (info.summary?.active_ops ?? 0) + ",cyber_incidents_total=" + (info.summary?.cyber_incidents_total ?? 0),
+        "# phase16_health: avg_health_index=" + (health.summary?.avg_health_index ?? 0) + ",avg_epidemic_risk=" + (health.summary?.avg_epidemic_risk ?? 0) + ",avg_care_capacity=" + (health.summary?.avg_care_capacity ?? 0) + ",avg_life_expectancy=" + (health.summary?.avg_life_expectancy ?? 0) + ",global_vaccination_rate=" + (health.summary?.global_vaccination_rate ?? 0) + ",active_outbreaks_count=" + (health.summary?.active_outbreaks_count ?? 0) + ",active_campaigns_count=" + (health.summary?.active_campaigns_count ?? 0),
         header,
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v15.0.csv";
+      filename = "inselkronik-epoch-report-v16.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -567,6 +609,9 @@ export class Phase10CultureEditor {
         const balSign = e13.grid_balance_mw > 0 ? "+" : "";
         return "<tr><td>" + esc(e13.name) + "</td><td>" + e13.energy_supply_mw.toFixed(0) + " / " + e13.energy_demand_mw.toFixed(0) + " MW (" + balSign + e13.grid_balance_mw.toFixed(0) + ")</td><td>" + Math.round(e13.clean_share * 100) + "% / " + e13.emissions_mt.toFixed(1) + " Mt / " + Math.round(e13.blackout_risk * 100) + "%</td><td>" + e13.completed_megaprojects + "</td><td>" + esc((e13.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>";
       }).join("");
+      const healthRows = (health.nations || []).map((h16) =>
+        "<tr><td>" + esc(h16.name) + "</td><td>" + Math.round(h16.avg_health_index * 100) + "% / " + Math.round(h16.avg_epidemic_risk * 100) + "%</td><td>" + Math.round(h16.care_coverage * 100) + "% / " + Math.round(h16.vaccination_rate * 100) + "%</td><td>" + Math.round(h16.biotech_progress * 100) + "% (" + h16.outbreak_count + ")</td><td>" + esc((h16.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>"
+      ).join("");
       const infoRows = (info.nations || []).map((i15) =>
         "<tr><td>" + esc(i15.name) + "</td><td>" + Math.round(i15.avg_public_trust * 100) + "% / " + Math.round(i15.avg_info_security * 100) + "% / " + Math.round(i15.avg_media_reach * 100) + "%</td><td>" + Math.round(i15.avg_disinfo * 100) + "% / " + Math.round(i15.press_freedom * 100) + "%</td><td>" + i15.active_ops_count + " / " + i15.detected_ops_count + " / " + i15.cyber_incidents_count + "</td><td>" + esc((i15.policies || [1, 1, 1, 1]).join(" / ")) + "</td></tr>"
       ).join("");
@@ -635,10 +680,20 @@ export class Phase10CultureEditor {
         "</div>",
         "<h3>" + esc(this._t("p10ReportIntelNations")) + "</h3>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColIntelTrust")) + "</th><th>" + esc(this._t("p10ReportColIntelDisinfo")) + "</th><th>" + esc(this._t("p10ReportColIntelOps")) + "</th><th>" + esc(this._t("p10ReportColIntelPol")) + "</th></tr></thead><tbody>" + infoRows + "</tbody></table>",
+        "<h2>" + esc(this._t("p10ReportHealthTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p16KpiHealth")) + "</span><b>" + Math.round((health.summary?.avg_health_index || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p16KpiRisk")) + "</span><b>" + Math.round((health.summary?.avg_epidemic_risk || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p16KpiCare")) + "</span><b>" + Math.round((health.summary?.avg_care_capacity || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p16KpiLifeExp")) + "</span><b>" + (health.summary?.avg_life_expectancy || 0).toFixed(1) + "</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p16KpiVacc")) + "</span><b>" + Math.round((health.summary?.global_vaccination_rate || 0) * 100) + "%</b></div>",
+        "</div>",
+        "<h3>" + esc(this._t("p10ReportHealthNations")) + "</h3>",
+        "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColHealthIdx")) + "</th><th>" + esc(this._t("p10ReportColHealthCare")) + "</th><th>" + esc(this._t("p10ReportColHealthBio")) + "</th><th>" + esc(this._t("p10ReportColHealthPol")) + "</th></tr></thead><tbody>" + healthRows + "</tbody></table>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v15.0.html";
+      filename = "inselkronik-epoch-report-v16.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);

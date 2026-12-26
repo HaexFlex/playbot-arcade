@@ -26,6 +26,13 @@ const OVERLAY_ALIASES_P15 = MapEngineModule.OVERLAY_ALIASES_P15 || {
   mediaReach: "media_reach", media_connectivity: "media_reach",
 };
 export const PHASE15_OVERLAYS = ["public_trust", "info_security", "media_reach"];
+// Chunk 128: Phase-16-Aliase & Overlays 35-37 (health_index, epidemic_risk, care_capacity).
+const OVERLAY_ALIASES_P16 = MapEngineModule.OVERLAY_ALIASES_P16 || {
+  healthIndex: "health_index",
+  epidemicRisk: "epidemic_risk", outbreak_risk: "epidemic_risk",
+  careCapacity: "care_capacity",
+};
+export const PHASE16_OVERLAYS = ["health_index", "epidemic_risk", "care_capacity"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -44,7 +51,7 @@ const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
-export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
+export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE16_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",
@@ -767,7 +774,7 @@ export class ViewportAdapter {
   }
 
   setOverlay(id) {
-    const canon = (OVERLAY_ALIASES_P15 && OVERLAY_ALIASES_P15[id]) || (OVERLAY_ALIASES_P14 && OVERLAY_ALIASES_P14[id]) || (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
+    const canon = (OVERLAY_ALIASES_P16 && OVERLAY_ALIASES_P16[id]) || (OVERLAY_ALIASES_P15 && OVERLAY_ALIASES_P15[id]) || (OVERLAY_ALIASES_P14 && OVERLAY_ALIASES_P14[id]) || (OVERLAY_ALIASES_P13 && OVERLAY_ALIASES_P13[id]) || (OVERLAY_ALIASES_P12 && OVERLAY_ALIASES_P12[id]) || (OVERLAY_ALIASES_P11 && OVERLAY_ALIASES_P11[id]) || (OVERLAY_ALIASES_P10 && OVERLAY_ALIASES_P10[id]) || id;
     if (!ALL_LAYERS.includes(canon)) return;
     this.overlay = canon;
     if (this.engine) {
@@ -3241,6 +3248,7 @@ export class ViewportAdapter {
     const k = String(key || "").toLowerCase();
     if (k === "crisis" || k === "crises" || k === "disaster" || k === "disasters") return this.setCrisisLayerVisible(visible);
     if (k === "intel" || k === "intelligence" || k === "info" || k === "media") return this.setIntelLayerVisible(visible);
+    if (k === "health" || k === "epidemic" || k === "biotech") return this.setHealthLayerVisible(visible);
     if (k === "energy") return this.setEnergyVisible(visible);
     if (this.engine && typeof this.engine.setLayerVisibility === "function") {
       try { this.engine.setLayerVisibility(key, Boolean(visible)); } catch { /* defensiv */ }
@@ -3487,6 +3495,207 @@ export class ViewportAdapter {
 
   playPhase15Sfx(type, intensity) {
     const audio = this._phase15Audio || this.audio || null;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
+    if (typeof play !== "function") return false;
+    try { return play.call(audio, type, intensity); } catch { return false; }
+  }
+
+  // ================================================================
+  // Chunk 128 (Phase 16 — v16.0): Gesundheitswesen, Epidemiologie, Biotech & Overlays 35-37
+  // ================================================================
+
+  hasPhase16Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setHealthState === "function");
+  }
+
+  bindPhase16Sim(sim) {
+    this._phase16Sim = sim || null;
+    if (sim) this.syncPhase16State(sim);
+  }
+
+  /** Phase 16: Gesundheitszustand an die 3D-Engine (Standorte, Ausbrüche, Kampagnen). */
+  setHealthState(healthSites, outbreaks, campaigns) {
+    if (healthSites && !Array.isArray(healthSites) && typeof healthSites === "object") {
+      const o = healthSites;
+      outbreaks = outbreaks ?? o.outbreaks ?? o.epidemics;
+      campaigns = campaigns ?? o.campaigns ?? o.healthCampaigns ?? o.health_campaigns;
+      healthSites = o.healthSites ?? o.health_sites ?? o.sites ?? [];
+    }
+    if (healthSites !== undefined && healthSites !== null) this._phase16Sites = Array.isArray(healthSites) ? healthSites.slice() : [];
+    if (outbreaks !== undefined && outbreaks !== null) this._phase16Outbreaks = Array.isArray(outbreaks) ? outbreaks.slice() : [];
+    if (campaigns !== undefined && campaigns !== null) this._phase16Campaigns = Array.isArray(campaigns) ? campaigns.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setHealthState === "function") {
+      try {
+        e.setHealthState(this._phase16Sites || [], this._phase16Outbreaks || [], this._phase16Campaigns || []);
+      } catch (err) {
+        this._phase16EngineError = String(err && err.message || err);
+      }
+    }
+    return this.getHealthState();
+  }
+
+  getHealthState() {
+    const e = this.engine;
+    if (e && typeof e.getHealthState === "function") {
+      try { return e.getHealthState(); } catch { /* fallback */ }
+    }
+    return {
+      healthSites: (this._phase16Sites || []).map((s) => ({ ...s })),
+      outbreaks: (this._phase16Outbreaks || []).map((o) => ({ ...o })),
+      campaigns: (this._phase16Campaigns || []).map((c) => ({ ...c })),
+      visible: this._phase16HealthVisible !== false,
+    };
+  }
+
+  setHealthOverlayData(data) {
+    if (!data || typeof data !== "object") return this.getPhase16OverlayData();
+    const cur = this._phase16Overlay || { health_index: [], epidemic_risk: [], care_capacity: [] };
+    const hi = data.health_index ?? data.healthIndex;
+    const er = data.epidemic_risk ?? data.epidemicRisk;
+    const cc = data.care_capacity ?? data.careCapacity;
+    if (Array.isArray(hi)) cur.health_index = hi.slice();
+    if (Array.isArray(er)) cur.epidemic_risk = er.slice();
+    if (Array.isArray(cc)) cur.care_capacity = cc.slice();
+    this._phase16Overlay = cur;
+    const e = this.engine;
+    if (e && typeof e.setHealthOverlayData === "function") {
+      try {
+        e.setHealthOverlayData({ health_index: cur.health_index, epidemic_risk: cur.epidemic_risk, care_capacity: cur.care_capacity });
+      } catch (err) {
+        this._phase16EngineError = String(err && err.message || err);
+      }
+    } else if (e && typeof e.setProvinceOverlayValues === "function") {
+      try {
+        e.setProvinceOverlayValues("health_index", cur.health_index);
+        e.setProvinceOverlayValues("epidemic_risk", cur.epidemic_risk);
+        e.setProvinceOverlayValues("care_capacity", cur.care_capacity);
+      } catch (err) {
+        this._phase16EngineError = String(err && err.message || err);
+      }
+    }
+    return this.getPhase16OverlayData();
+  }
+
+  syncPhase16State(phase16OrSim) {
+    let p16 = null;
+    if (phase16OrSim && typeof phase16OrSim.getPhase16 === "function") {
+      this._phase16Sim = phase16OrSim;
+      p16 = phase16OrSim.getPhase16();
+    } else if (phase16OrSim && typeof phase16OrSim === "object" && (Array.isArray(phase16OrSim.provinces) || Array.isArray(phase16OrSim.active_outbreaks))) {
+      p16 = phase16OrSim;
+    } else if (this._phase16Sim && typeof this._phase16Sim.getPhase16 === "function") {
+      p16 = this._phase16Sim.getPhase16();
+    }
+    if (!p16) return this.getPhase16Stats();
+    const snap = this._phase16Sim?.snapshot || this.snapshot;
+    const provCount = Math.max(snap?.provinces?.length || 0, p16.provinces?.length || 0);
+    const INFRA_KINDS = ["clinic", "research_hospital", "water_sanitation", "biotech_lab"];
+    const healthSites = [];
+    for (const p of (p16.provinces || [])) {
+      const pid = Number(p.prov_id ?? p.id);
+      const mask = Math.round(Number(p.infra_mask) || 0);
+      for (let k = 0; k < 4; k++) {
+        if ((mask & (1 << k)) !== 0) {
+          healthSites.push({ provId: pid, kind: INFRA_KINDS[k], level: 1, nationId: Number(p.nation_id) });
+        }
+      }
+    }
+    const outbreaks = (p16.active_outbreaks || []).map((o) => ({
+      provId: Number(o.prov_id),
+      severity: clamp(Number(o.severity) || 0, 0, 1),
+      kind: o.kind || "respiratory",
+    })).filter((o) => o.provId >= 0);
+    const campaigns = (p16.active_campaigns || []).map((c) => {
+      const tpid = Number(c.target_prov_id);
+      const resolvedTarget = tpid >= 0 ? tpid : this._phase15HomeProv(c.nation_id, p16.provinces);
+      return {
+        nationId: Number(c.nation_id),
+        targetProvId: resolvedTarget,
+        kind: c.kind || "vaccination_drive",
+        progress: clamp(Number(c.progress) || 0, 0, 1),
+      };
+    }).filter((c) => c.targetProvId >= 0);
+    this.setHealthState(healthSites, outbreaks, campaigns);
+
+    const ovHealth = new Array(provCount).fill(0);
+    const ovRisk = new Array(provCount).fill(0);
+    const ovCare = new Array(provCount).fill(0);
+    for (const p of (p16.provinces || [])) {
+      const pid = Math.trunc(Number(p.prov_id ?? p.id));
+      if (pid < 0 || pid >= provCount) continue;
+      ovHealth[pid] = clamp(Number(p.health_index) || 0, 0, 1);
+      ovRisk[pid] = clamp(Number(p.epidemic_risk) || 0, 0, 1);
+      ovCare[pid] = clamp(Number(p.care_capacity) || 0, 0, 1);
+    }
+    this.setHealthOverlayData({ health_index: ovHealth, epidemic_risk: ovRisk, care_capacity: ovCare });
+    const e = this.engine;
+    if (e && typeof e.setLayerVisibility === "function") {
+      try { e.setLayerVisibility("health", this._phase16HealthVisible !== false); } catch { /* defensiv */ }
+    }
+    this._phase16SyncCount = (this._phase16SyncCount || 0) + 1;
+    return this.getPhase16Stats();
+  }
+
+  setHealthLayerVisible(visible) {
+    this._phase16HealthVisible = Boolean(visible);
+    if (this.engine && typeof this.engine.setLayerVisibility === "function") {
+      try { this.engine.setLayerVisibility("health", this._phase16HealthVisible); } catch { /* defensiv */ }
+    }
+    return this._phase16HealthVisible;
+  }
+
+  isHealthLayerVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase16Graphics()) {
+      try {
+        const lv = this.engine.getLayerVisibility();
+        if (lv && typeof lv.health === "boolean") return lv.health;
+      } catch { /* defensiv */ }
+    }
+    return this._phase16HealthVisible !== false;
+  }
+
+  getPhase16OverlayData() {
+    const o = this._phase16Overlay || { health_index: [], epidemic_risk: [], care_capacity: [] };
+    return {
+      health_index: o.health_index.slice(),
+      epidemic_risk: o.epidemic_risk.slice(),
+      care_capacity: o.care_capacity.slice(),
+    };
+  }
+
+  getPhase16Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase16Stats === "function") {
+      try { return { ...e.getPhase16Stats(), syncCount: this._phase16SyncCount || 0, engineSupported: true }; } catch { /* fallback */ }
+    }
+    return {
+      healthSiteCount: (this._phase16Sites || []).length,
+      outbreakCount: (this._phase16Outbreaks || []).length,
+      campaignCount: (this._phase16Campaigns || []).length,
+      healthVisible: this._phase16HealthVisible !== false,
+      syncCount: this._phase16SyncCount || 0,
+      engineSupported: this.hasPhase16Graphics(),
+    };
+  }
+
+  /** Klangwerk Phase 16: Gesundheits-Klangschicht (Audio-Instanz wird von main.js/studio_ui gebunden). */
+  bindPhase16Audio(audio) {
+    this._phase16Audio = audio || null;
+  }
+
+  setHealthMood(mood) {
+    const audio = this._phase16Audio || this.audio || null;
+    if (audio && typeof audio.setHealthMood === "function") {
+      try { return audio.setHealthMood(mood || {}); } catch { /* defensiv */ }
+    }
+    return null;
+  }
+
+  playPhase16Sfx(type, intensity) {
+    const audio = this._phase16Audio || this.audio || null;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;

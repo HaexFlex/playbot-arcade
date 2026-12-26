@@ -112,6 +112,7 @@ uniform sampler2D uP12;             // Phase 12: 512x1 RGBA8: Urbanisierung, Soz
 uniform sampler2D uP13;             // Phase 13: 512x1 RGBA8: Energiebilanz, Emissionen, Netzstress, Reserve
 uniform sampler2D uP14;             // Phase 14: 512x1 RGBA8: Gefahrenrisiko, Katastrophenschaden, Resilienzindex, Reserve
 uniform sampler2D uP15;             // Phase 15: 512x1 RGBA8: Institutionenvertrauen, Informationssicherheit, Medienreichweite, Reserve
+uniform sampler2D uP16;             // Phase 16: 512x1 RGBA8: Gesundheitsindex, Epidemierisiko, Versorgungskapazitaet, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -581,7 +582,7 @@ void main() {
       // 32: Phase 15 Institutionenvertrauen (Schiefer/Rot bei Vertrauenskrise -> warmes Smaragd/Gold bei hohem Vertrauen)
       vec4 d15 = texelFetch(uP15, ivec2(int(min(pid, 511u)), 0), 0);
       float tv = clamp(d15.x, 0.0, 1.0);
-      vec3 heat = ramp3(vec3(0.50, 0.04, 0.10), vec3(0.40, 0.44, 0.54), vec3(0.06, 0.92, 0.48), tv);
+      vec3 heat = ramp3(vec3(0.42, 0.02, 0.08), vec3(0.30, 0.34, 0.44), vec3(0.04, 0.98, 0.50), tv);
       if (tv > 0.75) heat = mix(heat, vec3(1.0, 0.88, 0.22), 0.7 * (tv - 0.75) / 0.25);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
     } else if (uOverlay == 33) {
@@ -597,6 +598,27 @@ void main() {
       float mv = clamp(d15.z, 0.0, 1.0);
       vec3 heat = ramp3(vec3(0.07, 0.07, 0.09), vec3(0.40, 0.26, 0.76), vec3(0.78, 0.56, 1.0), mv);
       if (mv > 0.7) heat = mix(heat, vec3(0.50, 0.86, 1.0), 0.7 * (mv - 0.7) / 0.3);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay == 35) {
+      // 35: Phase 16 Gesundheitsindex (Tiefrot/Bernstein bei schlechter Versorgung -> Smaragd/Mint bei hoher Lebensqualitaet)
+      vec4 d16 = texelFetch(uP16, ivec2(int(min(pid, 511u)), 0), 0);
+      float gv = clamp(d16.x, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.52, 0.03, 0.06), vec3(0.96, 0.62, 0.16), vec3(0.06, 0.78, 0.46), gv);
+      if (gv > 0.75) heat = mix(heat, vec3(0.55, 1.0, 0.80), 0.7 * (gv - 0.75) / 0.25);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay == 36) {
+      // 36: Phase 16 Epidemie- und Ausbruchsrisiko (ruhiges Schieferblau -> Warn-Orange -> Magenta-Rot)
+      vec4 d16 = texelFetch(uP16, ivec2(int(min(pid, 511u)), 0), 0);
+      float ev = clamp(d16.y, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.26, 0.36, 0.52), vec3(0.98, 0.56, 0.12), vec3(0.86, 0.08, 0.40), ev);
+      if (ev > 0.8) heat = mix(heat, vec3(1.0, 0.10, 0.30), 0.5 * (ev - 0.8) / 0.2);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay == 37) {
+      // 37: Phase 16 Versorgungskapazitaet und Hygiene (Dunkelviolett/Grau -> Klinik-Tuerkis -> helles Weiss)
+      vec4 d16 = texelFetch(uP16, ivec2(int(min(pid, 511u)), 0), 0);
+      float cv = clamp(d16.z, 0.0, 1.0);
+      vec3 heat = ramp3(vec3(0.17, 0.13, 0.26), vec3(0.36, 0.40, 0.48), vec3(0.20, 0.84, 0.84), cv);
+      if (cv > 0.7) heat = mix(heat, vec3(0.94, 0.99, 1.0), 0.75 * (cv - 0.7) / 0.3);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
     }
 
@@ -2341,5 +2363,213 @@ void main() {
     alpha = min(0.98, alpha + 0.1 * edge);
   }
   fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 16: Kliniken, Spitaeler, Hygienewerke, Biotech-Kuppeln, Epidemie-Ringe, Fokus-Spires
+export const P16_OBJ_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;   // x, y, z, Rotation
+layout(location=4) in vec4 aInst1;   // sx, sy, sz, Code
+layout(location=5) in vec4 aInst2;   // Stufe/Schwere, Art, Phase, Zusatz
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out float vPart;
+out vec4 vInst1;
+out vec4 vData;
+void main() {
+  int part = int(aPart + 0.5);
+  int code = int(aInst1.w + 0.5);
+  bool keep = false;
+  if (code >= 0 && code <= 3) keep = part / 10 == code;
+  else if (code == 10) keep = part / 10 == 4;
+  else if (code == 11) keep = part / 10 == 5;
+  vInst1 = aInst1; vData = aInst2; vPart = aPart;
+  if (!keep) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = aInst0.xyz; vNormal = vec3(0.0, 1.0, 0.0); vLocal = aPos; return; }
+  vec3 lp = aPos;
+  vec3 ln = aNormal;
+  if (part == 14) {
+    // Bake-Halo des Universitaetsspitals pulsiert
+    float s = 1.0 + 0.12 * sin(uTime * 2.2 + aInst2.z);
+    lp.xz *= s;
+  }
+  if (part == 41 || part == 42) {
+    // Epidemie-Ringe breiten sich aus; Tempo steigt mit der Schwere
+    float sev = clamp(aInst2.x, 0.0, 1.0);
+    float ph = fract(uTime * (0.28 + 0.55 * sev) + aInst2.z * 0.29 + (part == 42 ? 0.5 : 0.0));
+    lp.xz *= 0.55 + ph * 0.75;
+  }
+  if (part == 51) {
+    float ph = fract(uTime * 0.5 + aInst2.z * 0.27);
+    lp.xz *= 0.6 + ph * 1.2;
+  }
+  vLocal = lp;
+  lp *= aInst1.xyz;
+  float rot = aInst0.w;
+  float c = cos(rot), s = sin(rot);
+  vec3 rp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z);
+  vec3 rn = normalize(vec3(c * ln.x + s * ln.z, ln.y, -s * ln.x + c * ln.z));
+  vec3 wp = rp + aInst0.xyz;
+  vWorld = wp; vNormal = rn;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P16_OBJ_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in float vPart;
+in vec4 vInst1;
+in vec4 vData;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlow;
+vec3 campColor(int kind) {
+  if (kind == 1) return vec3(1.0, 0.62, 0.16);   // quarantine_protocol: Bernstein
+  if (kind == 2) return vec3(1.0, 0.36, 0.40);   // medical_aid: Korallrot
+  if (kind == 3) return vec3(0.20, 0.92, 0.78);   // biotech_grant: Tuerkis
+  return vec3(0.55, 1.0, 0.72);                  // vaccination_drive: Mint
+}
+void main() {
+  int part = int(vPart + 0.5);
+  float lvl = clamp(vData.x, 0.0, 1.0);
+  float ph = vData.z;
+  float r = length(vLocal.xz);
+  vec3 n = normalize(vNormal);
+  vec3 emis = vec3(0.0);
+  vec3 base = vec3(0.8);
+  float alpha = 1.0;
+  bool flatFx = false;
+  if (part <= 4) {
+    // Regionalklinik: weiss, rotes Leuchtkreuz
+    float bl = 0.5 + 0.5 * sin(uTime * 2.6 + ph);
+    if (part == 0) base = vec3(0.78, 0.80, 0.82);
+    else if (part == 1) base = vec3(0.96, 0.97, 0.98);
+    else if (part == 2) base = vec3(0.62, 0.70, 0.76);
+    else { base = vec3(1.0, 0.16, 0.14); emis = vec3(1.0, 0.22, 0.18) * (0.9 + 0.7 * bl) + vec3(0.35); }
+  } else if (part >= 10 && part <= 14) {
+    // Universitaetsspital: Turm/Campus, Kreuz-Signet, Bake-Halo
+    float bl = 0.5 + 0.5 * sin(uTime * 2.2 + ph);
+    if (part == 10) base = vec3(0.80, 0.82, 0.84);
+    else if (part == 11) { base = vec3(0.93, 0.95, 0.97); emis = vec3(0.10, 0.55, 0.40) * 0.12; }
+    else if (part == 12) base = vec3(0.55, 0.72, 0.80);
+    else if (part == 13) { base = vec3(0.10, 0.92, 0.55); emis = vec3(0.15, 1.0, 0.62) * (0.9 + 0.6 * bl) + vec3(0.3); }
+    else { flatFx = true; base = vec3(0.45, 1.0, 0.78); emis = base * (0.7 + 0.4 * bl); alpha = 0.8 * (1.0 - smoothstep(2.2, 4.6, r)); }
+  } else if (part >= 20 && part <= 23) {
+    // Wasser-/Hygienewerk: Cyan/Blau
+    float sh = 0.5 + 0.5 * sin(uTime * 1.6 + vLocal.y * 0.8 + ph);
+    if (part == 20) base = vec3(0.62, 0.70, 0.76);
+    else if (part == 21) { base = mix(vec3(0.10, 0.62, 0.95), vec3(0.25, 0.88, 1.0), sh); emis = base * 0.35; }
+    else if (part == 22) { base = vec3(0.18, 0.78, 1.0); emis = base * (0.45 + 0.3 * sh); }
+    else { base = vec3(0.55, 0.92, 1.0); emis = base * 0.4; }
+  } else if (part >= 30 && part <= 32) {
+    // Biotech-Kuppel: Smaragd/Tuerkis, schimmernd, dezenter Puls
+    float shim = 0.5 + 0.5 * sin(uTime * 2.0 + vLocal.y * 1.4 + atan(vLocal.z, vLocal.x) * 4.0 + ph);
+    float pulse = 0.5 + 0.5 * sin(uTime * 1.3 + ph);
+    if (part == 31) {
+      base = mix(vec3(0.06, 0.72, 0.52), vec3(0.16, 0.86, 0.84), shim);
+      float facet = 0.85 + 0.15 * shim;
+      base *= facet;
+      emis = base * (0.35 + 0.3 * pulse + 0.2 * shim);
+      float grid = step(0.9, fract(atan(vLocal.z, vLocal.x) * 8.0 / 6.2831)) + step(0.92, fract(vLocal.y * 0.8));
+      emis += vec3(0.6, 1.0, 0.9) * clamp(grid, 0.0, 1.0) * 0.3;
+      alpha = 0.86;
+    } else if (part == 32) { base = vec3(0.55, 1.0, 0.85); emis = base * (0.6 + 0.5 * pulse); }
+    else { base = vec3(0.70, 0.76, 0.78); }
+  } else if (part >= 40 && part <= 42) {
+    // Epidemie-/Quarantaene-Ringe: Warn-Orange -> Magenta-Rot nach Schwere
+    flatFx = true;
+    float sev = clamp(vData.x, 0.0, 1.0);
+    vec3 kc = mix(vec3(1.0, 0.58, 0.12), vec3(0.95, 0.10, 0.42), sev);
+    float pulse = 0.5 + 0.5 * sin(uTime * (2.0 + 4.0 * sev) + ph);
+    if (part == 40) {
+      base = kc; emis = kc * (0.35 + 0.25 * pulse);
+      alpha = 0.55 + 0.25 * sev;
+    } else {
+      base = kc; emis = kc * (0.6 + 0.5 * pulse + 0.3 * sev);
+      alpha = (0.5 + 0.4 * sev) * (1.0 - smoothstep(0.6, 1.0, fract(uTime * (0.28 + 0.55 * sev) + ph * 0.29 + (part == 42 ? 0.5 : 0.0))));
+    }
+  } else {
+    // Fokus-Spire (keine eigene Ursprungsprovinz): Saeule + Ring in Kampagnenfarbe
+    int kind = int(vData.y + 0.5);
+    vec3 kc = campColor(kind);
+    float prog = clamp(vData.w, 0.0, 1.0);
+    if (part == 50) {
+      float up = fract(vLocal.y * 0.22 - uTime * (0.5 + 0.8 * prog) + ph);
+      base = kc; emis = kc * (0.55 + 0.5 * prog + 0.5 * smoothstep(0.7, 1.0, up));
+      alpha = 0.9;
+    } else {
+      flatFx = true;
+      base = kc; emis = kc * 0.9;
+      alpha = 0.85 * (1.0 - smoothstep(2.0, 6.0, r));
+    }
+  }
+  vec3 col;
+  if (flatFx) {
+    col = base * 0.85 + emis;
+  } else {
+    float ndl = dot(n, uSunDir);
+    float diff = max(ndl, 0.0);
+    float wrap = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+    vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+    col = base * (hemi * 0.6 + uSunColor * mix(diff, wrap, 0.35) + 0.10) + emis;
+    col += base * uGlow * 0.12;
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.7);
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 16: Versorgungs-/Impf-Boegen
+export const P16_ARC_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;    // x = seitlich -1..1, y = laengs 0..1, z = Fortschritt, w = Kampagnenart
+uniform mat4 uViewProj;
+out vec4 vUV;
+out vec3 vWorld;
+void main() {
+  vUV = aUV; vWorld = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P16_ARC_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+in vec3 vWorld;
+out vec4 fragColor;
+uniform float uTime;
+void main() {
+  float s = abs(vUV.x);
+  float t = vUV.y;
+  float prog = clamp(vUV.z, 0.0, 1.0);
+  int kind = int(mod(vUV.w, 4.0) + 0.5);
+  vec3 kc = kind == 1 ? vec3(1.0, 0.62, 0.16) : (kind == 2 ? vec3(1.0, 0.38, 0.42) : (kind == 3 ? vec3(0.20, 0.92, 0.78) : vec3(0.50, 1.0, 0.70)));
+  float core = 1.0 - smoothstep(0.15, 0.95, s);
+  // wandernde Versorgungspulse; Anzahl und Tempo steigen mit dem Fortschritt
+  float ph = fract(t * (3.0 + 5.0 * prog) - uTime * (0.35 + 0.75 * prog));
+  float pulse = smoothstep(0.66, 0.9, ph) * (1.0 - smoothstep(0.9, 1.0, ph));
+  // Fortschrittsfront: bis t = Fortschritt kraeftiger
+  float done = 1.0 - smoothstep(prog - 0.03, prog + 0.03, t);
+  vec3 col = kc * (0.5 + 0.35 * core) * (0.55 + 0.45 * done) + vec3(1.0) * pulse * (0.55 + 0.45 * prog) * (0.7 + 0.3 * core);
+  float alpha = (0.42 + 0.22 * core + 0.18 * done) * (1.0 - smoothstep(0.75, 1.0, s)) + pulse * 0.12;
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.95));
 }
 `;

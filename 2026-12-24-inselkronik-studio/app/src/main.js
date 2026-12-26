@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v15.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v16.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -87,6 +87,9 @@ async function boot() {
   // Chunk 125: Kartenwerk Phase 15 — 3D-Relais, Cyber-Schilde, Signalbögen & Overlays 32-34
   if (typeof viewport.bindPhase15Sim === "function") viewport.bindPhase15Sim(sim);
   if (typeof viewport.bindPhase15Audio === "function") viewport.bindPhase15Audio(audio);
+  // Chunk 128: Kartenwerk Phase 16 — Gesundheitswesen, Ausbrüche, Kampagnen & Overlays 35-37
+  if (typeof viewport.bindPhase16Sim === "function") viewport.bindPhase16Sim(sim);
+  if (typeof viewport.bindPhase16Audio === "function") viewport.bindPhase16Audio(audio);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -337,6 +340,29 @@ async function boot() {
       getEvents: () => [...(ui.phase15AudioEvents || [])],
       detectEvents: () => sim.detectPhase15Events(),
       openPanel: () => { ui.selectInspectorTab("intel"); ui.renderIntelTab(); return Boolean(document.getElementById("pane-intel")); },
+    },
+    // Chunk 128: Phase-16-Testhooks (Gesundheitswesen, Epidemiologie, Biotech, 4x4 Gesundheitspolitik, Overlays 35-37, Layer health, Audio)
+    phase16: {
+      hasPhase16: () => sim.hasPhase16(),
+      getPhase16: () => sim.getPhase16(),
+      getNationHealth: (nid) => sim.getNationHealth(nid),
+      buildHealthInfra: (pid, kind) => ui.phase16Health.buildHealthInfra(pid, kind),
+      launchHealthCampaign: (nid, kind, tpid = -1) => { ui.phase16Health.nationId = Number(nid) || 0; return ui.phase16Health.launchHealthCampaign(kind, tpid); },
+      setHealthPolicy: (nid, slot, mode) => { ui.phase16Health.nationId = Number(nid) || 0; return ui.phase16Health.applyHealthPolicy(slot, mode); },
+      selectProvince: (pid) => { ui.phase16Health.selectProvince(pid, true); return ui.phase16Health.selectedProv; },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setHealthState: (s, o, c) => viewport.setHealthState(s, o, c),
+      getHealthState: () => viewport.getHealthState(),
+      setHealthLayerVisible: (v) => viewport.setHealthLayerVisible(v),
+      setLayerVisible: (k, v) => viewport.setLayerVisible(k, v),
+      isHealthLayerVisible: () => viewport.isHealthLayerVisible(),
+      getOverlayData: () => viewport.getPhase16OverlayData(),
+      getStats: () => viewport.getPhase16Stats(),
+      hasGraphics: () => viewport.hasPhase16Graphics(),
+      getAudioMood: () => (typeof audio.getHealthMood === "function" ? audio.getHealthMood() : null),
+      getEvents: () => [...(ui.phase16AudioEvents || [])],
+      detectEvents: () => sim.detectPhase16Events(),
+      openPanel: () => { ui.selectInspectorTab("health"); ui.renderHealthTab(); return Boolean(document.getElementById("pane-health")); },
     },
   };
 }

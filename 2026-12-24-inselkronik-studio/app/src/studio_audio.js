@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 15 (v15.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 16 (v16.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -40,6 +40,12 @@
 // (intel_op_launched, cyber_alert, trust_milestone). playEvent/playEventSfx/playSfx nehmen neben einer
 // numerischen Intensitaet auch ein Options-Objekt { intensity } an. Ohne Phase-15-Aufrufe ist der
 // Phase-15-Summenknoten vom Ambienz-Bus getrennt, das Modul klingt wie Phase 14.
+// Phase 16 ergaenzt die Gesundheitswesen-, Vitalitaets- und Epidemie-Klangschicht (setHealthMood:
+// vitality = warmer, atmender, organischer Oberton-Teppich mit ruhigem Puls, outbreakTension = dezente,
+// gespannte Tiefen-Pulsation mit gedaempfter Alarm-Resonanz, nie schrill, careResilience = stabilisierende,
+// klare harmonische Stuetze) und 3 Ereignis-Signale (outbreak_alert, vaccine_breakthrough,
+// health_milestone). Ohne Phase-16-Aufrufe ist der Phase-16-Summenknoten vom Ambienz-Bus getrennt, das
+// Modul klingt wie Phase 15.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -54,11 +60,13 @@ const SFX_TYPES_P12 = ["metropolis_born", "labor_strike", "migration_wave"];
 const SFX_TYPES_P13 = ["megaproject_complete", "grid_blackout", "clean_transition"];
 const SFX_TYPES_P14 = ["disaster_strike", "emergency_mobilized", "reconstruction_complete"];
 const SFX_TYPES_P15 = ["intel_op_launched", "cyber_alert", "trust_milestone"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15);
+const SFX_TYPES_P16 = ["outbreak_alert", "vaccine_breakthrough", "health_milestone"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16);
 const ENERGY_KEYS = ["gridLoad", "cleanShare", "blackoutRisk"];
 const BLACKOUT_THRESHOLD = 0.35;
 const CRISIS_KEYS = ["stormIntensity", "hazardAlert", "recoveryMomentum"];
 const INFO_KEYS = ["signalDensity", "cyberTension", "civicHarmony"];
+const HEALTH_KEYS = ["vitality", "outbreakTension", "careResilience"];
 const STORM_THRESHOLD = 0.10;
 const HAZARD_THRESHOLD = 0.35;
 const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
@@ -175,7 +183,33 @@ export class StudioAudio {
     this._info = { signalDensity: 0, cyberTension: 0, civicHarmony: 0 };
     this._infoEngaged = false; // false = nie gesetzt -> Phase-15-Summenknoten getrennt (Phase-14-Klang)
     this._infoLinked = false; // true = infoBus haengt am Ambienz-Bus
+    // Phase 16
+    this._health = { vitality: 0, outbreakTension: 0, careResilience: 0 };
+    this._healthEngaged = false; // false = nie gesetzt -> Phase-16-Summenknoten getrennt (Phase-15-Klang)
+    this._healthLinked = false; // true = healthBus haengt am Ambienz-Bus
   }
+
+  // ---------- Phase 16: Gesundheitswesen-, Vitalitaets- und Epidemie-Klangschicht ----------
+  // setHealthMood({ vitality, outbreakTension, careResilience }): alle optional, 0..1 geklemmt;
+  // fehlend, null, NaN oder falscher Typ = bisheriger Wert (Teil-Update). Gibt den aktuellen Stand zurueck.
+  setHealthMood(metrics) {
+    if (!this._disposed && metrics && typeof metrics === "object") {
+      const next = { ...this._health };
+      let any = false;
+      for (const k of HEALTH_KEYS) {
+        const v = metrics[k];
+        if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) {
+        this._health = next;
+        this._healthEngaged = true;
+        this._applySoon();
+      }
+    }
+    return this.getHealthMood();
+  }
+
+  getHealthMood() { return { ...this._health, engaged: this._healthEngaged }; }
 
   // ---------- Phase 15: Informations-, Signal- und Cybersicherheits-Klangschicht ----------
   // setInfoMood({ signalDensity, cyberTension, civicHarmony }): alle optional, 0..1 geklemmt;
@@ -441,6 +475,7 @@ export class StudioAudio {
       energyMood: this.getEnergyMood(),
       crisisMood: this.getCrisisMood(),
       infoMood: this.getInfoMood(),
+      healthMood: this.getHealthMood(),
     };
   }
 
@@ -1277,6 +1312,76 @@ export class StudioAudio {
     civBreath.connect(civBreathG); civBreathG.connect(civG.gain);
     try { civBreath.start(0); } catch (e) {} sources.push(civBreath);
 
+    // ---- Phase 16 ----
+    // Alle Phase-16-Zweige starten mit Gain 0 und bleiben 0, solange setHealthMood nie aufgerufen wurde.
+    // Der Phase-16-Summenknoten haengt erst am Ambienz-Bus, wenn Phase 16 aktiviert wurde (engaged);
+    // vorher ist er getrennt, damit das Rendering exakt v15.0 entspricht.
+    const healthBus = mk(ctx.createGain()); healthBus.gain.value = 1;
+    this._healthLinked = false;
+    const heBranch = () => { const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(healthBus); return g; };
+    // Vitalitaet (vitality): warmer, atmender, organischer Oberton-Teppich. Weiche Dreieck-/Sinus-Toene
+    // G3/D4/G4/B4/D5 (G-Dur, offen), warm tiefpassgefiltert (1,8 kHz), mit ruhigem, herzschlag-aehnlichem
+    // Puls (~1,05 Hz, sanft) und langsamem Atmen (~0,06 Hz)
+    const vitG = heBranch();
+    const vitF = mk(ctx.createBiquadFilter()); vitF.type = "lowpass"; vitF.frequency.value = 1800; vitF.Q.value = 0.6;
+    vitF.connect(vitG);
+    nOsc(vitF, 196.0, "triangle", 0.34, -3);
+    nOsc(vitF, 293.66, "sine", 0.30, 3);
+    nOsc(vitF, 392.0, "triangle", 0.22, 0);
+    nOsc(vitF, 493.88, "sine", 0.14, -2);
+    nOsc(vitF, 587.33, "sine", 0.08, 2);
+    const vitPulse = ctx.createOscillator(); vitPulse.type = "sine"; vitPulse.frequency.value = 1.05;
+    const vitPulseG = mk(ctx.createGain()); vitPulseG.gain.value = 0;
+    vitPulse.connect(vitPulseG); vitPulseG.connect(vitG.gain);
+    try { vitPulse.start(0); } catch (e) {} sources.push(vitPulse);
+    const vitBreath = ctx.createOscillator(); vitBreath.type = "sine"; vitBreath.frequency.value = 0.06;
+    const vitBreathG = mk(ctx.createGain()); vitBreathG.gain.value = 0;
+    vitBreath.connect(vitBreathG); vitBreathG.connect(vitG.gain);
+    try { vitBreath.start(0); } catch (e) {} sources.push(vitBreath);
+    // Ausbruchsspannung (outbreakTension): dezente, gespannte Tiefen-Pulsation (E2/B2 plus leiser Tritonus
+    // Bb2, dunkel tiefpassgefiltert bei 300 Hz, Puls ~0,62 Hz) und gedaempfte Alarm-Resonanz (zwei weiche
+    // Sinustoene D4/Eb4 als enge Sekunde, Bandpass 330 Hz, langsam pulsierend ~0,28 Hz), nie schrill
+    const outG = heBranch();
+    const outF = mk(ctx.createBiquadFilter()); outF.type = "lowpass"; outF.frequency.value = 300; outF.Q.value = 0.8;
+    outF.connect(outG);
+    nOsc(outF, 82.41, "triangle", 0.40, -3);
+    nOsc(outF, 82.41, "sine", 0.40, 3);
+    nOsc(outF, 123.47, "sine", 0.24, 0);
+    nOsc(outF, 116.54, "sine", 0.10, 2);
+    const outPulse = ctx.createOscillator(); outPulse.type = "sine"; outPulse.frequency.value = 0.62;
+    const outPulseG = mk(ctx.createGain()); outPulseG.gain.value = 0;
+    outPulse.connect(outPulseG); outPulseG.connect(outG.gain);
+    try { outPulse.start(0); } catch (e) {} sources.push(outPulse);
+    const almG = heBranch();
+    const almF = mk(ctx.createBiquadFilter()); almF.type = "bandpass"; almF.frequency.value = 330; almF.Q.value = 1.4;
+    almF.connect(almG);
+    nOsc(almF, 293.66, "sine", 0.5, 0);
+    nOsc(almF, 311.13, "sine", 0.4, 0);
+    const almPulse = ctx.createOscillator(); almPulse.type = "sine"; almPulse.frequency.value = 0.28;
+    const almPulseG = mk(ctx.createGain()); almPulseG.gain.value = 0;
+    almPulse.connect(almPulseG); almPulseG.connect(almG.gain);
+    try { almPulse.start(0); } catch (e) {} sources.push(almPulse);
+    // Versorgungs-Resilienz (careResilience): stabilisierende, klare harmonische Stuetze (C-Dur:
+    // C3/G3/C4/E4/G4, Sinus/Dreieck, klarer Tiefpass 3,2 kHz) mit sehr ruhigem Atmen (~0,04 Hz) und
+    // leisem, klarem Schimmer der oberen Toene (~0,1 Hz)
+    const carG = heBranch();
+    const carF = mk(ctx.createBiquadFilter()); carF.type = "lowpass"; carF.frequency.value = 3200; carF.Q.value = 0.5;
+    carF.connect(carG);
+    nOsc(carF, 130.81, "sine", 0.36, 0);
+    nOsc(carF, 196.0, "triangle", 0.24, 2);
+    nOsc(carF, 261.63, "sine", 0.28, -2);
+    const carHi = mk(ctx.createGain()); carHi.gain.value = 1; carHi.connect(carF);
+    nOsc(carHi, 329.63, "sine", 0.16, 3);
+    nOsc(carHi, 392.0, "sine", 0.10, -3);
+    const carShim = ctx.createOscillator(); carShim.type = "sine"; carShim.frequency.value = 0.1;
+    const carShimG = mk(ctx.createGain()); carShimG.gain.value = 0;
+    carShim.connect(carShimG); carShimG.connect(carHi.gain);
+    try { carShim.start(0); } catch (e) {} sources.push(carShim);
+    const carBreath = ctx.createOscillator(); carBreath.type = "sine"; carBreath.frequency.value = 0.04;
+    const carBreathG = mk(ctx.createGain()); carBreathG.gain.value = 0;
+    carBreath.connect(carBreathG); carBreathG.connect(carG.gain);
+    try { carBreath.start(0); } catch (e) {} sources.push(carBreath);
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
@@ -1287,7 +1392,8 @@ export class StudioAudio {
       demoBus, urbG, urbBreathG, socG, socPulseG, socPulse2G, migDG, migDSwellG, migPan,
       energyBus, gridG, gridF, gridBreathG, cleanG, cleanShimG, blackG, crackMod, crackLfo1G, crackLfo2G, sagG, sagLfoG,
       crisisBus, stormCG, stormGustG, stormGust2G, hazG, hazAltG, hazPulseG, recG, recShimG, recBreathG,
-      infoBus, sigG, sigPulseG, cybG, cybPulseG, civG, civShimG, civBreathG };
+      infoBus, sigG, sigPulseG, cybG, cybPulseG, civG, civShimG, civBreathG,
+      healthBus, vitG, vitPulseG, vitBreathG, outG, outPulseG, almG, almPulseG, carG, carShimG, carBreathG };
     this._applyAmbience(true);
   }
 
@@ -1415,6 +1521,16 @@ export class StudioAudio {
         if (typeof v === "number" && Number.isFinite(v)) { i[k] = clamp(v, 0, 1); any = true; }
       }
       if (any) { this._info = i; this._infoEngaged = true; }
+    }
+    // Phase 16 (optional): vitality / outbreakTension / careResilience
+    {
+      const h = { ...this._health };
+      let any = false;
+      for (const k of HEALTH_KEYS) {
+        const v = s[k];
+        if (typeof v === "number" && Number.isFinite(v)) { h[k] = clamp(v, 0, 1); any = true; }
+      }
+      if (any) { this._health = h; this._healthEngaged = true; }
     }
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
@@ -1639,6 +1755,25 @@ export class StudioAudio {
     set(n.civG.gain, civLvl, tc15);
     set(n.civShimG.gain, civLvl > 0 ? 0.3 : 0, tc15);
     set(n.civBreathG.gain, civLvl * 0.25, tc15);
+
+    // ---- Phase 16 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc16 = initial ? 0.01 : 1.2;
+    const heM = this._health, onH = this._healthEngaged;
+    if (onH && !this._healthLinked) { try { n.healthBus.connect(n.ambBus); this._healthLinked = true; } catch (e) {} }
+    const vitLvl = onH ? 0.035 * Math.pow(heM.vitality, 0.9) : 0;
+    set(n.vitG.gain, vitLvl, tc16);
+    set(n.vitPulseG.gain, vitLvl * 0.3, tc16);
+    set(n.vitBreathG.gain, vitLvl * 0.2, tc16);
+    const outLvl = onH ? 0.04 * Math.pow(heM.outbreakTension, 0.9) : 0;
+    set(n.outG.gain, outLvl, tc16);
+    set(n.outPulseG.gain, outLvl * 0.45, tc16);
+    const almLvl = onH ? 0.018 * Math.pow(heM.outbreakTension, 0.9) : 0;
+    set(n.almG.gain, almLvl, tc16);
+    set(n.almPulseG.gain, almLvl * 0.5, tc16);
+    const carLvl = onH ? 0.03 * Math.pow(heM.careResilience, 0.9) : 0;
+    set(n.carG.gain, carLvl, tc16);
+    set(n.carShimG.gain, carLvl > 0 ? 0.3 : 0, tc16);
+    set(n.carBreathG.gain, carLvl * 0.25, tc16);
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -2280,6 +2415,52 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 16 Ereignis-Signale ----
+  _sfx_outbreak_alert(t, done) {
+    // praegnantes, ruhiges Doppel-Warnsignal bei neuem Ausbruch: zwei weiche, gedaempfte Stoesse
+    // (D4 + F4, kleine Terz, Dreieck/Sinus, Tiefpass 1,0 kHz), der zweite etwas tiefer (C4 + Es4),
+    // ueber ruhigem Grundton D3; Gesamtdauer <= 1,6 s
+    const hit = (tt, f1, f2, k, dur) => [
+      this._tone(tt, { f: f1, dur, peak: 0.065 * k, attack: 0.025, type: "triangle", lp: 1000 }),
+      this._tone(tt, { f: f2, dur: dur * 0.9, peak: 0.045 * k, attack: 0.03, type: "sine" }),
+    ];
+    this._finish([
+      ...hit(t, 293.66, 349.23, 1, 0.36),
+      ...hit(t + 0.46, 261.63, 311.13, 0.9, 0.8),
+      this._tone(t, { f: 146.83, dur: 1.3, peak: 0.035, attack: 0.05, type: "sine" }),
+    ], done);
+  }
+  _sfx_vaccine_breakthrough(t, done) {
+    // heller, aufsteigender Biotech-/Forschungs-Akkord: E5 - G5 - B5 - E6 nacheinander angeschlagen
+    // (Sinus, kurzer klarer Anschlag) mit leisen glaesernen Teiltoenen und sanftem Grundakkord E4/B4;
+    // Gesamtdauer <= 1,8 s
+    const notes = [659.25, 783.99, 987.77, 1318.51];
+    const v = [
+      this._tone(t, { f: 329.63, dur: 1.45, peak: 0.035, attack: 0.06, type: "triangle", lp: 1400 }),
+      this._tone(t + 0.04, { f: 493.88, dur: 1.4, peak: 0.025, attack: 0.07, type: "sine" }),
+    ];
+    notes.forEach((f, i) => {
+      const tt = t + 0.06 + i * 0.1, last = i === notes.length - 1;
+      v.push(this._tone(tt, { f, dur: last ? 1.05 : 0.7, peak: 0.05, attack: 0.004, type: "sine" }));
+      v.push(this._tone(tt, { f: f * 2.01, dur: 0.25, peak: 0.008, attack: 0.002, type: "sine" }));
+    });
+    this._finish(v, done);
+  }
+  _sfx_health_milestone(t, done) {
+    // warmer, aufloesender Klangbogen bei Gesundheits-/Lebenserwartungs-Meilenstein: von der Spannung
+    // (G3 + D4 + F4) weich aufgeloest in G-Dur (G3 / B3 / D4 / G4 / B4), langsam anschwellend und
+    // ausklingend, mit leisem warmem Glanz D6; Gesamtdauer <= 2,0 s
+    this._finish([
+      this._tone(t, { f: 349.23, dur: 0.55, peak: 0.03, attack: 0.12, type: "sine" }),
+      this._tone(t, { f: 196.0, dur: 1.7, peak: 0.055, attack: 0.12, type: "triangle", lp: 800 }),
+      this._tone(t + 0.05, { f: 293.66, dur: 1.6, peak: 0.045, attack: 0.14, type: "sine" }),
+      this._tone(t + 0.5, { f: 246.94, dur: 1.25, peak: 0.045, attack: 0.18, type: "triangle", lp: 1500 }),
+      this._tone(t + 0.62, { f: 392.0, dur: 1.15, peak: 0.04, attack: 0.18, type: "sine" }),
+      this._tone(t + 0.74, { f: 493.88, dur: 1.05, peak: 0.032, attack: 0.16, type: "sine" }),
+      this._tone(t + 0.95, { f: 1174.66, dur: 0.8, peak: 0.014, attack: 0.02, type: "sine" }),
+    ], done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -2300,8 +2481,9 @@ StudioAudio.SFX_TYPES_P12 = SFX_TYPES_P12.slice();
 StudioAudio.SFX_TYPES_P13 = SFX_TYPES_P13.slice();
 StudioAudio.SFX_TYPES_P14 = SFX_TYPES_P14.slice();
 StudioAudio.SFX_TYPES_P15 = SFX_TYPES_P15.slice();
+StudioAudio.SFX_TYPES_P16 = SFX_TYPES_P16.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

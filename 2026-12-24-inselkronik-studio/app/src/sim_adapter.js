@@ -2648,4 +2648,243 @@ export class SimAdapter {
   resetPhase15Events() {
     this._p15EventPrev = null;
   }
+
+  // ================================================================
+  // Chunk 128 (Phase 16 — v16.0): Gesundheitswesen, Epidemiologie, Biotech & Lebensqualität
+  // ================================================================
+
+  /** Prüft, ob das geladene WASM-Modul die Phase-16-Exporte bereitstellt. */
+  hasPhase16() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_health_infra") &&
+      this._hasPhase2Export("sim_launch_health_campaign") &&
+      this._hasPhase2Export("sim_set_health_policy");
+  }
+
+  /**
+   * Gesundheits-Infrastruktur in einer Provinz errichten (Phase-16-ABI sim_build_health_infra).
+   * infraKind: 0 = clinic (110), 1 = research_hospital (170), 2 = water_sanitation (130), 3 = biotech_lab (190).
+   * Bitmaske health_infra_mask (1<<0 .. 1<<3), Provinz-Cooldown 4 Takte.
+   * Rückgabecodes: 0 Erfolg, -1 Handle, -2 prov_id, -3 infra_kind, -4 Budget/Cooldown/Bit gesetzt.
+   */
+  buildHealthInfra(provId, infraKind) {
+    const pid = Number(provId);
+    const kind = Number(infraKind);
+    const result = (code) => {
+      const p16 = this.getPhase16();
+      const pr = p16.provinces.find((p) => p.prov_id === pid);
+      return { ok: code === 0, code, provId: pid, infraKind: kind, infraMask: pr ? pr.infra_mask : 0, phase16: p16 };
+    };
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_health_infra")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_build_health_infra(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "health_infra_built", provId: pid, infraKind: kind });
+    }
+    return result(rc);
+  }
+
+  /**
+   * Nationale oder provinzielle Gesundheitskampagne starten (Phase-16-ABI sim_launch_health_campaign).
+   * campaignKind: 0 = vaccination_drive (120, 10t), 1 = quarantine_protocol (100, 8t),
+   * 2 = medical_aid (140, 8t), 3 = biotech_grant (180, 12t). Nation-Cooldown 5, Cap 6.
+   * targetProvId: >= 0 (Provinz) oder -1 (national).
+   * Rückgabecodes: 0 Erfolg, -1 Handle, -2 nation_id/target_prov_id, -3 campaign_kind, -4 Budget/Cooldown/Cap.
+   */
+  launchHealthCampaign(nationId, campaignKind, targetProvId = -1) {
+    const nid = Number(nationId);
+    const kind = Number(campaignKind);
+    const tpid = targetProvId === null || targetProvId === undefined ? -1 : Number(targetProvId);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, campaignKind: kind, targetProvId: tpid, phase16: this.getPhase16() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_launch_health_campaign")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(tpid) || tpid < -1) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_launch_health_campaign(this.handle, nid | 0, kind | 0, tpid | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.();
+    }
+    return result(rc);
+  }
+
+  /**
+   * 4x4 Gesundheitspolitik einer Nation setzen (Phase-16-ABI sim_set_health_policy).
+   * policySlot 0..3: 0=Versorgungssystem, 1=Epidemie-Protokoll, 2=Prävention & Umweltmedizin, 3=Biotech-Strategie.
+   * mode 0..3. Rückgabecodes: 0 Erfolg, -1 Handle, -2 nation_id, -3 policy_slot/mode.
+   */
+  setHealthPolicy(nationId, policySlot, mode) {
+    const nid = Number(nationId);
+    const slot = Number(policySlot);
+    const m = Number(mode);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: m, phase16: this.getPhase16() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_health_policy")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || !Number.isInteger(m) || m < 0 || m > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_set_health_policy(this.handle, nid | 0, slot | 0, m | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.();
+    }
+    return result(rc);
+  }
+
+  /** Normalisierter Zugriff auf metrics.phase16 (Gesundheitswesen, Epidemiologie, Biotech & Lebensqualität). */
+  getPhase16() {
+    const p16 = this.metrics && this.metrics.phase16;
+    const num = (v, fb = 0) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+    const c01 = (v, fb = 0) => Math.max(0, Math.min(1, num(v, fb)));
+    const OB_KINDS = ["respiratory", "waterborne", "vector", "zoonotic"];
+    const CP_KINDS = ["vaccination_drive", "quarantine_protocol", "medical_aid", "biotech_grant"];
+    const obKind = (k) => (typeof k === "number" ? (OB_KINDS[k] || "respiratory") : String(k || "respiratory"));
+    const cpKind = (k) => (typeof k === "number" ? (CP_KINDS[k] || "vaccination_drive") : String(k || "vaccination_drive"));
+    const emptySummary = {
+      avg_health_index: 0, avg_epidemic_risk: 0, avg_care_capacity: 0, avg_sanitation: 0,
+      avg_life_expectancy: 0, active_outbreaks_count: 0, active_campaigns_count: 0,
+      total_infra_count: 0, global_vaccination_rate: 0,
+    };
+    if (!p16 || typeof p16 !== "object") {
+      return { phase16: this.hasPhase16(), has_phase16: false, summary: emptySummary, provinces: [], nations: [], active_outbreaks: [], active_campaigns: [], health_events: [] };
+    }
+    const sm = p16.summary || {};
+    const provinces = Array.isArray(p16.provinces) ? p16.provinces.map((p) => {
+      const pid = Math.round(num(p.id ?? p.prov_id));
+      const mask = Math.max(0, Math.min(15, Math.round(num(p.infra_mask))));
+      return {
+        id: pid,
+        prov_id: pid,
+        nation_id: Math.round(num(p.nation_id)),
+        health_index: c01(p.health_index),
+        epidemic_risk: c01(p.epidemic_risk),
+        care_capacity: c01(p.care_capacity),
+        sanitation: c01(p.sanitation),
+        outbreak_severity: c01(p.outbreak_severity),
+        life_expectancy: Math.max(0, num(p.life_expectancy)),
+        infra_mask: mask,
+      };
+    }) : [];
+    const nations = Array.isArray(p16.nations) ? p16.nations.map((n) => {
+      const nid = Math.round(num(n.id ?? n.nation_id));
+      return {
+        id: nid,
+        nation_id: nid,
+        avg_health_index: c01(n.avg_health_index),
+        avg_epidemic_risk: c01(n.avg_epidemic_risk),
+        care_coverage: c01(n.care_coverage),
+        vaccination_rate: c01(n.vaccination_rate),
+        health_spending: num(n.health_spending),
+        biotech_progress: c01(n.biotech_progress),
+        outbreak_count: Math.max(0, Math.round(num(n.outbreak_count))),
+        policies: Array.isArray(n.policies) && n.policies.length >= 4 ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Math.round(num(x, 1))))) : [1, 1, 1, 1],
+      };
+    }) : [];
+    const active_outbreaks = Array.isArray(p16.active_outbreaks) ? p16.active_outbreaks.map((o) => ({
+      id: Math.round(num(o.id)),
+      prov_id: Math.round(num(o.prov_id)),
+      nation_id: Math.round(num(o.nation_id)),
+      kind: obKind(o.kind),
+      severity: c01(o.severity),
+      ticks_remaining: Math.max(0, Math.round(num(o.ticks_remaining))),
+      spread_count: Math.max(0, Math.round(num(o.spread_count))),
+    })) : [];
+    const active_campaigns = Array.isArray(p16.active_campaigns) ? p16.active_campaigns.map((c) => ({
+      id: Math.round(num(c.id)),
+      nation_id: Math.round(num(c.nation_id)),
+      target_prov_id: Math.round(num(c.target_prov_id, -1)),
+      kind: cpKind(c.kind),
+      progress: c01(c.progress),
+      ticks_remaining: Math.max(0, Math.round(num(c.ticks_remaining))),
+      effectiveness: c01(c.effectiveness),
+    })) : [];
+    const health_events = Array.isArray(p16.health_events) ? p16.health_events.map((e) => ({
+      tick: Math.max(0, Math.round(num(e.tick))),
+      kind: String(e.kind ?? ""),
+      nation_id: Math.round(num(e.nation_id, -1)),
+      prov_id: Math.round(num(e.prov_id, -1)),
+      label: String(e.label ?? ""),
+    })) : [];
+    return {
+      phase16: this.hasPhase16(),
+      has_phase16: Boolean(p16.has_phase16 ?? (nations.length > 0 || provinces.length > 0)),
+      summary: {
+        avg_health_index: c01(sm.avg_health_index),
+        avg_epidemic_risk: c01(sm.avg_epidemic_risk),
+        avg_care_capacity: c01(sm.avg_care_capacity),
+        avg_sanitation: c01(sm.avg_sanitation),
+        avg_life_expectancy: Math.max(0, num(sm.avg_life_expectancy)),
+        active_outbreaks_count: Math.max(0, Math.round(num(sm.active_outbreaks_count, active_outbreaks.length))),
+        active_campaigns_count: Math.max(0, Math.round(num(sm.active_campaigns_count, active_campaigns.length))),
+        total_infra_count: Math.max(0, Math.round(num(sm.total_infra_count))),
+        global_vaccination_rate: c01(sm.global_vaccination_rate),
+      },
+      provinces,
+      nations,
+      active_outbreaks,
+      active_campaigns,
+      health_events,
+    };
+  }
+
+  /** Liefert den Phase-16-Gesundheitszustand einer einzelnen Nation (oder null). */
+  getNationHealth(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase16().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  /**
+   * Phase-16-Ereigniserkennung für Audio-SFX (Vergleich mit dem vorherigen Aufruf):
+   * - outbreak_alert: neuer aktiver Ausbruch (id) oder active_outbreaks_count gestiegen
+   * - vaccine_breakthrough: maximale nations.biotech_progress überquert 0.50 / 0.75 / 0.95 oder global_vaccination_rate überquert 0.75
+   * - health_milestone: avg_health_index überquert 0.75 oder avg_life_expectancy überquert 78.0
+   * Rückgabe: [{ type, nationId, provId, kind, intensity, tick }]
+   */
+  detectPhase16Events() {
+    const p16 = this.getPhase16();
+    const tick = Number(this.snapshot?.tick ?? this.metrics?.tick) || 0;
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const maxBiotech = p16.nations.reduce((m, n) => Math.max(m, n.biotech_progress || 0), 0);
+    const cur = {
+      tick,
+      outbreakIds: new Set(p16.active_outbreaks.map((o) => o.id)),
+      outbreakCount: p16.summary.active_outbreaks_count,
+      maxBiotech,
+      vacc: p16.summary.global_vaccination_rate,
+      health: p16.summary.avg_health_index,
+      lifeExp: p16.summary.avg_life_expectancy,
+    };
+    const prev = this._p16EventPrev;
+    const events = [];
+    if (prev && p16.has_phase16 && tick !== prev.tick) {
+      let triggeredOutbreak = false;
+      for (const o of p16.active_outbreaks) {
+        if (!prev.outbreakIds.has(o.id)) {
+          triggeredOutbreak = true;
+          events.push({ type: "outbreak_alert", nationId: o.nation_id, provId: o.prov_id, kind: o.kind, intensity: clamp01(Math.max(0.45, o.severity)), tick });
+        }
+      }
+      if (!triggeredOutbreak && cur.outbreakCount > prev.outbreakCount) {
+        events.push({ type: "outbreak_alert", nationId: -1, provId: -1, kind: "outbreak", intensity: 0.75, tick });
+      }
+      const bioStep = (v) => (v >= 0.95 ? 3 : v >= 0.75 ? 2 : v >= 0.5 ? 1 : 0);
+      if (bioStep(cur.maxBiotech) > bioStep(prev.maxBiotech) || (prev.vacc < 0.75 && cur.vacc >= 0.75)) {
+        events.push({ type: "vaccine_breakthrough", nationId: -1, provId: -1, kind: "biotech", intensity: clamp01(Math.max(cur.maxBiotech, cur.vacc)), tick });
+      }
+      if ((prev.health < 0.75 && cur.health >= 0.75) || (prev.lifeExp < 78.0 && cur.lifeExp >= 78.0)) {
+        events.push({ type: "health_milestone", nationId: -1, provId: -1, kind: "health_index", intensity: clamp01(cur.health), tick });
+      }
+    }
+    if (!prev || tick !== prev.tick) this._p16EventPrev = cur;
+    return events;
+  }
+
+  /** Setzt die Phase-16-Ereigniserkennung zurück (z. B. nach Welt-Neuaufbau). */
+  resetPhase16Events() {
+    this._p16EventPrev = null;
+  }
 }
