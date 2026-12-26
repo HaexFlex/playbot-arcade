@@ -113,6 +113,7 @@ uniform sampler2D uP13;             // Phase 13: 512x1 RGBA8: Energiebilanz, Emi
 uniform sampler2D uP14;             // Phase 14: 512x1 RGBA8: Gefahrenrisiko, Katastrophenschaden, Resilienzindex, Reserve
 uniform sampler2D uP15;             // Phase 15: 512x1 RGBA8: Institutionenvertrauen, Informationssicherheit, Medienreichweite, Reserve
 uniform sampler2D uP16;             // Phase 16: 512x1 RGBA8: Gesundheitsindex, Epidemierisiko, Versorgungskapazitaet, Reserve
+uniform sampler2D uP17;             // Phase 17: 512x1 RGBA8: Rechtsstaatlichkeit, Kriminalitaet, Korruption, Reserve
 uniform sampler2D uEco10;           // 512x2 RGBA8: Zeile 0 = Kultur-Ausstrahlung, Alphabetisierung, Oekologie, Reserve; Zeile 1 = Wald, Bodenfruchtbarkeit, Verschmutzung, Zustand gesetzt
 uniform float uEcologyFX;           // 1 = Oekologie-Relief-Modulation aktiv (Layer ecologyFX)
 
@@ -620,6 +621,20 @@ void main() {
       vec3 heat = ramp3(vec3(0.17, 0.13, 0.26), vec3(0.36, 0.40, 0.48), vec3(0.20, 0.84, 0.84), cv);
       if (cv > 0.7) heat = mix(heat, vec3(0.94, 0.99, 1.0), 0.75 * (cv - 0.7) / 0.3);
       lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.97);
+    } else if (uOverlay >= 38 && uOverlay <= 40) {
+      // Phase 17: Rechtsstaatlichkeit, Kriminalitaet, Korruption
+      vec4 d17 = texelFetch(uP17, ivec2(int(min(pid, 511u)), 0), 0);
+      vec3 heat;
+      if (uOverlay == 38) heat = ramp3(vec3(0.16, 0.12, 0.43), vec3(0.16, 0.38, 0.76), vec3(1.0, 0.76, 0.25), d17.x);
+      else if (uOverlay == 39) {
+        heat = ramp3(vec3(0.27, 0.39, 0.51), vec3(0.98, 0.64, 0.16), vec3(0.80, 0.04, 0.16), d17.y);
+      } else heat = ramp3(vec3(0.05, 0.76, 0.72), vec3(0.61, 0.39, 0.10), vec3(0.36, 0.10, 0.46), d17.z);
+      lit = mix(lit * 0.4, heat * (0.55 + 0.5 * shade), 0.94);
+      float cf17 = h * 0.62;
+      float fw17 = max(fwidth(cf17), 1e-4);
+      float dc17 = abs(fract(cf17 + 0.5) - 0.5);
+      float contour17 = (1.0 - smoothstep(fw17 * 0.55, fw17 * 1.35, dc17)) * (1.0 - smoothstep(0.35, 0.9, fw17));
+      lit *= 1.0 - 0.16 * contour17;
     }
 
     // Phase 10: Oekologie-Relief-Modulation (nur Terrain-Layer, vor den Grenzen -> Grenzen bleiben lesbar)
@@ -2571,5 +2586,168 @@ void main() {
   vec3 col = kc * (0.5 + 0.35 * core) * (0.55 + 0.45 * done) + vec3(1.0) * pulse * (0.55 + 0.45 * prog) * (0.7 + 0.3 * core);
   float alpha = (0.42 + 0.22 * core + 0.18 * done) * (1.0 - smoothstep(0.75, 1.0, s)) + pulse * 0.12;
   fragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+}
+`;
+
+// ---------------------------------------------------------------- Phase 17: Justiz
+export const P17_OBJ_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;
+layout(location=4) in vec4 aInst1;
+layout(location=5) in vec4 aInst2;
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+flat out int vPart;
+out vec4 vData;
+void main() {
+  int part = int(aPart + 0.5);
+  int code = int(aInst1.w + 0.5);
+  bool keep = false;
+  if (code >= 0 && code <= 3) keep = part / 10 == code;
+  else if (code == 10) keep = part / 10 == 4;
+  else if (code == 11) keep = part / 10 == 5;
+  else if (code == 12) keep = part == 51;
+  if (part == 24 && aInst2.w < 0.5) keep = false;
+  vData = aInst2; vPart = part;
+  if (!keep) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = aInst0.xyz; vNormal = vec3(0.0, 1.0, 0.0); vLocal = aPos; return; }
+  vec3 lp = aPos;
+  if (part == 15) lp.xz *= 1.0 + 0.15 * sin(uTime * 1.8 + aInst2.z);
+  if (part == 41 || part == 42) {
+    float sev = clamp(aInst2.x, 0.0, 1.0);
+    float ph = fract(uTime * (0.30 + 0.35 * sev) + aInst2.z * 0.29 + (part == 42 ? 0.5 : 0.0));
+    lp.xz *= 0.45 + ph * 0.85;
+  }
+  if (part == 51) lp.xz *= 0.9 + 0.12 * sin(uTime * 2.0 + aInst2.z);
+  vLocal = lp;
+  lp *= aInst1.xyz;
+  float c = cos(aInst0.w), s = sin(aInst0.w);
+  vec3 wp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z) + aInst0.xyz;
+  vWorld = wp;
+  vNormal = normalize(vec3(c * aNormal.x + s * aNormal.z, aNormal.y, -s * aNormal.x + c * aNormal.z));
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P17_OBJ_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+flat in int vPart;
+in vec4 vData;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlow;
+void main() {
+  int part = vPart;
+  float ph = vData.z;
+  vec3 base = vec3(0.8);
+  vec3 col = vec3(0.0);
+  float alpha = 1.0;
+  bool fx = false;
+  if (part < 10) {
+    if (part == 0) base = vec3(0.80, 0.77, 0.69);
+    else if (part == 1) base = vec3(0.57, 0.53, 0.46);
+    else if (part == 2) base = vec3(0.98, 0.95, 0.86);
+    else if (part == 3) base = vec3(0.84, 0.75, 0.57);
+    else if (part == 4) base = vec3(0.25, 0.22, 0.32);
+    else base = vec3(0.95, 0.70, 0.22);
+  } else if (part < 20) {
+    float pulse = 0.5 + 0.5 * sin(uTime * 1.8 + ph);
+    if (part == 10) base = vec3(0.38, 0.43, 0.50);
+    else if (part == 11) base = vec3(0.76, 0.81, 0.87);
+    else if (part == 12) base = vec3(0.10, 0.24, 0.55);
+    else if (part == 13) base = vec3(0.12, 0.20, 0.32);
+    else if (part == 14) { fx = true; col = mix(vec3(0.08, 0.32, 0.95), vec3(0.30, 0.65, 1.0), pulse); }
+    else { fx = true; col = vec3(0.15, 0.48, 1.0); alpha = 0.35 + 0.35 * pulse; }
+  } else if (part < 30) {
+    if (part == 20) base = vec3(0.48, 0.45, 0.40);
+    else if (part == 21) base = vec3(0.78, 0.70, 0.55);
+    else if (part == 22) base = vec3(0.20, 0.30, 0.38);
+    else if (part == 23) base = vec3(0.88, 0.66, 0.25);
+    else {
+      fx = true;
+      float t = clamp((vLocal.y - 8.15) / 9.35, 0.0, 1.0);
+      float pulse = 0.5 + 0.5 * sin(vLocal.y * 0.9 - uTime * 3.0 + ph);
+      col = mix(vec3(1.0, 0.72, 0.16), vec3(1.0, 0.93, 0.55), pulse * 0.65);
+      alpha = (0.62 + 0.18 * pulse) * (1.0 - smoothstep(0.35, 1.0, t));
+    }
+  } else if (part < 40) {
+    if (part == 30) base = vec3(0.67, 0.55, 0.40);
+    else if (part == 31) base = vec3(0.91, 0.72, 0.49);
+    else if (part == 32) base = vec3(0.25, 0.62, 0.22);
+    else if (part == 33) base = vec3(0.40, 0.29, 0.19);
+    else base = vec3(0.12, 0.43, 0.16);
+  } else if (part < 50) {
+    fx = true;
+    float sev = clamp(vData.x, 0.0, 1.0);
+    vec3 warn = vData.y > 0.5 ? mix(vec3(0.72, 0.30, 1.0), vec3(1.0, 0.66, 0.18), 0.5 + 0.5 * sin(uTime * 1.5 + ph)) : mix(vec3(1.0, 0.65, 0.12), vec3(0.94, 0.08, 0.20), sev);
+    float pulse = 0.5 + 0.5 * sin(uTime * (2.0 + 2.0 * sev) + ph);
+    col = warn * (0.85 + 0.25 * pulse);
+    alpha = 0.48 + 0.25 * sev + 0.12 * pulse;
+    if (part != 40) {
+      float cycle = fract(uTime * (0.30 + 0.35 * sev) + ph * 0.29 + (part == 42 ? 0.5 : 0.0));
+      alpha *= 1.0 - smoothstep(0.45, 1.0, cycle);
+    }
+  } else {
+    fx = true;
+    int kind = int(vData.y + 0.5);
+    vec3 kc = kind == 1 ? vec3(0.20, 0.45, 1.0) : (kind == 2 ? vec3(1.0, 0.62, 0.20) : (kind == 3 ? vec3(0.12, 0.88, 0.78) : vec3(1.0, 0.78, 0.22)));
+    float pulse = 0.5 + 0.5 * sin(vLocal.y * 0.8 - uTime * (2.0 + 2.0 * vData.w) + ph);
+    col = kc * (0.85 + 0.25 * pulse);
+    if (part == 50) alpha = (0.40 + 0.15 * pulse) * (1.0 - smoothstep(3.0, 12.0, vLocal.y));
+    else alpha = 0.55 + 0.20 * pulse;
+  }
+  if (!fx) {
+    vec3 n = normalize(vNormal);
+    float ndl = dot(n, uSunDir);
+    vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+    col = base * (hemi * 0.6 + uSunColor * mix(max(ndl, 0.0), clamp((ndl + 0.45) / 1.45, 0.0, 1.0), 0.35) + 0.10);
+    col += base * uGlow * 0.12;
+  }
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  col = mix(col, uFogColor, fog * 0.7);
+  fragColor = vec4(col, alpha);
+}
+`;
+
+export const P17_ARC_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aUV;
+uniform mat4 uViewProj;
+out vec4 vUV;
+void main() {
+  vUV = aUV;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+export const P17_ARC_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vUV;
+out vec4 fragColor;
+uniform float uTime;
+void main() {
+  int kind = int(vUV.w + 0.5);
+  vec3 kc = kind == 1 ? vec3(0.20, 0.45, 1.0) : (kind == 2 ? vec3(1.0, 0.62, 0.20) : (kind == 3 ? vec3(0.12, 0.88, 0.78) : vec3(1.0, 0.78, 0.22)));
+  float core = 1.0 - smoothstep(0.15, 1.0, abs(vUV.x));
+  float ph = fract(vUV.y * 3.0 - uTime * (0.35 + 0.5 * vUV.z));
+  float pulse = smoothstep(0.65, 0.9, ph) * (1.0 - smoothstep(0.9, 1.0, ph));
+  float ends = smoothstep(0.0, 0.06, vUV.y) * (1.0 - smoothstep(0.94, 1.0, vUV.y));
+  fragColor = vec4(kc + vec3(0.25) * pulse, (0.22 + 0.30 * core + 0.30 * pulse) * ends * (0.35 + 0.65 * core));
 }
 `;

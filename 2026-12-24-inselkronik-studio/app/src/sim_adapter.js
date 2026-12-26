@@ -2887,4 +2887,179 @@ export class SimAdapter {
   resetPhase16Events() {
     this._p16EventPrev = null;
   }
+
+  // ================================================================
+  // Phase 17 (v17.0): Rechtsstaat, Justiz, Kriminalität & Korruption
+  // ================================================================
+
+  hasPhase17() {
+    return this.mode === "wasm" && Boolean(this.handle) &&
+      this._hasPhase2Export("sim_build_justice_infra") &&
+      this._hasPhase2Export("sim_launch_justice_op") &&
+      this._hasPhase2Export("sim_set_justice_policy") &&
+      this._hasPhase2Export("sim_get_justice_json");
+  }
+
+  buildJusticeInfra(provId, infraKind) {
+    const pid = Number(provId);
+    const kind = Number(infraKind);
+    const result = (code) => {
+      const p17 = this.getPhase17();
+      const pr = p17.provinces.find((p) => p.prov_id === pid);
+      return { ok: code === 0, code, provId: pid, infraKind: kind, infraMask: pr ? pr.infra_mask : 0, phase17: p17 };
+    };
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_build_justice_infra")) return result(-1);
+    const provCount = this.snapshot?.provinces?.length ?? 0;
+    if (!Number.isInteger(pid) || pid < 0 || (provCount > 0 && pid >= provCount)) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_build_justice_infra(this.handle, pid | 0, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "justice_infra_built", provId: pid, infraKind: kind });
+    }
+    return result(rc);
+  }
+
+  launchJusticeOp(a, b, c) {
+    const twoArg = arguments.length <= 2;
+    const nid = twoArg ? 0 : Number(a);
+    const kind = twoArg ? Number(b) : Number(b);
+    const tpid = twoArg ? Number(a) : Number(c ?? -1);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, opKind: kind, targetProvId: tpid, phase17: this.getPhase17() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_launch_justice_op")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(kind) || kind < 0 || kind > 3) return result(-3);
+    let rc;
+    try { rc = this.wasm.sim_launch_justice_op(this.handle, Number.isInteger(tpid) ? tpid | 0 : -1, kind | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "justice_op_launched", nationId: nid, opKind: kind, targetProvId: tpid });
+    }
+    return result(rc);
+  }
+
+  setJusticePolicy(a, b, c) {
+    const twoArg = arguments.length <= 2;
+    const nid = twoArg ? 0 : Number(a);
+    const slot = twoArg ? Number(a) : Number(b);
+    const m = twoArg ? Number(b) : Number(c);
+    const result = (code) => ({ ok: code === 0, code, nationId: nid, policySlot: slot, mode: m, phase17: this.getPhase17() });
+    if (this.mode !== "wasm" || !this.handle || !this._hasPhase2Export("sim_set_justice_policy")) return result(-1);
+    if (!Number.isInteger(nid) || nid < 0) return result(-2);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3) return result(-3);
+    if (!Number.isInteger(m) || m < 0 || m > 3) return result(-4);
+    let rc;
+    try { rc = this.wasm.sim_set_justice_policy(this.handle, slot | 0, m | 0); } catch { return result(-1); }
+    if (rc === 0) {
+      this._readState();
+      this._notify?.({ type: "justice_policy_changed", nationId: nid, policySlot: slot, mode: m });
+    }
+    return result(rc);
+  }
+
+  getPhase17() {
+    const c01 = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0; };
+    const emptySummary = {
+      avg_rule_of_law: 0, avg_crime_rate: 0, avg_corruption_index: 0,
+      avg_judicial_capacity: 0, avg_civic_order: 0, fiscal_leakage_pct: 0,
+      active_ops_count: 0, active_scandals_count: 0,
+    };
+    if (!this.hasPhase17()) {
+      return { phase17: false, has_phase17: false, summary: emptySummary, provinces: [], nations: [], active_ops: [], scandals: [], active_scandals: [], justice_events: [] };
+    }
+    let raw = (this.metrics && this.metrics.phase17 && typeof this.metrics.phase17 === "object") ? this.metrics.phase17 : null;
+    if (!raw) {
+      try {
+        const ptr = this.wasm.sim_get_justice_json(this.handle) >>> 0;
+        const len = typeof this.wasm.sim_get_justice_json_len === "function" ? (this.wasm.sim_get_justice_json_len(this.handle) >>> 0) : 0;
+        if (ptr && len && this.wasm.memory) {
+          const jsonStr = new TextDecoder("utf-8").decode(new Uint8Array(this.wasm.memory.buffer, ptr, len));
+          if (jsonStr) raw = JSON.parse(jsonStr);
+        }
+      } catch { raw = null; }
+    }
+    if (!raw || typeof raw !== "object") {
+      return { phase17: true, has_phase17: false, summary: emptySummary, provinces: [], nations: [], active_ops: [], scandals: [], active_scandals: [], justice_events: [] };
+    }
+    const provinces = (Array.isArray(raw.provinces) ? raw.provinces : []).map((p) => ({
+      prov_id: Number(p.prov_id ?? p.id ?? 0) | 0,
+      nation_id: Number(p.nation_id ?? p.owner ?? 0) | 0,
+      rule_of_law: c01(p.rule_of_law),
+      crime_rate: c01(p.crime_rate),
+      corruption_index: c01(p.corruption_index),
+      judicial_capacity: c01(p.judicial_capacity),
+      civic_order: c01(p.civic_order),
+      infra_mask: Number(p.infra_mask ?? p.justice_infra_mask ?? 0) & 0x0f,
+      cooldown: Math.max(0, Number(p.cooldown ?? 0) | 0),
+    }));
+    const nations = (Array.isArray(raw.nations) ? raw.nations : []).map((n) => ({
+      nation_id: Number(n.nation_id ?? n.id ?? 0) | 0,
+      avg_rule_of_law: c01(n.avg_rule_of_law ?? n.rule_of_law),
+      avg_crime_rate: c01(n.avg_crime_rate ?? n.crime_rate),
+      avg_corruption_index: c01(n.avg_corruption_index ?? n.corruption_index),
+      avg_judicial_capacity: c01(n.avg_judicial_capacity ?? n.judicial_capacity),
+      avg_civic_order: c01(n.avg_civic_order ?? n.civic_order),
+      fiscal_leakage_pct: Math.max(0, (Number(n.fiscal_leakage_pct) || 0) <= 1 ? (Number(n.fiscal_leakage_pct) || 0) * 100 : (Number(n.fiscal_leakage_pct) || 0)),
+      policies: Array.isArray(n.policies) ? n.policies.slice(0, 4).map((x) => Math.max(0, Math.min(3, Number(x) | 0))) : [1, 1, 1, 1],
+      op_cooldown: Math.max(0, Number(n.op_cooldown ?? 0) | 0),
+    }));
+    const active_ops = Array.isArray(raw.active_ops) ? raw.active_ops.slice(0, 6) : [];
+    const scandals = Array.isArray(raw.scandals ?? raw.active_scandals) ? (raw.scandals ?? raw.active_scandals).slice(0, 4) : [];
+    const justice_events = Array.isArray(raw.justice_events ?? raw.events) ? (raw.justice_events ?? raw.events).slice(-16) : [];
+    const sm = raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+    const avgOf = (arr, k) => (arr.length ? arr.reduce((a, x) => a + (Number(x[k]) || 0), 0) / arr.length : 0);
+    return {
+      phase17: true,
+      has_phase17: true,
+      summary: {
+        avg_rule_of_law: c01(sm.avg_rule_of_law ?? avgOf(provinces, "rule_of_law")),
+        avg_crime_rate: c01(sm.avg_crime_rate ?? avgOf(provinces, "crime_rate")),
+        avg_corruption_index: c01(sm.avg_corruption_index ?? avgOf(provinces, "corruption_index")),
+        avg_judicial_capacity: c01(sm.avg_judicial_capacity ?? avgOf(provinces, "judicial_capacity")),
+        avg_civic_order: c01(sm.avg_civic_order ?? avgOf(provinces, "civic_order")),
+        fiscal_leakage_pct: Math.max(0, (() => { const v = Number(sm.fiscal_leakage_pct ?? raw.fiscal_leakage_pct ?? avgOf(nations, "fiscal_leakage_pct")) || 0; return v <= 1 ? v * 100 : v; })()),
+        active_ops_count: active_ops.length,
+        active_scandals_count: scandals.length,
+      },
+      provinces, nations, active_ops, scandals, active_scandals: scandals, justice_events,
+    };
+  }
+
+  getNationJustice(nationId) {
+    const nid = Number(nationId);
+    return this.getPhase17().nations.find((n) => n.nation_id === nid) || null;
+  }
+
+  detectPhase17Events() {
+    const p17 = this.getPhase17();
+    const tick = Number(this.snapshot?.tick) || 0;
+    const events = [];
+    if (!p17.has_phase17) return events;
+    const cur = {
+      tick,
+      scandals: p17.scandals.length,
+      ops: p17.active_ops.length,
+      rol: p17.summary.avg_rule_of_law,
+      corr: p17.summary.avg_corruption_index,
+    };
+    const prev = this._p17EventPrev;
+    if (prev && tick !== prev.tick) {
+      if (cur.scandals > prev.scandals) {
+        events.push({ type: "corruption_scandal", nationId: -1, provId: -1, kind: "scandal", intensity: Math.max(0.4, cur.corr), tick });
+      }
+      if (cur.ops > prev.ops) {
+        events.push({ type: "court_verdict", nationId: -1, provId: -1, kind: "op", intensity: 0.6, tick });
+      }
+      if (prev.rol < 0.78 && cur.rol >= 0.78) {
+        events.push({ type: "justice_milestone", nationId: -1, provId: -1, kind: "rule_of_law", intensity: cur.rol, tick });
+      }
+    }
+    if (!prev || tick !== prev.tick) this._p17EventPrev = cur;
+    return events;
+  }
+
+  resetPhase17Events() {
+    this._p17EventPrev = null;
+  }
 }

@@ -274,6 +274,8 @@ export class Phase10CultureEditor {
     const p15 = sim?.getPhase15 ? sim.getPhase15() : { has_phase15: false, summary: {}, nations: [], provinces: [], active_ops: [], recent_events: [] };
     const p16 = sim?.getPhase16 ? sim.getPhase16() : { has_phase16: false, summary: {}, nations: [], provinces: [], active_outbreaks: [], active_campaigns: [], health_events: [] };
     const s16 = p16.summary || {};
+    const p17 = sim?.getPhase17 ? sim.getPhase17() : { has_phase17: false, summary: {}, nations: [], provinces: [], active_ops: [], active_scandals: [], justice_events: [] };
+    const s17 = p17.summary || {};
     const s15 = p15.summary || {};
     const f4 = (v) => Number((Number(v) || 0).toFixed(4));
     const p15Nations = (p15.nations || []).map((n) => ({
@@ -376,7 +378,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "16.0",
+      studio_version: "17.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -482,6 +484,33 @@ export class Phase10CultureEditor {
         active_campaigns: (p16.active_campaigns || []).slice(0, 12),
         health_events: (p16.health_events || []).slice(0, 16),
       },
+      phase17_justice: {
+        has_phase17: Boolean(p17.has_phase17 || (p17.nations && p17.nations.length > 0)),
+        summary: {
+          avg_rule_of_law: f4(s17.avg_rule_of_law),
+          avg_crime_rate: f4(s17.avg_crime_rate),
+          avg_corruption_index: f4(s17.avg_corruption_index),
+          avg_judicial_capacity: f4(s17.avg_judicial_capacity),
+          avg_civic_order: f4(s17.avg_civic_order),
+          fiscal_leakage_pct: Number((Number(s17.fiscal_leakage_pct) || 0).toFixed(2)),
+          active_ops_count: Number(s17.active_ops_count) || 0,
+          active_scandals_count: Number(s17.active_scandals_count) || 0,
+        },
+        nations: (p17.nations || []).map((n) => ({
+          nation_id: n.nation_id,
+          name: this._nationName(n.nation_id),
+          avg_rule_of_law: f4(n.avg_rule_of_law),
+          avg_crime_rate: f4(n.avg_crime_rate),
+          avg_corruption_index: f4(n.avg_corruption_index),
+          avg_judicial_capacity: f4(n.avg_judicial_capacity),
+          avg_civic_order: f4(n.avg_civic_order),
+          fiscal_leakage_pct: Number((Number(n.fiscal_leakage_pct) || 0).toFixed(2)),
+          policies: Array.isArray(n.policies) ? n.policies.slice(0, 4) : [1, 1, 1, 1],
+        })),
+        active_ops: (p17.active_ops || []).slice(0, 6),
+        active_scandals: (p17.active_scandals || []).slice(0, 4),
+        justice_events: (p17.justice_events || []).slice(0, 16),
+      },
       camera_bookmarks_count: this.bookmarks.length,
     };
   }
@@ -497,9 +526,10 @@ export class Phase10CultureEditor {
     const info = rep.phase15_intel || { summary: {}, nations: [], active_ops: [], recent_events: [] };
     const infoByNation = new Map((info.nations || []).map((n) => [n.nation_id, n]));
     const health = rep.phase16_health || { summary: {}, nations: [], active_outbreaks: [], active_campaigns: [] };
+    const justice = rep.phase17_justice || { summary: {}, nations: [], active_ops: [], active_scandals: [] };
     const healthByNation = new Map((health.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v16.0.json";
+    let filename = "inselkronik-epoch-report-v17.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
@@ -573,6 +603,7 @@ export class Phase10CultureEditor {
         "# phase14_crisis: active_disasters=" + (crisis.global?.active_disasters ?? 0) + ",total_disasters_seen=" + (crisis.global?.total_disasters_seen ?? 0) + ",mean_hazard_risk=" + (crisis.global?.mean_hazard_risk ?? 0) + ",mean_damage=" + (crisis.global?.mean_damage ?? 0) + ",mean_resilience=" + (crisis.global?.mean_resilience ?? 0) + ",climate_hazard_multiplier=" + (crisis.global?.climate_hazard_multiplier ?? 1),
         "# phase15_intel: avg_public_trust=" + (info.summary?.avg_public_trust ?? 0) + ",avg_info_security=" + (info.summary?.avg_info_security ?? 0) + ",avg_media_reach=" + (info.summary?.avg_media_reach ?? 0) + ",avg_disinfo=" + (info.summary?.avg_disinfo ?? 0) + ",press_freedom_avg=" + (info.summary?.press_freedom_avg ?? 0) + ",active_ops=" + (info.summary?.active_ops ?? 0) + ",cyber_incidents_total=" + (info.summary?.cyber_incidents_total ?? 0),
         "# phase16_health: avg_health_index=" + (health.summary?.avg_health_index ?? 0) + ",avg_epidemic_risk=" + (health.summary?.avg_epidemic_risk ?? 0) + ",avg_care_capacity=" + (health.summary?.avg_care_capacity ?? 0) + ",avg_life_expectancy=" + (health.summary?.avg_life_expectancy ?? 0) + ",global_vaccination_rate=" + (health.summary?.global_vaccination_rate ?? 0) + ",active_outbreaks_count=" + (health.summary?.active_outbreaks_count ?? 0) + ",active_campaigns_count=" + (health.summary?.active_campaigns_count ?? 0),
+        "# phase17_justice: avg_rule_of_law=" + (justice.summary?.avg_rule_of_law ?? 0) + ",avg_crime_rate=" + (justice.summary?.avg_crime_rate ?? 0) + ",avg_corruption_index=" + (justice.summary?.avg_corruption_index ?? 0) + ",avg_judicial_capacity=" + (justice.summary?.avg_judicial_capacity ?? 0) + ",avg_civic_order=" + (justice.summary?.avg_civic_order ?? 0) + ",fiscal_leakage_pct=" + (justice.summary?.fiscal_leakage_pct ?? 0) + ",active_ops_count=" + (justice.summary?.active_ops_count ?? 0) + ",active_scandals_count=" + (justice.summary?.active_scandals_count ?? 0),
         header,
         ...rows,
       ].join("\n");
@@ -690,6 +721,13 @@ export class Phase10CultureEditor {
         "</div>",
         "<h3>" + esc(this._t("p10ReportHealthNations")) + "</h3>",
         "<table><thead><tr><th>" + esc(this._t("p10ColNation")) + "</th><th>" + esc(this._t("p10ReportColHealthIdx")) + "</th><th>" + esc(this._t("p10ReportColHealthCare")) + "</th><th>" + esc(this._t("p10ReportColHealthBio")) + "</th><th>" + esc(this._t("p10ReportColHealthPol")) + "</th></tr></thead><tbody>" + healthRows + "</tbody></table>",
+        "<h2>Phase 17: " + esc(this._t("p10ReportJusticeTitle")) + "</h2>",
+        '<div class="kpis">',
+        '<div class="kpi"><span>' + esc(this._t("p17KpiRuleOfLaw")) + "</span><b>" + Math.round((justice.summary?.avg_rule_of_law || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p17KpiCrime")) + "</span><b>" + Math.round((justice.summary?.avg_crime_rate || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p17KpiCorruption")) + "</span><b>" + Math.round((justice.summary?.avg_corruption_index || 0) * 100) + "%</b></div>",
+        '<div class="kpi"><span>' + esc(this._t("p17KpiLeakage")) + "</span><b>" + (justice.summary?.fiscal_leakage_pct || 0).toFixed(1) + "%</b></div>",
+        "</div>",
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;

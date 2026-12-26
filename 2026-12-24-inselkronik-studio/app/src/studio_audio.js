@@ -1,4 +1,4 @@
-// studio_audio.js — Inselkronik Studio Phase 16 (v16.0): prozedurale Epochen-Soundscape & UI-SFX
+// studio_audio.js — Inselkronik Studio Phase 17 (v17.0): prozedurale Epochen-Soundscape & UI-SFX
 // Grundlage: Phase 7, prozedurale Epochen-Soundscape & UI-SFX
 // Baut auf Phase 3 und Phase 5 auf (rueckwaertskompatibel): Blockade-, Frontlinien- und Migrations-Stems
 // sowie 5 Phase-5-SFX. Phase 7 ergaenzt Jahreszeiten-Faerbung, Wetter-Bett (setWeather), Epochen-Klangfarbe
@@ -46,6 +46,11 @@
 // klare harmonische Stuetze) und 3 Ereignis-Signale (outbreak_alert, vaccine_breakthrough,
 // health_milestone). Ohne Phase-16-Aufrufe ist der Phase-16-Summenknoten vom Ambienz-Bus getrennt, das
 // Modul klingt wie Phase 15.
+// Phase 17 ergaenzt die Rechtsstaat-, Ordnungs- und Antikorruptions-Klangschicht (setJusticeMood:
+// ruleOfLaw = ruhiger, symmetrischer Kammer-Klavier-/Streicher-Puls, crimeRate / corruptionIndex /
+// scandalActive = dezente tiefe Spannungsharmonik mit gedaempften Impulsen) und 3 Ereignis-Signale
+// (corruption_scandal, court_verdict, justice_milestone). Ohne Phase-17-Aufrufe ist der Phase-17-Summenknoten
+// vom Ambienz-Bus getrennt, das Modul klingt wie Phase 16.
 // Reines Vanilla-ES-Modul, 100 % Web Audio API, keine externen Dateien.
 // Startet stumm; der AudioContext entsteht erst bei unlock() / setMuted(false).
 
@@ -61,12 +66,14 @@ const SFX_TYPES_P13 = ["megaproject_complete", "grid_blackout", "clean_transitio
 const SFX_TYPES_P14 = ["disaster_strike", "emergency_mobilized", "reconstruction_complete"];
 const SFX_TYPES_P15 = ["intel_op_launched", "cyber_alert", "trust_milestone"];
 const SFX_TYPES_P16 = ["outbreak_alert", "vaccine_breakthrough", "health_milestone"];
-const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16);
+const SFX_TYPES_P17 = ["corruption_scandal", "court_verdict", "justice_milestone"];
+const SFX_TYPES = SFX_TYPES_P3.concat(SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17);
 const ENERGY_KEYS = ["gridLoad", "cleanShare", "blackoutRisk"];
 const BLACKOUT_THRESHOLD = 0.35;
 const CRISIS_KEYS = ["stormIntensity", "hazardAlert", "recoveryMomentum"];
 const INFO_KEYS = ["signalDensity", "cyberTension", "civicHarmony"];
 const HEALTH_KEYS = ["vitality", "outbreakTension", "careResilience"];
+const JUSTICE_KEYS = ["ruleOfLaw", "crimeRate", "corruptionIndex"];
 const STORM_THRESHOLD = 0.10;
 const HAZARD_THRESHOLD = 0.35;
 const DEMO_KEYS = ["urbanization", "socialTension", "migrationIntensity"];
@@ -187,7 +194,32 @@ export class StudioAudio {
     this._health = { vitality: 0, outbreakTension: 0, careResilience: 0 };
     this._healthEngaged = false; // false = nie gesetzt -> Phase-16-Summenknoten getrennt (Phase-15-Klang)
     this._healthLinked = false; // true = healthBus haengt am Ambienz-Bus
+    // Phase 17
+    this._justice = { ruleOfLaw: 0, crimeRate: 0, corruptionIndex: 0, scandalActive: false };
+    this._justiceEngaged = false;
+    this._justiceLinked = false;
   }
+
+  _mergeJustice(metrics) {
+    if (!metrics || typeof metrics !== "object") return false;
+    const next = { ...this._justice };
+    let any = false;
+    for (const k of JUSTICE_KEYS) {
+      const v = metrics[k];
+      if (typeof v === "number" && Number.isFinite(v)) { next[k] = clamp(v, 0, 1); any = true; }
+    }
+    if (typeof metrics.scandalActive === "boolean") { next.scandalActive = metrics.scandalActive; any = true; }
+    if (any) { this._justice = next; this._justiceEngaged = true; }
+    return any;
+  }
+
+  // ---------- Phase 17: Rechtsstaat, Ordnung und Antikorruption ----------
+  setJusticeMood(metrics) {
+    if (!this._disposed && this._mergeJustice(metrics)) this._applySoon();
+    return this.getJusticeMood();
+  }
+
+  getJusticeMood() { return { ...this._justice, engaged: this._justiceEngaged }; }
 
   // ---------- Phase 16: Gesundheitswesen-, Vitalitaets- und Epidemie-Klangschicht ----------
   // setHealthMood({ vitality, outbreakTension, careResilience }): alle optional, 0..1 geklemmt;
@@ -476,6 +508,7 @@ export class StudioAudio {
       crisisMood: this.getCrisisMood(),
       infoMood: this.getInfoMood(),
       healthMood: this.getHealthMood(),
+      justiceMood: this.getJusticeMood(),
     };
   }
 
@@ -1382,6 +1415,64 @@ export class StudioAudio {
     carBreath.connect(carBreathG); carBreathG.connect(carG.gain);
     try { carBreath.start(0); } catch (e) {} sources.push(carBreath);
 
+    // ---- Phase 17 ----
+    // Der Summenknoten wird erst bei engaged mit dem Ambienz-Bus verbunden.
+    this._justiceLinked = false;
+    const buildJustice = () => {
+      const justiceBus = mk(ctx.createGain()); justiceBus.gain.value = 1;
+      const juBranch = (freq) => {
+        const g = mk(ctx.createGain()); g.gain.value = 0; g.connect(justiceBus);
+        const f = mk(ctx.createBiquadFilter()); f.type = "lowpass"; f.frequency.value = freq; f.Q.value = 0.5;
+        f.connect(g);
+        return { g, f };
+      };
+      const juLfo = (dst, freq) => {
+        const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = freq;
+        const g = mk(ctx.createGain()); g.gain.value = 0;
+        o.connect(g); g.connect(dst.gain);
+        try { o.start(ctx.currentTime); } catch (e) {} sources.push(o);
+        return g;
+      };
+      // Rechtsstaat: symmetrisches D-Dur, warme Streicher und praeziser Kammer-Klavier-Puls
+      const law = juBranch(2200);
+      nOsc(law.f, 146.83, "triangle", 0.24, -2);
+      nOsc(law.f, 220.00, "triangle", 0.20, 2);
+      nOsc(law.f, 293.66, "triangle", 0.18, -2);
+      nOsc(law.f, 369.99, "sine", 0.16, 0);
+      nOsc(law.f, 440.00, "triangle", 0.18, 2);
+      nOsc(law.f, 587.33, "sine", 0.10, 0);
+      const lawPiano = juBranch(1800);
+      nOsc(lawPiano.f, 293.66, "sine", 0.36, 0);
+      nOsc(lawPiano.f, 440.00, "sine", 0.36, 0);
+      nOsc(lawPiano.f, 587.33, "triangle", 0.18, 0);
+      nOsc(lawPiano.f, 739.99, "sine", 0.10, 0);
+      const lawPulseG = juLfo(lawPiano.g, 1.0);
+      const lawBreathG = juLfo(law.g, 0.05);
+      // Kriminalitaet: tiefer, unruhiger Puls
+      const crime = juBranch(360);
+      nOsc(crime.f, 73.42, "triangle", 0.38, -3);
+      nOsc(crime.f, 110.00, "sine", 0.30, 3);
+      nOsc(crime.f, 155.56, "sine", 0.18, 0);
+      const crimePulseG = juLfo(crime.g, 0.75);
+      // Korruption: dunkle, leicht schwebende Spannung
+      const corr = juBranch(420);
+      nOsc(corr.f, 87.31, "triangle", 0.36, -4);
+      nOsc(corr.f, 123.47, "sine", 0.30, 4);
+      nOsc(corr.f, 174.61, "triangle", 0.20, 0);
+      nOsc(corr.f, 185.00, "sine", 0.12, 0);
+      const corrPulseG = juLfo(corr.g, 0.5);
+      // Skandal: zurueckhaltende verminderte Harmonik
+      const scand = juBranch(520);
+      nOsc(scand.f, 92.50, "triangle", 0.34, -2);
+      nOsc(scand.f, 130.81, "sine", 0.28, 2);
+      nOsc(scand.f, 185.00, "triangle", 0.20, 0);
+      nOsc(scand.f, 220.00, "sine", 0.12, 0);
+      const scandPulseG = juLfo(scand.g, 1.25);
+
+      return { justiceBus, lawG: law.g, lawPianoG: lawPiano.g, lawPulseG, lawBreathG,
+        crimeG: crime.g, crimePulseG, corrG: corr.g, corrPulseG, scandG: scand.g, scandPulseG };
+    };
+
     this._nodes = { all, sources, bus, ambBus, sfxBus, lp, comp, shaper, master, ocean, wind, bedFilter, bedGain, pulseGain, plfoG, rumbleGain, rlfoG,
       geoBus, warG, warPulseG, allyG, allyBreathG, instG, instBeatG, instTremG,
       hornGain, hornSwellG, frontGain, frontPulse, frontPulseG, migGain,
@@ -1393,7 +1484,8 @@ export class StudioAudio {
       energyBus, gridG, gridF, gridBreathG, cleanG, cleanShimG, blackG, crackMod, crackLfo1G, crackLfo2G, sagG, sagLfoG,
       crisisBus, stormCG, stormGustG, stormGust2G, hazG, hazAltG, hazPulseG, recG, recShimG, recBreathG,
       infoBus, sigG, sigPulseG, cybG, cybPulseG, civG, civShimG, civBreathG,
-      healthBus, vitG, vitPulseG, vitBreathG, outG, outPulseG, almG, almPulseG, carG, carShimG, carBreathG };
+      healthBus, vitG, vitPulseG, vitBreathG, outG, outPulseG, almG, almPulseG, carG, carShimG, carBreathG,
+      buildJustice };
     this._applyAmbience(true);
   }
 
@@ -1532,6 +1624,8 @@ export class StudioAudio {
       }
       if (any) { this._health = h; this._healthEngaged = true; }
     }
+    // Phase 17 (optional): ruleOfLaw / crimeRate / corruptionIndex / scandalActive
+    this._mergeJustice(s);
     if (!this.ctx || !this._nodes) return { ...next };
     // intern gedrosselt: hoechstens alle 100 ms Audiozeit anwenden, letzte Werte gewinnen
     const now = this.ctx.currentTime;
@@ -1774,6 +1868,25 @@ export class StudioAudio {
     set(n.carG.gain, carLvl, tc16);
     set(n.carShimG.gain, carLvl > 0 ? 0.3 : 0, tc16);
     set(n.carBreathG.gain, carLvl * 0.25, tc16);
+
+    // ---- Phase 17 ---- (Zeitkonstante ~1,2 s, sanfte Uebergaenge ohne Knacken)
+    const tc17 = initial ? 0.01 : 1.2;
+    const ju = this._justice, onJ = this._justiceEngaged;
+    if (onJ) {
+    if (!this._justiceLinked) { try { if (!n.justiceBus) Object.assign(n, n.buildJustice()); n.justiceBus.connect(n.ambBus); this._justiceLinked = true; } catch (e) {} }
+    const lawLvl = onJ ? 0.034 * ju.ruleOfLaw * (1 - 0.55 * ju.corruptionIndex) : 0;
+    set(n.lawG.gain, lawLvl, tc17);
+    set(n.lawBreathG.gain, lawLvl * 0.12, tc17);
+    set(n.lawPianoG.gain, lawLvl * 0.5, tc17);
+    set(n.lawPulseG.gain, lawLvl * 0.5, tc17);
+    const crimeLvl = onJ ? 0.034 * ju.crimeRate : 0;
+    const corrLvl = onJ ? 0.034 * ju.corruptionIndex : 0;
+    const scandLvl = onJ && ju.scandalActive ? 0.026 : 0;
+    for (const [g, pulse, lvl] of [[n.crimeG, n.crimePulseG, crimeLvl], [n.corrG, n.corrPulseG, corrLvl], [n.scandG, n.scandPulseG, scandLvl]]) {
+      set(g.gain, lvl, tc17);
+      set(pulse.gain, lvl * 0.55, tc17);
+    }
+    }
   }
 
   _rand() { this._seed = (this._seed * 1664525 + 1013904223) >>> 0; return this._seed / 4294967296; }
@@ -2461,6 +2574,37 @@ export class StudioAudio {
     ], done);
   }
 
+  // ---- Phase 17 Ereignis-Signale ----
+  _sfx_corruption_scandal(t, done) {
+    // kurzer Enthuellung-Akkord: gedaempftes Blech (D/Ab/C), darunter dunkler Nachklang
+    const v = [];
+    for (const [f, k] of [[146.83, 1], [207.65, 0.8], [261.63, 0.65]]) {
+      v.push(this._tone(t, { f, dur: 0.42, peak: 0.055 * k, attack: 0.018, type: "sawtooth", lp: 850 }));
+      v.push(this._tone(t + 0.16, { f: f / 2, dur: 1.15, peak: 0.025 * k, attack: 0.08, type: "triangle", lp: 380 }));
+    }
+    this._finish(v, done);
+  }
+  _sfx_court_verdict(t, done) {
+    // hoelzerner Richterhammer mit kurzem, abklingendem Raumhall
+    const v = [];
+    for (const [dt, k] of [[0, 1], [0.085, 0.32], [0.17, 0.18], [0.27, 0.09]]) {
+      v.push(this._tone(t + dt, { f: 420, f2: 300, glide: 0.06, dur: 0.16, peak: 0.15 * k, attack: 0.003, type: "triangle", lp: 1800 }));
+      v.push(this._tone(t + dt, { f: 735, dur: 0.09, peak: 0.06 * k, attack: 0.002, type: "sine" }));
+    }
+    v.push(this._noiseHit(t, { f: 1100, q: 1.2, dur: 0.055, peak: 0.09, type: "bandpass" }));
+    v.sort((x, y) => y.end - x.end); // letzte Reflexion bestimmt das Aufraeumen
+    this._finish(v, done);
+  }
+  _sfx_justice_milestone(t, done) {
+    // wuerdevoller, aufhellender Reform-Dreiklang D-Dur
+    const v = [this._tone(t, { f: 146.83, dur: 1.6, peak: 0.045, attack: 0.08, type: "triangle", lp: 900 })];
+    [293.66, 369.99, 440.00].forEach((f, i) => {
+      v.push(this._tone(t + i * 0.16, { f, dur: 1.55 - i * 0.16, peak: 0.055, attack: 0.025, type: "triangle", lp: 1400 + i * 500 }));
+      v.push(this._tone(t + i * 0.16 + 0.02, { f: f * 2, dur: 0.8, peak: 0.014, attack: 0.04, type: "sine" }));
+    });
+    this._finish(v, done);
+  }
+
   _sfx_crisisAlert(t, done) {
     this._finish([
       this._tone(t, { f: 466.16, dur: 0.35, peak: 0.10, attack: 0.03, type: "triangle", lp: 1600 }),
@@ -2482,8 +2626,9 @@ StudioAudio.SFX_TYPES_P13 = SFX_TYPES_P13.slice();
 StudioAudio.SFX_TYPES_P14 = SFX_TYPES_P14.slice();
 StudioAudio.SFX_TYPES_P15 = SFX_TYPES_P15.slice();
 StudioAudio.SFX_TYPES_P16 = SFX_TYPES_P16.slice();
+StudioAudio.SFX_TYPES_P17 = SFX_TYPES_P17.slice();
 StudioAudio.WEATHER_TYPES = WEATHER_TYPES.slice();
 StudioAudio.EPOCH_NAMES = EPOCH_NAMES.slice();
 StudioAudio.LIMIT_CEIL = LIMIT_CEIL;
-export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, WEATHER_TYPES, EPOCH_NAMES };
+export { SFX_TYPES, SFX_TYPES_P3, SFX_TYPES_P5, SFX_TYPES_P7, SFX_TYPES_P8, SFX_TYPES_P9, SFX_TYPES_P10, SFX_TYPES_P11, SFX_TYPES_P12, SFX_TYPES_P13, SFX_TYPES_P14, SFX_TYPES_P15, SFX_TYPES_P16, SFX_TYPES_P17, WEATHER_TYPES, EPOCH_NAMES };
 export default StudioAudio;

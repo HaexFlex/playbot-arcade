@@ -18,6 +18,7 @@ import { Phase13Energy } from "./phase13_energy.js";
 import { Phase14Crisis } from "./phase14_crisis.js";
 import { Phase15Intel } from "./phase15_intel.js";
 import { Phase16Health } from "./phase16_health.js";
+import { Phase17Justice } from "./phase17_justice.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
 export const PRESETS = {
@@ -315,6 +316,8 @@ export class StudioUI {
     this.phase15Intel.mountTab();
     this.phase16Health = new Phase16Health(this);
     this.phase16Health.mountTab();
+    this.phase17Justice = new Phase17Justice(this);
+    this.phase17Justice.mountTab();
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -570,6 +573,7 @@ export class StudioUI {
         const id = btn.dataset.overlay;
         this.viewport.setOverlay(id);
         this._syncViewportButtons();
+        if (this.activeInspectorTab === "justice") this.renderJusticeTab();
       });
     });
     document.querySelectorAll("[data-epoch]").forEach((btn) => {
@@ -1024,7 +1028,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v16.0 Scenario",
+        description: "Inselkronik Studio v17.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1500,7 +1504,10 @@ export class StudioUI {
     this.renderIntelTab();
     this.syncPhase16Viewport();
     this.syncPhase16Audio();
+    this.syncPhase17Viewport();
+    this.syncPhase17Audio();
     this.renderHealthTab();
+    this.renderJusticeTab();
     this.phase4?.update();
     this.uiv2?.update();
     this.phase5?.update();
@@ -3815,6 +3822,7 @@ export class StudioUI {
   setOverlay(id) {
     this.viewport?.setOverlay?.(id);
     this._syncViewportButtons?.();
+    if (this.activeInspectorTab === "justice") this.renderJusticeTab();
     return this.viewport?.overlay;
   }
 
@@ -4122,6 +4130,66 @@ export class StudioUI {
     if (this.phase16AudioEvents.length > 50) this.phase16AudioEvents.shift();
     const vp = this.viewport;
     if (vp && typeof vp.playPhase16Sfx === "function" && (vp._phase16Audio || vp.audio)) return vp.playPhase16Sfx(kind, intensity);
+    const audio = this.audio;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent;
+    if (typeof play !== "function") return false;
+    return play.call(audio, kind, intensity);
+  }
+
+  renderJusticeTab() {
+    this.phase17Justice?.render();
+  }
+
+  syncPhase17Viewport(metrics) {
+    const vp = this.viewport;
+    if (!vp || typeof vp.syncPhase17State !== "function") return null;
+    const sim = this.sim;
+    if (metrics && typeof metrics === "object" && metrics.phase17 && typeof sim?.getPhase17 !== "function") {
+      return vp.syncPhase17State(metrics.phase17);
+    }
+    return vp.syncPhase17State(sim);
+  }
+
+  computePhase17AudioMood() {
+    const sim = this.sim;
+    if (!sim || typeof sim.getPhase17 !== "function") return null;
+    const p17 = sim.getPhase17();
+    if (!p17 || !p17.has_phase17 || !p17.nations.length) return null;
+    const sm = p17.summary || {};
+    const c01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    return {
+      ruleOfLaw: c01(sm.avg_rule_of_law),
+      crimeRate: c01(sm.avg_crime_rate),
+      corruptionIndex: c01(sm.avg_corruption_index),
+      scandalActive: (Number(sm.active_scandals_count) || 0) > 0,
+    };
+  }
+
+  syncPhase17Audio(metrics, explicitEvents) {
+    const mood = this.computePhase17AudioMood();
+    const vp = this.viewport;
+    if (vp && typeof vp.bindPhase17Audio === "function" && this.audio) vp.bindPhase17Audio(this.audio);
+    if (mood && vp && typeof vp.setJusticeMood === "function" && vp._phase17Audio) {
+      vp.setJusticeMood(mood);
+    }
+    this.phase17AudioMood = mood;
+    const sim = this.sim;
+    const evs = Array.isArray(explicitEvents)
+      ? explicitEvents
+      : (sim && typeof sim.detectPhase17Events === "function" ? sim.detectPhase17Events() : []);
+    for (const ev of evs) {
+      this.triggerPhase17Sfx(ev.type, ev.intensity);
+    }
+    return mood;
+  }
+
+  triggerPhase17Sfx(kind, intensity) {
+    if (!this.phase17AudioEvents) this.phase17AudioEvents = [];
+    this.phase17AudioEvents.push({ kind, intensity: intensity ?? null, tick: Number(this.sim?.snapshot?.tick) || 0 });
+    if (this.phase17AudioEvents.length > 50) this.phase17AudioEvents.shift();
+    const vp = this.viewport;
+    if (vp && typeof vp.playPhase17Sfx === "function" && (vp._phase17Audio || vp.audio)) return vp.playPhase17Sfx(kind, intensity);
     const audio = this.audio;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent;

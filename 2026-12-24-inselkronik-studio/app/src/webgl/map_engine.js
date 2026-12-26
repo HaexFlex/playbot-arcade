@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS, P17_OBJ_VS, P17_OBJ_FS, P17_ARC_VS, P17_ARC_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -93,7 +93,17 @@ export const OVERLAYS = [
   "health_index",
   "epidemic_risk",
   "care_capacity",
+  "rule_of_law",
+  "crime_rate",
+  "corruption_index",
 ];
+
+// Phase 17: Aliase
+export const OVERLAY_ALIASES_P17 = {
+  ruleOfLaw: "rule_of_law",
+  crimeRate: "crime_rate",
+  corruptionIndex: "corruption_index",
+};
 
 // Phase 16: Overlay-Modi (Alias der Overlay-Liste, Indizes 0..37)
 export const OVERLAY_MODES = OVERLAYS;
@@ -755,6 +765,8 @@ export class MapEngine {
       p15arc: program(gl, P15_ARC_VS, P15_ARC_FS, "p15arc"),
       p16obj: program(gl, P16_OBJ_VS, P16_OBJ_FS, "p16obj"),
       p16arc: program(gl, P16_ARC_VS, P16_ARC_FS, "p16arc"),
+      p17obj: program(gl, P17_OBJ_VS, P17_OBJ_FS, "p17obj"),
+      p17arc: program(gl, P17_ARC_VS, P17_ARC_FS, "p17arc"),
     };
     this.flowRibbon = null;
     this._initFxBuffers();
@@ -855,6 +867,7 @@ export class MapEngine {
 
   // ------------------------------------------------ Welt laden & inkrementell aktualisieren
   loadWorld(world, geometryChanged = true) {
+    if (this._p17Ready) { this._p17Built = null; this._p17TexDirty = true; }
     this.world = world;
     this.roadLines = (world.roads || []).map((r) => prepPolyline(r.points));
     this.seaLines = (world.seaRoutes || []).map((r) => prepPolyline(r.points));
@@ -1689,6 +1702,13 @@ export class MapEngine {
     if (cc16 !== undefined) this.setHealthOverlayData({ careCapacity: cc16 });
     const hv16 = f8.healthVisible ?? f8.health_visible ?? p16.visible ?? p16.healthVisible;
     if (hv16 !== undefined) this.setLayerVisibility("health", hv16);
+    // Phase 17
+    const p17 = f8.justiceData ?? f8.justice_data ?? f8.phase17;
+    if (p17 !== undefined) this.setJusticeData(p17);
+    const jov17 = f8.justiceOverlayData ?? f8.justice_overlay_data;
+    if (jov17 !== undefined) this.setJusticeOverlayData(jov17);
+    const jv17 = f8.justiceVisible ?? f8.justice_visible;
+    if (jv17 !== undefined) this.setLayerVisibility("justice", jv17);
     return this;
   }
 
@@ -2106,6 +2126,7 @@ export class MapEngine {
     if (OVERLAY_ALIASES_P14[id]) id = OVERLAY_ALIASES_P14[id];
     if (OVERLAY_ALIASES_P15[id]) id = OVERLAY_ALIASES_P15[id];
     if (OVERLAY_ALIASES_P16[id]) id = OVERLAY_ALIASES_P16[id];
+    if (Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P17, id)) id = OVERLAY_ALIASES_P17[id];
     return OVERLAYS.includes(id) ? id : null;
   }
 
@@ -2128,6 +2149,7 @@ export class MapEngine {
     if (typeof layerId === "string" && OVERLAY_ALIASES_P11[layerId]) layerId = OVERLAY_ALIASES_P11[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P12[layerId]) layerId = OVERLAY_ALIASES_P12[layerId];
     if (typeof layerId === "string" && OVERLAY_ALIASES_P16[layerId]) layerId = OVERLAY_ALIASES_P16[layerId];
+    if (typeof layerId === "string" && Object.prototype.hasOwnProperty.call(OVERLAY_ALIASES_P17, layerId)) layerId = OVERLAY_ALIASES_P17[layerId];
     if (!OVERLAYS.includes(layerId)) return this;
     this.overlay = layerId;
     if (this.onOverlayChange) this.onOverlayChange(layerId);
@@ -2410,6 +2432,7 @@ export class MapEngine {
     this._p14BindTerrain(pr); // Phase 14
     this._p15BindTerrain(pr); // Phase 15
     this._p16BindTerrain(pr); // Phase 16
+    this._p17BindTerrain(pr); // Phase 17
     gl.uniform1f(pr.u.uVScale, VSCALE);
     gl.uniform3fv(pr.u.uSunDir, sunDir);
     gl.uniform3fv(pr.u.uSunColor, L.sun);
@@ -2619,6 +2642,7 @@ export class MapEngine {
     { const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst; } // Phase 14: Krise
     { const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst; } // Phase 15: Intel
     { const m16 = this._drawPhase16(L); draws += m16.draws; tris += m16.tris; inst += m16.inst; } // Phase 16: Gesundheit
+    { const m17 = this._drawPhase17(L); draws += m17.draws; tris += m17.tris; inst += m17.inst; } // Phase 17: Justiz
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
@@ -4565,6 +4589,7 @@ export class MapEngine {
     else if (kl === "crisis" || kl === "crises" || kl === "disaster" || kl === "disasters" || kl === "krise") { this._p14State(); this.crisisVisible14 = on; }
     else if (kl === "intel" || kl === "intelligence" || kl === "info" || kl === "media" || kl === "aufklaerung") { this._p15State(); this.intelVisible15 = on; }
     else if (kl === "health" || kl === "healthcare" || kl === "epidemic" || kl === "epidemics" || kl === "gesundheit") { this._p16State(); this.healthVisible16 = on; }
+    else if (kl === "justice" || kl === "justiz") { this._p17State(); this.justiceVisible17 = on; }
     this.layerVis9[k] = on;
     return this;
   }
@@ -4592,6 +4617,7 @@ export class MapEngine {
       crisis: (this._p14State(), !!this.crisisVisible14),
       intel: (this._p15State(), !!this.intelVisible15),
       health: (this._p16State(), !!this.healthVisible16),
+      justice: (this._p17State(), !!this.justiceVisible17),
     };
   }
 
@@ -6290,6 +6316,7 @@ export class MapEngine {
       if (mode === "hazard_risk" || mode === "disaster_damage" || mode === "resilience_index") return this.setCrisisOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "public_trust" || mode === "info_security" || mode === "media_reach") return this.setInfoOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "health_index" || mode === "epidemic_risk" || mode === "care_capacity") return this.setHealthOverlayData({ [mode]: arr === undefined ? null : arr });
+      if (mode === "rule_of_law" || mode === "crime_rate" || mode === "corruption_index") return this.setJusticeOverlayData({ [mode]: arr === undefined ? null : arr });
       if (mode === "urbanization" || mode === "social_unrest" || mode === "migration") return this.setDemographicOverlayData({ [mode]: arr === undefined ? null : arr });
       if (values === null) return this;
       return this;
@@ -6309,6 +6336,9 @@ export class MapEngine {
     const p16 = {};
     for (const k of ["healthIndex", "health_index", "epidemicRisk", "epidemic_risk", "careCapacity", "care_capacity"]) if (values[k] !== undefined) p16[k] = values[k];
     if (Object.keys(p16).length) this.setHealthOverlayData(p16);
+    const p17 = {};
+    for (const k of ["ruleOfLaw", "rule_of_law", "crimeRate", "crime_rate", "corruptionIndex", "corruption_index"]) if (values[k] !== undefined) p17[k] = values[k];
+    if (Object.keys(p17).length) this.setJusticeOverlayData(p17);
     return this;
   }
 
@@ -7953,6 +7983,666 @@ export class MapEngine {
     this.texP16 = null;
   }
 
+  // ================================================================ Phase 17 API
+  _p17State() {
+    if (this._p17Ready) return;
+    this._p17Ready = true;
+    this.justiceSites17 = [];
+    this.justiceHotspots17 = [];
+    this.justiceOps17 = [];
+    this.justiceVisible17 = true;
+    this._p17OverlayData = {};
+    this.texP17 = null;
+    this._p17TexDirty = true;
+    this.p17Mesh = null;
+    this.p17Arcs = null;
+    this._p17Built = null;
+    this._p17Counts = { sites: 0, hotspots: 0, operations: 0, arcs: 0, auditBeams: 0 };
+    this._p17Placements = [];
+  }
+
+  _p17Prov(id) {
+    if (typeof id === "number") return this._p5ValidProv(id);
+    if (typeof id === "string" && /^\s*\d+\s*$/.test(id)) return this._p5ValidProv(+id);
+    return -1;
+  }
+
+  _p17Nation(n, pid) {
+    if ((typeof n === "number" && isFinite(n)) || (typeof n === "string" && n !== "")) return n;
+    return this.world && this.world.provinces[pid] ? (this.world.provinces[pid].realm ?? null) : null;
+  }
+
+  _p17AuditActive(s) {
+    if (s.auditActive) return true;
+    for (const o of this.justiceOps17) {
+      if (o.kind !== "anticorruption_audit") continue;
+      if (o.targetProvId === s.provId) return true;
+      if (o.national && o.nationId !== null && s.nationId !== null && String(o.nationId) === String(s.nationId)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Phase 17: setJusticeData(payload) ersetzt den gesamten Justiz-Zustand.
+   * setJusticeData(sites, hotspots, operations): [] / null loescht den Teil, undefined behaelt ihn.
+   * Ein einzelner Aufruf mit null, undefined oder [] leert den Layer.
+   */
+  setJusticeData(payload, hotspots, operations) {
+    this._p17State();
+    if (typeof payload === "string") {
+      try { payload = JSON.parse(payload); } catch (_) { payload = null; }
+    }
+    const first = (...vals) => { for (const v of vals) if (v !== undefined && v !== null) return v; return undefined; };
+    const has = (o, keys) => keys.some((k) => o && Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined);
+    let sites, provinces = null, o = null;
+    const positional = Array.isArray(payload) && (payload.length > 0 || arguments.length > 1) || arguments.length > 1;
+    if (positional) {
+      sites = payload === undefined ? this.justiceSites17 : payload;
+      if (hotspots === undefined) hotspots = this.justiceHotspots17;
+      if (operations === undefined) operations = this.justiceOps17;
+    } else if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+      o = payload;
+      const inner = first(o.justice, o.justiceData, o.justice_data, o.phase17);
+      if (inner && typeof inner === "object" && !Array.isArray(inner)) o = inner;
+      sites = first(o.sites, o.justiceSites, o.justice_sites);
+      provinces = first(o.provinces);
+      const hs = [];
+      for (const k of ["hotspots", "scandals", "active_scandals", "activeScandals"]) {
+        if (Array.isArray(o[k])) for (const h of o[k]) {
+          if (h && typeof h === "object" && k !== "hotspots" && h.kind === undefined && h.type === undefined) hs.push({ ...h, kind: "scandal" });
+          else hs.push(h);
+        }
+      }
+      hotspots = hs;
+      operations = first(o.operations, o.ops, o.active_ops, o.activeOps, o.justiceOps, o.justice_ops);
+    } else {
+      sites = []; hotspots = []; operations = [];
+    }
+
+    const siteKinds = ["courthouse", "police_precinct", "audit_office", "rehab_center"];
+    const opKinds = ["anticorruption_audit", "crime_crackdown", "judicial_reform", "whistleblower_shield"];
+    const provOf = (s, fallback) => {
+      for (const k of ["provId", "prov_id", "province_idx", "provinceIdx", "provinceId", "province_id", "province", "id"]) {
+        if (s[k] !== undefined && s[k] !== null) return this._p17Prov(s[k]);
+      }
+      return fallback === undefined ? -1 : this._p17Prov(fallback);
+    };
+    const levelOf = (s) => {
+      const v = first(s.level, s.tier, s.stufe);
+      const n = v === undefined ? 1 : +v;
+      return isFinite(n) ? clamp(Math.round(n), 1, 3) : 1;
+    };
+    const truthy = (v) => v === true || v === 1 || v === "true" || v === "1";
+    const S = [], seen = new Set();
+    const addSite = (pid, kind, s, nid) => {
+      const key = pid + ":" + kind;
+      if (seen.has(key)) {
+        if (truthy(first(s.auditActive, s.audit_active))) {
+          const old = S.find((x) => x.provId === pid && x.kind === kind);
+          if (old) old.auditActive = true;
+        }
+        return;
+      }
+      if (S.length >= 2048) return;
+      seen.add(key);
+      S.push({ provId: pid, kind, level: levelOf(s), nationId: this._p17Nation(nid, pid), auditActive: truthy(first(s.auditActive, s.audit_active)) });
+    };
+    if (Array.isArray(sites)) {
+      for (const s of sites.slice(0, 2048)) {
+        if (!s || typeof s !== "object" || Array.isArray(s)) continue;
+        const pid = provOf(s);
+        if (pid < 0) continue;
+        const raw = first(s.kind, s.siteKind, s.site_kind, s.infraKind, s.infra_kind, s.type, s.infra);
+        const kind = this._p15Kind(typeof raw === "object" ? 0 : raw, siteKinds, { court: "courthouse", gericht: "courthouse", police: "police_precinct", polizei: "police_precinct", audit: "audit_office", rehab: "rehab_center", rehabilitation_center: "rehab_center" });
+        addSite(pid, kind, s, first(s.nationId, s.nation_id, s.nation));
+      }
+    }
+
+    // Provinzliste (Objekte) oder spaltenweise Provinzdaten
+    let provList = [];
+    if (Array.isArray(provinces)) provList = provinces;
+    else if (provinces && typeof provinces === "object") {
+      const masks = first(provinces.infra_mask, provinces.infraMask);
+      const cols = [masks, provinces.rule_of_law, provinces.ruleOfLaw, provinces.crime_rate, provinces.crimeRate, provinces.corruption_index, provinces.corruptionIndex];
+      let len = 0;
+      for (const c of cols) if (c && typeof c.length === "number" && typeof c !== "string") len = Math.max(len, c.length);
+      for (let i = 0; i < Math.min(len, 2048); i++) {
+        const p = { prov_id: provinces.prov_id ? provinces.prov_id[i] : i };
+        for (const k of ["infra_mask", "infraMask", "nation_id", "nationId", "level", "audit_active", "auditActive", "rule_of_law", "ruleOfLaw", "crime_rate", "crimeRate", "corruption_index", "corruptionIndex"]) {
+          const c = provinces[k];
+          if (c && typeof c !== "string" && typeof c.length === "number") p[k] = c[i];
+        }
+        provList.push(p);
+      }
+    }
+    for (let i = 0; i < Math.min(provList.length, 2048); i++) {
+      const p = provList[i];
+      if (!p || typeof p !== "object" || Array.isArray(p)) continue;
+      const pid = provOf(p, i);
+      if (pid < 0) continue;
+      const rawMask = first(p.infra_mask, p.infraMask);
+      if (rawMask === undefined || typeof rawMask === "object" || typeof rawMask === "boolean") continue;
+      const mask = Number(rawMask);
+      if (!isFinite(mask) || mask <= 0) continue;
+      for (let k = 0; k < 4; k++) if ((Math.trunc(mask) & (1 << k)) !== 0) addSite(pid, siteKinds[k], p, first(p.nationId, p.nation_id, p.nation));
+    }
+
+    const H = [];
+    if (Array.isArray(hotspots)) {
+      for (const h of hotspots.slice(0, 800)) {
+        if (!h || typeof h !== "object" || Array.isArray(h) || h.active === false) continue;
+        const pid = provOf(h);
+        if (pid < 0) continue;
+        const kd = first(h.kind, h.type, h.hotspot_kind, h.hotspotKind);
+        H.push({
+          provId: pid,
+          severity: this._p15Num01(first(h.severity, h.intensity), 0.5),
+          kind: kd === undefined ? "crime" : (typeof kd === "number" ? (isFinite(kd) ? kd : "crime") : String(kd)),
+        });
+      }
+    }
+
+    const O = [];
+    if (Array.isArray(operations)) {
+      for (const c of operations.slice(0, 800)) {
+        if (!c || typeof c !== "object" || Array.isArray(c) || c.active === false) continue;
+        const rawNation = first(c.nationId, c.nation_id, c.nation);
+        let target;
+        for (const k of ["targetProvId", "target_prov_id", "target_province", "targetProvince", "targetProv", "target_prov", "provId", "prov_id", "province_idx", "target"]) {
+          if (c[k] !== undefined && c[k] !== null) { target = c[k]; break; }
+        }
+        let national = !!c.national || c.scope === "nation" || c.scope === "national";
+        let t = this._p17Prov(target);
+        if ((target === undefined || target === -1) && rawNation !== undefined && this.world) {
+          // Landesweite Operation ohne Zielprovinz: Hauptstadt bzw. erste Provinz der Nation
+          const own = [];
+          for (let i = 0; i < this.world.provinces.length; i++) if (String(this.world.provinces[i].realm) === String(rawNation)) own.push(i);
+          if (own.length) {
+            const cap = (this.world.cities || []).find((city) => city.capital && own.includes(city.province));
+            t = cap ? cap.province : own[0];
+            national = true;
+          }
+        }
+        if (t < 0) continue;
+        const raw = first(c.kind, c.op_kind, c.opKind, c.type);
+        const op = {
+          nationId: this._p17Nation(rawNation, t),
+          targetProvId: t,
+          kind: this._p15Kind(typeof raw === "object" ? 0 : raw, opKinds, { audit: "anticorruption_audit", anticorruption: "anticorruption_audit", crackdown: "crime_crackdown", reform: "judicial_reform", whistleblower: "whistleblower_shield" }),
+          progress: this._p15Num01(first(c.progress, c.completion), 0.5),
+        };
+        if (national) op.national = true;
+        O.push(op);
+      }
+    }
+    this.justiceSites17 = S;
+    this.justiceHotspots17 = H;
+    this.justiceOps17 = O;
+    this._p17Built = null;
+    this._p17TexDirty = true;
+
+    if (o) {
+      const nested = first(o.overlayData, o.overlay_data, o.justiceOverlayData);
+      if (nested && typeof nested === "object") this.setJusticeOverlayData(nested);
+      const ov = {};
+      for (const [key, camel] of [["rule_of_law", "ruleOfLaw"], ["crime_rate", "crimeRate"], ["corruption_index", "corruptionIndex"]]) {
+        let v = first(o[key], o[camel]);
+        if (v === undefined && payload && payload !== o) v = first(payload[key], payload[camel]);
+        if (v === undefined && provList.length) {
+          let found = false;
+          const arr = new Array(this.world ? this.world.provinces.length : 0).fill(NaN);
+          for (let i = 0; i < provList.length; i++) {
+            const p = provList[i];
+            if (!p || typeof p !== "object") continue;
+            const pv = first(p[key], p[camel]);
+            if (pv === undefined) continue;
+            const pid = provOf(p, i);
+            if (pid >= 0) { arr[pid] = +pv; found = true; }
+          }
+          if (found) v = arr;
+        }
+        if (v !== undefined) ov[key] = v;
+      }
+      if (Object.keys(ov).length) this.setJusticeOverlayData(ov);
+    }
+    return this;
+  }
+
+  getJusticeData() {
+    this._p17State();
+    return {
+      sites: this.justiceSites17.map((s) => ({ ...s })),
+      hotspots: this.justiceHotspots17.map((h) => ({ ...h })),
+      operations: this.justiceOps17.map((c) => ({ ...c, originProvId: this._p16Origin(c) })),
+      visible: !!this.justiceVisible17,
+    };
+  }
+
+  getPhase17Stats() {
+    this._p17State();
+    const sk = { courthouse: 0, police_precinct: 0, audit_office: 0, rehab_center: 0 };
+    let activeAudits = 0;
+    for (const s of this.justiceSites17) { sk[s.kind]++; if (s.kind === "audit_office" && this._p17AuditActive(s)) activeAudits++; }
+    const ok = { anticorruption_audit: 0, crime_crackdown: 0, judicial_reform: 0, whistleblower_shield: 0 };
+    for (const c of this.justiceOps17) ok[c.kind]++;
+    const any = this.justiceSites17.length + this.justiceHotspots17.length + this.justiceOps17.length;
+    const built = any > 0 && this._p17Built === this.world && !!this.world;
+    return {
+      siteCount: this.justiceSites17.length,
+      siteKinds: sk,
+      activeAuditCount: activeAudits,
+      hotspotCount: this.justiceHotspots17.length,
+      operationCount: this.justiceOps17.length,
+      operationKinds: ok,
+      objectInstances: built && this.p17Mesh ? this.p17Mesh.instances : 0,
+      arcVertices: built && this.p17Arcs ? this.p17Arcs.count : 0,
+      arcCount: built ? this._p17Counts.arcs : 0,
+      justiceVisible: !!this.justiceVisible17,
+      overlay: this.overlay,
+    };
+  }
+
+  /** Phase 17: { ruleOfLaw|rule_of_law, crimeRate|crime_rate, corruptionIndex|corruption_index }. null = Demo-Fallback. */
+  setJusticeOverlayData(data, values) {
+    this._p17State();
+    if (data === null) { this._p17OverlayData = {}; this._p17TexDirty = true; return this; }
+    if (typeof data === "string" || typeof data === "number") {
+      const mode = this._p13ResolveOverlay(data);
+      if (mode !== "rule_of_law" && mode !== "crime_rate" && mode !== "corruption_index") return this;
+      data = { [mode]: values === undefined ? null : values };
+    }
+    if (!data || typeof data !== "object") return this;
+    for (const [key, camel] of [["rule_of_law", "ruleOfLaw"], ["crime_rate", "crimeRate"], ["corruption_index", "corruptionIndex"]]) {
+      const v = data[camel] !== undefined ? data[camel] : data[key];
+      if (v === undefined) continue;
+      if (v === null) delete this._p17OverlayData[key];
+      else if ((Array.isArray(v) || ArrayBuffer.isView(v)) && typeof v.length === "number") {
+        this._p17OverlayData[key] = Array.from(v, (x) => x === null || x === undefined || x === "" || typeof x === "boolean" ? NaN : +x);
+      }
+    }
+    this._p17TexDirty = true;
+    return this;
+  }
+
+  getJusticeOverlayData() {
+    this._p17State();
+    if (!this.world) return null;
+    return {
+      ruleOfLaw: Array.from(this._p17OverlayValues("rule_of_law")),
+      crimeRate: Array.from(this._p17OverlayValues("crime_rate")),
+      corruptionIndex: Array.from(this._p17OverlayValues("corruption_index")),
+    };
+  }
+
+  _p17OverlayValues(key) {
+    this._p17State();
+    const w = this.world;
+    const P = Math.min(w.provinces.length, PROV_TEX_W);
+    const camel = { rule_of_law: "ruleOfLaw", crime_rate: "crimeRate", corruption_index: "corruptionIndex" }[key];
+    const ov = this._p17OverlayData[key];
+    const vals = new Float32Array(P);
+    const sites = new Map(), hot = new Map();
+    for (const s of this.justiceSites17) { if (!sites.has(s.provId)) sites.set(s.provId, new Set()); sites.get(s.provId).add(s.kind); }
+    for (const h of this.justiceHotspots17) hot.set(h.provId, Math.max(hot.get(h.provId) || 0, h.severity));
+    const hsh = (i, s) => { const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return x - Math.floor(x); };
+    const explicit = new Uint8Array(P);
+    let anyExplicit = false;
+    for (let i = 0; i < P; i++) {
+      const pr = w.provinces[i];
+      let v;
+      if (ov && ov[i] !== undefined && isFinite(ov[i])) v = ov[i];
+      else {
+        for (const k of [key, camel]) if (pr[k] !== undefined && pr[k] !== null && isFinite(+pr[k])) { v = +pr[k]; break; }
+      }
+      if (v !== undefined) {
+        explicit[i] = 1; anyExplicit = true;
+      } else {
+        const cx = pr.centroid ? pr.centroid[0] : 0, cz = pr.centroid ? pr.centroid[1] : 0;
+        const r = +(pr.realm ?? 0) || 0;
+        const st = sites.get(i), hs = hot.get(i) || 0;
+        if (key === "rule_of_law") {
+          v = 0.5 + 0.38 * Math.sin(cx * 0.031 + cz * 0.012 + 0.7) + 0.18 * (hsh(r + 1, 3.1) - 0.5) + 0.10 * (hsh(i + 1, 7.3) - 0.5);
+          if (st && st.has("courthouse")) v += 0.25;
+          v -= 0.25 * hs;
+        } else if (key === "crime_rate") {
+          v = 0.42 + 0.34 * Math.cos(cx * 0.026 - cz * 0.034 + 1.4) + 0.18 * (hsh(r + 1, 5.7) - 0.5) + 0.10 * (hsh(i + 1, 2.6) - 0.5);
+          if (hot.has(i)) v = Math.max(v, 0.65 + 0.35 * hs);
+          if (st && st.has("police_precinct")) v -= 0.12;
+        } else {
+          v = 0.5 + 0.38 * Math.sin(-cx * 0.021 + cz * 0.038 + 2.6) + 0.18 * (hsh(r + 1, 8.4) - 0.5) + 0.10 * (hsh(i + 1, 4.9) - 0.5);
+          if (st && st.has("audit_office")) v -= 0.15;
+          v += 0.15 * hs;
+        }
+      }
+      vals[i] = v;
+    }
+    if (anyExplicit) {
+      for (let i = 0; i < P; i++) if (explicit[i] && vals[i] > 1.001) vals[i] /= 100;
+    } else if (P > 1) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < P; i++) { mn = Math.min(mn, vals[i]); mx = Math.max(mx, vals[i]); }
+      const span = mx - mn;
+      for (let i = 0; i < P; i++) vals[i] = span > 1e-6 ? (vals[i] - mn) / span : 0.5;
+    }
+    for (let i = 0; i < P; i++) vals[i] = clamp(isFinite(vals[i]) ? vals[i] : 0.5, 0, 1);
+    return vals;
+  }
+
+  _p17Upload() {
+    this._p17State();
+    const gl = this.gl;
+    if (!this.texP17 || !gl.isTexture(this.texP17)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PROV_TEX_W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texP17 = t;
+      this._p17TexDirty = true;
+    }
+    if (!this._p17TexDirty) return;
+    const data = new Uint8Array(PROV_TEX_W * 4);
+    if (this.world) {
+      const P = Math.min(this.world.provinces.length, PROV_TEX_W);
+      const a = this._p17OverlayValues("rule_of_law"), b = this._p17OverlayValues("crime_rate"), c = this._p17OverlayValues("corruption_index");
+      for (let i = 0; i < P; i++) {
+        const o = i * 4;
+        data[o] = Math.round(a[i] * 255); data[o + 1] = Math.round(b[i] * 255); data[o + 2] = Math.round(c[i] * 255); data[o + 3] = 255;
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texP17);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PROV_TEX_W, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._p17TexDirty = false;
+  }
+
+  _p17BindTerrain(pr) {
+    if (this._p17Disposed) return;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE12);
+    this._p17Upload();
+    gl.bindTexture(gl.TEXTURE_2D, this.texP17);
+    if (pr.u.uP17) gl.uniform1i(pr.u.uP17, 12);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  _buildJusticeP17() {
+    const gl = this.gl;
+    if (!this.p17Mesh || !gl.isVertexArray(this.p17Mesh.vao)) {
+      const start = this.resources.length;
+      const d17 = meshP17Objects();
+      this.p17Mesh = this._createInstancedMesh(d17);
+      this.p17Mesh.solidCount = d17.solidCount;
+      this.p17Mesh.buffers = this.resources.slice(start).filter((r) => r.type === "buffer").map((r) => r.obj);
+    }
+    const inst = [];
+    const counts = { sites: 0, hotspots: 0, operations: 0, arcs: 0, auditBeams: 0 };
+    const SK = { courthouse: 0, police_precinct: 1, audit_office: 2, rehab_center: 3 };
+    const OK = { anticorruption_audit: 0, crime_crackdown: 1, judicial_reform: 2, whistleblower_shield: 3 };
+    const occupied = new Map();
+    const legacy = new Map();
+    const placements = [];
+    const sitePos = new Map();
+
+    // Bestehende Marker der Phasen 13-16 meiden; eigener Aussenring um den Provinzanker
+    const legacyOf = (pid, an) => {
+      if (legacy.has(pid)) return legacy.get(pid);
+      const base = (pid * 2.39996) % (Math.PI * 2);
+      const pts = [[an.x, an.z]];
+      const add = (r, a) => pts.push([an.x + Math.cos(base + a) * r, an.z + Math.sin(base + a) * r]);
+      add(3.2, 0); add(4.2, Math.PI);
+      add(4.6, Math.PI * 0.5); add(5.0, Math.PI * 1.6);
+      for (const R of [4.6, 7.2]) for (let j = 0; j < 4; j++) add(R, Math.PI * 0.75 + (j - 1.5) * 0.62);
+      const n15 = Math.max(1, (this.infoSites15 || []).filter((s) => s.provId === pid).length);
+      for (let j = 0; j < n15; j++) add(6.4 + j * 3.2, -Math.PI * 0.15 + j * 0.9);
+      add(5.6, Math.PI * 1.05);
+      const n16 = Math.max(1, (this.healthSites16 || []).filter((s) => s.provId === pid).length);
+      for (let j = 0; j < n16; j++) add(7.4 + j * 3.4, Math.PI * 0.72 + j * 0.8);
+      add(5.2, Math.PI * 1.32);
+      legacy.set(pid, pts);
+      return pts;
+    };
+    const place = (pid, index, radius, angle, reserve = true) => {
+      const an = this._provAnchor(pid);
+      if (!an) return null;
+      const base = (pid * 2.39996) % (Math.PI * 2);
+      const old = legacyOf(pid, an);
+      const used = occupied.get(pid) || [];
+      let best = null, bestScore = -Infinity;
+      for (let ring = 0; ring < 3; ring++) {
+        for (let k = 0; k < 24; k++) {
+          const step = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2);
+          const a = base + angle + step * Math.PI / 12;
+          const r = radius + ring * 5;
+          const x = an.x + Math.cos(a) * r, z = an.z + Math.sin(a) * r;
+          const h = this.heightAt(x, z);
+          if (Math.abs(x) > 124 || Math.abs(z) > 124 || h < SEA_Y + 0.02) continue;
+          let dOld = Infinity, dUsed = Infinity;
+          for (const p of old) dOld = Math.min(dOld, Math.hypot(x - p[0], z - p[1]));
+          for (const p of used) dUsed = Math.min(dUsed, Math.hypot(x - p.x, z - p.z));
+          const same = this.provinceAt(x, z) === pid;
+          const relief = Math.abs(this.heightAt(x + 3, z) - this.heightAt(x - 3, z)) + Math.abs(this.heightAt(x, z + 3) - this.heightAt(x, z - 3));
+          const score = (same ? 30 : 0) + Math.min(dOld, 15) * 2 + Math.min(dUsed, 13) * 3 - k * 0.35 - ring * 2 - relief * 1.5;
+          if (score > bestScore) { bestScore = score; best = { x, z, y: h, ang: a }; }
+        }
+      }
+      if (!best) {
+        // Kuestenprovinz: naechster Landpunkt am Anker
+        const a = base + angle;
+        best = { x: an.x, z: an.z, y: Math.max(SEA_Y, this.heightAt(an.x, an.z)), ang: a };
+        for (const r of [8, 5, 3]) {
+          let found = false;
+          for (let k = 0; k < 12; k++) {
+            const aa = a + k * Math.PI / 6, x = an.x + Math.cos(aa) * r, z = an.z + Math.sin(aa) * r;
+            if (this.heightAt(x, z) >= SEA_Y + 0.02 && !used.some((p) => Math.hypot(x - p.x, z - p.z) < 4)) {
+              best = { x, z, y: this.heightAt(x, z), ang: aa }; found = true; break;
+            }
+          }
+          if (found) break;
+        }
+      }
+      if (reserve) { used.push(best); occupied.set(pid, used); }
+      return best;
+    };
+    const hoverY = (x, z, r) => {
+      let y = Math.max(SEA_Y, this.heightAt(x, z));
+      for (const f of [0.5, 1.0]) for (let k = 0; k < 16; k++) {
+        const a = k / 16 * Math.PI * 2;
+        y = Math.max(y, this.heightAt(x + Math.cos(a) * r * f, z + Math.sin(a) * r * f));
+      }
+      return y + 0.65;
+    };
+
+    if (this.world) {
+      const perProv = new Map();
+      for (const s of this.justiceSites17) {
+        const j = perProv.get(s.provId) ?? 0;
+        perProv.set(s.provId, j + 1);
+        const p = place(s.provId, j, 21 + Math.floor(j / 6) * 10, Math.PI * 1.30 + j * 0.62);
+        if (!p) continue;
+        const sc = 1.25 + 0.18 * (s.level - 1);
+        let hi = p.y, lo = p.y;
+        for (const [dx, dz] of [[-3, -2], [3, -2], [-3, 2], [3, 2]]) {
+          const h = Math.max(SEA_Y, this.heightAt(p.x + dx * sc, p.z + dz * sc));
+          hi = Math.max(hi, h); lo = Math.min(lo, h);
+        }
+        const y = Math.max(SEA_Y, (hi + p.y) * 0.5) + 0.04;
+        const active = s.kind === "audit_office" && this._p17AuditActive(s);
+        if (active) counts.auditBeams++;
+        inst.push([p.x, y, p.z, -0.28, sc, sc, sc, SK[s.kind], s.level / 3, 0, s.provId * 0.53 + j, active ? 1 : 0]);
+        counts.sites++;
+        const pos = { provId: s.provId, kind: s.kind, x: p.x, y, z: p.z, scale: sc };
+        placements.push(pos);
+        if (!sitePos.has(s.provId + ":" + s.kind)) sitePos.set(s.provId + ":" + s.kind, pos);
+      }
+      const hotProv = new Map();
+      for (const h of this.justiceHotspots17) {
+        const j = hotProv.get(h.provId) ?? 0;
+        hotProv.set(h.provId, j + 1);
+        const p = place(h.provId, j, 20 + j * 4, Math.PI * 0.30 + j * 0.7);
+        if (!p) continue;
+        const sc = 0.85 + 0.55 * h.severity;
+        const ks = String(h.kind).toLowerCase();
+        const scandal = ks.includes("scandal") || ks.includes("corrupt") || ks.includes("skandal") || ks.includes("korrupt") || h.kind === 1;
+        inst.push([p.x, hoverY(p.x, p.z, 7.2 * sc), p.z, 0, sc, 1, sc, 10, h.severity, scandal ? 1 : 0, h.provId * 0.41 + j, 0]);
+        counts.hotspots++;
+      }
+      const opProv = new Map();
+      for (const c of this.justiceOps17) {
+        const j = opProv.get(c.targetProvId) ?? 0;
+        opProv.set(c.targetProvId, j + 1);
+        const preferred = ["audit_office", "police_precinct", "courthouse", "rehab_center"][OK[c.kind]];
+        const linked = sitePos.get(c.targetProvId + ":" + preferred);
+        let p, sc = 1.0 + 0.25 * c.progress;
+        if (linked) p = { x: linked.x, y: linked.y, z: linked.z };
+        else {
+          p = place(c.targetProvId, j, 20, Math.PI * 1.05 + j * 0.6);
+          if (!p) continue;
+        }
+        // Aktive Finanzkontrolle zeigt ihren eigenen goldenen Strahl; dann nur den Bodenring zeichnen
+        const auditSite = c.kind === "anticorruption_audit" && linked;
+        inst.push([p.x, p.y + 0.35, p.z, 0, linked ? 1.65 : sc, sc, linked ? 1.65 : sc, auditSite ? 12 : 11, c.progress, OK[c.kind], c.targetProvId * 0.8 + j, c.progress]);
+        counts.operations++;
+      }
+    }
+    this._p17Placements = placements;
+    this._uploadInstances(this.p17Mesh, new Float32Array(inst.flat()));
+
+    const out = [];
+    const tri = (a, b, c) => { out.push(...a, ...b, ...c); };
+    if (this.world) {
+      for (const c of this.justiceOps17) {
+        const from = this._p16Origin(c);
+        if (from < 0) continue;
+        const a = this._provAnchor(from);
+        const preferred = ["audit_office", "police_precinct", "courthouse", "rehab_center"][OK[c.kind]];
+        const b = sitePos.get(c.targetProvId + ":" + preferred) || this._provAnchor(c.targetProvId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+        if (!isFinite(len) || len < 1) continue;
+        const n = Math.max(12, Math.min(96, Math.ceil(len / 1.4)));
+        const nx = -dz / len, nz = dx / len;
+        const ay = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 3.2;
+        const by = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 3.2;
+        let maxH = Math.max(ay, by);
+        for (let k = 0; k <= n; k++) { const t = k / n; maxH = Math.max(maxH, this.heightAt(a.x + dx * t, a.z + dz * t)); }
+        const apex = maxH + 9 + Math.min(20, len * 0.2);
+        const cy = 2 * apex - 0.5 * (ay + by);
+        const rows = [];
+        for (let k = 0; k <= n; k++) {
+          const t = k / n, u = 1 - t, x = a.x + dx * t, z = a.z + dz * t;
+          const y = Math.max(u * u * ay + 2 * u * t * cy + t * t * by, Math.max(SEA_Y, this.heightAt(x, z)) + 3.2);
+          rows.push({ x, y, z, t });
+        }
+        const hw = 0.38 + 0.25 * c.progress, kind = OK[c.kind];
+        const H = (r, side) => [r.x + nx * hw * side, r.y, r.z + nz * hw * side, side, r.t, c.progress, kind];
+        const V = (r, up) => [r.x, r.y + hw * up, r.z, up, r.t, c.progress, kind];
+        for (let k = 0; k < n; k++) {
+          const L0 = H(rows[k], 1), R0 = H(rows[k], -1), L1 = H(rows[k + 1], 1), R1 = H(rows[k + 1], -1);
+          tri(L0, R0, L1); tri(R0, R1, L1);
+          const U0 = V(rows[k], 1), D0 = V(rows[k], -1), U1 = V(rows[k + 1], 1), D1 = V(rows[k + 1], -1);
+          tri(U0, D0, U1); tri(D0, D1, U1);
+        }
+        counts.arcs++;
+      }
+    }
+    this._p17Counts = counts;
+    const verts = new Float32Array(out);
+    let rb = this.p17Arcs;
+    if (verts.length || rb) {
+      if (!rb || !gl.isVertexArray(rb.vao)) {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const buf = this._buffer(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+        gl.bindVertexArray(null);
+        rb = this.p17Arcs = { vao, buf, count: 0 };
+      } else {
+        gl.bindBuffer(gl.ARRAY_BUFFER, rb.buf);
+        gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      }
+      rb.count = verts.length / 7;
+    }
+    this._p17Built = this.world;
+  }
+
+  _drawPhase17(L) {
+    this._p17State();
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const any = this.justiceSites17.length > 0 || this.justiceHotspots17.length > 0 || this.justiceOps17.length > 0;
+    if (this._p17Disposed || !this.justiceVisible17 || !any || !this.world) return res;
+    if (this._p17Built !== this.world) this._buildJusticeP17();
+    const gl = this.gl;
+    const mood = this.lightingMood;
+    const m = this.p17Mesh;
+    if (m && m.instances > 0) {
+      const cp = this.prog.p17obj;
+      gl.useProgram(cp.p);
+      gl.uniformMatrix4fv(cp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform3fv(cp.u.uSunDir, L.sunDir ?? this._p13SunDir ?? [0.4, 0.8, 0.3]);
+      gl.uniform3fv(cp.u.uSunColor, L.sun);
+      gl.uniform3fv(cp.u.uSkyColor, L.sky);
+      gl.uniform3fv(cp.u.uGroundColor, L.ground);
+      gl.uniform3fv(cp.u.uFogColor, L.fog);
+      gl.uniform1f(cp.u.uFogDensity, L.fogDensity);
+      gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
+      gl.uniform1f(cp.u.uTime, this.animTime);
+      gl.uniform1f(cp.u.uGlow, mood === "dusk" ? 1.0 : mood === "golden" ? 0.5 : 0.0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(m.vao);
+      // Zwei Bereiche: zuerst undurchsichtige Gebaeude, danach transparente Effekte
+      if (m.solidCount > 0) {
+        gl.drawElementsInstanced(gl.TRIANGLES, m.solidCount, gl.UNSIGNED_SHORT, 0, m.instances);
+        res.draws++; res.tris += m.solidCount / 3 * m.instances;
+      }
+      gl.depthMask(false);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count - m.solidCount, gl.UNSIGNED_SHORT, m.solidCount * 2, m.instances);
+      res.draws++; res.tris += (m.count - m.solidCount) / 3 * m.instances;
+      gl.depthMask(true);
+      res.inst += m.instances;
+      gl.disable(gl.BLEND);
+    }
+    const rb = this.p17Arcs;
+    if (rb && rb.count > 0) {
+      const sp = this.prog.p17arc;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.useProgram(sp.p);
+      gl.uniformMatrix4fv(sp.u.uViewProj, false, this.camera.viewProj);
+      gl.uniform1f(sp.u.uTime, this.animTime);
+      gl.bindVertexArray(rb.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, rb.count);
+      res.draws++; res.tris += rb.count / 3;
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    return res;
+  }
+
+  _disposePhase17() {
+    const gl = this.gl;
+    this._p17Disposed = true;
+    if (!this._p17Ready) return;
+    if (this.p17Mesh) {
+      if (this.p17Mesh.vao) gl.deleteVertexArray(this.p17Mesh.vao);
+      for (const b of this.p17Mesh.buffers || []) gl.deleteBuffer(b);
+    }
+    if (this.p17Arcs) {
+      if (this.p17Arcs.vao) gl.deleteVertexArray(this.p17Arcs.vao);
+      if (this.p17Arcs.buf) gl.deleteBuffer(this.p17Arcs.buf);
+    }
+    if (this.texP17) gl.deleteTexture(this.texP17);
+    this.p17Mesh = null;
+    this.p17Arcs = null;
+    this.texP17 = null;
+    this._p17Built = null;
+    this._p17Counts = { sites: 0, hotspots: 0, operations: 0, arcs: 0, auditBeams: 0 };
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -7974,6 +8664,7 @@ export class MapEngine {
     this._disposePhase14();
     this._disposePhase15();
     this._disposePhase16();
+    this._disposePhase17();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -8688,4 +9379,90 @@ function meshP16Objects() {
   p15Lathe(m, 0, 0, [[1.0, 0.0], [0.6, 9.0], [0.22, 12.5], [0.0, 13.5]], 12, 50);
   p15Ring(m, 1.6, 2.5, 0.22, 32, 51);
   return m.data();
+}
+
+// ============================ Phase 17: Gerichte, Polizeireviere, Finanzkontrolle, Resozialisierung, Warnringe ============================
+function meshP17Objects() {
+  const m = new MeshBuilder();
+  // 0..5 Gericht: Marmorsockel, Saeulen, dreieckiger Giebel zur Vorderseite (+z)
+  m.box(-4.1, -2.5, -3.0, 4.1, 0.35, 3.3, 0);
+  m.box(-3.8, 0.35, -2.8, 3.8, 0.70, 2.9, 0);
+  m.box(-3.3, 0.35, 2.9, 3.3, 0.52, 3.55, 0);
+  m.box(-2.7, 0.70, -1.9, 2.7, 4.0, 1.25, 1);
+  m.box(-0.65, 0.70, 1.25, 0.65, 3.0, 1.32, 4);
+  for (let i = 0; i < 6; i++) {
+    const x = -3.25 + i * 1.3;
+    for (const z of [-2.35, 2.35]) {
+      m.cylinder(x, z, 0.25, 0.85, 3.75, 8, 2);
+      m.box(x - 0.36, 0.70, z - 0.36, x + 0.36, 0.88, z + 0.36, 0);
+      m.box(x - 0.36, 3.73, z - 0.36, x + 0.36, 3.95, z + 0.36, 2);
+    }
+  }
+  for (const x of [-3.25, 3.25]) for (const z of [-0.78, 0.78]) m.cylinder(x, z, 0.25, 0.70, 3.95, 8, 2);
+  m.box(-3.85, 3.95, -2.85, 3.85, 4.45, 2.85, 2);
+  {
+    const x = 3.95, z = 2.95, y = 4.45, top = 6.35;
+    const l = Math.hypot(x, top - y);
+    m.quad([-x, y, z], [0, top, z], [0, top, -z], [-x, y, -z], [-(top - y) / l, x / l, 0], 3);
+    m.quad([0, top, z], [x, y, z], [x, y, -z], [0, top, -z], [(top - y) / l, x / l, 0], 3);
+    m.tri([-x, y, z], [x, y, z], [0, top, z], [0, 0, 1], 2);
+    m.tri([x, y, -z], [-x, y, -z], [0, top, -z], [0, 0, -1], 2);
+    m.box(-0.07, 4.65, z, 0.07, 5.75, z + 0.10, 5);
+    m.box(-1.05, 5.45, z, 1.05, 5.58, z + 0.10, 5);
+    m.box(-1.25, 4.95, z, -0.65, 5.08, z + 0.12, 5);
+    m.box(0.65, 4.95, z, 1.25, 5.08, z + 0.12, 5);
+  }
+  // 10..14 Polizeirevier
+  m.box(-2.8, -2.5, -2.3, 2.8, 0.35, 2.3, 10);
+  m.box(-2.5, 0.35, -2.0, 2.5, 2.9, 2.0, 11);
+  m.box(-2.7, 2.9, -2.2, 2.7, 3.25, 2.2, 12);
+  m.box(-2.53, 2.15, -2.03, 2.53, 2.45, 2.03, 12);
+  m.box(-0.55, 0.35, 2.0, 0.55, 1.85, 2.08, 13);
+  for (const x of [-1.65, 1.65]) m.box(x - 0.48, 0.95, 2.0, x + 0.48, 1.85, 2.08, 13);
+  m.box(-1.1, 2.45, 2.0, 1.1, 2.85, 2.45, 11);
+  m.cylinder(0, 0, 0.75, 3.25, 3.65, 10, 12);
+  m.cylinder(0, 0, 0.58, 3.65, 4.75, 10, 14);
+  m.cylinder(0, 0, 0.72, 4.75, 4.95, 10, 12);
+
+  // 20..23 Finanzkontrolle
+  m.box(-1.9, -2.5, -1.9, 1.9, 0.4, 1.9, 20);
+  m.box(-1.15, 0.4, -1.15, 1.15, 7.2, 1.15, 21);
+  m.box(-1.45, 7.2, -1.45, 1.45, 7.65, 1.45, 23);
+  m.box(-0.8, 7.65, -0.8, 0.8, 8.15, 0.8, 21);
+  for (let k = 0; k < 5; k++) {
+    const y = 1.2 + k * 1.15;
+    m.box(-0.78, y, 1.15, 0.78, y + 0.55, 1.21, 22);
+    m.box(-0.78, y, -1.21, 0.78, y + 0.55, -1.15, 22);
+    m.box(1.15, y, -0.78, 1.21, y + 0.55, 0.78, 22);
+    m.box(-1.21, y, -0.78, -1.15, y + 0.55, 0.78, 22);
+  }
+  for (const x of [-1.2, 1.2]) for (const z of [-1.2, 1.2]) m.box(x - 0.12, 0.4, z - 0.12, x + 0.12, 7.2, z + 0.12, 23);
+
+  // 30..34 Resozialisierungszentrum
+  m.box(-3.9, -2.5, -3.2, 3.9, 0.30, 3.2, 30);
+  m.box(-1.9, 0.30, -1.1, 1.9, 0.38, 3.0, 32);
+  m.box(-3.6, 0.30, -2.9, 3.6, 2.5, -1.1, 31);
+  m.box(-3.6, 0.30, -1.1, -1.9, 1.9, 2.8, 31);
+  m.box(1.9, 0.30, -1.1, 3.6, 1.9, 2.8, 31);
+  m.box(-3.75, 2.5, -3.05, 3.75, 2.78, -0.95, 32);
+  m.box(-3.75, 1.9, -0.95, -1.75, 2.16, 2.95, 32);
+  m.box(1.75, 1.9, -0.95, 3.75, 2.16, 2.95, 32);
+  for (const x of [-2.6, -1.3, 0, 1.3, 2.6]) m.box(x - 0.32, 0.85, -1.1, x + 0.32, 1.75, -1.04, 33);
+  for (const [x, z, y] of [[-0.8, 0.3, 0.38], [0.9, 1.8, 0.38], [-2.0, -2.0, 2.78], [1.8, -2.0, 2.78]]) {
+    m.cylinder(x, z, 0.13, y, y + 0.65, 6, 33);
+    p15Lathe(m, x, z, [[0.0, y + 0.4], [0.65, y + 0.85], [0.55, y + 1.4], [0.0, y + 1.9]], 7, 34);
+  }
+  const solidCount = m.i.length;
+
+  // Transparente Effekte
+  p15Ring(m, 0.8, 1.35, 4.25, 24, 15);
+  p15Lathe(m, 0, 0, [[0.72, 8.15], [0.48, 17.5]], 12, 24);
+  p15Ring(m, 4.8, 5.45, 0.0, 48, 40);
+  p15Ring(m, 4.8, 5.45, 0.05, 48, 41);
+  p15Ring(m, 4.8, 5.45, 0.10, 48, 42);
+  p15Lathe(m, 0, 0, [[0.65, 0.0], [0.35, 12.0]], 12, 50);
+  p15Ring(m, 2.8, 3.25, 0.15, 36, 51);
+  const d = m.data();
+  d.solidCount = solidCount;
+  return d;
 }

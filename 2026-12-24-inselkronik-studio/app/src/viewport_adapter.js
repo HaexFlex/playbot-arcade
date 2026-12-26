@@ -33,6 +33,7 @@ const OVERLAY_ALIASES_P16 = MapEngineModule.OVERLAY_ALIASES_P16 || {
   careCapacity: "care_capacity",
 };
 export const PHASE16_OVERLAYS = ["health_index", "epidemic_risk", "care_capacity"];
+export const PHASE17_OVERLAYS = ["rule_of_law", "crime_rate", "corruption_index"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
 
@@ -3696,6 +3697,131 @@ export class ViewportAdapter {
 
   playPhase16Sfx(type, intensity) {
     const audio = this._phase16Audio || this.audio || null;
+    if (!audio) return false;
+    const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
+    if (typeof play !== "function") return false;
+    try { return play.call(audio, type, intensity); } catch { return false; }
+  }
+
+  // ================================================================
+  // Phase 17 (v17.0): Rechtsstaat, Justiz, Kriminalität & Overlays 38-40
+  // ================================================================
+
+  hasPhase17Graphics() {
+    const e = this.engine;
+    return Boolean(e && typeof e.setJusticeState === "function");
+  }
+
+  bindPhase17Sim(sim) {
+    this._phase17Sim = sim || null;
+    if (sim) this.syncPhase17State(sim);
+  }
+
+  setJusticeState(justiceSites, scandals, operations) {
+    if (justiceSites && !Array.isArray(justiceSites) && typeof justiceSites === "object") {
+      const o = justiceSites;
+      scandals = scandals ?? o.scandals ?? o.active_scandals;
+      operations = operations ?? o.operations ?? o.active_ops;
+      justiceSites = o.justiceSites ?? o.justice_sites ?? o.sites ?? [];
+    }
+    if (justiceSites !== undefined && justiceSites !== null) this._phase17Sites = Array.isArray(justiceSites) ? justiceSites.slice() : [];
+    if (scandals !== undefined && scandals !== null) this._phase17Scandals = Array.isArray(scandals) ? scandals.slice() : [];
+    if (operations !== undefined && operations !== null) this._phase17Ops = Array.isArray(operations) ? operations.slice() : [];
+    const e = this.engine;
+    if (e && typeof e.setJusticeState === "function") {
+      try { e.setJusticeState(this._phase17Sites || [], this._phase17Scandals || [], this._phase17Ops || []); } catch { /* defensiv */ }
+    }
+    return this.getJusticeState();
+  }
+
+  getJusticeState() {
+    return {
+      justiceSites: (this._phase17Sites || []).slice(),
+      scandals: (this._phase17Scandals || []).slice(),
+      operations: (this._phase17Ops || []).slice(),
+    };
+  }
+
+  setJusticeLayerVisible(visible) {
+    return this.setLayerVisible("justice", Boolean(visible));
+  }
+
+  isJusticeLayerVisible() {
+    if (this.engine && typeof this.engine.getLayerVisibility === "function" && this.hasPhase17Graphics()) {
+      const vis = this.engine.getLayerVisibility();
+      if (vis && typeof vis.justice === "boolean") return vis.justice;
+    }
+    return this.layers?.justice !== false;
+  }
+
+  setJusticeOverlayData(data) {
+    if (!data || typeof data !== "object") return this.getPhase17OverlayData();
+    const cur = this._phase17Overlay || { rule_of_law: [], crime_rate: [], corruption_index: [] };
+    if (Array.isArray(data.rule_of_law)) cur.rule_of_law = data.rule_of_law.slice();
+    if (Array.isArray(data.crime_rate)) cur.crime_rate = data.crime_rate.slice();
+    if (Array.isArray(data.corruption_index)) cur.corruption_index = data.corruption_index.slice();
+    this._phase17Overlay = cur;
+    const e = this.engine;
+    if (e && typeof e.setJusticeOverlayData === "function") {
+      try { e.setJusticeOverlayData(cur); } catch { /* defensiv */ }
+    } else if (e && typeof e.setProvinceOverlayValues === "function") {
+      try {
+        e.setProvinceOverlayValues("rule_of_law", cur.rule_of_law);
+        e.setProvinceOverlayValues("crime_rate", cur.crime_rate);
+        e.setProvinceOverlayValues("corruption_index", cur.corruption_index);
+      } catch { /* defensiv */ }
+    }
+    return this.getPhase17OverlayData();
+  }
+
+  syncPhase17State(simOrData) {
+    const p17 = simOrData && typeof simOrData.getPhase17 === "function" ? simOrData.getPhase17() : simOrData;
+    if (!p17 || !p17.has_phase17) return null;
+    const sites = [];
+    const ovRol = [];
+    const ovCrime = [];
+    const ovCorr = [];
+    for (const p of p17.provinces || []) {
+      const pid = p.prov_id | 0;
+      ovRol[pid] = Math.max(0, Math.min(1, Number(p.rule_of_law) || 0));
+      ovCrime[pid] = Math.max(0, Math.min(1, Number(p.crime_rate) || 0));
+      ovCorr[pid] = Math.max(0, Math.min(1, Number(p.corruption_index) || 0));
+      if ((p.infra_mask | 0) > 0) sites.push({ prov_id: pid, infra_mask: p.infra_mask | 0 });
+    }
+    this.setJusticeState(sites, p17.scandals || [], p17.active_ops || []);
+    this.setJusticeOverlayData({ rule_of_law: ovRol, crime_rate: ovCrime, corruption_index: ovCorr });
+    return this.getPhase17Stats();
+  }
+
+  getPhase17OverlayData() {
+    const o = this._phase17Overlay || { rule_of_law: [], crime_rate: [], corruption_index: [] };
+    return { rule_of_law: o.rule_of_law.slice(), crime_rate: o.crime_rate.slice(), corruption_index: o.corruption_index.slice() };
+  }
+
+  getPhase17Stats() {
+    return {
+      engineSupported: this.hasPhase17Graphics(),
+      justiceLayerVisible: this.isJusticeLayerVisible(),
+      sitesCount: (this._phase17Sites || []).length,
+      scandalsCount: (this._phase17Scandals || []).length,
+      opsCount: (this._phase17Ops || []).length,
+    };
+  }
+
+  bindPhase17Audio(audio) {
+    this._phase17Audio = audio || null;
+  }
+
+  setJusticeMood(mood) {
+    const audio = this._phase17Audio || this.audio || null;
+    if (audio && typeof audio.setJusticeMood === "function") {
+      try { return audio.setJusticeMood(mood || {}); } catch { /* defensiv */ }
+    }
+    return null;
+  }
+
+  playPhase17Sfx(type, intensity) {
+    const audio = this._phase17Audio || this.audio || null;
     if (!audio) return false;
     const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;

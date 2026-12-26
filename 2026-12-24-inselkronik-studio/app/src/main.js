@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v16.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v17.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -90,6 +90,8 @@ async function boot() {
   // Chunk 128: Kartenwerk Phase 16 — Gesundheitswesen, Ausbrüche, Kampagnen & Overlays 35-37
   if (typeof viewport.bindPhase16Sim === "function") viewport.bindPhase16Sim(sim);
   if (typeof viewport.bindPhase16Audio === "function") viewport.bindPhase16Audio(audio);
+  if (typeof viewport.bindPhase17Sim === "function") viewport.bindPhase17Sim(sim);
+  if (typeof viewport.bindPhase17Audio === "function") viewport.bindPhase17Audio(audio);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -363,6 +365,28 @@ async function boot() {
       getEvents: () => [...(ui.phase16AudioEvents || [])],
       detectEvents: () => sim.detectPhase16Events(),
       openPanel: () => { ui.selectInspectorTab("health"); ui.renderHealthTab(); return Boolean(document.getElementById("pane-health")); },
+    },
+    // Phase 17: Rechtsstaat, Justiz, Kriminalität & Korruption (Overlays 38-40, Layer justice, Audio)
+    phase17: {
+      hasPhase17: () => sim.hasPhase17(),
+      getPhase17: () => sim.getPhase17(),
+      getNationJustice: (nid) => sim.getNationJustice(nid),
+      buildJusticeInfra: (pid, kind) => ui.phase17Justice.buildJusticeInfra(pid, kind),
+      launchJusticeOp: (nid, kind, tpid = -1) => { ui.phase17Justice.nationId = Number(nid) || 0; return ui.phase17Justice.launchJusticeOp(kind, tpid); },
+      setJusticePolicy: (nid, slot, mode) => { ui.phase17Justice.nationId = Number(nid) || 0; return ui.phase17Justice.applyJusticePolicy(slot, mode); },
+      selectProvince: (pid) => { ui.phase17Justice.selectProvince(pid, true); return ui.phase17Justice.selectedProv; },
+      setOverlay: (id) => { viewport.setOverlay(id); ui._syncViewportButtons(); return viewport.overlay; },
+      setJusticeState: (s, sc, op) => viewport.setJusticeState(s, sc, op),
+      getJusticeState: () => viewport.getJusticeState(),
+      setJusticeLayerVisible: (v) => viewport.setJusticeLayerVisible(v),
+      isJusticeLayerVisible: () => viewport.isJusticeLayerVisible(),
+      getOverlayData: () => viewport.getPhase17OverlayData(),
+      getStats: () => viewport.getPhase17Stats(),
+      hasGraphics: () => viewport.hasPhase17Graphics(),
+      getAudioMood: () => (typeof audio.getJusticeMood === "function" ? audio.getJusticeMood() : null),
+      getEvents: () => [...(ui.phase17AudioEvents || [])],
+      detectEvents: () => sim.detectPhase17Events(),
+      openPanel: () => { ui.selectInspectorTab("justice"); ui.renderJusticeTab(); return Boolean(document.getElementById("pane-justice")); },
     },
   };
 }
