@@ -1,5 +1,6 @@
 // studio_ui.js — Schema-driven 62-parameter Studio, dockable panels, inspectors, World Generator & Save/Load
 import { I18N, saveLang } from "./i18n.js";
+import { initPhase20UI } from "./phase20_ui.js";
 import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
 import { Phase4UI } from "./phase4_ui.js";
@@ -21,6 +22,9 @@ import { Phase16Health } from "./phase16_health.js";
 import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
+
+export const STUDIO_VERSION = "20.0";
+export const STUDIO_UI_VERSION = "UI-v16";
 
 export const PRESETS = {
   classic: {
@@ -322,6 +326,25 @@ export class StudioUI {
     this.phase17Justice.mountTab();
     this.phase18Science = new Phase18Science(this);
     this.phase18Science.mountTab();
+    // Phase 20 (v20.0 / UI-v16): kompakter Overlay-Waehler & Kartenebenen
+    const p20Stage = document.querySelector(".viewport-wrap");
+    const p20Bar = document.querySelector(".layer-bar");
+    const p20Bottom = document.querySelector(".vp-overlay.bottom-left");
+    if (p20Stage && p20Bar && p20Bottom) {
+      this.phase20 = initPhase20UI({
+        layerBar: p20Bar,
+        vpStage: p20Stage,
+        bottomLeft: p20Bottom,
+        viewport: this.viewport,
+        getLang: () => this.lang,
+        initialOverlay: this.viewport.overlay,
+        getOverlayLabel: (id) => {
+          const btn = Array.from(p20Bar.querySelectorAll("button[data-overlay]")).find((b) => b.dataset.overlay === id);
+          return btn?.dataset.i18n ? this.t(btn.dataset.i18n) : null;
+        },
+      });
+      this.viewport.onPhase20OverlayChange = (id) => this.phase20?.syncActiveOverlay(id);
+    }
     this.applyLayout();
     this.renderStaticText();
     this.renderParamGroups();
@@ -694,6 +717,7 @@ export class StudioUI {
   _syncViewportButtons() {
     document.querySelectorAll("[data-overlay]").forEach((b) => b.classList.toggle("active", b.dataset.overlay === this.viewport.overlay));
     document.querySelectorAll("[data-epoch]").forEach((b) => b.classList.toggle("active", b.dataset.epoch === this.viewport.epoch));
+    this.phase20?.syncActiveOverlay(this.viewport.overlay);
     this._syncPhase19Controls();
   }
 
@@ -1145,7 +1169,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v19.0 Scenario",
+        description: "Inselkronik Studio v20.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1258,6 +1282,8 @@ export class StudioUI {
 
   renderStaticText() {
     document.documentElement.lang = this.lang;
+    document.title = "Inselkronik Studio v" + STUDIO_VERSION;
+    this.phase20?.refreshTexts();
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
     });

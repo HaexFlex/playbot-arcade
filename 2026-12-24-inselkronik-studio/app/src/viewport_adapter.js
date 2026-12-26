@@ -37,6 +37,7 @@ export const PHASE17_OVERLAYS = ["rule_of_law", "crime_rate", "corruption_index"
 export const PHASE18_OVERLAYS = ["human_capital", "research_output", "orbital_coverage"];
 export { BRUSH_TOOLS };
 import { overviewDistanceForAspect } from "./webgl/camera.js";
+import { createLayerVisibilityState, normalizeLayerVisibility, MAP_VISUAL_PRESETS, detectPresetName, resolveVisibleThematicPhases } from "./phase20_layers.js";
 
 // Chunk 66: Fokus-Kamera (Provinz-Fokus aus Handelsrouten, Krisen, Einheiten, Chronik)
 export const FOCUS_DISTANCE = 95;
@@ -629,6 +630,7 @@ export class ViewportAdapter {
       });
       this.rendererMode = "webgl2";
       this.cameraPreset = "overview";
+      this._p20Apply();
       this.engine.setCamera({ targetX: 0, targetZ: 6, distance: this.overviewDistance(), yaw: 0, pitch: 56 }, true);
       return;
     } catch (err) {
@@ -813,6 +815,7 @@ export class ViewportAdapter {
     if (this.engine) {
       this.engine.setOverlay(canon);
       this._updateLabels3D();
+      this.onPhase20OverlayChange?.(canon);
       return;
     }
     this._dirtyRaster = true;
@@ -4273,5 +4276,84 @@ export class ViewportAdapter {
     for (const fn of this._lodListeners) {
       try { fn(lod, summary); } catch { /* defensiv */ }
     }
+  }
+
+  // ================================================================
+  // Phase 20 (v20.0 / UI-v16): Atlas-Presets & kontextabhaengige Kartenebenen
+  // ================================================================
+
+  _p20Apply() {
+    const v = normalizeLayerVisibility(createLayerVisibilityState("atlas"), this._p20Visibility || {});
+    this._p20Visibility = v;
+    if (this.engine && typeof this.engine.setMapLayerVisibility === "function") {
+      this.engine.setMapLayerVisibility({ ...v });
+    }
+    if (this.engine && this.labelsRoot) this._updateLabels3D();
+    return { ...v };
+  }
+
+  setMapLayerVisibility(partial = {}) {
+    this._p20Visibility = normalizeLayerVisibility(this.getMapLayerVisibility(), partial || {});
+    return this._p20Apply();
+  }
+
+  getMapLayerVisibility() {
+    const base = this._p20Visibility || createLayerVisibilityState("atlas");
+    const e = this.engine;
+    if (e && typeof e.getMapLayerVisibility === "function") {
+      return normalizeLayerVisibility(base, e.getMapLayerVisibility() || {});
+    }
+    return { ...base };
+  }
+
+  applyMapVisualPreset(presetName) {
+    if (presetName !== "atlas" && presetName !== "detailed") return this.getMapLayerVisibility();
+    this._p20Visibility = { ...MAP_VISUAL_PRESETS[presetName] };
+    if (this.engine && typeof this.engine.applyMapVisualPreset === "function") {
+      this.engine.applyMapVisualPreset(presetName);
+    }
+    return this._p20Apply();
+  }
+
+  getMapVisualPreset() {
+    const e = this.engine;
+    if (e && typeof e.getMapVisualPreset === "function") return e.getMapVisualPreset();
+    return detectPresetName(this.getMapLayerVisibility());
+  }
+
+  getPhase20Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase20Stats === "function") {
+      const stats = e.getPhase20Stats();
+      // Studio liefert barsDrawn als Anzahl gezeichneter Balken; die Engine meldet einen Boolean.
+      return {
+        ...stats,
+        visibility: this.getMapLayerVisibility(),
+        barsDrawn: Number.isFinite(stats.barInstances) ? stats.barInstances : Number(stats.barsDrawn || 0),
+      };
+    }
+    const visibility = this.getMapLayerVisibility();
+    return {
+      preset: detectPresetName(visibility),
+      visibility,
+      activeOverlay: this.overlay,
+      visibleThematicLayers: resolveVisibleThematicPhases(visibility, this.overlay).map((p) => "phase" + p),
+      settlementInstances: 0,
+      armyBannerInstances: 0,
+      thematicPropInstances: 0,
+      totalNonSettlementInstances: 0,
+      bannerScale: 0,
+      barInstances: 0,
+      barsDrawn: 0,
+      dist: null,
+      lodBand: this.getZoomLodBand().band,
+      fallback: true,
+    };
+  }
+
+  getPhase19Stats() {
+    const e = this.engine;
+    if (e && typeof e.getPhase19Stats === "function") return e.getPhase19Stats();
+    return { phase: 19, ...this.getSettlementVisualSummary(), lod: this.getZoomLodBand() };
   }
 }

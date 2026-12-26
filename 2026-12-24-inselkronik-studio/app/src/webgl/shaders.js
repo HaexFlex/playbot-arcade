@@ -406,8 +406,16 @@ void main() {
     float shade = clamp(dot(lit / max(col, vec3(0.05)), vec3(0.33)), 0.35, 1.4);
 
     if (uOverlay == 1) {
-      // 1: Politik
-      lit = mix(lit, realmCol * (0.36 + 0.74 * shade), 0.64);
+      // 1: Politik - Phase 20: Reichsfarben um ~28 % entsaettigt, staerker mit Relief (Schattierung, Hang, Hoehe) moduliert
+      float lumR = dot(realmCol, vec3(0.299, 0.587, 0.114));
+      vec3 calmRealm = mix(vec3(lumR), realmCol, 0.72);
+      float reliefShade = clamp(shade, 0.40, 1.35);
+      float slopeInk = 1.0 - smoothstep(0.15, 0.80, slope) * 0.40;
+      float elevT = clamp((h - uSeaLevel) / 16.0, 0.0, 1.0);
+      vec3 tinted = mix(lit, calmRealm * (0.55 + 0.55 * reliefShade), 0.50);
+      tinted *= slopeInk * (0.93 + 0.12 * elevT);
+      // Terrain-Lichtanteil bleibt erhalten, damit Taeler und Haenge plastisch wirken
+      lit = mix(tinted, tinted * (0.70 + 0.42 * reliefShade), 0.45);
     } else if (uOverlay == 2) {
       // 2: Wirtschaft / BIP
       vec3 heat = ramp3(vec3(0.12, 0.10, 0.36), vec3(0.10, 0.58, 0.60), vec3(0.96, 0.80, 0.36), met1.x);
@@ -688,9 +696,17 @@ void main() {
     vec3 b = borders(cell, pid, mark);
     float provA = b.x * (uOverlay == 0 ? 0.32 : 0.48);
     vec3 borderCol = uOverlay == 3 ? vec3(0.70, 0.66, 0.55) : vec3(0.10, 0.08, 0.06);
-    lit = mix(lit, borderCol, provA * uBorderStrength);
     vec3 realmBorderCol = uOverlay == 3 ? vec3(0.95, 0.85, 0.6) : (uOverlay == 1 ? vec3(0.97, 0.93, 0.82) : vec3(0.07, 0.05, 0.04));
-    lit = mix(lit, realmBorderCol, b.y * 0.92 * uBorderStrength);
+    if (uOverlay == 1) {
+      // Phase 20: weiche, duenne Provinzgrenzen gegen markante, dunkle Reichsgrenzen mit hellem Saum
+      lit = mix(lit, vec3(0.20, 0.17, 0.13), b.x * 0.30 * uBorderStrength);
+      float realmCore = smoothstep(0.30, 0.70, b.y);
+      lit = mix(lit, vec3(0.97, 0.94, 0.84), b.y * 0.30 * uBorderStrength);
+      lit = mix(lit, vec3(0.07, 0.05, 0.04), realmCore * 0.90 * uBorderStrength);
+    } else {
+      lit = mix(lit, borderCol, provA * uBorderStrength);
+      lit = mix(lit, realmBorderCol, b.y * 0.92 * uBorderStrength);
+    }
 
     // Phase 9: Atlas-Modus - geschaerfte Grenzen und dezente topografische Hoehenlinien
     if (uAtlasMode > 0.5) {
@@ -734,6 +750,13 @@ void main() {
         lit = mix(lit, vec3(1.0, 0.92, 0.66), b.z * 0.7);
       }
     }
+  }
+  // Phase 20: dezente helle Kuesten-Kontur am Uebergang Wasser/Land (Politik-Layer)
+  if (uOverlay == 1) {
+    float coastD = abs(h - uSeaLevel);
+    float coastW = max(fwidth(h) * 1.6, 0.10);
+    float coastLine = 1.0 - smoothstep(coastW * 0.6, coastW * 2.2, coastD);
+    lit = mix(lit, vec3(0.95, 0.96, 0.90), coastLine * (land ? 0.42 : 0.30));
   }
   if (!land) {
     // Polish (a): Rand-Meeresboden glatt in Tiefsee-Farbe überblenden
@@ -1533,6 +1556,7 @@ void main() {
     alpha = max(body * (0.80 + 0.18 * strength + 0.15 * head), rim * 0.9);
     alpha *= 1.0 - smoothstep(0.95, 1.0, s);
   }
+  alpha *= 0.82; // Phase 20: Fronten und Pakt-Boegen etwas ruhiger
   float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
   col = mix(col, uFogColor, fog * 0.35);
   if (alpha < 0.012) discard;

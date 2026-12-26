@@ -117,6 +117,11 @@ export const OVERLAY_ALIASES_P17 = {
 
 // Phase 16: Overlay-Modi (Alias der Overlay-Liste, Indizes 0..37)
 export const OVERLAY_MODES = OVERLAYS;
+// Phase 20: Karten-Presets
+const P20_PRESETS = {
+  atlas: { settlements: true, armies: true, tradeRoutes: true, borders: true, thematicProps: "auto", bars: false },
+  detailed: { settlements: true, armies: true, tradeRoutes: true, borders: true, thematicProps: "on", bars: true },
+};
 
 // Phase 16: Aliase
 export const OVERLAY_ALIASES_P16 = {
@@ -1107,7 +1112,7 @@ export class MapEngine {
     // Polish (c): kräftigere, gut sichtbare Handelsrouten-Bänder mit sanften See-Bögen
     const sea = this.seaLines.map((pl, k) => {
       const vol = w.seaRoutes[k]?.volume ?? 1;
-      const width = clamp(0.85 + Math.log1p(vol) * 0.35, 0.85, 2.1);
+      const width = clamp(0.85 + Math.log1p(vol) * 0.35, 0.85, 2.1) * 0.6; // Phase 20: ~40 % schlanker
       return {
         pl,
         param: k * 0.37,
@@ -1119,7 +1124,7 @@ export class MapEngine {
 
     const land = this.landTradeLines.map((pl, k) => {
       const vol = (w.landRoutes?.[k]?.volume) ?? 1;
-      const width = clamp(0.75 + Math.log1p(vol) * 0.28, 0.75, 1.75);
+      const width = clamp(0.75 + Math.log1p(vol) * 0.28, 0.75, 1.75) * 0.6; // Phase 20: ~40 % schlanker
       return {
         pl,
         param: k * 0.53,
@@ -1382,8 +1387,8 @@ export class MapEngine {
       }
       const bx = px - tx * 0.2 + nx * 0.85, bz = pz - tz * 0.2 + nz * 0.85;
       const bob = Math.sin(this.animTime * 2.4 + k * 1.3) * 0.06;
-      const bs = 1.55 * clamp(this.camera.dist / 150, 1.0, 2.3);
-      banners.push([bx, Math.max(this.heightAt(bx, bz), 0) + 0.05 + bob, bz, heading + Math.sin(this.animTime * 1.1 + k) * 0.12, bs, bs * 1.12, bs, 0, col[0], col[1], col[2], 0]);
+      const bs = this._p20BannerScale(); // Phase 20: ~60 % kleiner, Hoehe zusaetzlich gedaempft
+      banners.push([bx, Math.max(this.heightAt(bx, bz), 0) + 0.05 + bob, bz, heading + Math.sin(this.animTime * 1.1 + k) * 0.12, bs, bs * 0.92, bs, 0, col[0], col[1], col[2], 0]);
       bases.push({ x: px - tx * 0.4, z: pz - tz * 0.4, col, k });
     }
     this._buildArmyBases(bases);
@@ -1398,7 +1403,7 @@ export class MapEngine {
     const v = [];
     const seg = 20;
     for (const b of bases) {
-      const R = 1.9;
+      const R = 1.15; // Phase 20: kleinere Formationsscheibe
       const y0 = Math.max(this.heightAt(b.x, b.z), 0);
       for (let i = 0; i < seg; i++) {
         const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
@@ -2325,6 +2330,7 @@ export class MapEngine {
 
   renderFrame(dt) {
     if (this.contextLost || !this.world) return;
+    this._p20Count = { settlement: 0, banners: 0, thematic: 0, nonSettlement: 0, bars: 0, layers: [] }; // Phase 20
     const gl = this.gl;
     const t0 = performance.now();
     if (!this.paused) {
@@ -2422,7 +2428,7 @@ export class MapEngine {
     gl.uniform1f(pr.u.uCloudScale, cloudScale);
     gl.uniform2fv(pr.u.uCloudWind, cloudWind);
     gl.uniform3fv(pr.u.uTint, L.tint);
-    gl.uniform1f(pr.u.uBorderStrength, this.lightingMood === "presentation" ? 1.5 : 1.0);
+    gl.uniform1f(pr.u.uBorderStrength, (this.lightingMood === "presentation" ? 1.5 : 1.0) * (this._p20Vis().borders ? 1.0 : 0.0)); // Phase 20
     gl.uniform1f(pr.u.uAtlasMode, this.atlasMode ? 1.0 : 0.0); // Phase 9
     gl.uniform1f(pr.u.uSeaLevel, SEA_Y);
     gl.uniform1f(pr.u.uSeason, this.seasonValue);
@@ -2509,6 +2515,7 @@ export class MapEngine {
       gl.bindVertexArray(m.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
       draws++; tris += m.triangles * m.instances; inst += m.instances;
+      this._p20Count.nonSettlement += m.instances;
     };
     const drawMesh = (name) => {
       const m = this.meshes[name];
@@ -2516,21 +2523,27 @@ export class MapEngine {
       gl.bindVertexArray(m.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
       draws++; tris += m.triangles * m.instances; inst += m.instances;
+      if (name !== "soldier" && name !== "banner") this._p20Count.nonSettlement += m.instances;
     };
-    { const r19 = this._drawSettlementsP19(L, sunDir, overlayIdx); draws += r19.draws; tris += r19.tris; inst += r19.inst; } // Phase 19
-    for (const n of ["warehouse", "cart", "soldier", "banner"]) drawMesh(n);
+    if (this._p20Vis().settlements) { const r19 = this._drawSettlementsP19(L, sunDir, overlayIdx); draws += r19.draws; tris += r19.tris; inst += r19.inst; this._p20Count.settlement += r19.inst; } // Phase 19
+    for (const n of ["warehouse", "cart"]) drawMesh(n);
+    if (this._p20Vis().armies) {
+      for (const n of ["soldier", "banner"]) drawMesh(n);
+      this._p20Count.banners += (this.meshes.banner && this.meshes.banner.instances) || 0;
+      this._p20Count.nonSettlement += ((this.meshes.banner && this.meshes.banner.instances) || 0) + ((this.meshes.soldier && this.meshes.soldier.instances) || 0);
+    }
     this._p6Init();
     for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
-    { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; } // Phase 7
-    { const r8 = this._drawPhase8Instances(ip, L, sunDir); draws += r8.draws; tris += r8.tris; inst += r8.inst; } // Phase 8
+    { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; this._p20Count.nonSettlement += r7.inst; } // Phase 7
+    { const r8 = this._drawPhase8Instances(ip, L, sunDir); draws += r8.draws; tris += r8.tris; inst += r8.inst; this._p20Count.nonSettlement += r8.inst; } // Phase 8
     { const r9 = this._drawGarrisonsP9(ip); draws += r9.draws; tris += r9.tris; inst += r9.inst; } // Phase 9
 
     // 3b. Armee-Formationssockel (Phase 2)
-    if (this.ribbons.armyBase && this.ribbons.armyBase.count) {
+    if (this.ribbons.armyBase && this.ribbons.armyBase.count && this._p20Vis().armies) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.POLYGON_OFFSET_FILL);
-      drawRibbon(this.ribbons.armyBase, 4, [0.95, 0.72, 0.30], 0.9);
+      drawRibbon(this.ribbons.armyBase, 4, [0.95, 0.72, 0.30], 0.42); // Phase 20: dezentere Opazitaet
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.disable(gl.BLEND);
     }
@@ -2591,7 +2604,7 @@ export class MapEngine {
 
     // 6. Handelsrouten (Polish c: starker additiver Glow im Trade-Layer; Phase 2: auch in anderen Layern dezent sichtbar)
     const tradeFull = this.overlay === "trade" || this.tradePulses === "full";
-    if (this.tradePulses !== "off" || this.overlay === "trade") {
+    if ((this.tradePulses !== "off" || this.overlay === "trade") && this._p20Vis().tradeRoutes) {
       const rp = this.prog.ribbon;
       gl.useProgram(rp.p);
       gl.uniform1f(rp.u.uPulseDetail, Q.pulseDetail);
@@ -2601,8 +2614,9 @@ export class MapEngine {
       gl.depthMask(false);
       // In der Nähe (Stadt-/Hafenebene) werden die Bänder sehr breit: dezente Pulse dort weiter zurücknehmen
       const nearFade = tradeFull ? 1.0 : Math.min(1.0, Math.max(0.28, this.camera.dist / 260));
-      const base = tradeFull ? 1.0 : Q.tradeBase * 0.62 * nearFade;
-      const landBase = tradeFull ? 0.96 : Q.tradeBase * 0.58 * nearFade;
+      const overviewDamp20 = (!tradeFull && this.camera.dist >= 135) ? 0.55 : 1.0; // Phase 20: im Ueberblick sanft abgedaempft
+      const base = (tradeFull ? 1.0 : Q.tradeBase * 0.62 * nearFade) * overviewDamp20;
+      const landBase = (tradeFull ? 0.96 : Q.tradeBase * 0.58 * nearFade) * overviewDamp20;
       drawRibbon(this.ribbons.tradeSea, 1, tradeFull ? [1.0, 0.76, 0.28] : [1.0, 0.80, 0.42], base);
       drawRibbon(this.ribbons.tradeLand, 3, tradeFull ? [0.42, 0.90, 1.0] : [1.0, 0.66, 0.24], landBase);
       gl.depthMask(true);
@@ -2610,18 +2624,18 @@ export class MapEngine {
       gl.disable(gl.BLEND);
     }
 
-    { const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst; } // Phase 11: Seehandelsrouten & Haefen
-    { this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst; } // Phase 12: Demografie
-    { this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst; } // Phase 13: Energie
-    { const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst; } // Phase 14: Krise
-    { const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst; } // Phase 15: Intel
-    { const m16 = this._drawPhase16(L); draws += m16.draws; tris += m16.tris; inst += m16.inst; } // Phase 16: Gesundheit
-    { const m17 = this._drawPhase17(L); draws += m17.draws; tris += m17.tris; inst += m17.inst; } // Phase 17: Justiz
-    { const m18 = this._drawPhase18(L); draws += m18.draws; tris += m18.tris; inst += m18.inst; } // Phase 18: Wissenschaft
+    { if (this._p20ThematicVisible(11)) {  const m11 = this._drawPhase11(L); draws += m11.draws; tris += m11.tris; inst += m11.inst;  this._p20Count.thematic += m11.inst; this._p20Count.nonSettlement += m11.inst; this._p20Count.layers.push('phase11'); } } // Phase 11: Seehandelsrouten & Haefen
+    { if (this._p20ThematicVisible(12)) {  this._p12SunDir = sunDir; const m12 = this._drawPhase12(L); draws += m12.draws; tris += m12.tris; inst += m12.inst;  this._p20Count.thematic += m12.inst; this._p20Count.nonSettlement += m12.inst; this._p20Count.layers.push('phase12'); } } // Phase 12: Demografie
+    { if (this._p20ThematicVisible(13)) {  this._p13SunDir = sunDir; const m13 = this._drawPhase13(L); draws += m13.draws; tris += m13.tris; inst += m13.inst;  this._p20Count.thematic += m13.inst; this._p20Count.nonSettlement += m13.inst; this._p20Count.layers.push('phase13'); } } // Phase 13: Energie
+    { if (this._p20ThematicVisible(14)) {  const m14 = this._drawPhase14(L); draws += m14.draws; tris += m14.tris; inst += m14.inst;  this._p20Count.thematic += m14.inst; this._p20Count.nonSettlement += m14.inst; this._p20Count.layers.push('phase14'); } } // Phase 14: Krise
+    { if (this._p20ThematicVisible(15)) {  const m15 = this._drawPhase15(L); draws += m15.draws; tris += m15.tris; inst += m15.inst;  this._p20Count.thematic += m15.inst; this._p20Count.nonSettlement += m15.inst; this._p20Count.layers.push('phase15'); } } // Phase 15: Intel
+    { if (this._p20ThematicVisible(16)) {  const m16 = this._drawPhase16(L); draws += m16.draws; tris += m16.tris; inst += m16.inst;  this._p20Count.thematic += m16.inst; this._p20Count.nonSettlement += m16.inst; this._p20Count.layers.push('phase16'); } } // Phase 16: Gesundheit
+    { if (this._p20ThematicVisible(17)) {  const m17 = this._drawPhase17(L); draws += m17.draws; tris += m17.tris; inst += m17.inst;  this._p20Count.thematic += m17.inst; this._p20Count.nonSettlement += m17.inst; this._p20Count.layers.push('phase17'); } } // Phase 17: Justiz
+    { if (this._p20ThematicVisible(18)) {  const m18 = this._drawPhase18(L); draws += m18.draws; tris += m18.tris; inst += m18.inst;  this._p20Count.thematic += m18.inst; this._p20Count.nonSettlement += m18.inst; this._p20Count.layers.push('phase18'); } } // Phase 18: Wissenschaft
 
     // 6a. Phase 4: animierte 3D-Handelsfluss-Boegen
     {
-      const fd = this._drawTradeFlowArcs(L, Q);
+      const fd = this._p20Vis().tradeRoutes ? this._drawTradeFlowArcs(L, Q) : 0;
       if (fd) { draws += fd; tris += this.flowRibbon.count / 3; }
     }
     { const p9 = this._drawPhase9Ribbons(L, 1); draws += p9.draws; tris += p9.tris; } // Phase 9: Pakt-Boegen
@@ -4692,7 +4706,7 @@ export class MapEngine {
           const half = clamp(l * 0.22, 3, 8);
           segs = [[mx + dz * half, mz - dx * half, mx - dz * half, mz + dx * half]];
         }
-        const hw = 1.7 + f.pressure * 0.9;
+        const hw = (1.7 + f.pressure * 0.9) * 0.42; // Phase 20: schlankere Frontbaender
         const yFn = (x, z) => Math.max(this.heightAt(x, z), SEA_Y) + 1.6; // klar ueber Strassen/Bahn (kein Z-Fighting)
         let vAcc = 0;
         for (const s of segs) {
@@ -4727,7 +4741,7 @@ export class MapEngine {
       const a = this._provAnchor(g.provinceId);
       if (!a) continue;
       const y = Math.max(this.heightAt(a.x, a.z), SEA_Y) + 0.1;
-      const s = 1.9 + 1.1 * g.strength;
+      const s = (1.9 + 1.1 * g.strength) * 0.42 * clamp(this.camera.dist / 160, 0.6, 1.2); // Phase 20: massstabsgetreue Standarten
       std.push([a.x, y, a.z, rot, s, s, s, 0, g.color[0], g.color[1], g.color[2], 1]);
       // Staerke-Balken (oben) und Nachschub-Balken (unten), kamerazugewandt, Fuellung von links
       const W = 4.6 * s / 2.4, top = y + 5.0 * s;
@@ -4743,8 +4757,18 @@ export class MapEngine {
         bars.push([a.x + rx * off, yy + 0.0, a.z + rz * off, rot, fw, 0.38, 1, 1, col[0], col[1], col[2], 1]);
       }
     }
+    // Phase 20: Status-/Nachschubbalken nur bei bars === true und dist < 120, dann schlank
+    const showBars = this._p20Vis().bars && this.camera.dist < 120;
+    if (showBars) {
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        b[4] *= 0.62;                       // schmaler
+        b[5] = (i % 2 === 0) ? 0.16 : 0.10;  // flacher Hintergrund / Fuellung
+      }
+    }
+    this._p20BarInstances = showBars ? bars.length : 0;
     this._uploadInstances(this.p9Meshes.standard, new Float32Array(std.flat()));
-    this._uploadInstances(this.p9Meshes.bar, new Float32Array(bars.flat()));
+    this._uploadInstances(this.p9Meshes.bar, new Float32Array(showBars ? bars.flat() : []));
   }
 
   _buildPactsP9() {
@@ -4756,7 +4780,7 @@ export class MapEngine {
         const dx = b.x - a.x, dz = b.z - a.z;
         const len = Math.hypot(dx, dz);
         if (len < 0.5) continue;
-        const width = 1.8 + 1.4 * p.strength;
+        const width = (1.8 + 1.4 * p.strength) * 0.42; // Phase 20: schlankere Pakt-Boegen
         const apex = clamp(len * 0.30, 7.0, 36) * (0.9 + 0.2 * p.strength); // hoeher gewoelbt als Handelsboegen
         const y0 = Math.max(SEA_Y, this.heightAt(a.x, a.z)) + 3.2;
         const y1 = Math.max(SEA_Y, this.heightAt(b.x, b.z)) + 3.2;
@@ -4791,7 +4815,7 @@ export class MapEngine {
     const res = { draws: 0, tris: 0 };
     const key = kind === 0 ? "fronts" : "pacts";
     if (kind === 0) {
-      if (!this.militaryVisible || !this.fronts9.length) return res;
+      if (!this.militaryVisible || !this.fronts9.length || !this._p20Vis().armies) return res;
       if (this._p9MilBuilt !== this.world || !this.p9Ribbons.fronts) this._buildMilitaryP9();
     } else {
       if (!this.pactsVisible || !this.pacts9.length) return res;
@@ -4824,7 +4848,7 @@ export class MapEngine {
   _drawGarrisonsP9(ip) {
     this._p9State();
     const res = { draws: 0, tris: 0, inst: 0 };
-    if (!this.militaryVisible || !this.garrisons9.length) return res;
+    if (!this.militaryVisible || !this.garrisons9.length || !this._p20Vis().armies) return res;
     this._p9Init();
     if (this._p9MilBuilt !== this.world) this._buildMilitaryP9();
     this._updateGarrisonsP9();
@@ -4833,6 +4857,8 @@ export class MapEngine {
     for (const n of ["standard", "bar"]) {
       const m = this.p9Meshes[n];
       if (!m || !m.instances) continue;
+      this._p20Count.nonSettlement += m.instances;
+      if (n === "bar") this._p20Count.bars += m.instances;
       gl.bindVertexArray(m.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
       res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
@@ -9904,6 +9930,97 @@ export class MapEngine {
     }
     this._p19 = null;
     this._p19Disposed = true;
+  }
+
+
+  // ================================================================ Phase 20: ruhige Atlas-Aesthetik & kontextabhaengige Kartenebenen
+  _p20State() {
+    if (this._p20Ready) return;
+    this._p20Ready = true;
+    this._p20Preset = "atlas";
+    this._p20Visibility = { settlements: true, armies: true, tradeRoutes: true, borders: true, thematicProps: "auto", bars: false };
+    this._p20Count = { settlement: 0, banners: 0, thematic: 0, nonSettlement: 0, bars: 0, layers: [] };
+  }
+
+  _p20Vis() { this._p20State(); return this._p20Visibility; }
+
+  _p20BannerScale() {
+    const d = this.camera && Number.isFinite(this.camera.dist) ? this.camera.dist : 160;
+    return 0.58 * clamp(d / 160, 0.75, 1.35);
+  }
+
+  /** Phase 11..18, die zum aktiven Overlay gehoert, sonst null. */
+  _p20OverlayPhase() {
+    const o = this.overlay;
+    if (o === "finance" || o === "maritime_trade" || o === "tech_level") return 11;
+    if (o === "urbanization" || o === "social_unrest" || o === "migration") return 12;
+    if (o === "energy_balance" || o === "emissions" || o === "grid_stress") return 13;
+    if (o === "hazard_risk" || o === "disaster_damage" || o === "resilience_index") return 14;
+    if (o === "public_trust" || o === "info_security" || o === "media_reach") return 15;
+    if (o === "health_index" || o === "epidemic_risk" || o === "care_capacity") return 16;
+    if (o === "rule_of_law" || o === "crime_rate" || o === "corruption_index") return 17;
+    if (o === "human_capital" || o === "research_output" || o === "orbital_coverage") return 18;
+    return null;
+  }
+
+  _p20ThematicVisible(phase) {
+    const mode = this._p20Vis().thematicProps;
+    if (mode === "on") return true;
+    if (mode === "off") return false;
+    return this._p20OverlayPhase() === phase;
+  }
+
+  /** partial: { settlements?, armies?, tradeRoutes?, borders?, thematicProps?: "auto"|"on"|"off", bars? } */
+  setMapLayerVisibility(partial) {
+    this._p20State();
+    if (partial && typeof partial === "object") {
+      for (const k of ["settlements", "armies", "tradeRoutes", "borders", "bars"]) {
+        if (partial[k] !== undefined) this._p20Visibility[k] = !!partial[k];
+      }
+      if (partial.thematicProps === "auto" || partial.thematicProps === "on" || partial.thematicProps === "off") this._p20Visibility.thematicProps = partial.thematicProps;
+    }
+    const same = (p) => Object.keys(p).every((k) => p[k] === this._p20Visibility[k]);
+    this._p20Preset = same(P20_PRESETS.atlas) ? "atlas" : same(P20_PRESETS.detailed) ? "detailed" : "custom";
+    return this;
+  }
+
+  getMapLayerVisibility() { this._p20State(); return { ...this._p20Visibility }; }
+
+  /** "atlas" (Standard) oder "detailed". Unbekannte Namen werden ignoriert. */
+  applyMapVisualPreset(preset) {
+    this._p20State();
+    const p = P20_PRESETS[preset];
+    if (!p) return this;
+    this._p20Visibility = { ...p };
+    this._p20Preset = preset;
+    return this;
+  }
+
+  getMapVisualPreset() { this._p20State(); return this._p20Preset; }
+
+  getPhase19Stats() {
+    const s = this.getSettlementVisualSummary();
+    return { phase: 19, ...s, lod: this.getZoomLodBand() };
+  }
+
+  getPhase20Stats() {
+    this._p20State();
+    const c = this._p20Count;
+    return {
+      preset: this._p20Preset,
+      visibility: { ...this._p20Visibility },
+      activeOverlay: this.overlay,
+      visibleThematicLayers: c.layers.slice(),
+      settlementInstances: c.settlement,
+      armyBannerInstances: c.banners,
+      thematicPropInstances: c.thematic,
+      totalNonSettlementInstances: c.nonSettlement,
+      bannerScale: this._p20BannerScale(),
+      barInstances: c.bars,
+      barsDrawn: c.bars > 0,
+      dist: this.camera ? this.camera.dist : null,
+      lodBand: this.getZoomLodBand().band,
+    };
   }
 
   dispose() {

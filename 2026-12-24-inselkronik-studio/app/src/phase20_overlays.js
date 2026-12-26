@@ -1,0 +1,75 @@
+// phase20_overlays.js — Inselkronik Studio Phase 20 (v20.0 / UI-v16):
+// Kategorisierter, kompakter Overlay-Waehler fuer alle 44 Overlays (0..43), 100% rueckwaertskompatibel.
+
+export const QUICK_OVERLAY_IDS = [
+  "terrain",
+  "politics",
+  "economy",
+  "trade",
+  "population",
+  "military",
+];
+
+export const OVERLAY_CATEGORIES = [
+  {
+    id: "atlas",
+    i18nKey: "p20_cat_atlas",
+    overlays: ["terrain", "politics", "fertility", "ecology", "urbanization", "infrastructure"],
+  },
+  {
+    id: "economy",
+    i18nKey: "p20_cat_economy",
+    overlays: ["economy", "trade", "prices", "maritime_trade", "finance", "unemployment", "supply_bottleneck", "energy_balance"],
+  },
+  {
+    id: "society",
+    i18nKey: "p20_cat_society",
+    overlays: ["population", "culture", "cultural_influence", "literacy", "migration", "health_index", "care_capacity", "human_capital"],
+  },
+  {
+    id: "state",
+    i18nKey: "p20_cat_state",
+    overlays: ["institutions", "ideology", "public_trust", "rule_of_law", "corruption", "corruption_index", "crime_rate", "media_reach"],
+  },
+  {
+    id: "security",
+    i18nKey: "p20_cat_security",
+    overlays: ["military", "supply_lines", "unrest", "social_unrest", "info_security", "epidemic_risk"],
+  },
+  {
+    id: "science",
+    i18nKey: "p20_cat_science",
+    overlays: ["tech_level", "research_output", "orbital_coverage", "emissions", "grid_stress", "hazard_risk", "disaster_damage", "resilience_index"],
+  },
+];
+
+export const ALL_44_OVERLAYS = OVERLAY_CATEGORIES.flatMap((c) => c.overlays);
+
+export function findOverlayCategory(overlayId) {
+  for (const cat of OVERLAY_CATEGORIES) {
+    if (cat.overlays.includes(overlayId)) return cat.id;
+  }
+  return null;
+}
+
+export function filterOverlayCategories(query, labelFn) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return OVERLAY_CATEGORIES.map((c) => ({ ...c, overlays: [...c.overlays] }));
+  const out = [];
+  for (const cat of OVERLAY_CATEGORIES) {
+    const matched = cat.overlays.filter((id) => {
+      const lbl = String(labelFn ? labelFn(id) : id).toLowerCase();
+      return id.toLowerCase().includes(q) || lbl.includes(q);
+    });
+    if (matched.length > 0) out.push({ ...cat, overlays: matched });
+  }
+  return out;
+}
+
+export function computeCompactVisibleIds(activeOverlay) {
+  const set = new Set(QUICK_OVERLAY_IDS);
+  if (activeOverlay && ALL_44_OVERLAYS.includes(activeOverlay)) {
+    set.add(activeOverlay);
+  }
+  return [...set];
+}
