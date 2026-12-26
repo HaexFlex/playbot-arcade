@@ -809,7 +809,7 @@ export class UiV2Lab {
     const kpiHidden = this.kpiConfig.order.filter((id) => !this.kpiConfig.visible[id]);
     return {
       schema: "inselkronik-workspace-v3",
-      version: "22.0",
+      version: "23.0",
       exportedAt: new Date().toISOString(),
       kpiOrder: [...this.kpiConfig.order],
       kpiHidden,
@@ -836,7 +836,7 @@ export class UiV2Lab {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "inselkronik-workspace-v22.0.json";
+    a.download = "inselkronik-workspace-v23.0.json";
     document.body.appendChild(a);
     a.click();
     a.remove();

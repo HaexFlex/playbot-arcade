@@ -3,6 +3,7 @@ import { I18N, saveLang } from "./i18n.js";
 import { initPhase20UI } from "./phase20_ui.js";
 import { attachPhase21ToStudio } from "./phase21_ui.js";
 import { attachPhase22ToStudio } from "./phase22_ui.js";
+import { attachPhase23ToStudio } from "./phase23_studio.js";
 import { drawTimeSeries, indexAtPointer } from "./timeseries_chart.js";
 import { buildTimeseriesCsv, buildTimeseriesJson, timeseriesFileName } from "./timeseries_export.js";
 import { Phase4UI } from "./phase4_ui.js";
@@ -25,8 +26,8 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "22.0";
-export const STUDIO_UI_VERSION = "UI-v18";
+export const STUDIO_VERSION = "23.0";
+export const STUDIO_UI_VERSION = "UI-v19";
 
 export const PRESETS = {
   classic: {
@@ -355,6 +356,7 @@ export class StudioUI {
     this.updateLiveViews();
     attachPhase21ToStudio(this, this.viewport);
     attachPhase22ToStudio(this, this.viewport);
+    attachPhase23ToStudio(this, this.viewport);
   }
 
   _bindSplitters() {
@@ -1174,7 +1176,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v22.0 Scenario",
+        description: "Inselkronik Studio v23.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1189,6 +1191,7 @@ export class StudioUI {
       } : undefined,
       timeseries_history: this.sim.exportTimeseriesHistory(),
     };
+    if (this.phase23) payload.phase23 = this.phase23.exportLedger();
     this.lastScenarioJson = JSON.stringify(payload, null, 2);
     return payload;
   }
@@ -1206,6 +1209,23 @@ export class StudioUI {
    * options.restoreProgress überschreibt die Checkbox.
    */
   async importScenario(data, sourceName = "", options = {}) {
+    const p23 = this.phase23;
+    if (!p23) return this._importScenarioBeforePhase23(data, sourceName, options);
+    if (!data || typeof data !== "object" || data.schema_version !== "3.0.0" || !data.params || typeof data.params !== "object") {
+      throw new Error("bad schema");
+    }
+    const restore = options.restoreProgress ?? this.restoreProgressEnabled();
+    p23.suspend();
+    let saved = null;
+    try {
+      const info = await this._importScenarioBeforePhase23(data, sourceName, options);
+      if (restore && Number(data.snapshot_meta?.tick) > 0) saved = data.phase23 || null;
+      return info;
+    } finally {
+      p23.resume(saved);
+    }
+  }
+  async _importScenarioBeforePhase23(data, sourceName = "", options = {}) {
     if (!data || typeof data !== "object" || data.schema_version !== "3.0.0" || !data.params || typeof data.params !== "object") {
       throw new Error("bad schema");
     }
@@ -1295,6 +1315,9 @@ export class StudioUI {
     }
     if (this.phase22) {
       this.phase22.setLang(this.lang === "en" ? "en" : "de");
+    }
+    if (this.phase23) {
+      this.phase23.setLang(this.lang === "en" ? "en" : "de");
     }
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
@@ -1462,6 +1485,7 @@ export class StudioUI {
     this.uiv2?.onWorldReloaded();
     this.phase5?.onWorldReloaded();
     this.phase6?.onWorldReloaded();
+    this.phase23?.syncFromStudio(true);
   }
 
   /** Chunk 96: Klangwerk Phase-7 — Jahreszeit, Wetter & Epoche an das Audio-Modul, Ereignis-Signale per Flankenerkennung. */
@@ -1671,6 +1695,7 @@ export class StudioUI {
     this.phase5?.update();
     this.phase6?.update();
     this.phase21?.syncSelection();
+    this.phase23?.syncFromStudio(false);
   }
 
   selectInspectorTab(tab) {
@@ -3328,6 +3353,9 @@ export class StudioUI {
       ] },
       { group: "scGroupPanels", items: [
         { keys: ["L"], label: "scLedger", id: "ledger" },
+        { keys: ["E"], label: "p23_ledgerTitle", id: "p23Ledger" },
+        { keys: ["V"], label: "p23_compareTitle", id: "p23Compare" },
+        { keys: ["P"], label: "p23_postcardTitle", id: "p23Postcard" },
       ] },
       { group: "scGroupSearch", items: [
         { keys: ["↑"], alt: ["↓"], label: "scSearchNav", id: "nav" },

@@ -601,6 +601,7 @@ export function attachPhase21ToStudio(studioUi, viewportAdapter) {
   }
 
   function closeOtherPopovers() {
+    ui.phase23?.hideForOtherPanel();
     const p20 = ui.phase20;
     if (p20) {
       p20.overlayPicker.setPopoverOpen(false);

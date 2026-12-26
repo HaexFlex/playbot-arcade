@@ -523,6 +523,7 @@ export function attachPhase22ToStudio(studioUi, viewportAdapter) {
   const mobile = () => win.innerWidth <= 760;
 
   const closeOtherPopovers = () => {
+    ui.phase23?.hideForOtherPanel();
     const p20 = ui.phase20;
     if (p20) {
       p20.overlayPicker?.setPopoverOpen?.(false);
