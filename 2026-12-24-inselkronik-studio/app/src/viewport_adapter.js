@@ -52,6 +52,24 @@ export const QUALITY_STORAGE_KEY = "iks3-quality-preset";
 const N = 256;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+// Phase 19 (v19.0): 4 Siedlungs-Ausbaustufen, Zoom-LOD & zoom-gestaffelte Orts-Labels
+export const SETTLEMENT_LOD_MODES = ["auto", "overview", "detailed"];
+export const SETTLEMENT_TIER_SYMBOLS = ["○", "▪", "◆", "●"];
+export const SETTLEMENT_TIER_THRESHOLDS = [0, 700, 1300, 2500];
+const SETTLEMENT_TIER_NAMES_DE = ["Dorf", "Kleinstadt", "Stadt", "Metropole"];
+const SETTLEMENT_TIER_NAMES_EN = ["Village", "Town", "City", "Metropolis"];
+
+function formatPopByLang(pop, lang) {
+  const n = Math.max(0, Math.round(Number(pop) || 0));
+  const sep = lang === "en" ? "," : "'";
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+}
+
+function settlementTierName(tier, lang) {
+  const idx = clamp(Math.round(Number(tier) || 0), 0, 3);
+  return (lang === "en" ? SETTLEMENT_TIER_NAMES_EN : SETTLEMENT_TIER_NAMES_DE)[idx];
+}
+
 // Chunk 115: Overlays 23-25 (urbanization, social_unrest, migration) auch dann freigeben, wenn map_engine.js sie noch nicht kennt.
 export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE16_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE17_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE18_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 
@@ -254,6 +272,7 @@ function buildWorldFromIKS3(snap, lang = "de-CH") {
     const supply = provSupCnt[p.id] > 0 ? provSupSum[p.id] / provSupCnt[p.id] : clamp(0.65 + p.prosperity * 0.35 - (p.hasFamine ? 0.4 : 0), 0.1, 1.0);
     return {
       id: p.id,
+      name: cityName(p.id, false),
       realm: p.owner,
       centroid: [p.cx - 127.5, p.cy - 127.5],
       cx: p.cx,
@@ -503,11 +522,17 @@ export class ViewportAdapter {
     this.engine = null;
     this.labelsRoot = null;
     this._labelPool = [];
+    this._settlementLodMode = "auto";
+    this._lastLodBand = null;
+    this._lastLodMode = "auto";
+    this._visiblePlaceLabels = [];
+    this._lodListeners = new Set();
     this.snapshot = null;
     this.world = null;
     this._geoSig = null;
     this.overlay = "politics";
     this.epoch = "antiquity";
+    this._manualEpoch = false;
     this.selectedProv = null;
     this.hoveredProv = null;
     this.callbacks = {};
@@ -592,6 +617,7 @@ export class ViewportAdapter {
         },
         onFrame: () => {
           this._updateLabels3D();
+          this._checkLodBandChanged();
         },
         onBrushStroke: (stroke) => {
           this._handleBrushStroke(stroke);
@@ -672,11 +698,16 @@ export class ViewportAdapter {
   }
 
   setLanguage(lang) {
+    const prevEpoch = this.getEpoch();
     this.lang = lang;
     if (this.snapshot) {
       this.world = buildWorldFromIKS3(this.snapshot, this.lang);
       if (this.engine) {
         this.engine.loadWorld(this.world, false);
+        if (prevEpoch && typeof this.engine.setEpoch === "function") {
+          this.engine.setEpoch(prevEpoch);
+          this.epoch = typeof this.engine.getEpoch === "function" ? this.engine.getEpoch() : prevEpoch;
+        }
         this._pushFrame(this.snapshot);
         this._rebuildLabelDOM();
       }
@@ -789,10 +820,12 @@ export class ViewportAdapter {
   }
 
   setEpoch(id) {
+    this._manualEpoch = true;
     if (this.engine) {
       this.engine.setEpoch(id);
       this.epoch = typeof this.engine.getEpoch === "function" ? this.engine.getEpoch() : id;
       this._p5RenderNow();
+      this._notifyLodChange();
       return this;
     }
     this.epoch = id;
@@ -1592,47 +1625,124 @@ export class ViewportAdapter {
   }
 
   // ------------------------------------------------------------------ Polish (c): Kollisionsfreie 3D-Labels
+  _resolveSettlementTierMap() {
+    const map = new Map();
+    const eng = this.engine;
+    if (eng && typeof eng._p19Ensure === "function") {
+      try {
+        const p19 = eng._p19Ensure();
+        if (p19 && Array.isArray(p19.settlements)) {
+          for (const st of p19.settlements) {
+            if (st.provinceId >= 0 && !map.has(st.provinceId)) {
+              map.set(st.provinceId, { tier: clamp(Math.round(Number(st.tier) || 0), 0, 3), epoch: clamp(Math.round(Number(st.epoch) || 0), 0, 3) });
+            }
+          }
+        }
+      } catch { /* defensiv */ }
+    }
+    return map;
+  }
+
+  _fallbackSettlementTier(c) {
+    const pop = Number(c?.population ?? c?.pop) || 0;
+    if (c?.capital || pop >= SETTLEMENT_TIER_THRESHOLDS[3]) return 3;
+    if (pop >= SETTLEMENT_TIER_THRESHOLDS[2]) return 2;
+    if (pop >= SETTLEMENT_TIER_THRESHOLDS[1]) return 1;
+    return 0;
+  }
+
   _rebuildLabelDOM() {
     if (!this.labelsRoot || !this.world) return;
     this.labelsRoot.innerHTML = "";
     this._labelPool = [];
+    const tierMap = this._resolveSettlementTierMap();
 
     // 1. Reichsnamen (höchste Priorität im Politik-Layer)
     for (const rc of this.world.realmCenters) {
       const el = document.createElement("div");
       el.className = "map-label realm";
+      el.dataset.kind = "realm";
       const [r, g, b] = rc.color;
       el.innerHTML = `<span class="lbl-swatch" style="background:rgb(${r},${g},${b})"></span><span class="lbl-txt">${rc.name}</span>`;
       this.labelsRoot.appendChild(el);
       this._labelPool.push({
         el,
         kind: "realm",
+        name: rc.name,
         x: rc.x,
         z: rc.z,
-        priority: 1000 + rc.provCount,
+        priority: 2000 + rc.provCount,
         estW: Math.max(100, rc.name.length * 8.2 + 24),
         estH: 24,
+        _dims: {},
       });
     }
 
-    // 2. Städte (nach Bevölkerung sortiert, Hauptstädte zuerst)
-    const sortedCities = [...this.world.cities].sort((a, b) => (b.capital ? 1e9 : 0) + b.population - ((a.capital ? 1e9 : 0) + a.population));
-    for (const c of sortedCities.slice(0, 26)) {
+    // 2. Siedlungen (Phase 19: alle 4 Ausbaustufen mit Stufen-Symbol & Nahaufnahme-Subzeile, inkl. Tier-0-Doerfer fuer closeup)
+    const cityProvIds = new Set();
+    const cityItems = this.world.cities.map((c) => {
+      cityProvIds.add(Number(c.province));
+      const resolved = tierMap.get(c.province);
+      const tier = resolved ? resolved.tier : this._fallbackSettlementTier(c);
+      const pop = Number(c.population) || 0;
+      const priority = (c.capital ? 900 : 0) + tier * 200 + Math.min(180, pop / 200);
+      return { c, tier, pop, priority };
+    });
+    if (Array.isArray(this.world.provinces)) {
+      for (const p of this.world.provinces) {
+        const pid = Number(p.id);
+        if (cityProvIds.has(pid)) continue;
+        const resolved = tierMap.get(pid);
+        const tier = resolved ? resolved.tier : this._fallbackSettlementTier({ population: p.population, capital: false });
+        if (tier !== 0) continue;
+        const pop = Number(p.population) || 0;
+        const vx = Array.isArray(p.centroid) ? p.centroid[0] : ((Number(p.cx) || 0) - 127.5);
+        const vz = Array.isArray(p.centroid) ? p.centroid[1] : ((Number(p.cy) || 0) - 127.5);
+        const vName = p.name || cityName(pid, false);
+        cityItems.push({
+          c: { province: pid, name: vName, population: pop, capital: false, x: vx, z: vz },
+          tier: 0,
+          pop,
+          priority: Math.min(180, pop / 200),
+        });
+      }
+    }
+    cityItems.sort((a, b) => b.priority - a.priority);
+
+    for (const { c, tier, pop, priority } of cityItems) {
+      const sym = SETTLEMENT_TIER_SYMBOLS[tier] || "○";
+      const tierLbl = settlementTierName(tier, this.lang);
+      const popTxt = formatPopByLang(pop, this.lang);
       const el = document.createElement("div");
-      el.className = "map-label city" + (c.capital ? " capital" : "");
-      el.textContent = (c.capital ? "★ " : "") + c.name;
+      el.className = "map-label city tier-" + tier + (c.capital ? " capital" : "");
+      el.dataset.kind = "city";
+      el.dataset.provId = String(c.province);
+      el.dataset.tier = String(tier);
+      el.dataset.capital = c.capital ? "1" : "0";
+      el.innerHTML =
+        `<span class="lbl-main"><span class="lbl-tier-sym" aria-hidden="true">${sym}</span><span class="lbl-name">${c.name}</span></span>` +
+        `<span class="lbl-sub">${tierLbl} · ${popTxt}</span>`;
       this.labelsRoot.appendChild(el);
       this._labelPool.push({
         el,
         kind: "city",
-        capital: c.capital,
+        provId: c.province,
+        name: c.name,
+        tier,
+        pop,
+        capital: Boolean(c.capital),
         x: c.x,
         z: c.z,
-        priority: (c.capital ? 500 : 100) + Math.min(300, c.population / 10),
-        estW: Math.max(64, c.name.length * 6.8 + (c.capital ? 24 : 12)),
-        estH: c.capital ? 20 : 17,
+        priority,
+        estW: Math.max(72, c.name.length * 6.8 + 24),
+        estH: c.capital ? 20 : 18,
+        _dims: {},
       });
     }
+
+    // Strikte Prioritaets-Sortierung fuer kollisionsfreie Platzierung:
+    // Reichsname > Hauptstadt/Metropole > Stadt > Kleinstadt > Dorf
+    this._labelPool.sort((a, b) => b.priority - a.priority);
   }
 
   // ------------------------------------------------------------------ Chunk 97: Kartenwerk Phase 7 (Jahreszeiten, Wetter, 3D-Monumente, Orbit)
@@ -1764,9 +1874,12 @@ export class ViewportAdapter {
   _updateLabels3D() {
     if (!this.engine || !this.labelsRoot || this._labelPool.length === 0) return;
     const W = this.engine.cssW, H = this.engine.cssH;
-    const dist = this.engine.camera.dist;
+    const lod = this.getZoomLodBand();
+    const dist = lod.dist;
+    const band = lod.band;
     const isPolitics = this.overlay === "politics";
     const placed = [];
+    const visiblePlaces = [];
 
     const overlaps = (box) => {
       for (const p of placed) {
@@ -1776,16 +1889,18 @@ export class ViewportAdapter {
     };
 
     for (const item of this._labelPool) {
-      let show = true;
+      let show = false;
       if (item.kind === "realm") {
-        // Reichs-Labels nur im Politik-Layer und ab mittlerer/weiter Distanz klar sichtbar
-        show = isPolitics && dist > 65;
+        // Reichsnamen im Politik-Layer bei Ueberblick & weitem Regional-Zoom
+        show = isPolitics && (band === "overview" || (band === "regional" && dist >= 90));
       } else {
-        if (isPolitics) {
-          // Im Politik-Layer nur Hauptstädte (und nur wenn keine Kollision mit Reichs-Label!)
-          show = item.capital && dist < 340;
+        // Phase 19: zoom-gestaffelte Orts-Labels ueber alle Overlays
+        if (band === "overview") {
+          show = item.capital || item.tier >= 3;
+        } else if (band === "regional") {
+          show = item.capital || item.tier >= 1;
         } else {
-          show = item.capital ? dist < 390 : dist < 155;
+          show = true; // Nahaufnahme: alle 4 Stufen inkl. Doerfer (tier 0)
         }
       }
 
@@ -1794,21 +1909,39 @@ export class ViewportAdapter {
         continue;
       }
 
+      if (item.kind === "city") {
+        item.el.classList.toggle("closeup", band === "closeup");
+        item.el.dataset.band = band;
+      }
+
       const y = Math.max(0, this.engine.heightAt(item.x, item.z)) + (item.kind === "city" ? 2.4 : 3.2);
       const sp = this.engine.project(item.x, y, item.z);
-      if (!sp || sp[0] < 30 || sp[0] > W - 30 || sp[1] < 48 || sp[1] > H - 40) {
+      if (!sp || sp[0] < 24 || sp[0] > W - 24 || sp[1] < 44 || sp[1] > H - 36) {
         item.el.style.display = "none";
         continue;
       }
 
+      const dimKey = band + ":" + this.lang;
+      let dims = item._dims[dimKey];
+      if (!dims) {
+        item.el.style.visibility = "hidden";
+        item.el.style.display = "flex";
+        const w = item.el.offsetWidth || item.estW;
+        const h = item.el.offsetHeight || (band === "closeup" && item.kind === "city" ? 30 : item.estH);
+        dims = { w, h };
+        item._dims[dimKey] = dims;
+      }
+
       const sx = sp[0];
       const sy = sp[1] + (item.kind === "city" ? 12 : -4);
-      const pad = item.kind === "realm" ? 8 : 5;
+      const pad = item.kind === "realm" ? 6 : 4;
+      const halfW = dims.w * 0.5;
+      const halfH = dims.h * 0.5;
       const box = {
-        x0: sx - item.estW * 0.5 - pad,
-        x1: sx + item.estW * 0.5 + pad,
-        y0: sy - item.estH * 0.5 - pad,
-        y1: sy + item.estH * 0.5 + pad,
+        x0: sx - halfW - pad,
+        x1: sx + halfW + pad,
+        y0: sy - halfH - pad,
+        y1: sy + halfH + pad,
       };
 
       if (overlaps(box)) {
@@ -1817,9 +1950,23 @@ export class ViewportAdapter {
       }
 
       placed.push(box);
+      item.el.style.visibility = "visible";
       item.el.style.display = "flex";
       item.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -50%)`;
+
+      if (item.kind === "city") {
+        visiblePlaces.push({
+          provId: item.provId,
+          name: item.name,
+          tier: item.tier,
+          capital: item.capital,
+          band,
+          rect: { x0: sx - halfW, x1: sx + halfW, y0: sy - halfH, y1: sy + halfH },
+        });
+      }
     }
+
+    this._visiblePlaceLabels = visiblePlaces;
   }
 
   // ------------------------------------------------------------------ 2D Fallback Renderer
@@ -2005,7 +2152,7 @@ export class ViewportAdapter {
       }
       const tier = row ? Math.max(0, Math.min(3, Math.round(Number(row.city_tier) || 0))) : Math.max(0, Math.min(3, Number(p.cityLevel) || 0));
       const nat = owner >= 0 ? nations.find((x) => Number(x.id) === owner) : null;
-      let ep = epochByNation.get(owner);
+      let ep = this._manualEpoch ? this.getEpochIndex() : epochByNation.get(owner);
       if (!Number.isInteger(ep) || ep < 0 || ep > 3) ep = this.getEpochIndex();
       cities.push({
         provinceId: pid,
@@ -2056,6 +2203,7 @@ export class ViewportAdapter {
   setCityTiers(cities) {
     this._phase8Cities = Array.isArray(cities) ? cities.map((x) => ({ ...x })) : [];
     if (this.engine && typeof this.engine.setCityTiers === "function") this.engine.setCityTiers(cities);
+    if (this.world) this._rebuildLabelDOM();
     return this.getCityTiers();
   }
 
@@ -2789,6 +2937,7 @@ export class ViewportAdapter {
     if (e && typeof e.setDemographicState === "function") {
       try { e.setDemographicState(this._phase12Cities || [], this._phase12Flows || []); } catch (err) { this._phase12EngineError = String(err && err.message || err); }
     }
+    if (this.world) this._rebuildLabelDOM();
     return this.getDemographicState();
   }
 
@@ -3991,5 +4140,138 @@ export class ViewportAdapter {
     const play = audio.playEventSfx || audio.playEvent || audio.playSfx;
     if (typeof play !== "function") return false;
     try { return play.call(audio, type, intensity); } catch { return false; }
+  }
+
+  // ================================================================
+  // Phase 19 (v19.0): Liebe zum Detail — 4 Siedlungs-Ausbaustufen & Zoom-LOD
+  // ================================================================
+
+  hasPhase19Graphics() {
+    const e = this.engine;
+    return Boolean(
+      e &&
+      typeof e.getZoomLodBand === "function" &&
+      typeof e.setSettlementLodMode === "function" &&
+      typeof e.getSettlementLodMode === "function" &&
+      typeof e.getSettlementVisualSummary === "function"
+    );
+  }
+
+  getZoomLodBand() {
+    const e = this.engine;
+    if (e && typeof e.getZoomLodBand === "function") {
+      try { return e.getZoomLodBand(); } catch { /* fallback */ }
+    }
+    const dist = 300 / Math.max(0.2, Number(this.cam?.zoom) || 2.35);
+    const band = dist >= 135 ? "overview" : dist >= 55 ? "regional" : "closeup";
+    const t = clamp((135 - dist) / (135 - 38), 0, 1);
+    return { band, dist, detailFactor: t * t * (3 - 2 * t) };
+  }
+
+  setSettlementLodMode(mode) {
+    if (mode !== "auto" && mode !== "overview" && mode !== "detailed") return this.getSettlementLodMode();
+    this._settlementLodMode = mode;
+    const e = this.engine;
+    if (e && typeof e.setSettlementLodMode === "function") {
+      try { e.setSettlementLodMode(mode); } catch { /* defensiv */ }
+    }
+    this._updateLabels3D();
+    this._notifyLodChange();
+    return this.getSettlementLodMode();
+  }
+
+  getSettlementLodMode() {
+    const e = this.engine;
+    if (e && typeof e.getSettlementLodMode === "function") {
+      try { return e.getSettlementLodMode(); } catch { /* fallback */ }
+    }
+    return this._settlementLodMode || "auto";
+  }
+
+  getSettlementVisualSummary() {
+    const e = this.engine;
+    if (e && typeof e.getSettlementVisualSummary === "function") {
+      try { return e.getSettlementVisualSummary(); } catch { /* fallback */ }
+    }
+    const lod = this.getZoomLodBand();
+    const byTier = [0, 0, 0, 0];
+    if (this.world?.cities) {
+      for (const c of this.world.cities) byTier[this._fallbackSettlementTier(c)]++;
+    }
+    return {
+      mode: this.getSettlementLodMode(),
+      lodBand: lod.band,
+      detailFactor: lod.detailFactor,
+      total: byTier.reduce((a, b) => a + b, 0),
+      byTier,
+      activeInstances: 0,
+      culledDetailInstances: 0,
+    };
+  }
+
+  getVisiblePlaceLabels() {
+    return (this._visiblePlaceLabels || []).map((x) => ({ ...x, rect: { ...x.rect } }));
+  }
+
+  getSettlementInfoForProvince(provId) {
+    const pid = Number(provId);
+    const prov = this.snapshot?.provinces?.[pid] || null;
+    const city = this.world?.cities?.find((c) => Number(c.province) === pid) || null;
+    const tierMap = this._resolveSettlementTierMap();
+    const resolved = tierMap.get(pid);
+    const hasSettlement = Boolean(city || resolved || prov?.hasCity);
+    if (!hasSettlement) return null;
+    const pop = Number(city?.population ?? prov?.pop) || 0;
+    const capital = Boolean(city?.capital);
+    const tier = resolved ? resolved.tier : this._fallbackSettlementTier({ population: pop, capital });
+    const epochIdx = this._manualEpoch ? this.getEpochIndex() : (resolved ? resolved.epoch : this.getEpochIndex());
+    const isMaxTier = tier >= 3;
+    const prevThreshold = SETTLEMENT_TIER_THRESHOLDS[tier] ?? 0;
+    const nextThreshold = isMaxTier ? SETTLEMENT_TIER_THRESHOLDS[3] : SETTLEMENT_TIER_THRESHOLDS[tier + 1];
+    const rawProg = pop >= prevThreshold
+      ? (pop - prevThreshold) / Math.max(1, nextThreshold - prevThreshold)
+      : (pop / Math.max(1, nextThreshold));
+    const progress = isMaxTier ? 1 : clamp(rawProg, 0.02, 0.99);
+    const worldProv = this.world?.provinces?.[pid] || null;
+    return {
+      hasSettlement: true,
+      provId: pid,
+      name: city?.name || worldProv?.name || cityName(pid, false),
+      tier,
+      tierSymbol: SETTLEMENT_TIER_SYMBOLS[tier] || "○",
+      epochIdx,
+      pop,
+      capital,
+      nextTier: isMaxTier ? null : tier + 1,
+      prevThreshold,
+      nextThreshold,
+      progress,
+      isMaxTier,
+    };
+  }
+
+  onLodChange(fn) {
+    if (typeof fn !== "function") return () => {};
+    this._lodListeners.add(fn);
+    return () => this._lodListeners.delete(fn);
+  }
+
+  _checkLodBandChanged() {
+    const lod = this.getZoomLodBand();
+    const mode = this.getSettlementLodMode();
+    if (lod.band !== this._lastLodBand || mode !== this._lastLodMode) {
+      this._lastLodBand = lod.band;
+      this._lastLodMode = mode;
+      this._notifyLodChange();
+    }
+  }
+
+  _notifyLodChange() {
+    if (!this._lodListeners || this._lodListeners.size === 0) return;
+    const lod = this.getZoomLodBand();
+    const summary = this.getSettlementVisualSummary();
+    for (const fn of this._lodListeners) {
+      try { fn(lod, summary); } catch { /* defensiv */ }
+    }
   }
 }

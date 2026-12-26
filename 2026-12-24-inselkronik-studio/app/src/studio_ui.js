@@ -147,7 +147,8 @@ export class StudioUI {
   }
 
   _loadLayout() {
-    const def = { leftWidth: 300, rightWidth: 300, leftCollapsed: false, rightCollapsed: false, bottomCollapsed: false, layoutPreset: "classic" };
+    const isMob = typeof window !== "undefined" && window.innerWidth <= 760;
+    const def = { leftWidth: 300, rightWidth: 300, leftCollapsed: isMob, rightCollapsed: isMob, bottomCollapsed: false, layoutPreset: "classic" };
     let lay = def;
     try {
       const raw = localStorage.getItem(LAYOUT_KEY);
@@ -389,6 +390,7 @@ export class StudioUI {
       this.renderParamGroups();
       this.renderParamList();
       this.updateLiveViews();
+      this._syncPhase19Controls();
     });
 
     document.getElementById("presetSelect").addEventListener("change", (e) => {
@@ -584,6 +586,8 @@ export class StudioUI {
       btn.addEventListener("click", () => {
         this.viewport.setEpoch(btn.dataset.epoch);
         this._syncViewportButtons();
+        this._syncPhase19Controls();
+        this.renderProvinceInspector();
       });
     });
     document.querySelectorAll("[data-cam]").forEach((btn) => {
@@ -591,11 +595,106 @@ export class StudioUI {
         this.viewport.setCameraPreset(btn.dataset.cam);
       });
     });
+    // Phase 19 (UI-v15): LOD-Umschalter & Siedlungs-Ausbaustufen-Legende
+    document.querySelectorAll("#lodModeBar [data-lod-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.viewport.setSettlementLodMode?.(btn.dataset.lodMode);
+        this._syncPhase19Controls();
+      });
+    });
+    const legToggle = document.getElementById("settlementLegendToggle");
+    const legPanel = document.getElementById("settlementLegendPanel");
+    const legClose = document.getElementById("settlementLegendClose");
+    if (legToggle && legPanel) {
+      legToggle.addEventListener("click", () => {
+        const nextOpen = legPanel.hidden;
+        legPanel.hidden = !nextOpen;
+        legToggle.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        legToggle.classList.toggle("active", nextOpen);
+        if (nextOpen) this._updateSettlementLegend();
+      });
+    }
+    if (legClose && legPanel && legToggle) {
+      legClose.addEventListener("click", () => {
+        legPanel.hidden = true;
+        legToggle.setAttribute("aria-expanded", "false");
+        legToggle.classList.remove("active");
+      });
+    }
+    this.viewport.onLodChange?.(() => this._updateSettlementLegend());
+    this._syncPhase19Controls();
+  }
+
+  _syncPhase19Controls() {
+    const mode = this.viewport.getSettlementLodMode ? this.viewport.getSettlementLodMode() : "auto";
+    document.querySelectorAll("#lodModeBar [data-lod-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.lodMode === mode);
+    });
+    this._updateSettlementLegend();
+  }
+
+  _updateSettlementLegend() {
+    const summary = this.viewport.getSettlementVisualSummary ? this.viewport.getSettlementVisualSummary() : null;
+    if (!summary) return;
+    const byTier = Array.isArray(summary.byTier) ? summary.byTier : [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) {
+      const el = document.getElementById("p19CountTier" + i);
+      if (el) el.textContent = this.fmtInt(byTier[i] || 0);
+    }
+    const bandEl = document.getElementById("p19LegendBandBadge");
+    if (bandEl) {
+      const bKey = summary.lodBand === "closeup" ? "p19BandCloseup" : summary.lodBand === "regional" ? "p19BandRegional" : "p19BandOverview";
+      bandEl.textContent = this.t(bKey);
+      bandEl.dataset.band = summary.lodBand || "overview";
+    }
+    const modeEl = document.getElementById("p19LegendModeVal");
+    if (modeEl) {
+      const mKey = summary.mode === "overview" ? "p19LodOverview" : summary.mode === "detailed" ? "p19LodDetailed" : "p19LodAuto";
+      modeEl.textContent = this.t(mKey);
+    }
+    const instEl = document.getElementById("p19LegendInstVal");
+    if (instEl) instEl.textContent = this.fmtInt(summary.activeInstances || 0);
+  }
+
+  _p19SettlementCardHtml(pid) {
+    const info = this.viewport.getSettlementInfoForProvince ? this.viewport.getSettlementInfoForProvince(pid) : null;
+    if (!info) return "";
+    const tierKeys = ["p19Tier0", "p19Tier1", "p19Tier2", "p19Tier3"];
+    const epochKeys = ["epoch_antiquity", "epoch_medieval", "epoch_industrial", "epoch_modern"];
+    const tierName = this.t(tierKeys[info.tier] || "p19Tier0");
+    const epochName = this.t(epochKeys[info.epochIdx] || "epoch_antiquity");
+    const pct = Math.round((info.progress || 0) * 100);
+    let progLine = "";
+    if (info.isMaxTier) {
+      progLine = `<div class="p19-insp-prog-txt max">${this.t("p19InspMaxReached")}</div>`;
+    } else {
+      const nextName = this.t(tierKeys[info.nextTier] || "p19Tier3");
+      const lbl = this.t("p19InspNextProgress").replace("{next}", nextName);
+      progLine = `
+        <div class="bar-label"><span>${lbl}</span><span>${pct} % · ${this.fmtInt(info.pop)} / ${this.fmtInt(info.nextThreshold)}</span></div>
+        <div class="bar-track"><div class="bar-fill p19-tier-fill t${info.tier}" style="width:${pct}%"></div></div>
+      `;
+    }
+    return `
+      <div class="p19-insp-card" data-p19-settlement-card data-tier="${info.tier}">
+        <div class="p19-insp-head">
+          <span class="p19-insp-heading">${this.t("p19InspHeading")}</span>
+          <span class="p19-insp-epoch">${this.t("p19InspEpoch")}: <strong>${epochName}</strong></span>
+        </div>
+        <div class="p19-insp-tier-row">
+          <span class="p19-sym t${info.tier}" aria-hidden="true">${info.tierSymbol}</span>
+          <strong class="p19-insp-tier-name">${tierName}</strong>
+          ${info.capital ? `<span class="tag ok">${this.t("p19InspCapital")}</span>` : ""}
+        </div>
+        <div class="p19-insp-prog">${progLine}</div>
+      </div>
+    `;
   }
 
   _syncViewportButtons() {
     document.querySelectorAll("[data-overlay]").forEach((b) => b.classList.toggle("active", b.dataset.overlay === this.viewport.overlay));
     document.querySelectorAll("[data-epoch]").forEach((b) => b.classList.toggle("active", b.dataset.epoch === this.viewport.epoch));
+    this._syncPhase19Controls();
   }
 
   // ------------------------------------------------------------------ Chunk 68: Grafik- & Atmosphaeren-Steuerung (Kartenwerk Phase 2)
@@ -1046,7 +1145,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v18.0 Scenario",
+        description: "Inselkronik Studio v19.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1587,6 +1686,7 @@ export class StudioUI {
         <div class="kv"><span>${this.t("cityLevelLabel")}</span><strong>${p.cityLevel}</strong></div>
         <div class="kv"><span>${this.t("unrestLabel")}</span><strong>${this.fmtDec(p.unrest * 100, 1)} %</strong></div>
       </div>
+      ${this._p19SettlementCardHtml(pid)}
       <div class="bar-wrap">
         <div class="bar-label"><span>${this.t("unrestLabel")}</span><span>${this.fmtDec(p.unrest * 100, 1)} %</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, p.unrest * 100)}%;background:${p.unrest > 0.5 ? "#e05252" : "#e3b341"}"></div></div>
@@ -1597,6 +1697,13 @@ export class StudioUI {
       ${this._provinceTimeseriesHtml(pid)}
     `;
     host.dataset.provId = String(pid);
+    if (typeof window !== "undefined" && window.innerWidth <= 760 && pid !== this._lastMobileInspectorProv) {
+      this._lastMobileInspectorProv = pid;
+      if (this.layout.rightCollapsed) {
+        this.layout.rightCollapsed = false;
+        document.getElementById("rightPanel")?.classList.remove("collapsed");
+      }
+    }
     this._bindP5Blockade(host, pid);
     host.querySelectorAll("button.district-btn[data-build-district]").forEach((b) => {
       b.addEventListener("click", () => this.buildProvinceDistrict(pid, Number(b.dataset.buildDistrict)));

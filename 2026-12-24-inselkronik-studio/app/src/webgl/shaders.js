@@ -2940,3 +2940,169 @@ void main() {
   fragColor = vec4(kc + vec3(0.12) * pulse, alpha);
 }
 `;
+
+// ---------------------------------------------------------------- Phase 19: einheitliche Siedlungen und Zoom-LOD
+export const P19_SETTLEMENT_VS = /* glsl */ `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in float aPart;
+layout(location=3) in vec4 aInst0;
+layout(location=4) in vec4 aInst1;
+layout(location=5) in vec4 aInst2;
+uniform mat4 uViewProj;
+uniform float uTime;
+uniform vec3 uLod;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+out vec3 vLocalNormal;
+out float vPart;
+out vec4 vColor;
+out float vAlpha;
+void main() {
+  float part = aPart;
+  float fine = 0.0;
+  if (part > 31.5) { fine = 1.0; part -= 32.0; }
+  float lod = aInst1.w;
+  float fade = 1.0;
+  if (lod > 0.5 && lod < 1.5) fade = uLod.x;
+  else if (lod > 1.5 && lod < 2.5) fade = uLod.y;
+  else if (lod > 2.5 && lod < 3.5) fade = mix(0.68, 1.0, uLod.x);
+  else if (lod > 3.5) fade = uLod.y;
+  if (fine > 0.5) fade *= uLod.y;
+  float alpha = 1.0;
+  vec3 local = aPos;
+  vec3 origin = aInst0.xyz;
+  float rot = aInst0.w;
+  if (lod > 3.5) {
+    float u = fract(aInst2.r + uTime * 0.16);
+    float grow = 0.45 + u * 1.15;
+    local *= grow;
+    origin += vec3(u * 0.65 + sin(uTime * 0.8 + aInst2.g * 6.28) * 0.06 * u, u * 1.65, u * 0.25);
+    alpha = sin(u * 3.14159265) * 0.34 * uLod.y;
+  }
+  vec3 lp = local * aInst1.xyz * fade;
+  float c = cos(rot), s = sin(rot);
+  vec3 wp = vec3(c * lp.x + s * lp.z, lp.y, -s * lp.x + c * lp.z) + origin;
+  vec3 nn = aNormal / max(aInst1.xyz, vec3(1e-3));
+  vNormal = normalize(vec3(c * nn.x + s * nn.z, nn.y, -s * nn.x + c * nn.z));
+  vWorld = wp;
+  vLocal = aPos * aInst1.xyz;
+  vLocalNormal = aNormal;
+  vPart = part;
+  vColor = aInst2;
+  vAlpha = alpha;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const P19_SETTLEMENT_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+in vec3 vLocalNormal;
+in float vPart;
+in vec4 vColor;
+in float vAlpha;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uCamPos;
+uniform float uCityGlow;
+uniform vec3 uLod;
+uniform int uOverlay;
+
+float hash19(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+void main() {
+  int part = int(vPart + 0.5);
+  int meta = int(vColor.a + 0.5);
+  int ep = meta - (meta / 4) * 4;
+  int tier = meta / 4;
+  float fog = 1.0 - exp(-length(uCamPos - vWorld) * uFogDensity);
+  if (part == 10) {
+    vec3 sm = ep == 2 ? vec3(0.48, 0.47, 0.46) : vec3(0.83, 0.81, 0.77);
+    sm *= 0.65 + 0.35 * (uSkyColor + uSunColor * 0.5);
+    fragColor = vec4(mix(sm, uFogColor, fog * 0.85), vAlpha);
+    return;
+  }
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 wall = ep == 0 ? vec3(0.91, 0.85, 0.70) : ep == 1 ? vec3(0.85, 0.77, 0.61) : ep == 2 ? vec3(0.65, 0.43, 0.33) : vec3(0.77, 0.80, 0.81);
+  if (tier == 0) wall = mix(wall, vec3(0.91, 0.82, 0.64), 0.65);
+  vec3 base;
+  if (part == 0) base = wall;
+  else if (part == 1) base = vColor.rgb;
+  else if (part == 2) base = ep == 0 ? vec3(0.96, 0.92, 0.80) : ep == 1 ? vec3(0.48, 0.39, 0.30) : ep == 2 ? vec3(0.79, 0.70, 0.56) : vec3(0.88, 0.90, 0.89);
+  else if (part == 3) base = vec3(0.34, 0.23, 0.15);
+  else if (part == 4) base = ep == 0 ? vec3(0.76, 0.70, 0.57) : ep == 1 ? vec3(0.57, 0.54, 0.47) : ep == 2 ? vec3(0.48, 0.43, 0.39) : vec3(0.59, 0.61, 0.61);
+  else if (part == 5) base = ep == 3 ? vec3(0.25, 0.43, 0.54) : vec3(0.20, 0.25, 0.27);
+  else if (part == 6) base = vec3(0.88, 0.67, 0.29);
+  else if (part == 7) base = ep == 3 ? vec3(0.65, 0.65, 0.61) : vec3(0.72, 0.64, 0.49);
+  else if (part == 8) base = vec3(0.25, 0.55, 0.62);
+  else if (part == 9) base = vec3(0.30, 0.46, 0.23);
+  else if (part == 11) base = vec3(0.72, 0.22, 0.17);
+  else if (part == 12) base = ep == 3 ? vec3(0.37, 0.43, 0.48) : ep == 2 ? vec3(0.25, 0.27, 0.30) : vec3(0.40, 0.32, 0.27);
+  else if (part == 13) base = ep == 3 ? vec3(0.38, 0.40, 0.42) : vec3(0.59, 0.52, 0.42);
+  else if (part == 14) base = vec3(0.94, 0.89, 0.72);
+  else base = wall;
+
+  float detail = uLod.z;
+  float closeD = uLod.y;
+  vec3 emission = vec3(0.0);
+  bool vertical = abs(vLocalNormal.y) < 0.45;
+  float across = abs(vLocalNormal.x) > abs(vLocalNormal.z) ? vLocal.z : vLocal.x;
+
+  if ((part == 0 || part == 5) && vertical && vLocal.y > 0.16) {
+    vec2 cell = vec2(across / (ep == 3 ? 0.30 : 0.34), (vLocal.y - 0.16) / 0.43);
+    vec2 f = fract(cell);
+    vec2 id = floor(cell);
+    float win = step(0.30, f.x) * step(f.x, 0.70) * step(0.28, f.y) * step(f.y, 0.76);
+    if (part == 5 && ep == 3) win = step(0.10, f.x) * step(f.x, 0.90) * step(0.12, f.y) * step(f.y, 0.88);
+    float rnd = hash19(id + floor(vWorld.xz * 0.35) + vec2(float(tier) * 3.1, 1.7));
+    float visible = mix(0.30, 1.0, smoothstep(0.0, 0.65, detail));
+    vec3 glass = ep == 3 ? mix(vec3(0.20, 0.36, 0.47), vec3(0.38, 0.57, 0.66), rnd) : vec3(0.22, 0.24, 0.24);
+    base = mix(base, glass, win * visible * 0.88);
+    float lit = step(tier >= 2 ? 0.48 : 0.70, rnd);
+    float warm = (tier == 3 ? 0.30 : tier == 2 ? 0.18 : 0.08) + uCityGlow * 0.85;
+    emission += vec3(1.0, 0.68, 0.32) * win * lit * warm * mix(0.45, 1.0, detail);
+  }
+  if (part == 14) emission += vec3(1.0, 0.72, 0.36) * (0.18 + uCityGlow * 0.8);
+  if (part == 1 && closeD > 0.0) {
+    float tile = sin((vLocal.x + vLocal.z * 0.35) * 30.0) * sin(vLocal.y * 38.0 + vLocal.z * 8.0);
+    base *= 1.0 - closeD * 0.055 * (0.5 + 0.5 * tile);
+  }
+  if (part == 0 && ep == 1 && tier < 2 && vertical && closeD > 0.0) {
+    float beam = 1.0 - step(0.07, abs(fract(across / 0.46) - 0.5) * 0.46);
+    float horizontal = 1.0 - step(0.035, abs(vLocal.y - 0.48));
+    base = mix(base, vec3(0.39, 0.27, 0.17), max(beam, horizontal) * 0.55 * closeD);
+  }
+  if ((part == 7 || part == 13) && closeD > 0.0) {
+    vec2 p = vWorld.xz * 5.0;
+    vec2 f = abs(fract(p + vec2(floor(p.y) * 0.5, 0.0)) - 0.5);
+    base *= 1.0 - closeD * 0.10 * step(0.43, max(f.x, f.y));
+  }
+
+  float ndl = dot(n, uSunDir);
+  float diff = max(ndl, 0.0);
+  float wrap = clamp((ndl + 0.4) / 1.4, 0.0, 1.0);
+  vec3 hemi = mix(uGroundColor, uSkyColor, n.y * 0.5 + 0.5);
+  vec3 col = base * (hemi * 0.55 + uSunColor * mix(diff, wrap, 0.3) * 0.95 + 0.06);
+  float ao = 1.0 - (0.10 + 0.20 * detail) * (1.0 - smoothstep(0.0, 0.65, vLocal.y)) * (vertical ? 1.0 : 0.25);
+  col *= ao;
+  vec3 V = normalize(uCamPos - vWorld);
+  float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  col += vec3(1.0, 0.78, 0.50) * rim * (0.035 + 0.13 * closeD) * (0.45 + 0.55 * max(n.y + 0.5, 0.0));
+  if (part == 5 || part == 8) col += uSunColor * pow(max(dot(n, normalize(V + uSunDir)), 0.0), 32.0) * 0.16;
+  col += emission;
+  if (uOverlay == 3) col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(0.9, 0.95, 1.05), 0.45);
+  col = mix(col, uFogColor, fog * 0.85);
+  fragColor = vec4(col, 1.0);
+}
+`;

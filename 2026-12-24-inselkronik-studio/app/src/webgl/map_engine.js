@@ -1,5 +1,5 @@
 // map_engine.js — WebGL2 3D MapEngine für Inselkronik Studio (adaptiert aus Kartenwerk, 11 Layer, 400+ Provinzen, 0 Eszett)
-import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS, P17_OBJ_VS, P17_OBJ_FS, P17_ARC_VS, P17_ARC_FS, P18_OBJ_VS, P18_OBJ_FS, P18_ARC_VS, P18_ARC_FS } from "./shaders.js";
+import { TERRAIN_VS, TERRAIN_FS, OCEAN_VS, OCEAN_FS, RIBBON_VS, RIBBON_FS, INST_VS, INST_FS, CLOUD_VS, CLOUD_FS, CLOUD_LAYER_FS, FX_VS, FX_FS, FLOW_VS, FLOW_FS, STRAT_VS, STRAT_FS, P9_VS, P9_FS, P11_VS, P11_FS, P12_CITY_VS, P12_CITY_FS, P12_ARC_VS, P12_ARC_FS, P13_OBJ_VS, P13_OBJ_FS, P13_LINE_VS, P13_LINE_FS, P14_OBJ_VS, P14_OBJ_FS, P14_ARC_VS, P14_ARC_FS, P15_OBJ_VS, P15_OBJ_FS, P15_ARC_VS, P15_ARC_FS, P16_OBJ_VS, P16_OBJ_FS, P16_ARC_VS, P16_ARC_FS, P17_OBJ_VS, P17_OBJ_FS, P17_ARC_VS, P17_ARC_FS, P18_OBJ_VS, P18_OBJ_FS, P18_ARC_VS, P18_ARC_FS, P19_SETTLEMENT_VS, P19_SETTLEMENT_FS } from "./shaders.js";
 import { OrbitalCamera, raymarchHeight, rayPlane, projectPoint } from "./camera.js";
 
 const N = 256;
@@ -753,6 +753,7 @@ export class MapEngine {
 
   _initGL() {
     const gl = this.gl;
+    this._p19 = null; // Phase 19: nach Kontextverlust neu anlegen
     this.prog = {
       terrain: program(gl, TERRAIN_VS, TERRAIN_FS, "terrain"),
       ocean: program(gl, OCEAN_VS, OCEAN_FS, "ocean"),
@@ -879,6 +880,7 @@ export class MapEngine {
 
   // ------------------------------------------------ Welt laden & inkrementell aktualisieren
   loadWorld(world, geometryChanged = true) {
+    if (this._p19) this._p19.dirty = true;
     if (this._p17Ready) { this._p17Built = null; this._p17TexDirty = true; }
     if (this._p18Ready) { this._p18Built = null; this._p18TexDirty = true; }
     this.world = world;
@@ -1171,66 +1173,14 @@ export class MapEngine {
   _buildCityInstances() {
     const w = this.world;
     if (!w) return;
-    const epoch = this.epoch;
-    const rng = this._rngFactory(4242);
-    const lists = { house: [], townhouse: [], tower: [], keep: [], modern: [], industrial: [], temple: [],
-      amphitheater: [], column: [], cathedral: [], wall: [], factory: [], skyscraper: [] };
-    this.monumentCounts = { antiquity: 0, medieval: 0, industrial: 0, modern: 0 };
-    const epochScale = { antiquity: 0.85, medieval: 1.0, industrial: 1.12, modern: 1.25 }[epoch] || 1.0;
-
-    for (const c of w.cities || []) {
-      const popScale = Math.max(200, c.population || 600);
-      const dens = QUALITY_PRESETS[this.quality].cityDensity;
-      const count = Math.max(2, Math.round(clamp(4 + Math.sqrt(popScale) / 9 + (c.level || 1) * 2.5, 5, 28) * dens));
-      const radius = 1.4 + Math.sqrt(count) * 0.55;
-      const baseRot = rng() * Math.PI;
-      const realm = w.realms[c.realm];
-      const realmCol = realm ? rgbArrToFloat(realm.color) : [0.7, 0.7, 0.7];
-      const placed = [];
-      const cy = Math.max(0.1, this.heightAt(c.x, c.z));
-      const center = epoch === "antiquity" ? "temple" : epoch === "modern" ? "modern" : epoch === "industrial" ? "industrial" : (c.capital ? "keep" : "tower");
-      const cs = (c.capital ? 1.35 : 0.95) * epochScale;
-      lists[center].push([c.x, cy - 0.05, c.z, baseRot, cs, cs * (epoch === "modern" ? 1.4 : 1), cs, 0, realmCol[0], realmCol[1], realmCol[2], 0]);
-      placed.push([c.x, c.z, 1.3]);
-
-      if (c.capital && epoch !== "modern") {
-        for (let k = 0; k < 2; k++) {
-          const a = baseRot + k * Math.PI + 0.6;
-          const x = c.x + Math.cos(a) * 2.0, z = c.z + Math.sin(a) * 2.0;
-          const y = this.heightAt(x, z);
-          if (y > 0.1) {
-            lists.tower.push([x, y - 0.05, z, baseRot, cs * 0.75, cs * 0.85, cs * 0.75, 0, realmCol[0], realmCol[1], realmCol[2], 0]);
-            placed.push([x, z, 0.85]);
-          }
-        }
-      }
-
-      let tries = 0;
-      while (placed.length < count + 1 && tries < 220) {
-        tries++;
-        const a = rng() * Math.PI * 2;
-        const r = Math.sqrt(rng()) * radius;
-        const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
-        const y = this.heightAt(x, z);
-        if (y < 0.12) continue;
-        const size = (0.75 + rng() * 0.35) * epochScale;
-        if (placed.some((p) => Math.hypot(p[0] - x, p[1] - z) < (p[2] + size) * 0.68)) continue;
-        placed.push([x, z, size]);
-        let kind = "house";
-        const rr = rng();
-        if (epoch === "modern") kind = rr < 0.45 ? "modern" : rr < 0.8 ? "townhouse" : "house";
-        else if (epoch === "industrial") kind = rr < 0.25 ? "industrial" : rr < 0.65 ? "townhouse" : "house";
-        else if (epoch === "medieval") kind = rr < 0.35 ? "townhouse" : "house";
-        else kind = rr < 0.18 ? "townhouse" : "house";
-        const rot = baseRot + (rng() - 0.5) * 0.8 + (rng() < 0.5 ? 0 : Math.PI / 2);
-        lists[kind].push([x, y - 0.05, z, rot, size, size * (0.9 + rng() * 0.3), size, 0, rng(), rng(), 0.5, 0]);
-      }
-      if (this.monumentsEnabled) this._placeMonuments(c, epoch, lists, placed, radius, baseRot, rng, cs, realmCol);
+    // Phase 19: alle Siedlungen werden ausschliesslich durch _drawSettlementsP19 gezeichnet.
+    for (const k of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple",
+      "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper"]) {
+      if (this.meshes[k]) this._uploadInstances(this.meshes[k], new Float32Array(0));
     }
-
-    for (const k of Object.keys(lists)) this._uploadInstances(this.meshes[k], new Float32Array(lists[k].flat()));
+    if (this._p19) this._p19.dirty = true;
     this._buildHarborEpoch(); // Phase 6
-    this._epochBuilt = epoch;
+    this._epochBuilt = this.epoch;
     this._cityCountBuilt = (w.cities || []).length;
   }
 
@@ -2567,7 +2517,8 @@ export class MapEngine {
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
       draws++; tris += m.triangles * m.instances; inst += m.instances;
     };
-    for (const n of ["house", "townhouse", "tower", "keep", "modern", "industrial", "temple", "warehouse", "amphitheater", "column", "cathedral", "wall", "factory", "skyscraper", "cart", "soldier", "banner"]) drawMesh(n);
+    { const r19 = this._drawSettlementsP19(L, sunDir, overlayIdx); draws += r19.draws; tris += r19.tris; inst += r19.inst; } // Phase 19
+    for (const n of ["warehouse", "cart", "soldier", "banner"]) drawMesh(n);
     this._p6Init();
     for (const n of ["dockWarehouse", "dockChimney", "containerStack"]) drawMesh6(n);
     { const r7 = this._drawMonumentsP7(ip); draws += r7.draws; tris += r7.tris; inst += r7.inst; } // Phase 7
@@ -4205,6 +4156,8 @@ export class MapEngine {
     }
     this.cityTiers = out;
     this._p8CityBuilt = null;
+    this._p19TierEpoch = this.epoch;
+    if (this._p19) this._p19.dirty = true;
     return this;
   }
 
@@ -4315,11 +4268,10 @@ export class MapEngine {
     this._p8State();
     const res = { draws: 0, tris: 0, inst: 0 };
     const wantInfra = this.infrastructureVisible && (this.infraEdges.length || this.infraHubs.length);
-    const wantCity = this.cityTiers.length > 0;
-    if (!wantInfra && !wantCity) { this.p8SmokeCount = 0; this.p8VehicleCount = 0; return res; }
+    // Phase 19: Stadtstufen steuern die einheitliche Siedlungsdarstellung.
+    if (!wantInfra) { this.p8VehicleCount = 0; return res; }
     this._p8Init();
     if (wantInfra && this._p8InfraBuilt !== this.world) this._buildInfrastructureP8();
-    if (wantCity && (this._p8CityBuilt !== this.world)) this._buildCityTiersP8();
     const gl = this.gl;
     gl.useProgram(ip.p);
     const draw = (name) => {
@@ -4334,11 +4286,6 @@ export class MapEngine {
       draw("hub");
       draw("vehicle");
     } else this.p8VehicleCount = 0;
-    if (wantCity) {
-      for (const n of ["cottage", "block", "tower", "hall", "works"]) draw(n);
-      this._updateSmokeP8();
-      draw("smoke");
-    } else this.p8SmokeCount = 0;
     gl.bindVertexArray(null);
     return res;
   }
@@ -5770,6 +5717,7 @@ export class MapEngine {
     this.demographicCities12 = C;
     this.demographicFlows12 = F;
     this._p12Built = null;
+    if (this._p19) this._p19.dirty = true;
     return this;
   }
 
@@ -5988,7 +5936,9 @@ export class MapEngine {
         }
       }
     }
-    this._uploadInstances(this.p12Meshes.box, new Float32Array(boxes.flat()));
+    // Phase 19: demografische Stufen fliessen in die einheitlichen Siedlungen ein.
+    // Nur Wohnungsstress-Ringe und Migrationsbögen bleiben hier sichtbar.
+    this._uploadInstances(this.p12Meshes.box, new Float32Array(0));
     this._uploadInstances(this.p12Meshes.ring, new Float32Array(rings.flat()));
 
     // Migrationsboegen
@@ -6093,12 +6043,6 @@ export class MapEngine {
       gl.uniform3fv(cp.u.uCamPos, this.camera.eye);
       gl.uniform1f(cp.u.uGlow, glow);
       gl.uniform1f(cp.u.uTime, this.animTime);
-      const bx = this.p12Meshes.box;
-      if (bx && bx.instances) {
-        gl.bindVertexArray(bx.vao);
-        gl.drawElementsInstanced(gl.TRIANGLES, bx.count, gl.UNSIGNED_SHORT, 0, bx.instances);
-        res.draws++; res.tris += bx.triangles * bx.instances; res.inst += bx.instances;
-      }
       const rg = this.p12Meshes.ring;
       if (rg && rg.instances) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
@@ -9403,6 +9347,565 @@ export class MapEngine {
     this._p18Counts = { sites: 0, missions: 0, arcs: 0, launchBeams: 0 };
   }
 
+
+  // ================================================================ Phase 19: einheitliche Siedlungen & Zoom-LOD
+  getZoomLodBand() {
+    const raw = this.camera ? +this.camera.dist : 160;
+    const dist = Number.isFinite(raw) ? raw : 160;
+    const band = dist >= 135 ? "overview" : dist >= 55 ? "regional" : "closeup";
+    const t = clamp((135 - dist) / (135 - 38), 0, 1);
+    return { band, dist, detailFactor: t * t * (3 - 2 * t) };
+  }
+
+  setSettlementLodMode(mode) {
+    if (mode === "auto" || mode === "overview" || mode === "detailed") this._settlementLodMode = mode;
+    return this;
+  }
+
+  getSettlementLodMode() { return this._settlementLodMode || "auto"; }
+
+  _p19Lod() {
+    const z = this.getZoomLodBand();
+    const mode = this.getSettlementLodMode();
+    if (mode === "overview") return { ...z, detailFactor: 0, regional: 0, close: 0 };
+    if (mode === "detailed") return { ...z, detailFactor: 1, regional: 1, close: 1 };
+    const sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    return {
+      ...z,
+      regional: 1 - sm(108, 135, z.dist),
+      close: 1 - sm(40, 55, z.dist),
+    };
+  }
+
+  setDemographicCities(cities) {
+    return this.setDemographicState(cities);
+  }
+
+  _p19Resolve() {
+    const w = this.world;
+    if (!w) return [];
+    const cities = w.cities || [];
+    const p8 = this.cityTiers || [];
+    const p12 = this.demographicsVisible === false ? [] : (this.demographicCities12 || []);
+    const globalEp = this.getEpochIndex();
+    const byProv = new Map();
+    for (const c of cities) {
+      const pid = c.province ?? c.provinceId ?? c.provId;
+      if (pid !== undefined && pid !== null && !byProv.has(+pid)) byProv.set(+pid, c);
+    }
+    const out = [];
+    const used = new Set();
+    const fallbackTier = (c) => {
+      const pop = Number(c.population) || 0;
+      if (c.capital || pop >= 20000) return 3;
+      if (pop >= 9500) return 2;
+      if (pop >= 6000) return 1;
+      return 0;
+    };
+    const add = (pid, x, z, tier, epoch, source, color = null, util = 0) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      if (pid >= 0 && used.has(pid)) return;
+      if (out.some((s) => Math.hypot(s.x - x, s.z - z) < 3.0)) return;
+      if (pid >= 0) used.add(pid);
+      const base = byProv.get(pid);
+      const realmId = base ? base.realm : (w.provinces[pid] ? w.provinces[pid].realm : -1);
+      const realm = w.realms && w.realms[realmId];
+      out.push({
+        provinceId: pid, x, z, tier: clamp(Math.round(tier), 0, 3),
+        epoch: clamp(epoch, 0, 3), source, util,
+        color: color || (realm ? rgbArrToFloat(realm.color) : [0.7, 0.3, 0.2]),
+        name: base ? base.name : (w.provinces[pid] ? w.provinces[pid].name : ""),
+      });
+    };
+    for (const c of p8) {
+      const ep = this._p19TierEpoch === this.epoch ? c.epoch : globalEp;
+      add(c.provinceId, +c.x, +c.z, c.tier, ep, "cityTiers", c.nationColor, c.industrialUtilization || 0);
+    }
+    for (const c of p12) {
+      const pid = c.provId;
+      if (used.has(pid)) continue;
+      if (c.cityTier === 0 && !byProv.has(pid)) continue;
+      const an = this._provAnchor(pid);
+      if (an) add(pid, an.x, an.z, Math.min(3, c.cityTier), globalEp, "demographics", c.nationColor);
+    }
+    for (const c of cities) {
+      const raw = c.province ?? c.provinceId ?? c.provId;
+      const pid = raw === undefined || raw === null ? this.provinceAt(c.x, c.z) : +raw;
+      if (pid >= 0 && used.has(pid)) {
+        // Weitere, räumlich getrennte Weltstädte derselben Provinz nur ohne explizite Stufenvorgabe erhalten.
+        const existing = out.find((s) => s.provinceId === pid);
+        if (!existing || existing.source !== "population") continue;
+        if (out.some((s) => s.provinceId === pid && Math.hypot(s.x - c.x, s.z - c.z) < 8)) continue;
+        const before = out.length;
+        add(-1, +c.x, +c.z, fallbackTier(c), globalEp, "population");
+        if (out.length > before) out[out.length - 1].provinceId = pid;
+        continue;
+      }
+      add(pid, +c.x, +c.z, fallbackTier(c), globalEp, "population");
+    }
+    return out;
+  }
+
+  _p19Init() {
+    const gl = this.gl;
+    if (this._p19 && this._p19.gl === gl) return this._p19;
+    const defs = p19BuildMeshes();
+    const meshes = {};
+    const start = this.resources.length;
+    for (const [k, d] of Object.entries(defs)) {
+      const m = this._createInstancedMesh(d);
+      m.hx = d.hx; m.hz = d.hz; m.top = d.top;
+      meshes[k] = m;
+    }
+    const prog = program(gl, P19_SETTLEMENT_VS, P19_SETTLEMENT_FS, "p19settlement");
+    this.prog.p19settlement = prog;
+    this._p19 = {
+      gl, meshes, prog,
+      buffers: this.resources.slice(start).filter((r) => r.type === "buffer").map((r) => r.obj),
+      dirty: true, settlements: [], items: {}, smoke: [], uploadKey: "", active: 0, culled: 0,
+    };
+    return this._p19;
+  }
+
+  _p19Build() {
+    const P = this._p19Init();
+    const w = this.world;
+    const settlements = this._p19Resolve();
+    const items = {};
+    for (const k of Object.keys(P.meshes)) items[k] = [];
+    const smoke = [];
+    if (!w) return;
+
+    // Räumlicher Index für Strassen, Flüsse und Hafenanlagen
+    const grid = new Map();
+    const cellSize = 8;
+    const keyOf = (i, j) => i + "," + j;
+    const addSegment = (a, b, width) => {
+      if (!a || !b) return;
+      const ax = +a[0], az = +a[1];
+      const bx = +b[0], bz = +b[1];
+      if (![ax, az, bx, bz].every(Number.isFinite)) return;
+      const seg = { ax, az, bx, bz, width };
+      const i0 = Math.floor((Math.min(ax, bx) - width) / cellSize), i1 = Math.floor((Math.max(ax, bx) + width) / cellSize);
+      const j0 = Math.floor((Math.min(az, bz) - width) / cellSize), j1 = Math.floor((Math.max(az, bz) + width) / cellSize);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const k = keyOf(i, j);
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k).push(seg);
+      }
+    };
+    const addLine = (pts, width) => {
+      if (!Array.isArray(pts)) return;
+      for (let i = 1; i < pts.length; i++) addSegment(pts[i - 1], pts[i], width);
+    };
+    for (const r of w.roads || []) addLine(r.points, 0.32);
+    for (const r of w.rivers || []) addLine(Array.isArray(r) ? r : r.points, 0.65);
+    for (const r of w.landRoutes || []) addLine(r.points, 0.40);
+    for (const p of w.ports || []) {
+      const c = (w.cities || [])[p.city];
+      if (c) addSegment([c.x, c.z], [p.x, p.z], 0.45);
+      addSegment([p.x, p.z], [p.endX ?? p.x + (p.dx || 0) * (p.length || 1), p.endZ ?? p.z + (p.dz || 0) * (p.length || 1)], 0.9);
+    }
+
+    const obstacle = (x, z, radius) => {
+      const seen = new Set();
+      const i0 = Math.floor((x - radius) / cellSize), i1 = Math.floor((x + radius) / cellSize);
+      const j0 = Math.floor((z - radius) / cellSize), j1 = Math.floor((z + radius) / cellSize);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const list = grid.get(keyOf(i, j));
+        if (!list) continue;
+        for (const s of list) {
+          if (seen.has(s)) continue;
+          seen.add(s);
+          const dx = s.bx - s.ax, dz = s.bz - s.az;
+          const ll = dx * dx + dz * dz;
+          const t = ll > 0 ? clamp(((x - s.ax) * dx + (z - s.az) * dz) / ll, 0, 1) : 0;
+          if (Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t)) < radius + s.width) return true;
+        }
+      }
+      return false;
+    };
+
+    const roofs = [
+      [[0.76, 0.35, 0.20], [0.83, 0.44, 0.25], [0.69, 0.31, 0.20], [0.80, 0.50, 0.29]],
+      [[0.57, 0.29, 0.20], [0.68, 0.39, 0.23], [0.45, 0.30, 0.27], [0.64, 0.46, 0.27]],
+      [[0.31, 0.33, 0.36], [0.43, 0.32, 0.29], [0.28, 0.36, 0.39], [0.48, 0.38, 0.31]],
+      [[0.34, 0.47, 0.56], [0.43, 0.53, 0.57], [0.52, 0.45, 0.38], [0.30, 0.41, 0.50]],
+    ];
+    const warm = [[0.76, 0.39, 0.22], [0.83, 0.49, 0.27], [0.67, 0.34, 0.23], [0.78, 0.55, 0.31]];
+    const nominal = [2.65, 3.75, 5.65, 6.65];
+
+    // Küsten- und Hanglagen: Siedlung bei Bedarf leicht auf flacheres Land verschieben.
+    for (const s of settlements) {
+      const R = nominal[s.tier] * 0.85;
+      const score = (x, z) => {
+        let v = 0;
+        if (this.heightAt(x, z) < 0.12) v -= 30;
+        for (const f of [0.4, 0.75, 1.0]) {
+          for (let k = 0; k < 12; k++) {
+            const a = k / 12 * Math.PI * 2;
+            const px = x + Math.cos(a) * R * f, pz = z + Math.sin(a) * R * f;
+            const h = this.heightAt(px, pz);
+            if (h < 0.12) { v -= 3; continue; }
+            const slope = Math.abs(this.heightAt(px + 0.6, pz) - this.heightAt(px - 0.6, pz))
+              + Math.abs(this.heightAt(px, pz + 0.6) - this.heightAt(px, pz - 0.6));
+            v -= Math.min(3, Math.max(0, slope - 0.65) * 1.4);
+          }
+        }
+        return v;
+      };
+      const initial = score(s.x, s.z);
+      if (initial > -12) continue;
+      let best = initial, bx = s.x, bz = s.z;
+      for (const d of [1.5, 3.0, 4.5, 6.0]) {
+        for (let k = 0; k < 16; k++) {
+          const a = k / 16 * Math.PI * 2;
+          const x = s.x + Math.cos(a) * d, z = s.z + Math.sin(a) * d;
+          const pid = this.provinceAt(x, z);
+          if (pid < 0 || (s.provinceId >= 0 && pid !== s.provinceId)) continue;
+          // Keine Verlagerung auf Berghänge: nahe am ursprünglichen Ortsniveau bleiben.
+          if (this.heightAt(x, z) > Math.max(0, this.heightAt(s.x, s.z)) + 3.5) continue;
+          if (settlements.some((o) => o !== s && Math.hypot(o.x - x, o.z - z) < Math.min(8, Math.hypot(o.x - s.x, o.z - s.z)))) continue;
+          let v = score(x, z) - d * 1.6 - Math.max(0, this.heightAt(x, z) - this.heightAt(s.x, s.z)) * 3.0;
+          for (const o of settlements) {
+            if (o === s) continue;
+            const need = nominal[s.tier] + nominal[o.tier] + 0.6;
+            const dist = Math.hypot(o.x - x, o.z - z);
+            if (dist < need) v -= (need - dist) * 8;
+          }
+          if (v > best + 2) { best = v; bx = x; bz = z; }
+        }
+      }
+      s.anchorX = s.x; s.anchorZ = s.z;
+      s.x = bx; s.z = bz;
+    }
+
+    // Benachbarte Siedlungen teilen sich den verfügbaren Raum.
+    for (let i = 0; i < settlements.length; i++) {
+      const s = settlements[i];
+      let scale = 1;
+      for (let j = 0; j < settlements.length; j++) {
+        if (i === j) continue;
+        const o = settlements[j];
+        const d = Math.hypot(s.x - o.x, s.z - o.z);
+        const sum = nominal[s.tier] + nominal[o.tier];
+        if (d < sum + 0.6) scale = Math.min(scale, Math.max(0.35, (d - 0.6) / sum));
+      }
+      s.scale = scale;
+    }
+
+    const overlap = (a, b, gap = 0.12) => {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const axes = [a.ux, a.uz, b.ux, b.uz];
+      for (const ax of axes) {
+        const ra = a.hx * Math.abs(a.ux[0] * ax[0] + a.ux[1] * ax[1]) + a.hz * Math.abs(a.uz[0] * ax[0] + a.uz[1] * ax[1]);
+        const rb = b.hx * Math.abs(b.ux[0] * ax[0] + b.ux[1] * ax[1]) + b.hz * Math.abs(b.uz[0] * ax[0] + b.uz[1] * ax[1]);
+        if (Math.abs(dx * ax[0] + dz * ax[1]) >= ra + rb + gap) return false;
+      }
+      return true;
+    };
+
+    for (let si = 0; si < settlements.length; si++) {
+      const s = settlements[si];
+      const e = s.epoch, tier = s.tier, S = s.scale;
+      const rng = this._rngFactory(19001 + Math.round(s.x * 31) * 17 + Math.round(s.z * 37) * 13 + si * 7);
+      const occupied = [];
+      s.footprints = occupied;
+      const meta = e + tier * 4;
+      const baseAngle = 0.20 + rng() * 0.45;
+      const K = (name) => e + "_" + name;
+
+      // Tangentiale Ausrichtung: lokale X-Achse folgt dem Kreis.
+      const tangent = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));
+
+      const put = (name, lx, lz, rot, sx, sy, sz, lod, opts = {}) => {
+        const m = P.meshes[name];
+        const x = s.x + lx * S, z = s.z + lz * S;
+        sx *= S; sy *= S; sz *= S;
+        const c = Math.cos(rot), sn = Math.sin(rot);
+        const fp = {
+          x, z, hx: m.hx * sx, hz: m.hz * sz,
+          ux: [c, -sn], uz: [sn, c], kind: name, lod,
+        };
+        const centerH = this.heightAt(x, z);
+        const corners = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([u, v]) =>
+          this.heightAt(x + fp.ux[0] * fp.hx * u + fp.uz[0] * fp.hz * v, z + fp.ux[1] * fp.hx * u + fp.uz[1] * fp.hz * v));
+        const lo = Math.min(centerH, ...corners), hi = Math.max(centerH, ...corners);
+        if (!opts.center) {
+          if (lo < 0.08) return null;
+          if (hi - lo > (opts.ground ? 2.4 : 2.8) * Math.max(0.65, S)) return null;
+          if (!opts.ground) {
+            if (occupied.some((o) => overlap(fp, o, 0.12 * S))) return null;
+            const testR = opts.wall ? Math.min(fp.hx, fp.hz) + 0.05 : Math.max(fp.hx, fp.hz) * 0.82;
+            if (opts.wall) {
+              for (const u of [-0.65, 0, 0.65]) {
+                if (obstacle(x + fp.ux[0] * fp.hx * u, z + fp.ux[1] * fp.hx * u, testR)) return null;
+              }
+            } else if (obstacle(x, z, testR)) return null;
+          }
+        } else if (centerH < -0.1) return null;
+
+        let y = Math.max(0, centerH);
+        if (opts.ground) y = Math.max(0, centerH) + 0.025;
+        else if (!opts.center) y = Math.max(0, centerH * 0.35 + hi * 0.65);
+        const palette = tier === 0 ? warm : roofs[e];
+        const col = palette[Math.floor(rng() * palette.length)];
+        const row = [x, y, z, rot, sx, sy, sz, lod, col[0], col[1], col[2], meta];
+        items[name].push(row);
+        if (!opts.ground) occupied.push(fp);
+        return { x, y, z, row };
+      };
+
+      const addSmoke = (placed, lx, ly, lz, count = 3, size = 0.16) => {
+        if (!placed) return;
+        const r = placed.row, c = Math.cos(r[3]), sn = Math.sin(r[3]);
+        const x = r[0] + c * lx * r[4] + sn * lz * r[6];
+        const z = r[2] - sn * lx * r[4] + c * lz * r[6];
+        const y = r[1] + ly * r[5];
+        for (let k = 0; k < count; k++) {
+          const seed = rng();
+          smoke.push([x, y, z, 0, size * S, size * S, size * S, 4, k / count, seed, 0, meta]);
+        }
+      };
+
+      // Ringplätze mit Ausweichwinkeln an Strassen, Flüssen und Küsten.
+      const ring = (name, n, radius, lodFn, sizeFn, offset = 0, opts = {}) => {
+        const result = [];
+        for (let k = 0; k < n; k++) {
+          const a0 = baseAngle + offset + k / n * Math.PI * 2;
+          const sz0 = sizeFn(k);
+          let placed = null;
+          const tries = [0, 0.16, -0.16, 0.32, -0.32, 0.50, -0.50, 0.72, -0.72];
+          // Falls der ursprüngliche Ringplatz nicht bebaubar ist, den restlichen Kreis absuchen.
+          for (let k2 = 2; k2 <= 12; k2++) {
+            tries.push(k2 * Math.PI / 12, -k2 * Math.PI / 12);
+          }
+          for (const da of tries) {
+            const a = a0 + da * Math.min(1, 8 / n);
+            for (const dr of [0, 0.22, -0.18]) {
+              const r = radius + dr;
+              let rot = tangent(a);
+              // Fassade (+Z) zum Zentrum richten.
+              const fx = -Math.cos(a), fz = -Math.sin(a);
+              const c = Math.cos(rot), sn = Math.sin(rot);
+              if (sn * fx + c * fz < 0) rot += Math.PI;
+              if (opts.grid) rot = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
+              placed = put(name, Math.cos(a) * r, Math.sin(a) * r, rot, sz0[0], sz0[1], sz0[2], lodFn(k));
+              if (placed) break;
+            }
+            if (placed) break;
+          }
+          result.push(placed);
+        }
+        return result;
+      };
+
+      const plaza = (r, lod = 1) => put("plaza", 0, 0, 0, r, 1, r, lod, { center: true, ground: true });
+
+      if (tier === 0) {
+        plaza(0.88, 1);
+        put("fountain", 0, 0, baseAngle, 0.85, 0.85, 0.85, 2, { center: true });
+        const n = si % 3 === 0 ? 3 : 4;
+        const houses = ring(K("cottage"), n, n === 3 ? 1.38 : 1.48,
+          (k) => k === 0 ? 3 : 1,
+          (k) => { const v = 0.88 + (k % 3) * 0.07; return [v, 0.85 + (k % 2) * 0.10, v]; });
+        houses.forEach((h, k) => { if (h && k < 2) addSmoke(h, 0.265, 1.12, -0.115, 3, 0.13); });
+        ring("tree", 3, 2.30, () => 2, () => [0.85, 0.85, 0.85], 0.55);
+        ring("props", 2, 0.72, () => 2, () => [0.65, 0.65, 0.65], Math.PI / n);
+      } else if (tier === 1) {
+        plaza(1.45, 1);
+        const center = put(K("town"), 0, 0, 0, 1, 1, 1, 0, { center: true });
+        const n = 6 + (si % 3);
+        const houses = ring(K("house"), n, n === 8 ? 2.65 : 2.48,
+          (k) => k === 0 || k === Math.floor(n / 2) ? 0 : 1,
+          (k) => [1.0, 0.94 + (k % 3) * 0.06, 1.0]);
+        addSmoke(houses[1], -0.26, e === 1 ? 1.83 : e === 2 ? 1.88 : 1.30, -0.14, 3, 0.14);
+        ring("tree", 4, 3.40, () => 2, () => [0.8, 0.8, 0.8], 0.3);
+        ring(e >= 2 ? "lamp" : "props", 4, 1.40, () => 2, () => [0.75, 0.75, 0.75], Math.PI / 4);
+        if (center && e === 2) addSmoke(center, 0.55, 1.55, 0, 2, 0.13);
+      } else {
+        const metro = tier === 3;
+        plaza(metro ? 2.15 : 1.75, 0);
+        const center = put(K(metro ? "metro" : "city"), 0, 0, 0, 1, 1, 1, 0, { center: true });
+
+        let innerR, outerR;
+        if (!metro) {
+          innerR = 2.65;
+          outerR = 4.65;
+          const inner = ring(K("house"), 8, innerR,
+            (k) => k % 2 === 0 ? 0 : 1,
+            (k) => [1.08, 1.05 + (k % 2) * 0.10, 1.08], 0, { grid: e === 3 });
+          ring(K("cottage"), 8, outerR,
+            (k) => k % 4 === 3 ? 2 : 1,
+            (k) => [0.95, 0.95, 0.95], Math.PI / 8);
+          addSmoke(inner[0], -0.26, e === 1 ? 1.83 : e === 2 ? 1.88 : 1.30, -0.14, 3, 0.15);
+        } else {
+          innerR = 3.25;
+          outerR = 5.35;
+          const inner = ring(K("block"), 6, innerR,
+            () => 0,
+            (k) => [1.12, e === 3 ? 1.05 + (k % 3) * 0.16 : 1.0 + (k % 2) * 0.10, 1.12],
+            0, { grid: e === 3 });
+          ring(K("house"), 10, outerR,
+            (k) => k % 5 === 0 ? 0 : 1,
+            (k) => [1.0, 0.78 + (k % 2) * 0.08, 1.0], Math.PI / 10, { grid: e === 3 });
+          ring(K("cottage"), 5, 6.25, () => 2, () => [0.72, 0.72, 0.72], 0.18);
+          if (e < 3) addSmoke(inner[1], 0.32, e === 2 ? 2.65 : 2.0, -0.20, 3, 0.16);
+        }
+
+        const enclosure = metro ? 4.30 : 3.65;
+        if (e < 2) {
+          const n = metro ? 24 : 20;
+          const len = 2 * Math.PI * enclosure / n;
+          for (let k = 0; k < n; k++) {
+            if (k % 5 === 0) continue; // Tore und Durchgänge
+            const a = baseAngle + (k + 0.5) / n * Math.PI * 2;
+            put("wall", Math.cos(a) * enclosure, Math.sin(a) * enclosure, tangent(a),
+              len * 0.88, 0.38, 0.20, 1, { wall: true });
+          }
+          for (let k = 0; k < n; k += 5) {
+            const a = baseAngle + (k + 0.08) / n * Math.PI * 2;
+            put("gate", Math.cos(a) * enclosure, Math.sin(a) * enclosure, tangent(a),
+              0.65, 0.85, 0.65, metro ? 1 : 2);
+          }
+        } else {
+          const n = metro ? 12 : 10;
+          for (let k = 0; k < n; k++) {
+            const a = baseAngle + (k + 0.5) / n * Math.PI * 2;
+            const len = 2 * Math.PI * enclosure / n;
+            put("boulevard", Math.cos(a) * enclosure, Math.sin(a) * enclosure, tangent(a),
+              len * 0.94, 1, 0.48, 1, { ground: true });
+            if (k % 2 === 0) {
+              const rr = enclosure + 0.02;
+              put("tree", Math.cos(a) * rr, Math.sin(a) * rr, 0, 0.62, 0.72, 0.62, 2);
+            } else {
+              put("lamp", Math.cos(a) * enclosure, Math.sin(a) * enclosure, 0, 0.85, 0.85, 0.85, 2);
+            }
+          }
+        }
+        if (metro && e === 2) {
+          addSmoke(center, 1.30, 3.82, -0.72, 4, 0.20 + s.util * 0.08);
+          addSmoke(center, 1.30, 3.82, 0.72, 4, 0.20 + s.util * 0.08);
+        } else if (metro && e < 2 && s.util > 0.35) {
+          addSmoke(center, -0.8, 2.5, 0, 2, 0.14);
+        }
+        s.radius = (metro ? 6.65 : 5.35) * S;
+      }
+      if (!s.radius) s.radius = nominal[tier] * S;
+    }
+
+    P.settlements = settlements;
+    P.items = items;
+    P.smoke = smoke;
+    P.dirty = false;
+    P.world = w;
+    P.epoch = this.epoch;
+    P.uploadKey = "";
+    this.monumentCounts = { antiquity: 0, medieval: 0, industrial: 0, modern: 0 };
+    for (const s of settlements) if (s.tier >= 2 && this.monumentsEnabled) this.monumentCounts[EPOCH_IDS[s.epoch]]++;
+  }
+
+  _p19Ensure() {
+    if (!this.world || this._p19Disposed || this.contextLost) return null;
+    const P = this._p19Init();
+    const demVis = this.demographicsVisible !== false;
+    if (P.dirty || P.world !== this.world || P.epoch !== this.epoch || P.demVis !== demVis) {
+      this._p19Build();
+      P.demVis = demVis;
+    }
+    const lod = this._p19Lod();
+    const key = (lod.regional > 0 ? "1" : "0") + (lod.close > 0 ? "1" : "0");
+    if (P.uploadKey !== key) {
+      let active = 0, culled = 0;
+      const visible = (r) => {
+        const l = r[7];
+        if (l === 1) return lod.regional > 0;
+        if (l === 2 || l === 4) return lod.close > 0;
+        return true;
+      };
+      for (const [name, m] of Object.entries(P.meshes)) {
+        const src = name === "smoke" ? P.smoke : P.items[name];
+        const arr = [];
+        for (const r of src) {
+          if (visible(r)) { for (let k = 0; k < 12; k++) arr.push(r[k]); active++; }
+          else culled++;
+        }
+        this._uploadInstances(m, new Float32Array(arr));
+      }
+      P.active = active; P.culled = culled; P.uploadKey = key;
+      this.p8SmokeCount = P.meshes.smoke.instances;
+    }
+    return P;
+  }
+
+  getSettlementVisualSummary() {
+    const P = this._p19Ensure();
+    const lod = this._p19Lod();
+    const byTier = [0, 0, 0, 0];
+    if (P) for (const s of P.settlements) byTier[s.tier]++;
+    return {
+      mode: this.getSettlementLodMode(),
+      lodBand: lod.band,
+      detailFactor: lod.detailFactor,
+      total: byTier.reduce((a, b) => a + b, 0),
+      byTier,
+      activeInstances: P ? P.active : 0,
+      culledDetailInstances: P ? P.culled : 0,
+    };
+  }
+
+  _drawSettlementsP19(L, sunDir, overlayIdx) {
+    const res = { draws: 0, tris: 0, inst: 0 };
+    const P = this._p19Ensure();
+    if (!P) return res;
+    const gl = this.gl, pr = P.prog, lod = this._p19Lod();
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(pr.u.uViewProj, false, this.camera.viewProj);
+    gl.uniform1f(pr.u.uTime, this.animTime);
+    gl.uniform3f(pr.u.uLod, lod.regional, lod.close, lod.detailFactor);
+    gl.uniform3fv(pr.u.uSunDir, sunDir);
+    gl.uniform3fv(pr.u.uSunColor, L.sun);
+    gl.uniform3fv(pr.u.uSkyColor, L.sky);
+    gl.uniform3fv(pr.u.uGroundColor, L.ground);
+    gl.uniform3fv(pr.u.uFogColor, L.fog);
+    gl.uniform1f(pr.u.uFogDensity, L.fogDensity);
+    gl.uniform3fv(pr.u.uCamPos, this.camera.eye);
+    gl.uniform1f(pr.u.uCityGlow, L.glow || 0);
+    gl.uniform1i(pr.u.uOverlay, overlayIdx);
+    const draw = (m) => {
+      if (!m || !m.instances) return;
+      gl.bindVertexArray(m.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, m.instances);
+      res.draws++; res.tris += m.triangles * m.instances; res.inst += m.instances;
+    };
+    for (const [name, m] of Object.entries(P.meshes)) if (name !== "smoke") draw(m);
+    if (P.meshes.smoke.instances) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      draw(P.meshes.smoke);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.bindVertexArray(null);
+    gl.useProgram(this.prog.inst.p);
+    return res;
+  }
+
+  _disposeSettlementsP19() {
+    const P = this._p19;
+    if (P) {
+      const gl = this.gl;
+      for (const m of Object.values(P.meshes)) if (m.vao) gl.deleteVertexArray(m.vao);
+      for (const b of P.buffers) gl.deleteBuffer(b);
+      if (P.prog) gl.deleteProgram(P.prog.p);
+      const removed = new Set(P.buffers);
+      this.resources = this.resources.filter((r) => !removed.has(r.obj));
+    }
+    this._p19 = null;
+    this._p19Disposed = true;
+  }
+
   dispose() {
     cancelAnimationFrame(this._raf);
     const gl = this.gl;
@@ -9426,6 +9929,7 @@ export class MapEngine {
     this._disposePhase16();
     this._disposePhase17();
     this._disposePhase18();
+    this._disposeSettlementsP19();
     // Instanz-Mesh-VAOs (Phase 1-3) freigeben
     for (const m of Object.values(this.meshes || {})) if (m && m.vao) gl.deleteVertexArray(m.vao);
     for (const rb of Object.values(this.ribbons || {})) if (rb && rb.vao) gl.deleteVertexArray(rb.vao);
@@ -10441,4 +10945,346 @@ function meshP18Objects() {
   const d = m.data();
   d.solidCount = solidCount;
   return d;
+}
+
+// ============================ Phase 19: Siedlungs-Meshes ============================
+function p19Lathe(m, cx, cz, profile, seg, part) {
+  for (let j = 0; j < profile.length - 1; j++) {
+    const [r0, y0] = profile[j], [r1, y1] = profile[j + 1];
+    for (let k = 0; k < seg; k++) {
+      const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2, am = (a0 + a1) * 0.5;
+      const dr = r1 - r0, dy = y1 - y0, l = Math.hypot(dr, dy) || 1;
+      const n = [Math.cos(am) * dy / l, -dr / l, Math.sin(am) * dy / l];
+      const A = [cx + Math.cos(a0) * r0, y0, cz + Math.sin(a0) * r0];
+      const B = [cx + Math.cos(a1) * r0, y0, cz + Math.sin(a1) * r0];
+      const C = [cx + Math.cos(a1) * r1, y1, cz + Math.sin(a1) * r1];
+      const D = [cx + Math.cos(a0) * r1, y1, cz + Math.sin(a0) * r1];
+      m.quad(A, B, C, D, n, part);
+    }
+  }
+}
+function p19Dome(m, x, z, r, y, h, part, seg = 10) {
+  const p = [];
+  for (let j = 0; j <= 4; j++) { const a = j / 4 * Math.PI / 2; p.push([Math.cos(a) * r, y + Math.sin(a) * h]); }
+  p19Lathe(m, x, z, p, seg, part);
+}
+function p19Fine(m, fn) {
+  const start = m.v.length;
+  fn();
+  for (let i = start + 6; i < m.v.length; i += 7) m.v[i] += 32;
+}
+function p19Spire(m, x, z, r, y, h, part = 1) {
+  p19Lathe(m, x, z, [[r, y], [0, y + h]], 4, part);
+}
+function p19Flag(m, x, y, z, h = 0.55) {
+  m.box(x - 0.025, y, z - 0.025, x + 0.025, y + h, z + 0.025, 3);
+  m.box(x + 0.025, y + h - 0.22, z - 0.015, x + 0.34, y + h - 0.02, z + 0.015, 11);
+}
+function p19Door(m, z, w = 0.20, h = 0.38, y = 0) {
+  m.box(-w / 2, y, z, w / 2, y + h, z + 0.025, 3);
+}
+function p19Temple(m, x, z, w, d, y, h, roofPart = 1) {
+  m.box(x - w / 2, y, z - d / 2, x + w / 2, y + 0.16, z + d / 2, 2);
+  m.box(x - w * 0.34, y + 0.16, z - d * 0.32, x + w * 0.34, y + h, z + d * 0.25, 0);
+  for (let k = 0; k < 4; k++) {
+    const cx = x - w * 0.40 + k * w * 0.80 / 3;
+    for (const s of [-1, 1]) m.cylinder(cx, z + s * d * 0.39, 0.065, y + 0.16, y + h, 6, 2);
+  }
+  m.box(x - w / 2, y + h, z - d / 2, x + w / 2, y + h + 0.13, z + d / 2, 2);
+  m.gableRoof(x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h + 0.13, 0.38, roofPart, 2);
+}
+function p19Clock(m, x, y, z, r = 0.17) {
+  m.box(x - r, y - r, z, x + r, y + r, z + 0.035, 14);
+  m.box(x - 0.018, y, z + 0.036, x + 0.018, y + r * 0.72, z + 0.05, 3);
+  m.box(x, y - 0.018, z + 0.036, x + r * 0.55, y + 0.018, z + 0.05, 3);
+}
+
+function p19BuildMeshes() {
+  const defs = {};
+  const save = (name, m) => {
+    const d = m.data();
+    let hx = 0, hz = 0, top = 0;
+    for (let i = 0; i < d.vertices.length; i += 7) {
+      hx = Math.max(hx, Math.abs(d.vertices[i]));
+      hz = Math.max(hz, Math.abs(d.vertices[i + 2]));
+      top = Math.max(top, d.vertices[i + 1]);
+    }
+    d.hx = hx; d.hz = hz; d.top = top;
+    defs[name] = d;
+  };
+  const foundation = (m, w, d) => m.box(-w / 2, -3.0, -d / 2, w / 2, 0.08, d / 2, 4);
+
+  for (let e = 0; e < 4; e++) {
+    {
+      const m = new MeshBuilder();
+      foundation(m, 0.94, 0.72);
+      m.box(-0.44, 0.08, -0.33, 0.44, 0.55, 0.33, 0);
+      m.gableRoof(-0.51, 0.51, -0.40, 0.40, 0.55, e === 1 ? 0.46 : 0.36, 1, 0);
+      p19Door(m, 0.335, 0.18, 0.34, 0.08);
+      p19Fine(m, () => {
+        m.box(0.20, 0.62, -0.18, 0.33, 1.08, -0.05, 4);
+        m.box(0.18, 1.08, -0.20, 0.35, 1.12, -0.03, 2);
+        m.box(-0.51, 0.94, -0.025, 0.51, 0.98, 0.025, 2);
+      });
+      save(e + "_cottage", m);
+    }
+    {
+      const m = new MeshBuilder();
+      foundation(m, 0.98, 0.80);
+      if (e === 0) {
+        m.box(-0.46, 0.08, -0.37, 0.46, 0.88, 0.37, 0);
+        m.box(-0.50, 0.88, -0.40, 0.50, 0.96, 0.40, 2);
+        m.gableRoof(-0.50, 0.50, -0.40, 0.40, 0.96, 0.28, 1, 2);
+        p19Door(m, 0.375, 0.22, 0.43, 0.08);
+      } else if (e === 1) {
+        m.box(-0.43, 0.08, -0.34, 0.43, 0.62, 0.34, 0);
+        m.box(-0.47, 0.62, -0.38, 0.47, 1.18, 0.38, 0);
+        m.gableRoof(-0.51, 0.51, -0.42, 0.42, 1.18, 0.57, 1, 0);
+        p19Door(m, 0.345, 0.21, 0.40, 0.08);
+      } else if (e === 2) {
+        m.box(-0.46, 0.08, -0.37, 0.46, 1.35, 0.37, 0);
+        m.box(-0.50, 1.35, -0.40, 0.50, 1.43, 0.40, 2);
+        m.gableRoof(-0.50, 0.50, -0.40, 0.40, 1.43, 0.36, 1, 0);
+        p19Door(m, 0.375, 0.22, 0.43, 0.08);
+      } else {
+        m.box(-0.46, 0.08, -0.37, 0.46, 1.30, 0.37, 0);
+        m.box(-0.50, 1.30, -0.40, 0.50, 1.40, 0.40, 2);
+        m.box(-0.36, 1.40, -0.28, 0.36, 1.44, 0.28, 1);
+        p19Door(m, 0.375, 0.24, 0.43, 0.08);
+      }
+      p19Fine(m, () => {
+        if (e < 3) m.box(-0.32, 1.05, -0.20, -0.20, e === 1 ? 1.83 : e === 2 ? 1.88 : 1.30, -0.08, 4);
+        else {
+          m.box(-0.32, 1.44, -0.18, 0.02, 1.62, 0.12, 12);
+          m.box(-0.40, 0.68, 0.37, 0.40, 0.73, 0.43, 2);
+        }
+        m.box(-0.48, 0.60, -0.385, 0.48, 0.65, 0.385, 2);
+      });
+      save(e + "_house", m);
+    }
+    {
+      // Kleinstadt: zentraler Kirch- oder Rathausturm
+      const m = new MeshBuilder();
+      foundation(m, 1.65, 1.25);
+      if (e === 0) {
+        p19Temple(m, 0, 0, 1.60, 1.20, 0.08, 0.95);
+        m.box(-0.28, 0.08, -0.28, 0.28, 2.05, 0.28, 0);
+        m.box(-0.36, 2.05, -0.36, 0.36, 2.16, 0.36, 2);
+        for (const x of [-0.25, 0.25]) for (const z of [-0.25, 0.25]) m.box(x - 0.05, 2.16, z - 0.05, x + 0.05, 2.55, z + 0.05, 2);
+        m.pyramid(-0.40, 0.40, -0.40, 0.40, 2.55, 0.55, 1);
+      } else if (e === 1) {
+        m.box(-0.78, 0.08, -0.48, 0.35, 1.05, 0.48, 0);
+        m.gableRoof(-0.82, 0.38, -0.54, 0.54, 1.05, 0.60, 1, 0);
+        m.box(0.10, 0.08, -0.34, 0.78, 2.35, 0.34, 0);
+        m.box(0.04, 2.35, -0.40, 0.84, 2.46, 0.40, 2);
+        m.pyramid(0.04, 0.84, -0.40, 0.40, 2.46, 1.15, 1);
+        m.box(0.32, 1.85, 0.34, 0.56, 2.20, 0.365, 3);
+        p19Door(m, 0.485, 0.28, 0.55, 0.08);
+      } else if (e === 2) {
+        m.box(-0.80, 0.08, -0.56, 0.80, 1.15, 0.56, 0);
+        m.gableRoof(-0.84, 0.84, -0.60, 0.60, 1.15, 0.42, 1, 2);
+        m.box(-0.32, 0.08, -0.30, 0.32, 2.65, 0.34, 0);
+        m.box(-0.39, 2.65, -0.37, 0.39, 2.77, 0.41, 2);
+        m.pyramid(-0.39, 0.39, -0.37, 0.41, 2.77, 0.72, 12);
+        p19Clock(m, 0, 2.30, 0.345, 0.20);
+      } else {
+        m.box(-0.80, 0.08, -0.56, 0.80, 0.95, 0.56, 0);
+        m.box(-0.84, 0.95, -0.60, 0.84, 1.05, 0.60, 2);
+        m.box(-0.34, 1.05, -0.34, 0.34, 2.65, 0.34, 5);
+        m.box(-0.43, 2.65, -0.43, 0.43, 2.78, 0.43, 2);
+        m.pyramid(-0.43, 0.43, -0.43, 0.43, 2.78, 0.48, 1);
+        p19Clock(m, 0, 2.25, 0.345, 0.19);
+      }
+      save(e + "_town", m);
+    }
+    {
+      // Stadtzentrum
+      const m = new MeshBuilder();
+      foundation(m, 2.45, 1.85);
+      if (e === 0) {
+        m.box(-1.20, 0.08, -0.90, 1.20, 0.22, 0.90, 4);
+        p19Temple(m, 0, -0.12, 2.25, 1.48, 0.22, 1.25);
+        p19Fine(m, () => {
+          m.box(-0.65, 0.08, 0.64, 0.65, 0.16, 0.91, 2);
+          m.cylinder(0, -0.12, 0.10, 1.98, 2.25, 6, 6);
+        });
+      } else if (e === 1) {
+        m.box(-1.12, 0.08, -0.65, 0.65, 1.45, 0.65, 0);
+        m.gableRoof(-1.18, 0.70, -0.72, 0.72, 1.45, 0.85, 1, 0);
+        for (const z of [-0.48, 0.48]) {
+          m.box(0.40, 0.08, z - 0.32, 1.08, 2.65, z + 0.32, 0);
+          m.pyramid(0.34, 1.14, z - 0.38, z + 0.38, 2.65, 1.05, 1);
+        }
+        m.box(-0.55, 0.08, -0.86, -0.05, 1.25, 0.86, 0);
+        m.pyramid(-0.60, 0.0, -0.90, 0.90, 1.25, 0.65, 1);
+      } else if (e === 2) {
+        m.box(-1.18, 0.08, -0.76, 1.18, 1.40, 0.76, 0);
+        m.box(-1.23, 1.40, -0.81, 1.23, 1.52, 0.81, 2);
+        m.gableRoof(-1.20, 1.20, -0.78, 0.78, 1.52, 0.40, 1, 2);
+        m.cylinder(0, 0, 0.48, 1.52, 2.15, 10, 2);
+        p19Dome(m, 0, 0, 0.55, 2.15, 0.75, 1);
+        m.cylinder(0, 0, 0.06, 2.90, 3.25, 6, 6);
+        for (const x of [-0.65, -0.22, 0.22, 0.65]) m.cylinder(x, 0.82, 0.07, 0.08, 1.15, 6, 2);
+        m.box(-0.82, 1.15, 0.72, 0.82, 1.27, 0.92, 2);
+      } else {
+        m.box(-1.18, 0.08, -0.85, 1.18, 0.65, 0.85, 2);
+        m.box(-0.65, 0.65, -0.55, 0.65, 3.05, 0.55, 5);
+        for (const x of [-0.68, 0.68]) m.box(x - 0.06, 0.65, -0.58, x + 0.06, 3.12, 0.58, 2);
+        m.box(-0.76, 3.05, -0.65, 0.76, 3.20, 0.65, 2);
+        m.box(-0.40, 3.20, -0.35, 0.40, 3.48, 0.35, 0);
+        m.box(-1.10, 0.65, -0.75, -0.78, 0.72, 0.75, 9);
+        m.box(0.78, 0.65, -0.75, 1.10, 0.72, 0.75, 9);
+        p19Flag(m, 0, 3.48, 0, 0.55);
+      }
+      save(e + "_city", m);
+    }
+    {
+      // Metropole
+      const m = new MeshBuilder();
+      foundation(m, 3.10, 2.65);
+      if (e === 0) {
+        m.box(-1.52, 0.08, -1.28, 1.52, 0.48, 1.28, 4);
+        m.box(-1.38, 0.48, -1.14, 1.38, 0.72, 1.14, 2);
+        p19Temple(m, 0, -0.18, 2.35, 1.65, 0.72, 1.65);
+        for (const x of [-1.20, 1.20]) for (const z of [-0.98, 0.98]) {
+          m.box(x - 0.25, 0.48, z - 0.25, x + 0.25, 1.65, z + 0.25, 0);
+          m.box(x - 0.29, 1.65, z - 0.29, x + 0.29, 1.77, z + 0.29, 2);
+        }
+        m.box(-0.55, 0.08, 1.14, 0.55, 0.30, 1.32, 2);
+        m.cylinder(0, -0.18, 0.12, 2.88, 3.30, 8, 6);
+        p19Flag(m, 1.20, 1.77, 0.98, 0.65);
+      } else if (e === 1) {
+        m.box(-1.38, 0.08, -0.65, 0.55, 1.85, 0.65, 0);
+        m.gableRoof(-1.43, 0.60, -0.72, 0.72, 1.85, 1.05, 1, 0);
+        m.box(-0.65, 0.08, -1.20, 0.05, 1.65, 1.20, 0);
+        m.box(-0.62, 1.65, -0.34, 0.02, 3.20, 0.34, 0);
+        m.pyramid(-0.68, 0.08, -0.40, 0.40, 3.20, 1.65, 12);
+        for (const z of [-0.48, 0.48]) {
+          m.box(0.48, 0.08, z - 0.32, 1.15, 3.35, z + 0.32, 0);
+          m.box(0.42, 3.35, z - 0.38, 1.21, 3.48, z + 0.38, 2);
+          m.pyramid(0.42, 1.21, z - 0.38, z + 0.38, 3.48, 1.45, 1);
+        }
+        m.box(-1.48, 0.08, 0.72, -0.82, 2.25, 1.28, 4);
+        m.box(-1.52, 2.25, 0.68, -0.78, 2.38, 1.32, 2);
+        p19Flag(m, -1.15, 2.38, 1.0, 0.65);
+        p19Fine(m, () => {
+          for (const x of [-1.20, -0.85, 0.25]) for (const s of [-1, 1])
+            m.box(x - 0.07, 0.08, s > 0 ? 0.65 : -0.88, x + 0.07, 1.35, s > 0 ? 0.88 : -0.65, 2);
+        });
+      } else if (e === 2) {
+        m.box(-1.48, 0.08, -0.95, 1.05, 1.65, 0.95, 0);
+        m.box(-1.52, 1.65, -1.00, 1.10, 1.78, 1.00, 2);
+        m.gableRoof(-1.48, 1.05, -0.95, 0.95, 1.78, 0.48, 12, 2);
+        m.box(-0.48, 0.08, -0.42, 0.38, 3.65, 0.44, 0);
+        m.box(-0.56, 3.65, -0.50, 0.46, 3.80, 0.52, 2);
+        p19Dome(m, -0.05, 0.01, 0.48, 3.80, 0.70, 12);
+        m.cylinder(-0.05, 0.01, 0.05, 4.50, 4.95, 6, 6);
+        p19Clock(m, -0.05, 3.15, 0.445, 0.29);
+        for (const z of [-0.72, 0.72]) {
+          p19Lathe(m, 1.30, z, [[0.22, 0.08], [0.15, 3.65], [0.19, 3.65], [0.19, 3.82], [0, 3.82]], 8, 4);
+        }
+        p19Fine(m, () => {
+          for (const x of [-1.25, -0.90, 0.65, 0.95]) m.box(x - 0.05, 0.08, 0.95, x + 0.05, 1.65, 1.01, 2);
+        });
+      } else {
+        m.box(-1.50, 0.08, -1.25, 1.50, 0.55, 1.25, 2);
+        m.box(-0.85, 0.55, -0.78, 0.85, 4.25, 0.78, 5);
+        for (const x of [-0.88, 0.88]) m.box(x - 0.06, 0.55, -0.82, x + 0.06, 4.30, 0.82, 2);
+        m.box(-0.62, 4.25, -0.56, 0.62, 5.35, 0.56, 5);
+        m.box(-0.68, 5.35, -0.62, 0.68, 5.48, 0.62, 2);
+        m.box(-0.34, 5.48, -0.30, 0.34, 5.90, 0.30, 2);
+        m.cylinder(0, 0, 0.055, 5.90, 6.85, 6, 6);
+        m.box(-1.40, 0.55, -0.85, -0.98, 2.15, 0.85, 0);
+        m.box(0.98, 0.55, -0.85, 1.40, 1.65, 0.85, 0);
+      }
+      save(e + "_metro", m);
+    }
+    {
+      // Inneres Metropolenquartier
+      const m = new MeshBuilder();
+      foundation(m, 1.10, 1.00);
+      if (e === 0) {
+        m.box(-0.52, 0.08, -0.46, 0.52, 1.25, 0.46, 0);
+        m.box(-0.56, 1.25, -0.50, 0.56, 1.36, 0.50, 2);
+        m.pyramid(-0.55, 0.55, -0.49, 0.49, 1.36, 0.38, 1);
+        p19Door(m, 0.465, 0.25, 0.48, 0.08);
+      } else if (e === 1) {
+        m.box(-0.50, 0.08, -0.44, 0.50, 1.65, 0.44, 0);
+        m.gableRoof(-0.55, 0.55, -0.49, 0.49, 1.65, 0.75, 1, 0);
+        m.box(0.18, 0.08, 0.10, 0.50, 2.05, 0.44, 4);
+        m.pyramid(0.14, 0.54, 0.06, 0.48, 2.05, 0.60, 12);
+      } else if (e === 2) {
+        m.box(-0.52, 0.08, -0.46, 0.52, 1.85, 0.46, 0);
+        m.box(-0.56, 1.85, -0.50, 0.56, 1.96, 0.50, 2);
+        m.pyramid(-0.54, 0.54, -0.48, 0.48, 1.96, 0.40, 12);
+        p19Fine(m, () => m.box(0.25, 1.85, -0.30, 0.40, 2.65, -0.15, 4));
+      } else {
+        m.box(-0.52, 0.08, -0.46, 0.52, 2.65, 0.46, 5);
+        m.box(-0.55, 2.65, -0.49, 0.55, 2.77, 0.49, 2);
+        m.box(-0.34, 2.77, -0.30, 0.34, 3.10, 0.30, 0);
+        p19Fine(m, () => {
+          for (const y of [0.85, 1.70]) m.box(-0.535, y, -0.475, 0.535, y + 0.06, 0.475, 2);
+          m.box(-0.04, 3.10, -0.04, 0.04, 3.55, 0.04, 12);
+        });
+      }
+      save(e + "_block", m);
+    }
+  }
+
+  {
+    const m = new MeshBuilder();
+    p19Lathe(m, 0, 0, [[1, -0.65], [1, 0.035], [0, 0.035]], 16, 7);
+    save("plaza", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.cylinder(0, 0, 0.40, -0.25, 0.16, 10, 4);
+    m.cylinder(0, 0, 0.31, 0.16, 0.18, 10, 8);
+    m.cylinder(0, 0, 0.09, 0.18, 0.48, 6, 2);
+    p19Lathe(m, 0, 0, [[0.06, 0.40], [0.23, 0.50], [0.23, 0.54], [0, 0.54]], 8, 2);
+    save("fountain", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.box(-0.5, -0.8, -0.5, 0.5, 1.0, 0.5, 4);
+    m.box(-0.5, 1.0, -0.5, 0.5, 1.12, 0.5, 2);
+    save("wall", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.box(-0.5, -0.65, -0.5, 0.5, 0.06, 0.5, 13);
+    save("boulevard", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.cylinder(0, 0, 0.30, -0.6, 0.65, 6, 4);
+    m.box(-0.34, 0.65, -0.34, 0.34, 0.75, 0.34, 2);
+    m.pyramid(-0.34, 0.34, -0.34, 0.34, 0.75, 0.38, 1);
+    save("gate", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.cylinder(0, 0, 0.055, -0.15, 0.35, 5, 3);
+    p19Lathe(m, 0, 0, [[0, 0.25], [0.25, 0.43], [0.22, 0.68], [0, 0.95]], 6, 9);
+    save("tree", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.cylinder(0, 0, 0.035, -0.1, 0.65, 5, 12);
+    m.box(-0.08, 0.65, -0.08, 0.08, 0.80, 0.08, 14);
+    m.pyramid(-0.11, 0.11, -0.11, 0.11, 0.80, 0.08, 12);
+    save("lamp", m);
+  }
+  {
+    const m = new MeshBuilder();
+    m.box(-0.20, -0.10, -0.15, 0.08, 0.22, 0.15, 3);
+    m.cylinder(0.20, 0.02, 0.11, -0.10, 0.28, 6, 4);
+    save("props", m);
+  }
+  {
+    const m = new MeshBuilder();
+    p19Lathe(m, 0, 0, [[0, -0.7], [0.65, -0.45], [1, 0], [0.65, 0.5], [0, 0.75]], 6, 10);
+    save("smoke", m);
+  }
+  return defs;
 }
