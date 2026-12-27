@@ -28,8 +28,8 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "25.0";
-export const STUDIO_UI_VERSION = "UI-v21";
+export const STUDIO_VERSION = "26.0";
+export const STUDIO_UI_VERSION = "UI-v22";
 
 export const PRESETS = {
   classic: {
@@ -1210,7 +1210,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v25.0 Scenario",
+        description: "Inselkronik Studio v26.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -3176,6 +3176,8 @@ export class StudioUI {
   }
 
   _onPowerKey(e) {
+    // UI-v22: the existing listener delegates search and palette keys to one unified dialog.
+    if (this.unifiedSearch && !this.qsOpen && this.unifiedSearch.handleKey(e)) return;
     const k = e.key;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.altKey && (k === "k" || k === "K")) {
@@ -3310,6 +3312,7 @@ export class StudioUI {
   }
 
   openQuickSearch(query = "") {
+    if (this.unifiedSearch) return this.unifiedSearch.openPalette(null, typeof query === "string" ? query : "");
     const ov = document.getElementById("quickSearchOverlay");
     if (!ov) return false;
     if (this.shortcutsOpen) this.closeShortcuts();
@@ -3325,6 +3328,7 @@ export class StudioUI {
   }
 
   closeQuickSearch() {
+    if (this.unifiedSearch?.isOpen()) { this.unifiedSearch.closePalette(); return true; }
     const ov = document.getElementById("quickSearchOverlay");
     if (!ov) return false;
     ov.hidden = true;

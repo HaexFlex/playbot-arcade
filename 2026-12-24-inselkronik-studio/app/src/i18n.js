@@ -8,7 +8,7 @@ import { STRINGS as PHASE25_I18N } from "./phase25_i18n.js";
 export const I18N = {
   "de-CH": {
     appTitle: "Inselkronik Studio",
-    versionTag: "v25.0",
+    versionTag: "v26.0",
     worldGenBtn: "Weltgenerator",
     saveBtn: "Speichern",
     loadBtn: "Laden",
@@ -115,7 +115,7 @@ export const I18N = {
     loadedToast: "Szenario erfolgreich geladen.",
     loadErrToast: "Ungültige Szenario-Datei.",
     rebuiltToast: "Neue Welt erzeugt",
-    chronicleStart: "Inselkronik Studio v25.0 bereit.",
+    chronicleStart: "Inselkronik Studio v26.0 bereit.",
     biomes: ["Tiefsee", "Küste", "Grasland", "Wald", "Hügel", "Hochgebirge", "Wüste", "Tundra"],
     goods: {
       food: "Nahrung",
@@ -595,7 +595,7 @@ export const I18N = {
     p4Biomes11: ["Tiefsee", "Küstenmeer", "Wüste", "Savanne", "Grasland", "Gemässigter Wald", "Borealer Wald", "Tundra", "Hochland", "Hochgebirge", "Feuchtgebiet"],
     // Chunk 80: UI-v2 & A/B-Politik-Labor
     uiv2ConfigBtnTip: "Workspace, Darstellung & KPI-Leiste konfigurieren",
-    uiv2ModalTitle: "Workspace & UI-v21 Konfiguration",
+    uiv2ModalTitle: "Workspace & UI-v22 Konfiguration",
     uiv2ModalSubtitle: "Presets, Dichte, Akzent-Thema, Panel-Reihenfolge, KPI-Leiste & JSON-Import/Export live anpassen.",
     uiv2PresetsTitle: "Eigene Workspace-Presets",
     uiv2PresetsHint: "Speichert Panels, Tabs, Dichte, Schriftgrösse, KPIs, Lichtstimmung, Handelsbögen & Minimap.",
@@ -2085,7 +2085,7 @@ export const I18N = {
   },
   en: {
     appTitle: "Inselkronik Studio",
-    versionTag: "v25.0",
+    versionTag: "v26.0",
     worldGenBtn: "World Generator",
     saveBtn: "Save",
     loadBtn: "Load",
@@ -2192,7 +2192,7 @@ export const I18N = {
     loadedToast: "Scenario loaded successfully.",
     loadErrToast: "Invalid scenario file.",
     rebuiltToast: "Generated new world",
-    chronicleStart: "Inselkronik Studio v25.0 ready.",
+    chronicleStart: "Inselkronik Studio v26.0 ready.",
     biomes: ["Deep Sea", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Tundra"],
     goods: {
       food: "Food",
@@ -2672,7 +2672,7 @@ export const I18N = {
     p4Biomes11: ["Deep Ocean", "Coastal Sea", "Desert", "Savanna", "Grassland", "Temperate Forest", "Boreal Forest", "Tundra", "Highland", "Alpine", "Wetland"],
     // Chunk 80: UI-v2 & A/B Policy Lab
     uiv2ConfigBtnTip: "Configure workspace, appearance & KPI bar",
-    uiv2ModalTitle: "Workspace & UI-v21 Configuration",
+    uiv2ModalTitle: "Workspace & UI-v22 Configuration",
     uiv2ModalSubtitle: "Customize presets, density, accent theme, panel order, KPI bar & JSON import/export live.",
     uiv2PresetsTitle: "User Workspace Presets",
     uiv2PresetsHint: "Saves panels, tabs, density, font scale, KPIs, lighting mood, trade arcs & minimap.",

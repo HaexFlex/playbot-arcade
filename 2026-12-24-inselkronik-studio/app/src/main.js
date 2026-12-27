@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v25.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v26.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -429,6 +429,7 @@ async function boot() {
       openPanel: () => { ui.selectInspectorTab("science"); ui.renderScienceTab(); return Boolean(document.getElementById("pane-science")); },
     },
   };
+  window.dispatchEvent(new Event("inselkronik:ready"));
 }
 
 boot().catch((err) => {
