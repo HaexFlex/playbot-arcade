@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v23.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v24.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -7,6 +7,7 @@ import { StudioUI } from "./studio_ui.js";
 import { attachPhase21ToStudio } from "./phase21_ui.js";
 import { attachPhase22ToStudio } from "./phase22_ui.js";
 import { attachPhase23ToStudio } from "./phase23_studio.js";
+import { attachPhase24ToStudio } from "./phase24_studio.js";
 
 const consoleErrors = [];
 window.__errors = consoleErrors;
@@ -110,6 +111,7 @@ async function boot() {
   const phase21 = attachPhase21ToStudio(ui, viewport);
   const phase22 = attachPhase22ToStudio(ui, viewport);
   const phase23 = attachPhase23ToStudio(ui, viewport);
+  const phase24 = attachPhase24ToStudio(ui, sim, viewport);
 
   // Tab-Sichtbarkeit: bei verstecktem Tab temporär stummschalten, bei Rückkehr wiederherstellen
   document.addEventListener("visibilitychange", () => {
@@ -183,7 +185,7 @@ async function boot() {
   });
 
   window.__studio = {
-    schema, sim, viewport, ui, audio, phase21, phase22, phase23, getErrors: () => consoleErrors,
+    schema, sim, viewport, ui, audio, phase21, phase22, phase23, phase24, getErrors: () => consoleErrors,
     // Chunk 101: Phase-8-Testhooks (Wirtschaft, Infrastruktur, Demografie, 3D-Grafik)
     // Chunk 102: Klangwerk Phase-8 Testhooks
     phase8Audio: {
