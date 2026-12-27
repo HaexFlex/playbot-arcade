@@ -47,7 +47,7 @@ export const PHASE21_I18N = {
     p21_tour_3_title: "Provinz anklicken & Steckbrief",
     p21_tour_3_body: "Klicke auf eine Siedlung oder Provinz für den kompakten Atlas-Steckbrief mit Ausbaustufe, Bevölkerung, BIP und Direkt-Zoom.",
     p21_tour_4_title: "Ebenen, Overlays & Ansichts-Tiefe",
-    p21_tour_4_body: "Starte ruhig im Modus «Entdecker» mit 5 Kerntabs. Über «Ebenen», «Alle 44 Overlays» und «Stratege / Vollstudio» schaltest du jederzeit die volle Tiefe frei.",
+    p21_tour_4_body: "Starte ruhig im Modus «Entdecker» mit 5 Kerntabs. Über «Ebenen», «Alle 47 Overlays» und «Stratege / Vollstudio» schaltest du jederzeit die volle Tiefe frei.",
   },
   en: {
     p21_tier_label: "View Depth",
@@ -93,7 +93,7 @@ export const PHASE21_I18N = {
     p21_tour_3_title: "Click a Province for Spotlight",
     p21_tour_3_body: "Click any settlement or province to open its compact atlas card with tier, population, GDP, trend and one-click zoom.",
     p21_tour_4_title: "Layers, Overlays & View Depth",
-    p21_tour_4_body: "Begin calmly in Explorer mode with 5 core tabs. Unlock all 44 overlays, map layers, and Strategist or Full Studio tabs whenever you want more depth.",
+    p21_tour_4_body: "Begin calmly in Explorer mode with 5 core tabs. Unlock all 47 overlays, map layers, and Strategist or Full Studio tabs whenever you want more depth.",
   },
 };
 

@@ -1,6 +1,8 @@
 // Phase 6 (Chunk 90): Erweiterte Szenario-Bibliothek & Live-Validator direkt im Weltgenerator.
 // Reines ES-Modul (0 externe Abhängigkeiten, de-CH & EN, 0 Eszett).
 
+import { compressTradeState, compressEpochLedger, compressTimeseriesHistory, isCompressedTimeseries, scenarioStorageMessage, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
+
 export const CUSTOM_SCENARIOS_KEY = "inselkronik-studio-custom-scenarios";
 export const MAX_CUSTOM_SCENARIOS = 24;
 
@@ -140,7 +142,15 @@ export function validateScenarioPayload(data, schema) {
 
   if (data.timeseries_history !== undefined) {
     const h = data.timeseries_history;
-    if (!h || typeof h !== "object" || !Array.isArray(h.entries)) {
+    if (isCompressedTimeseries(h)) {
+      if (h.version !== 2 || h.encoding !== "gzip+base64" || !Number.isSafeInteger(h.rawLength) || h.rawLength <= 0 ||
+          h.rawLength > 128 * 1024 * 1024 || !Number.isSafeInteger(h.entryCount) || h.entryCount < 0 ||
+          typeof h.data !== "string" || !h.data.length || h.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(h.data)) {
+        errors.push({ code: "bad_history", key: "timeseries_history" });
+      } else {
+        summary.historyCount = h.entryCount;
+      }
+    } else if (!h || typeof h !== "object" || !Array.isArray(h.entries)) {
       warnings.push({ code: "bad_history", key: "timeseries_history" });
     } else {
       summary.historyCount = h.entries.length;
@@ -167,12 +177,16 @@ export function loadCustomScenarios(storage = globalThis.localStorage) {
   }
 }
 
+let customScenarioStorageError = null;
+
 export function saveCustomScenarios(items, storage = globalThis.localStorage) {
+  customScenarioStorageError = null;
   try {
     const trimmed = Array.isArray(items) ? items.slice(0, MAX_CUSTOM_SCENARIOS) : [];
     storage?.setItem(CUSTOM_SCENARIOS_KEY, JSON.stringify(trimmed));
     return trimmed;
-  } catch {
+  } catch (error) {
+    customScenarioStorageError = { error };
     return [];
   }
 }
@@ -333,26 +347,64 @@ export class Phase6ScenarioHub {
     this.renderValidationOutput();
   }
 
-  saveCurrentWorld() {
-    const payload = this.ui.exportScenario();
-    const input = document.getElementById("p6ScenNameInput");
-    const customName = (input?.value || "").trim() || payload.meta?.name || ("Seed " + payload.seed);
-    payload.meta = { ...(payload.meta || {}), name: customName };
-    this._addToLibrary(customName, payload);
-    if (input) input.value = "";
-    if (this.ui.audio) this.ui.audio.playSfx("bookmarkSaved");
-    this.ui.showToast(this.t("p6ScenSavedToast") + ": " + customName);
+  _libraryWriteFailed() {
+    if (!customScenarioStorageError) return false;
+    showScenarioWarning(this.ui, scenarioStorageMessage(this.ui.lang, customScenarioStorageError.error));
+    return true;
   }
 
-  _addToLibrary(title, scenario) {
+  async saveCurrentWorld() {
+    const input = document.getElementById("p6ScenNameInput");
+    const entered = (input?.value || "").trim();
+    let payload, compacted;
+    try {
+      const pending = this.ui.exportScenarioCompressed();
+      pending.catch(() => {});
+      const previous = this._librarySaveQueue || Promise.resolve();
+      const current = previous.catch(() => {}).then(() => pending);
+      this._librarySaveQueue = current;
+      payload = await current;
+      compacted = await this._prepareLibraryCompression();
+    } catch {
+      showScenarioWarning(this.ui, scenarioSaveError(this.ui));
+      return false;
+    }
+    const customName = entered || payload.meta?.name || ("Seed " + payload.seed);
+    payload.meta = { ...(payload.meta || {}), name: customName };
+    if (!this._addToLibrary(customName, payload, compacted)) return false;
+    if (input && (input.value || "").trim() === entered) input.value = "";
+    if (this.ui.audio) this.ui.audio.playSfx("bookmarkSaved");
+    this.ui.showToast(this.t("p6ScenSavedToast") + ": " + customName);
+    return true;
+  }
+
+  /** Bereitet ältere Bibliothekseinträge verlustfrei komprimiert vor; geschrieben wird erst mit dem neuen Speicherstand. */
+  async _prepareLibraryCompression() {
+    const compacted = new Map();
+    for (const item of this.customScenarios || []) {
+      const ledger = item?.scenario?.phase23;
+      if (!ledger || typeof ledger !== "object" || Array.isArray(ledger) || !Array.isArray(ledger.entries)) continue;
+      try {
+        const packed = await compressEpochLedger(ledger);
+        if (packed !== ledger) compacted.set(item, { ...item, scenario: { ...item.scenario, phase23: packed } });
+      } catch { /* Älteren Eintrag unverändert behalten. */ }
+    }
+    return compacted;
+  }
+
+  _addToLibrary(title, scenario, compacted = null) {
     const entry = {
       id: "custom-" + Date.now() + "-" + Math.floor(Math.random() * 10000),
       title: String(title).slice(0, 64),
       savedAt: new Date().toISOString(),
       scenario,
     };
-    this.customScenarios = saveCustomScenarios([entry, ...this.customScenarios]);
+    const existing = compacted?.size ? this.customScenarios.map((item) => compacted.get(item) || item) : this.customScenarios;
+    const stored = saveCustomScenarios([entry, ...existing]);
+    if (this._libraryWriteFailed()) return false;
+    this.customScenarios = stored;
     this.renderStaticText();
+    return true;
   }
 
   renderCustomList() {
@@ -472,7 +524,9 @@ export class Phase6ScenarioHub {
     list.querySelectorAll("[data-p6-delete]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (this.renamingId === btn.dataset.p6Delete) { this.renamingId = null; this.renameDraft = null; }
-        this.customScenarios = saveCustomScenarios(this.customScenarios.filter((x) => x.id !== btn.dataset.p6Delete));
+        const stored = saveCustomScenarios(this.customScenarios.filter((x) => x.id !== btn.dataset.p6Delete));
+        if (this._libraryWriteFailed()) return;
+        this.customScenarios = stored;
         this.renderStaticText();
       });
     });
@@ -534,7 +588,9 @@ export class Phase6ScenarioHub {
       }
       return false;
     }
-    this.customScenarios = saveCustomScenarios(res.items);
+    const stored = saveCustomScenarios(res.items);
+    if (this._libraryWriteFailed()) return false;
+    this.customScenarios = stored;
     this.renamingId = null;
     this.renameDraft = null;
     this.renderStaticText();
@@ -543,8 +599,10 @@ export class Phase6ScenarioHub {
     return true;
   }
 
-  loadCurrentIntoValidator() {
-    const payload = this.ui.exportScenario();
+  async loadCurrentIntoValidator() {
+    let payload;
+    try { payload = await this.ui.exportScenarioCompressed(); }
+    catch { showScenarioWarning(this.ui, scenarioSaveError(this.ui)); return; }
     const json = JSON.stringify(payload, null, 2);
     const ta = document.getElementById("p6ValTextarea");
     if (ta) ta.value = json;
@@ -662,10 +720,20 @@ export class Phase6ScenarioHub {
     this.ui.updateLiveViews();
   }
 
-  saveValidatedToLibrary() {
+  async saveValidatedToLibrary() {
     if (!this.lastValidation?.valid || !this.lastParsed) return;
     const title = this.lastValidation.summary?.name || ("Seed " + this.lastValidation.summary?.seed);
-    this._addToLibrary(title, this.lastParsed);
+    let scenario = this.lastParsed, compacted;
+    try {
+      if (scenario.phase25) scenario = { ...scenario, phase25: await compressTradeState(scenario.phase25) };
+      if (scenario.timeseries_history !== undefined) scenario = { ...scenario, timeseries_history: await compressTimeseriesHistory(scenario.timeseries_history) };
+      if (scenario.phase23 !== undefined) scenario = { ...scenario, phase23: await compressEpochLedger(scenario.phase23) };
+      compacted = await this._prepareLibraryCompression();
+    } catch {
+      showScenarioWarning(this.ui, scenarioSaveError(this.ui));
+      return false;
+    }
+    if (!this._addToLibrary(title, scenario, compacted)) return false;
     this.setTab("custom");
     if (this.ui.audio) this.ui.audio.playSfx("bookmarkSaved");
     this.ui.showToast(this.t("p6ScenSavedToast") + ": " + title);

@@ -1,5 +1,6 @@
 // phase4_ui.js — Chunk 79: Phase-4-Panels (3D-Handelsfluss-Boegen, Lichtstimmung, Kamera-Lesezeichen,
 // Live-Minimap, Welt- & Szenario-Editor mit Sandbox-Ereignissen, bilaterale Handelsfluesse & Fiskal-Inspektor).
+import { compressTradeState, compressEpochLedger, compressTimeseriesHistory, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
 import { EDIT_PROVINCE_FIELDS, EDIT_PROVINCE_FIELD_KEYS, SANDBOX_EVENTS, SANDBOX_EVENT_KEYS, SANDBOX_EVENT_TARGET } from "./sim_adapter.js";
 
 export const P4_MOODS = ["day", "golden", "dusk", "atlas", "presentation"];
@@ -602,7 +603,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v24.1 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v25.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,
@@ -619,8 +620,20 @@ export class Phase4UI {
     return payload;
   }
 
-  exportScenarioFile() {
+  async exportScenarioFile() {
     const payload = this.buildScenarioExport();
+    try {
+      const history = compressTimeseriesHistory(payload.timeseries_history);
+      history.catch(() => {});
+      const ledger = compressEpochLedger(payload.phase23);
+      ledger.catch(() => {});
+      if (payload.phase25) payload.phase25 = await compressTradeState(payload.phase25);
+      if (payload.timeseries_history !== undefined) payload.timeseries_history = await history;
+      if (payload.phase23 !== undefined) payload.phase23 = await ledger;
+    } catch {
+      showScenarioWarning(this.ui, scenarioSaveError(this.ui));
+      return null;
+    }
     const json = JSON.stringify(payload, null, 2);
     this.lastExport = json;
     try {

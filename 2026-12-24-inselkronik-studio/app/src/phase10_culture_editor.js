@@ -1,5 +1,7 @@
 // phase10_culture_editor.js — Chunk 109 (Phase 10, v10.0): Kulturpolitik, Oekologie, Szenario-Editor, Kamera-Kino & Epochen-Report (0 Eszett)
 
+import { compressTradeState, compressEpochLedger, compressTimeseriesHistory, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
+
 const BOOKMARKS_STORAGE_KEY = "iks3-camera-bookmarks-v10";
 
 const POLICY_SLOTS = [
@@ -262,6 +264,27 @@ export class Phase10CultureEditor {
     return { payload, json };
   }
 
+  async exportCompressedScenarioJson() {
+    let result;
+    try {
+      result = this.exportScenarioJson(false);
+      const history = compressTimeseriesHistory(result.payload.timeseries_history);
+      history.catch(() => {});
+      const ledger = compressEpochLedger(result.payload.phase23);
+      ledger.catch(() => {});
+      if (result.payload.phase25) result.payload.phase25 = await compressTradeState(result.payload.phase25);
+      if (result.payload.timeseries_history !== undefined) result.payload.timeseries_history = await history;
+      if (result.payload.phase23 !== undefined) result.payload.phase23 = await ledger;
+    } catch {
+      showScenarioWarning(this.ui, scenarioSaveError(this.ui));
+      return null;
+    }
+    const json = JSON.stringify(result.payload, null, 2);
+    this.lastScenarioExport = json;
+    this._downloadText(json, "inselkronik-scenario-v10.0.json", "application/json;charset=utf-8");
+    return { payload: result.payload, json };
+  }
+
   /** Strukturierter Epochen-Zusammenfassungs-Report für JSON, CSV & eigenständiges HTML (0 CDN, inkl. Phase-12-Demografie). */
   buildEpochReport() {
     const sim = this.ui.sim;
@@ -379,7 +402,7 @@ export class Phase10CultureEditor {
         cross_border: Boolean(f.cross_border),
       }));
     return {
-      studio_version: "24.1",
+      studio_version: "25.0",
       generated_at: new Date().toISOString(),
       lang: this.ui.lang || "de-CH",
       seed: sim?.currentSeed ? sim.currentSeed() : 0,
@@ -561,7 +584,7 @@ export class Phase10CultureEditor {
     const science = rep.phase18_science || { summary: {}, nations: [], active_missions: [], active_breakthroughs: [] };
     const healthByNation = new Map((health.nations || []).map((n) => [n.nation_id, n]));
     let content = "";
-    let filename = "inselkronik-epoch-report-v24.1.json";
+    let filename = "inselkronik-epoch-report-v25.0.json";
     let mime = "application/json;charset=utf-8";
     if (format === "csv") {
       const header = [
@@ -628,7 +651,7 @@ export class Phase10CultureEditor {
       });
       const dg = demo.global || {};
       content = [
-        "# Inselkronik Studio v24.1 Epoch Report",
+        "# Inselkronik Studio v25.0 Epoch Report",
         "# year=" + rep.year + ",tick=" + rep.tick + ",epoch=" + rep.epoch + ",climate_anomaly=" + rep.climate_anomaly + ",world_pop=" + rep.world_pop,
         "# phase12_demographics: avg_urbanization=" + (dg.avg_urbanization ?? 0) + ",total_metropolises=" + (dg.total_metropolises ?? 0) + ",avg_social_tension=" + (dg.avg_social_tension ?? 0) + ",active_strikes=" + (dg.active_strikes ?? 0) + ",total_migration_volume=" + (dg.total_migration_volume ?? 0),
         "# phase13_energy: total_supply_mw=" + (energy.global?.total_supply_mw ?? 0) + ",total_demand_mw=" + (energy.global?.total_demand_mw ?? 0) + ",clean_share=" + (energy.global?.clean_share ?? 0) + ",total_emissions_mt=" + (energy.global?.total_emissions_mt ?? 0) + ",completed_megaprojects=" + (energy.global?.completed_megaprojects ?? 0),
@@ -641,7 +664,7 @@ export class Phase10CultureEditor {
         ...rows,
       ].join("\n");
       this.lastReportCsv = content;
-      filename = "inselkronik-epoch-report-v24.1.csv";
+      filename = "inselkronik-epoch-report-v25.0.csv";
       mime = "text/csv;charset=utf-8";
     } else if (format === "html") {
       const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -686,9 +709,9 @@ export class Phase10CultureEditor {
       content = [
         "<!doctype html>",
         '<html lang="' + esc(rep.lang) + '">',
-        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v24.1 — " + esc(this._t("p10ReportTitle")) + "</title>",
+        "<head><meta charset=\"utf-8\"><title>Inselkronik Studio v25.0 — " + esc(this._t("p10ReportTitle")) + "</title>",
         "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1420;color:#e6edf3;margin:24px;}h1,h2,h3{margin:18px 0 10px;}h1{margin-top:0;}.meta{color:#8b949e;margin-bottom:16px;font-size:13px;}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}.kpi{background:#161f2e;border:1px solid #2b384d;border-radius:8px;padding:10px 12px;}.kpi span{display:block;color:#8b949e;font-size:12px;}.kpi b{font-size:18px;}table{width:100%;border-collapse:collapse;background:#161f2e;border:1px solid #2b384d;margin-bottom:18px;}th,td{padding:8px 10px;border-bottom:1px solid #2b384d;text-align:left;font-size:13px;}th{background:#1b273a;color:#9fb3c8;}</style></head><body>",
-        "<h1>Inselkronik Studio v24.1 — " + esc(this._t("p10ReportTitle")) + "</h1>",
+        "<h1>Inselkronik Studio v25.0 — " + esc(this._t("p10ReportTitle")) + "</h1>",
         '<div class="meta">' + esc(this._t("p10ReportMeta", { year: rep.year, tick: rep.tick, epoch: rep.epoch })) + "</div>",
         '<div class="kpis">',
         '<div class="kpi"><span>' + esc(this._t("p10ClimateAnomaly")) + "</span><b>" + anomTxt + "</b></div>",
@@ -772,7 +795,7 @@ export class Phase10CultureEditor {
         "</body></html>",
       ].join("\n");
       this.lastReportHtml = content;
-      filename = "inselkronik-epoch-report-v24.1.html";
+      filename = "inselkronik-epoch-report-v25.0.html";
       mime = "text/html;charset=utf-8";
     } else {
       content = JSON.stringify(rep, null, 2);
@@ -990,7 +1013,7 @@ export class Phase10CultureEditor {
       const target = Number(host.querySelector("#p10EventTargetSel")?.value ?? this.selectedEventTarget);
       this.triggerEvent(code, target);
     });
-    host.querySelector("#p10ExportScenarioBtn")?.addEventListener("click", () => this.exportScenarioJson(true));
+    host.querySelector("#p10ExportScenarioBtn")?.addEventListener("click", () => this.exportCompressedScenarioJson());
 
     host.querySelector("#p10SaveBookmarkBtn")?.addEventListener("click", () => {
       const inp = host.querySelector("#p10BookmarkName");

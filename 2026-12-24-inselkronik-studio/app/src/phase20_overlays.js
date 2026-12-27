@@ -19,7 +19,7 @@ export const OVERLAY_CATEGORIES = [
   {
     id: "economy",
     i18nKey: "p20_cat_economy",
-    overlays: ["economy", "trade", "prices", "maritime_trade", "finance", "unemployment", "supply_bottleneck", "energy_balance"],
+    overlays: ["economy", "trade", "prices", "maritime_trade", "finance", "unemployment", "supply_bottleneck", "energy_balance", "unmet_demand", "regional_price_index", "trade_throughput"],
   },
   {
     id: "society",

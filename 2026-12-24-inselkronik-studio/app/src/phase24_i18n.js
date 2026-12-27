@@ -1,5 +1,5 @@
 const pairs = {
-brand:["Inselkronik v24.1","Inselkronik v24.1"],
+brand:["Inselkronik v25.0","Inselkronik v25.0"],
 market:["Markt-Monitor","Market Monitor"],
 trade:["Handelsströme","Trade Flows"],
 inspector:["Waren-Inspektor","Goods Inspector"],

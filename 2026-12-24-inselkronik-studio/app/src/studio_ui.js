@@ -1,5 +1,6 @@
 // studio_ui.js — Schema-driven 62-parameter Studio, dockable panels, inspectors, World Generator & Save/Load
 import { I18N, saveLang } from "./i18n.js";
+import { saveTradeState, restoreTradeState, compressTradeState, compressEpochLedger, decodeTradeState, compressTimeseriesHistory, decodeTimeseriesHistory, decodeEpochLedger, isCompressedEpochLedger, isCompressedTimeseries, scenarioStorageMessage, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
 import { initPhase20UI } from "./phase20_ui.js";
 import { attachPhase21ToStudio } from "./phase21_ui.js";
 import { attachPhase22ToStudio } from "./phase22_ui.js";
@@ -27,8 +28,8 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "24.1";
-export const STUDIO_UI_VERSION = "UI-v20";
+export const STUDIO_VERSION = "25.0";
+export const STUDIO_UI_VERSION = "UI-v21";
 
 export const PRESETS = {
   classic: {
@@ -459,20 +460,51 @@ export class StudioUI {
     });
 
     // Save Scenario JSON
-    document.getElementById("saveScenarioBtn").addEventListener("click", () => {
-      const payload = this.exportScenario();
-      try { localStorage.setItem(SAVED_SCENARIO_KEY, JSON.stringify(payload)); } catch { /* ignore */ }
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${payload.meta.name}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      this.showToast(this.t("savedToast"));
-      this.addLog(`${this.t("saveLogPrefix")}: ${payload.meta.name}.json`, { msgKey: "chronicleSaveEntry", msgParams: { fileName: `${payload.meta.name}.json` } });
+    document.getElementById("saveScenarioBtn").addEventListener("click", async () => {
+      let payload, storageFailed = false, storageError = null;
+      try {
+        const pending = this.exportScenarioCompressed();
+        pending.catch(() => {});
+        const previous = this._scenarioSaveQueue || Promise.resolve();
+        const current = previous.catch(() => {}).then(async () => {
+          const value = await pending;
+          try { localStorage.setItem(SAVED_SCENARIO_KEY, JSON.stringify(value)); }
+          catch (e) { return { value, storageFailed: true, storageError: e }; }
+          return { value, storageFailed: false, storageError: null };
+        });
+        this._scenarioSaveQueue = current;
+        ({ value: payload, storageFailed, storageError } = await current);
+      } catch {
+        showScenarioWarning(this, scenarioSaveError(this));
+        return;
+      }
+      let downloaded = false;
+      try {
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = payload.meta.name + ".json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloaded = true;
+      } catch {
+        if (!storageFailed) {
+          showScenarioWarning(this, this.lang === "en"
+            ? "The scenario was saved in browser storage, but the JSON file could not be downloaded."
+            : "Das Szenario wurde im Browserspeicher gespeichert, aber die JSON-Datei konnte nicht heruntergeladen werden.");
+          return;
+        }
+      }
+      if (storageFailed) {
+        showScenarioWarning(this, scenarioStorageMessage(this.lang, storageError, downloaded));
+      } else {
+        document.getElementById("scenarioStorageWarning")?.remove();
+        this.showToast(this.t("savedToast"));
+      }
+      this.addLog(this.t("saveLogPrefix") + ": " + payload.meta.name + ".json", { msgKey: "chronicleSaveEntry", msgParams: { fileName: payload.meta.name + ".json" } });
     });
 
     // Load Scenario JSON
@@ -1178,7 +1210,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v24.1 Scenario",
+        description: "Inselkronik Studio v25.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1194,6 +1226,22 @@ export class StudioUI {
       timeseries_history: this.sim.exportTimeseriesHistory(),
     };
     if (this.phase23) payload.phase23 = this.phase23.exportLedger();
+    const phase25 = saveTradeState(this.sim);
+    if (phase25) payload.phase25 = phase25;
+    this.lastScenarioJson = JSON.stringify(payload, null, 2);
+    return payload;
+  }
+
+  /** Erfasst den aktuellen Zustand sofort und komprimiert Phase 25 und Zeitreihen anschliessend verlustfrei. */
+  async exportScenarioCompressed() {
+    const payload = this.exportScenario();
+    const history = compressTimeseriesHistory(payload.timeseries_history);
+    history.catch(() => {});
+    const ledger = compressEpochLedger(payload.phase23);
+    ledger.catch(() => {});
+    if (payload.phase25) payload.phase25 = await compressTradeState(payload.phase25);
+    payload.timeseries_history = await history;
+    if (payload.phase23 !== undefined) payload.phase23 = await ledger;
     this.lastScenarioJson = JSON.stringify(payload, null, 2);
     return payload;
   }
@@ -1211,6 +1259,22 @@ export class StudioUI {
    * options.restoreProgress überschreibt die Checkbox.
    */
   async importScenario(data, sourceName = "", options = {}) {
+    const restore = options.restoreProgress ?? this.restoreProgressEnabled();
+    // Validate and decompress before changing the current world.
+    const phase25 = data?.phase25;
+    const decoded = await decodeTradeState(phase25);
+    if (data && typeof data === "object" && isCompressedTimeseries(data.timeseries_history)) {
+      data = { ...data, timeseries_history: await decodeTimeseriesHistory(data.timeseries_history) };
+    }
+    if (data && typeof data === "object" && isCompressedEpochLedger(data.phase23)) {
+      data = { ...data, phase23: await decodeEpochLedger(data.phase23) };
+    }
+    const info = await this._importScenarioBeforePhase25(data, sourceName, { ...options, restoreProgress: restore });
+    const status = restoreTradeState(this.sim, phase25, Boolean(restore), decoded);
+    this.phase25?.refresh();
+    return { ...info, phase25: status };
+  }
+  async _importScenarioBeforePhase25(data, sourceName = "", options = {}) {
     const p24 = this.phase24Attachment;
     if (!p24) return this._importScenarioBeforePhase24(data, sourceName, options);
     p24.suspend();
@@ -1335,6 +1399,7 @@ export class StudioUI {
       this.phase23.setLang(this.lang === "en" ? "en" : "de");
     }
     this.phase24?.setLang(this.lang === "en" ? "en" : "de");
+    this.phase25?.setLang(this.lang);
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
     });
@@ -1478,6 +1543,7 @@ export class StudioUI {
 
   /** Gemeinsamer Pfad nach jeder Welt-Neuerzeugung: Auswahl/Inspektor zurücksetzen, 3D-Karte neu laden, Kamera zentrieren. */
   reloadWorldView(opts = {}) {
+    if (this.sim) this.sim.phase25LoadStatus = null;
     this.worldDirty = false;
     this.selectedNation = null;
     this.activeNation = 0;

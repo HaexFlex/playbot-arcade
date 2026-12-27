@@ -3,9 +3,9 @@
 
 export const PHASE20_I18N = {
   de: {
-    p20_overlays_all_btn: "Alle 44 Overlays",
+    p20_overlays_all_btn: "Alle 47 Overlays",
     p20_overlays_compact_btn: "Kompakt",
-    p20_overlays_expand_btn: "Alle 44 zeigen",
+    p20_overlays_expand_btn: "Alle 47 zeigen",
     p20_overlays_search_ph: "Overlay suchen...",
     p20_overlays_empty: "Kein passendes Overlay gefunden.",
     p20_cat_atlas: "Karte & Klima",
@@ -31,7 +31,7 @@ export const PHASE20_I18N = {
     p20_layers_hint: "Im Modus «Auto» erscheinen Spezialgebäude nur im passenden Overlay — die Insel bleibt ruhig und lesbar.",
   },
   en: {
-    p20_overlays_all_btn: "All 44 Overlays",
+    p20_overlays_all_btn: "All 47 Overlays",
     p20_overlays_compact_btn: "Compact",
     p20_overlays_expand_btn: "Show all 44",
     p20_overlays_search_ph: "Search overlays...",
