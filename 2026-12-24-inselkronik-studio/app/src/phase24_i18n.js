@@ -1,5 +1,5 @@
 const pairs = {
-brand:["Inselkronik v24.0","Inselkronik v24.0"],
+brand:["Inselkronik v24.1","Inselkronik v24.1"],
 market:["Markt-Monitor","Market Monitor"],
 trade:["Handelsströme","Trade Flows"],
 inspector:["Waren-Inspektor","Goods Inspector"],
@@ -17,7 +17,8 @@ noMovers:["Noch keine Preisänderung erfasst.","No price change recorded yet."],
 global:["Weltweit","Worldwide"],national:["Reiche","Realms"],provinces:["Provinzen","Provinces"],
 province:["Provinz","Province"],nation:["Reich","Realm"],unowned:["Unbesetzt","Unowned"],
 balanced:["Ausgeglichen","Balanced"],shortage:["Mangel","Shortage"],local:["Lokal knapp","Local shortage"],
-window:["{n} erfasste Stände · Änderung seit dem ersten erfassten Stand","{n} recorded samples · change since first recorded sample"],
+window:["{n} erfasste Stände · Änderung seit dem ersten erfassten Stand","{n} recorded snapshots · change since first recorded snapshot"],
+windowOne:["1 erfasster Stand · Änderung seit dem ersten erfassten Stand","1 recorded snapshot · change since first recorded snapshot"],
 warningNote:["Mangel: Angebot unter Nachfrage. Lokale Defizite können durch Lagerbestände oder Handel ausgeglichen werden.","Shortage: supply is below demand. Stockpiles or trade may offset local deficits."],
 allGoods:["Alle Waren","All goods"],allTransport:["Land und See","Land and sea"],sea:["See","Sea"],land:["Land","Land"],
 crossOnly:["Nur grenzüberschreitend","Cross-border only"],
@@ -56,6 +57,7 @@ export const STRINGS=Object.freeze({
 });
 export const normalizeLang=l=>String(l||"").toLowerCase().startsWith("en")?"en":"de";
 export function t(lang,key,vars={}){
+ if(key==="window"&&Number(vars.n)===1)key="windowOne";
  const text=STRINGS[normalizeLang(lang)][key] ?? STRINGS.de[key] ?? key;
  return text.replace(/\{(\w+)\}/g,(_,k)=>String(vars[k] ?? ""));
 }

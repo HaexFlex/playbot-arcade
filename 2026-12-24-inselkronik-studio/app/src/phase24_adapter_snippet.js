@@ -1,4 +1,4 @@
-// Integration glue for Inselkronik Studio v24.0 / UI-v20.
+// Integration glue for Inselkronik Studio v24.1 / UI-v20.
 import { Phase24UI } from "./phase24_ui.js";
 
 export function readMarketData(sim){

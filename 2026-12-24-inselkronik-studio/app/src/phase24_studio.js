@@ -1,4 +1,4 @@
-// phase24_studio.js — Studio-Integration v24.0 / UI-v20
+// phase24_studio.js — Studio-Integration v24.1 / UI-v20
 import { attachPhase24ToStudio as attachAdapter, readMarketData } from "./phase24_adapter_snippet.js";
 import { drawTradeCanvas, PHASE24_PANELS } from "./phase24_ui.js";
 
@@ -58,6 +58,7 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
     const margin = isMob ? 6 : 10;
     const sr = visible(stage) ? stage.getBoundingClientRect() :
       { top: 0, left: 0, right: win.innerWidth, bottom: win.innerHeight };
+    if (stage) stage.classList.remove("p24-hide-minimap");
     const place = () => {
       let top = Math.max(margin, sr.top + margin);
       const header = doc.querySelector("header.topbar");
@@ -66,9 +67,27 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
         const o = doc.querySelector(sel);
         if (visible(o)) top = Math.max(top, o.getBoundingClientRect().bottom + 6);
       }
-      const left0 = Math.max(0, sr.left + margin);
-      const right0 = Math.min(sr.right, win.innerWidth) - margin;
+      let left0 = Math.max(0, sr.left + margin);
+      let right0 = Math.min(sr.right, win.innerWidth) - margin;
       const bottom0 = Math.min(sr.bottom, win.innerHeight) - margin;
+      if (isMob) {
+        // Mobile: keep the map navigation visible and extend the panel downwards.
+        if (stage) stage.classList.add("p24-hide-minimap");
+      } else {
+        const sidebar = doc.getElementById("leftPanel");
+        if (visible(sidebar)) {
+          const b = sidebar.getBoundingClientRect();
+          if (b.right > 0 && b.left < win.innerWidth / 2) left0 = Math.max(left0, b.right + margin);
+        }
+        // Narrow desktop maps may also use the area to the right.
+        if (right0 - left0 < 560) right0 = Math.max(right0, Math.min(win.innerWidth - margin, left0 + 720));
+        const mm = doc.getElementById("p4MinimapOverlay");
+        if (stage && visible(mm)) {
+          const m = mm.getBoundingClientRect();
+          const beside = Math.max(m.left - 6 - left0, right0 - (m.right + 6));
+          if (beside < 640) stage.classList.add("p24-hide-minimap");
+        }
+      }
       const obstacles = [...doc.querySelectorAll(
         "#p4MinimapOverlay, #bottomMapToolbar, #minimap, .minimap, [data-p23-obstacle], [data-p24-obstacle], " +
         ".viewport-wrap > .vp-overlay.bottom-left, .viewport-wrap > .vp-overlay.bottom-right, #perfBadge"
@@ -83,7 +102,7 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
         const width = Math.max(0, Math.min(1120, right - left));
         return { left: left + Math.max(0, right - left - width) / 2, top: t, width, height: Math.max(0, bottom - t) };
       };
-      let best = candidate(left0, right0);
+      let best = candidate(left0, right0, isMob ? win.innerHeight - margin : bottom0);
       if (!isMob) {
         const mm = doc.getElementById("p4MinimapOverlay");
         const candidates = [];
@@ -91,7 +110,6 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
           const m = mm.getBoundingClientRect();
           if (m.left - 6 - left0 >= 360) {
             candidates.push(candidate(left0, m.left - 6));
-            candidates.push(candidate(margin, m.left - 6, win.innerHeight - margin));
           }
           if (right0 - (m.right + 6) >= 360) candidates.push(candidate(m.right + 6, right0));
         }
@@ -141,7 +159,7 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
   const baseHide = p24.hide.bind(p24);
   p24.hide = () => {
     baseHide();
-    stage?.classList.remove("p24-compact-docks");
+    stage?.classList.remove("p24-compact-docks", "p24-hide-minimap");
   };
 
   // Reverse exclusivity for every earlier panel, including keyboard and programmatic opens.
@@ -235,10 +253,13 @@ export function attachPhase24ToStudio(ui, sim = ui.sim, vp = ui.viewport) {
     ro.observe(stage);
     const hud = doc.getElementById("vpTopHud");
     if (hud) ro.observe(hud);
+    const sidebar = doc.getElementById("leftPanel");
+    if (sidebar) ro.observe(sidebar);
   }
   const timer = win.setInterval(() => { attachment.sync(); layout(); }, 500);
   const baseDetach = attachment.detach;
   attachment.detach = () => {
+    stage?.classList.remove("p24-compact-docks", "p24-hide-minimap");
     ro?.disconnect();
     win.clearInterval(timer);
     if (baseP23Open && ui.phase23) ui.phase23.open = baseP23Open;

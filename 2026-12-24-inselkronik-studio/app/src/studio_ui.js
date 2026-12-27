@@ -27,7 +27,7 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "24.0";
+export const STUDIO_VERSION = "24.1";
 export const STUDIO_UI_VERSION = "UI-v20";
 
 export const PRESETS = {
@@ -1178,7 +1178,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v24.0 Scenario",
+        description: "Inselkronik Studio v24.1 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
