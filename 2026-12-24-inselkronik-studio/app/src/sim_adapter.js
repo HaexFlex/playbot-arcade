@@ -1,5 +1,7 @@
 // sim_adapter.js — Connects Inselkronik Studio to Weltarchitekt's Rust/WASM core (with deterministic fallback)
 import { parseIKS3 } from "./iks3_parser.js";
+import { captureP26Rebuild, applyP26Rebuild, applyP26Replay, p26StepLimit } from "./phase26_adapter.js";
+import { applyTradeReplay, tradeStepLimit } from "./phase25_adapter.js";
 
 export function paramValueToF64(paramSpec, value) {
   if (paramSpec.type === "bool") return value ? 1 : 0;
@@ -244,9 +246,11 @@ export class SimAdapter {
   rebuildWorld() {
     this.history = [];
     this.provHistory = null;
+    this._tradeJournal = [];
     this.worldRevision += 1;
     if (this.mode === "wasm") {
       const t0 = performance.now();
+      const p26 = captureP26Rebuild(this);
       const seed = this.currentSeed();
       if (this.seedInUse !== null && seed !== this.seedInUse && this.handle) {
         this.wasm.sim_destroy(this.handle);
@@ -255,8 +259,10 @@ export class SimAdapter {
       this.seedInUse = seed;
       this._pushAllParams();
       this.wasm.sim_rebuild_world(this.handle);
+      applyP26Rebuild(this, p26);
       this.lastStepMs = performance.now() - t0;
       this._readState();
+      if (this._p26Import) { applyP26Replay(this); applyTradeReplay(this); this._readState(); }
       this._recordHistory();
     } else {
       this._initFallback();
@@ -267,8 +273,21 @@ export class SimAdapter {
   step(ticks = 1) {
     const t0 = performance.now();
     if (this.mode === "wasm") {
-      this.wasm.sim_step(this.handle, ticks);
-      this._readState();
+      if (this._p26Import && (this._p26Import.journal.length || this._p26Import.tradeJournal?.length)) {
+        let left = ticks;
+        while (left > 0) {
+          const n = tradeStepLimit(this, p26StepLimit(this, left));
+          this.wasm.sim_step(this.handle, n);
+          this._readState();
+          applyP26Replay(this);
+          applyTradeReplay(this);
+          left -= n;
+        }
+        this._readState();
+      } else {
+        this.wasm.sim_step(this.handle, ticks);
+        this._readState();
+      }
     } else {
       this._stepFallback(ticks);
     }
@@ -1188,6 +1207,7 @@ export class SimAdapter {
         clone.seedInUse = Number(seed);
         clone._pushAllParams();
         clone.wasm.sim_rebuild_world(clone.handle);
+        applyP26Rebuild(clone, captureP26Rebuild(this));
         clone._readState();
         return clone;
       }

@@ -82,6 +82,10 @@ export function createWasmPhase25Adapter(sim){
       try{code=ex().sim_set_trade_agreement(sim.handle,a|0,b|0,kind|0,good|0);}
       catch{return {ok:false,code:-1};}
       if(code===0){
+        if(!sim._p26Import){
+          const tick=sim.snapshot?.tick??0;
+          sim._tradeJournal=[...(sim._tradeJournal||[]),{tick,agreement:{a,b,kind,good}}];
+        }
         const lo=Math.min(a,b),hi=Math.max(a,b),key=[lo,hi,good].join(":");
         if(kind===0) session.delete(key);
         else session.set(key,{nation_a:lo,nation_b:hi,kind,good_id:good});
@@ -184,9 +188,61 @@ export function getTradeParams(sim){
 export function setTradeParam(sim,id,value){
  const v=clampTradeParam(id,value);
  if(!supportsTradeParams(sim))throw new Error("Trade parameters unavailable");
+ const before=sim.wasm.sim_get_trade_param(sim.handle,id);
  const code=sim.wasm.sim_set_trade_param(sim.handle,id,v);
  if(code!==0)throw new Error("Trade parameter error "+code);
- return sim.wasm.sim_get_trade_param(sim.handle,id);
+ const after=sim.wasm.sim_get_trade_param(sim.handle,id);
+ if(before!==after&&!sim._p26Import){
+   const tick=sim.snapshot?.tick??0;
+   sim._tradeJournal=[...(sim._tradeJournal||[]),{tick,id,value:after}];
+ }
+ return after;
+}
+export function validateTradeJournal(data){
+ const journal=data?.phase25?.tradeJournal;
+ if(journal===undefined)return [];
+ const tick=Math.max(0,Math.floor(Number(data.snapshot_meta?.tick)||0));
+ let previous=0;
+ if(!Array.isArray(journal)||journal.length>100000)throw new Error("Invalid trade parameter journal");
+ return journal.map(e=>{
+   if(e&&typeof e==="object"&&Object.prototype.hasOwnProperty.call(e,"agreement")){
+     const g=e.agreement;
+     const i32=v=>Number.isInteger(v)&&v>=-2147483648&&v<=2147483647;
+     if(!Number.isInteger(e.tick)||e.tick<previous||e.tick>tick||!g||typeof g!=="object"||Array.isArray(g)||
+        ![g.a,g.b,g.kind,g.good].every(i32)||validateAgreement(g.a,g.b,g.kind,g.good)!==0)
+       throw new Error("Invalid trade parameter journal");
+     previous=e.tick;
+     return {tick:e.tick,agreement:{a:g.a,b:g.b,kind:g.kind,good:g.good}};
+   }
+   if(!e||typeof e!=="object"||!Number.isInteger(e.tick)||e.tick<previous||e.tick>tick||
+      !Number.isInteger(e.id)||e.id<0||e.id>=TRADE_PARAMS.length||typeof e.value!=="number"||!Number.isFinite(e.value))
+     throw new Error("Invalid trade parameter journal");
+   previous=e.tick;
+   return {tick:e.tick,id:e.id,value:clampTradeParam(e.id,e.value)};
+ });
+}
+export function applyTradeReplay(sim){
+ const r=sim._p26Import;
+ if(!r?.tradeJournal?.length)return;
+ const tick=sim.snapshot?.tick??0;
+ while(r.tradeIndex<r.tradeJournal.length&&r.tradeJournal[r.tradeIndex].tick===tick){
+   const e=r.tradeJournal[r.tradeIndex++];
+   if(e.agreement){
+     const g=e.agreement;
+     if(typeof sim.wasm.sim_set_trade_agreement!=="function")throw new Error("Trade agreements unavailable");
+     const code=sim.wasm.sim_set_trade_agreement(sim.handle,g.a,g.b,g.kind,g.good);
+     if(code!==0)throw new Error("Trade agreement replay error "+code);
+   }else setTradeParam(sim,e.id,e.value);
+   sim._tradeJournal=[...(sim._tradeJournal||[]),{...e}];
+ }
+}
+export function tradeStepLimit(sim,ticks){
+ const r=sim._p26Import;
+ if(!r?.tradeJournal?.length)return ticks;
+ applyTradeReplay(sim);
+ const next=r.tradeJournal[r.tradeIndex];
+ const tick=sim.snapshot?.tick??0;
+ return next&&next.tick>tick?Math.min(ticks,next.tick-tick):ticks;
 }
 function encodeBytes(bytes){
  let s="";

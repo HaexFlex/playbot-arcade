@@ -3,13 +3,13 @@ import {LANG_KEY,readLang,normalizeLang,translate,swiss} from './ui_v22_i18n.js'
 export {LANG_KEY,readLang};
 export const WORKSPACES=['world','economy','politics','culture','tools'];
 export const LEGACY_TOOLBARS=[
- 'header.topbar > .toolbar-group','#vpTopHud','#p25Nav',
+ 'header.topbar > .toolbar-group','#vpTopHud','#p25Nav','#p26Nav',
  '#p23TopbarButtons','#p24TopbarButtons',
  '#p22ChronicleBtn','#p22NationBtn','#p22BookmarksBtn','#p21TourBtn','#uiv2ConfigBtn',
  '.vp-overlay.bottom-left > .seg-bar','.vp-overlay.bottom-left > button'
 ];
 export const SHEET_PANELS=[
- '#p24Panel','#p25Panel','#p22ChronicleDrawer','#p22NationCard','#p22BookmarksPopover',
+ '#p24Panel','#p25Panel','#p26Panel','#p22ChronicleDrawer','#p22NationCard','#p22BookmarksPopover',
  '#p20LayersPanel','#p20OverlayPopover','#p21ProvinceSpotlight','#p21TourPopover','#p21TourPanel',
  '#p21OverlayPopover','.p23-panel','#settlementLegendPanel','#p4ToolsOverlay'
 ];
@@ -50,7 +50,7 @@ export function buildCommands(inventory,doc=null,lang='de-CH'){
      const dynamic=b.selectorType==='dynamic-group'||b.kind==='created';
      const label=dynamic&&live&&/[\p{L}\p{N}]/u.test(live)?live:stored;
      commands.push({...b,key:b.id+(el&&matches.length>1?':'+matches.indexOf(el):''),label,element:el,
-       searchText:fold([label,live,b.label?.en,b.label?.['de-CH'],b.attributes?.id,b.workspace,translate(lang,b.workspace)].filter(Boolean).join(' '))});
+       searchText:fold([label,live,b.label?.en,b.label?.['de-CH'],b.attributes?.id,b.workspace,translate(lang,b.workspace),b.phase===26?'Bevölkerung & Generationen öffnen Population & Generations':''].filter(Boolean).join(' '))});
    }
  }
  if(doc){
@@ -628,21 +628,81 @@ export function mountWorkspaces(options={}){
    lang=l;renderBar();renderMenu();translatePalette();if(paletteOpen)renderResults();decorateTrade?.();
  }
  on(win,'storage',e=>{if(!e.key||e.key===LANG_KEY)refreshLanguage();});
- on(win,'resize',()=>{
+ // Recalculate after all other listeners of the same event, before the browser paints.
+ let viewportPending=false;
+ function viewportChanged(){
    layout();
-   if(clock&&(win.innerWidth<=760)!==(clock.parentElement===bar))renderBar();
+   if(viewportPending||destroyed)return;
+   viewportPending=true;
+   Promise.resolve().then(()=>{viewportPending=false;if(!destroyed)layout();});
+ }
+ on(win,'resize',()=>{
+   viewportChanged();
+   if(clock&&(win.innerWidth<=760)!==(clock.parentElement===bar)){renderBar();layout();}
  });
+ on(win.visualViewport,'resize',viewportChanged);
+ on(win.visualViewport,'scroll',()=>{if(win.innerWidth<=760)viewportChanged();});
+ on(win,'orientationchange',viewportChanged);
+ on(win,'pageshow',viewportChanged);
+
+ // Timeline and market monitor must be positioned before their opening call returns.
+ const layoutRestores=[];
+ function afterLayoutChange(controller,method){
+   if(!controller||typeof controller[method]!=='function')return;
+   const original=controller[method],descriptor=Object.getOwnPropertyDescriptor(controller,method);
+   const wrapped=function(...args){
+     try{return original.apply(this,args);}
+     finally{if(!destroyed&&win.innerWidth<=760)layout();}
+   };
+   controller[method]=wrapped;
+   layoutRestores.push(()=>{
+     if(controller[method]!==wrapped)return;
+     if(descriptor)Object.defineProperty(controller,method,descriptor);
+     else delete controller[method];
+   });
+ }
+ if(studio){
+   afterLayoutChange(studio.phase5,'setOpen');
+   for(const method of ['open','hide','closeAll'])afterLayoutChange(options.tradeController,method);
+ }
  on(doc,'click',e=>{
    if(e.target?.closest?.('#langToggle'))win.setTimeout(refreshLanguage,0);
  });
 
  hideLegacy();renderBar();layout();
+ const layoutSelector=['#bottomBar','#p5TimelineDrawer','header.topbar','#gfxOverlay','#p4ToolsOverlay',...STATUS_SELECTORS,...SHEET_PANELS].join(',');
+ function affectsMobileLayout(r){
+   const target=r.target.nodeType===1?r.target:r.target.parentElement;
+   if(!target||own(target))return false;
+   if(target===body){
+     // Ignore the layout's own writes to avoid a mutation loop.
+     if(r.type!=='attributes')return r.addedNodes.length>0;
+     if(r.attributeName==='class'){
+       const clean=v=>(v||'').split(/\s+/).filter(c=>c&&c!=='uiv22-mobile'&&c!=='uiv22-compact-docks').sort().join(' ');
+       return clean(r.oldValue)!==clean(body.getAttribute('class'));
+     }
+     if(r.attributeName==='style'){
+       const clean=v=>(v||'').split(';').map(x=>x.trim()).filter(x=>x&&!/^--uiv22-(sheet-top|sheet-height|sheet-bottom|safe-bottom|p24-top|p24-height)\s*:/.test(x)).join(';');
+       return clean(r.oldValue)!==clean(body.getAttribute('style'));
+     }
+     return true;
+   }
+   if(r.type==='attributes'){
+     if(r.attributeName==='hidden')return true;
+     return Boolean(target.closest?.(layoutSelector));
+   }
+   if(target.closest?.(layoutSelector))return true;
+   return [...r.addedNodes].some(n=>n.nodeType===1&&(n.matches(layoutSelector)||n.querySelector(layoutSelector)));
+ }
  const observer=win.MutationObserver?new win.MutationObserver(records=>{
    const relevant=records.some(r=>{
      const target=r.target.nodeType===1?r.target:r.target.parentElement;
      return !own(target);
    });
-   if(!relevant||scheduled)return;
+   if(!relevant)return;
+   // Mutation callbacks run before paint, independently of delayed animation frames.
+   if(win.innerWidth<=760&&!destroyed&&records.some(affectsMobileLayout))layout();
+   if(scheduled)return;
    scheduled=true;
    win.requestAnimationFrame?win.requestAnimationFrame(sync):win.setTimeout(sync,0);
  }):null;
@@ -669,14 +729,16 @@ export function mountWorkspaces(options={}){
      if(time.getAttribute('aria-label')!==label){time.textContent=playing?'❚❚':'▶';time.setAttribute('aria-label',label);time.title=label;}
    }else if(query(doc,'button[data-speed="0"]').length)renderBar();
  }
- observer?.observe(body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','class','style']});
+ observer?.observe(body,{subtree:true,childList:true,attributes:true,attributeOldValue:true,attributeFilter:['hidden','class','style']});
+ for(const type of ['transitionend','transitioncancel','animationend','animationcancel'])
+   on(doc,type,e=>{if(!destroyed&&win.innerWidth<=760&&e.target?.closest?.(layoutSelector))layout();},true);
  const langObserver=win.MutationObserver?new win.MutationObserver(refreshLanguage):null;
  langObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['lang']});
  const resize=win.ResizeObserver?new win.ResizeObserver(()=>layout()):null;
  if(resize){resize.observe(bar);if(header)resize.observe(header);for(const id of ['gfxOverlay','p4ToolsOverlay']){const d=doc.getElementById(id);if(d)resize.observe(d);}for(const s of STATUS_SELECTORS)for(const e of doc.querySelectorAll(s))resize.observe(e);}
 
  function destroy(){
-   destroyed=true;closePalette(false);observer?.disconnect();langObserver?.disconnect();resize?.disconnect();
+   destroyed=true;for(const restore of layoutRestores.reverse())restore();closePalette(false);observer?.disconnect();langObserver?.disconnect();resize?.disconnect();
    tradeRestore?.();
    for(const off of listeners)off();
    for(const e of hidden)e.classList.remove('uiv22-legacy-hidden');

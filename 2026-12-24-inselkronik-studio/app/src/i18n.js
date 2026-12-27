@@ -4,11 +4,12 @@ import { PHASE21_I18N } from "./phase21_i18n.js";
 import { PHASE23_I18N } from "./phase23_i18n.js";
 import { STRINGS as PHASE24_I18N } from "./phase24_i18n.js";
 import { STRINGS as PHASE25_I18N } from "./phase25_i18n.js";
+import { STRINGS as PHASE26_I18N } from "./phase26_i18n.js";
 
 export const I18N = {
   "de-CH": {
     appTitle: "Inselkronik Studio",
-    versionTag: "v26.0",
+    versionTag: "v27.0",
     worldGenBtn: "Weltgenerator",
     saveBtn: "Speichern",
     loadBtn: "Laden",
@@ -115,7 +116,7 @@ export const I18N = {
     loadedToast: "Szenario erfolgreich geladen.",
     loadErrToast: "Ungültige Szenario-Datei.",
     rebuiltToast: "Neue Welt erzeugt",
-    chronicleStart: "Inselkronik Studio v26.0 bereit.",
+    chronicleStart: "Inselkronik Studio v27.0 bereit.",
     biomes: ["Tiefsee", "Küste", "Grasland", "Wald", "Hügel", "Hochgebirge", "Wüste", "Tundra"],
     goods: {
       food: "Nahrung",
@@ -2085,7 +2086,7 @@ export const I18N = {
   },
   en: {
     appTitle: "Inselkronik Studio",
-    versionTag: "v26.0",
+    versionTag: "v27.0",
     worldGenBtn: "World Generator",
     saveBtn: "Save",
     loadBtn: "Load",
@@ -2192,7 +2193,7 @@ export const I18N = {
     loadedToast: "Scenario loaded successfully.",
     loadErrToast: "Invalid scenario file.",
     rebuiltToast: "Generated new world",
-    chronicleStart: "Inselkronik Studio v26.0 ready.",
+    chronicleStart: "Inselkronik Studio v27.0 ready.",
     biomes: ["Deep Sea", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Tundra"],
     goods: {
       food: "Food",
@@ -4174,6 +4175,14 @@ for (const lang25 of ["de-CH", "en"]) {
   for (const id25 of ["unmet_demand", "regional_price_index", "trade_throughput"]) {
     I18N[lang25]["layer_" + id25] = PHASE25_I18N[lang25]["ov_" + id25];
     I18N[lang25]["layerTip_" + id25] = PHASE25_I18N[lang25]["tip_" + id25];
+  }
+}
+
+for (const lang26 of ["de-CH", "en"]) {
+  Object.assign(I18N[lang26], Object.fromEntries(Object.entries(PHASE26_I18N[lang26]).map(([k, v]) => ["p26_" + k, v])));
+  for (const id26 of ["age_youth", "age_elderly", "natural_growth", "net_migration_cohorts", "labor_availability"]) {
+    I18N[lang26]["layer_" + id26] = PHASE26_I18N[lang26]["map_" + id26];
+    I18N[lang26]["layerTip_" + id26] = PHASE26_I18N[lang26]["tip_" + id26];
   }
 }
 

@@ -24,7 +24,7 @@ export const OVERLAY_CATEGORIES = [
   {
     id: "society",
     i18nKey: "p20_cat_society",
-    overlays: ["population", "culture", "cultural_influence", "literacy", "migration", "health_index", "care_capacity", "human_capital"],
+    overlays: ["population", "culture", "cultural_influence", "literacy", "migration", "health_index", "care_capacity", "human_capital", "age_youth", "age_elderly", "natural_growth", "net_migration_cohorts", "labor_availability"],
   },
   {
     id: "state",
@@ -52,11 +52,21 @@ export function findOverlayCategory(overlayId) {
   return null;
 }
 
+const PHASE26_PICKER_LAYERS = ["age_youth", "age_elderly", "natural_growth", "net_migration_cohorts", "labor_availability"];
+let phase26PickerAvailable = true;
+export function setPhase26PickerAvailable(available) {
+  phase26PickerAvailable = Boolean(available);
+}
+export function availableOverlayCount() {
+  return ALL_44_OVERLAYS.filter(id => phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)).length;
+}
+
 export function filterOverlayCategories(query, labelFn) {
+  const categories = OVERLAY_CATEGORIES.map(c => ({...c, overlays:c.overlays.filter(id => phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id))}));
   const q = String(query || "").trim().toLowerCase();
-  if (!q) return OVERLAY_CATEGORIES.map((c) => ({ ...c, overlays: [...c.overlays] }));
+  if (!q) return categories;
   const out = [];
-  for (const cat of OVERLAY_CATEGORIES) {
+  for (const cat of categories) {
     const matched = cat.overlays.filter((id) => {
       const lbl = String(labelFn ? labelFn(id) : id).toLowerCase();
       return id.toLowerCase().includes(q) || lbl.includes(q);

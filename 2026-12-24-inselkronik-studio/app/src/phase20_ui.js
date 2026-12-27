@@ -8,6 +8,7 @@ import {
   ALL_44_OVERLAYS,
   computeCompactVisibleIds,
   filterOverlayCategories,
+  availableOverlayCount,
 } from "./phase20_overlays.js";
 import {
   createLayerVisibilityState,
@@ -22,7 +23,9 @@ const STORAGE_LAYERS = "inselkronik-p20-layers";
 function getP20Text(lang, key) {
   const deDict = PHASE20_I18N["de-CH"] || PHASE20_I18N.de;
   const dict = lang === "en" ? PHASE20_I18N.en : deDict;
-  return dict?.[key] ?? deDict?.[key] ?? key;
+  const value = dict?.[key] ?? deDict?.[key] ?? key;
+  if (key === "p20_overlays_all_btn" || key === "p20_overlays_expand_btn") return value.replace(/\b(?:44|47|52)\b/, String(availableOverlayCount()));
+  return value;
 }
 
 function safeStorageGet(key) {
@@ -277,6 +280,7 @@ export function initPhase20OverlayPicker({
   };
   document.addEventListener("keydown", onDocKeydown);
 
+  menuBtn.addEventListener("p26-availability", updateTexts);
   applyCompactVisibility();
 
   return {
@@ -304,6 +308,7 @@ export function initPhase20OverlayPicker({
       searchInput.removeEventListener("keydown", onSearchKeydown);
       document.removeEventListener("click", onDocClick);
       document.removeEventListener("keydown", onDocKeydown);
+      menuBtn.removeEventListener("p26-availability", updateTexts);
       menuBtn.remove();
       popover.remove();
     },

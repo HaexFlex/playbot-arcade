@@ -1,3 +1,4 @@
+import { compressP26State } from "./phase26_adapter.js";
 // Phase 6 (Chunk 90): Erweiterte Szenario-Bibliothek & Live-Validator direkt im Weltgenerator.
 // Reines ES-Modul (0 externe Abhängigkeiten, de-CH & EN, 0 Eszett).
 
@@ -726,6 +727,7 @@ export class Phase6ScenarioHub {
     let scenario = this.lastParsed, compacted;
     try {
       if (scenario.phase25) scenario = { ...scenario, phase25: await compressTradeState(scenario.phase25) };
+      if (scenario.phase26 !== undefined) scenario = { ...scenario, phase26: await compressP26State(scenario.phase26) };
       if (scenario.timeseries_history !== undefined) scenario = { ...scenario, timeseries_history: await compressTimeseriesHistory(scenario.timeseries_history) };
       if (scenario.phase23 !== undefined) scenario = { ...scenario, phase23: await compressEpochLedger(scenario.phase23) };
       compacted = await this._prepareLibraryCompression();

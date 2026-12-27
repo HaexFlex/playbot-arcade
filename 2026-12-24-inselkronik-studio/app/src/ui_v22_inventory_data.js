@@ -6319,6 +6319,528 @@ export default {
       "workspace": "economy"
     },
     {
+      "id": "p26.arrows.toggle",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdArrows"
+      },
+      "selector": "[id=\"p26CmdArrows\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle migration arrows",
+        "de-CH": "Migrationspfeile ein-/ausblenden"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.arrows.refugees",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdRefugees"
+      },
+      "selector": "[id=\"p26CmdRefugees\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show refugee migration",
+        "de-CH": "Fluchtmigration zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.layer.47",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLayer47"
+      },
+      "selector": "[id=\"p26CmdLayer47\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Youth",
+        "de-CH": "Kartenebene zeigen: Jugend"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.layer.48",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLayer48"
+      },
+      "selector": "[id=\"p26CmdLayer48\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Elderly",
+        "de-CH": "Kartenebene zeigen: Ältere"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.layer.49",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLayer49"
+      },
+      "selector": "[id=\"p26CmdLayer49\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Natural growth",
+        "de-CH": "Kartenebene zeigen: Natürliches Wachstum"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.layer.50",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLayer50"
+      },
+      "selector": "[id=\"p26CmdLayer50\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Net migration",
+        "de-CH": "Kartenebene zeigen: Wanderungssaldo"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.layer.51",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLayer51"
+      },
+      "selector": "[id=\"p26CmdLayer51\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Workforce",
+        "de-CH": "Kartenebene zeigen: Arbeitskräfte"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.picker.47",
+      "source": "app/index.html",
+      "line": 153,
+      "column": 11,
+      "kind": "static-html",
+      "phase": 26,
+      "phaseSource": "base-or-unknown",
+      "attributes": {
+        "class": "seg-btn",
+        "data-overlay": "age_youth",
+        "data-i18n": "layer_age_youth",
+        "data-i18n-title": "layerTip_age_youth"
+      },
+      "selector": "button[data-overlay=\"age_youth\"]",
+      "selectorType": "attribute",
+      "label": {
+        "en": "Youth (0–14)",
+        "de-CH": "Jugend (0–14)"
+      },
+      "i18nKey": "layer_age_youth",
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "map-toolbar",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.picker.48",
+      "source": "app/index.html",
+      "line": 153,
+      "column": 11,
+      "kind": "static-html",
+      "phase": 26,
+      "phaseSource": "base-or-unknown",
+      "attributes": {
+        "class": "seg-btn",
+        "data-overlay": "age_elderly",
+        "data-i18n": "layer_age_elderly",
+        "data-i18n-title": "layerTip_age_elderly"
+      },
+      "selector": "button[data-overlay=\"age_elderly\"]",
+      "selectorType": "attribute",
+      "label": {
+        "en": "Elderly (65+)",
+        "de-CH": "Ältere (65+)"
+      },
+      "i18nKey": "layer_age_elderly",
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "map-toolbar",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.picker.49",
+      "source": "app/index.html",
+      "line": 153,
+      "column": 11,
+      "kind": "static-html",
+      "phase": 26,
+      "phaseSource": "base-or-unknown",
+      "attributes": {
+        "class": "seg-btn",
+        "data-overlay": "natural_growth",
+        "data-i18n": "layer_natural_growth",
+        "data-i18n-title": "layerTip_natural_growth"
+      },
+      "selector": "button[data-overlay=\"natural_growth\"]",
+      "selectorType": "attribute",
+      "label": {
+        "en": "Natural growth",
+        "de-CH": "Natürliches Wachstum"
+      },
+      "i18nKey": "layer_natural_growth",
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "map-toolbar",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.picker.50",
+      "source": "app/index.html",
+      "line": 153,
+      "column": 11,
+      "kind": "static-html",
+      "phase": 26,
+      "phaseSource": "base-or-unknown",
+      "attributes": {
+        "class": "seg-btn",
+        "data-overlay": "net_migration_cohorts",
+        "data-i18n": "layer_net_migration_cohorts",
+        "data-i18n-title": "layerTip_net_migration_cohorts"
+      },
+      "selector": "button[data-overlay=\"net_migration_cohorts\"]",
+      "selectorType": "attribute",
+      "label": {
+        "en": "Net migration",
+        "de-CH": "Wanderungssaldo"
+      },
+      "i18nKey": "layer_net_migration_cohorts",
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "map-toolbar",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.picker.51",
+      "source": "app/index.html",
+      "line": 153,
+      "column": 11,
+      "kind": "static-html",
+      "phase": 26,
+      "phaseSource": "base-or-unknown",
+      "attributes": {
+        "class": "seg-btn",
+        "data-overlay": "labor_availability",
+        "data-i18n": "layer_labor_availability",
+        "data-i18n-title": "layerTip_labor_availability"
+      },
+      "selector": "button[data-overlay=\"labor_availability\"]",
+      "selectorType": "attribute",
+      "label": {
+        "en": "Workforce",
+        "de-CH": "Arbeitskräfte"
+      },
+      "i18nKey": "layer_labor_availability",
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "map-toolbar",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.open",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26Open",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26Open\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Open population",
+        "de-CH": "Bevölkerung öffnen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.mode.toggle",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdToggle"
+      },
+      "selector": "[id=\"p26CmdToggle\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle generations mode",
+        "de-CH": "Generationen-Modus umschalten"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.pyramid.province",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdProvince",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26CmdProvince\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show province population pyramid",
+        "de-CH": "Bevölkerungspyramide der Provinz zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.pyramid.nation",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdNation",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26CmdNation\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show realm population pyramid",
+        "de-CH": "Bevölkerungspyramide des Reichs zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.pyramid.world",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdWorld",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26CmdWorld\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show world population pyramid",
+        "de-CH": "Bevölkerungspyramide der Welt zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.migration",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdMigration",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26CmdMigration\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show migration flows",
+        "de-CH": "Migrationsströme zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.labor",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26CmdLabor",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26CmdLabor\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show workforce by age",
+        "de-CH": "Arbeitskräfte nach Alter zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.society",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26SocietyOpen",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26SocietyOpen\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Population & Generations",
+        "de-CH": "Bevölkerung & Generationen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p26.economy",
+      "source": "app/src/phase26_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 26,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p26EconomyOpen",
+        "aria-controls": "p26Panel"
+      },
+      "selector": "[id=\"p26EconomyOpen\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show workforce by age",
+        "de-CH": "Arbeitskräfte nach Alter zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "economy"
+    },
+    {
       "id": "b230",
       "source": "app/src/phase25_ui.js",
       "line": 73,

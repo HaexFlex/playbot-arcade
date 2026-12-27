@@ -1,3 +1,4 @@
+import { availableOverlayCount } from "./phase20_overlays.js";
 // phase21_i18n.js — Inselkronik Studio Phase 21 (v21.0 / UI-v17):
 // Ansichts-Tiefe, Provinz-Fokus-Steckbrief & 4-Schritt-Atlas-Rundgang.
 // Zweisprachig de-CH (konsequent ss, 0 Eszett) & en.
@@ -100,6 +101,7 @@ export const PHASE21_I18N = {
 export function translatePhase21(key, lang = "de", vars = null) {
   const dict = PHASE21_I18N[lang === "en" ? "en" : "de"] || PHASE21_I18N.de;
   let text = dict[key] ?? PHASE21_I18N.de[key] ?? key;
+  if (key === "p21_tour_4_body") text = text.replace(/\b47\b/, String(availableOverlayCount()));
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
       text = text.replaceAll("{" + k + "}", String(v));
