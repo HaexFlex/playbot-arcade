@@ -10,6 +10,11 @@ const pairs={
   "Kulturen & Weltanschauungen",
   "Cultures & Beliefs"
  ],
+ "layoutCollapse": ["Seitenleiste einklappen","Collapse panel"],
+ "layoutExpand": ["Seitenleiste ausklappen","Expand panel"],
+ "layoutSheetExpand": ["Bereich aufziehen","Expand panel"],
+ "layoutSheetShow": ["Bereich ausklappen","Expand panel"],
+ "layoutSheetCollapse": ["Bereich einklappen","Collapse panel"],
  "close": [
   "Schliessen",
   "Close"
@@ -130,6 +135,8 @@ const pairs={
   "Reformierte Religion {n}",
   "Reformed religion {n}"
  ],
+ "cultureNumber": ["Kultur Nr. {n}", "Culture no. {n}"],
+ "religionNumber": ["Religion Nr. {n}", "Religion no. {n}"],
  "ideology0": [
   "Traditionalismus",
   "Traditionalism"

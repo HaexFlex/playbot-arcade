@@ -11,7 +11,7 @@ import { STRINGS as PHASE28_I18N } from "./phase28_i18n.js";
 export const I18N = {
   "de-CH": {
     appTitle: "Inselkronik Studio",
-    versionTag: "v29.0",
+    versionTag: "v30.0",
     worldGenBtn: "Weltgenerator",
     saveBtn: "Speichern",
     loadBtn: "Laden",
@@ -118,7 +118,7 @@ export const I18N = {
     loadedToast: "Szenario erfolgreich geladen.",
     loadErrToast: "Ungültige Szenario-Datei.",
     rebuiltToast: "Neue Welt erzeugt",
-    chronicleStart: "Inselkronik Studio v29.0 bereit.",
+    chronicleStart: "Inselkronik Studio v30.0 bereit.",
     biomes: ["Tiefsee", "Küste", "Grasland", "Wald", "Hügel", "Hochgebirge", "Wüste", "Tundra"],
     goods: {
       food: "Nahrung",
@@ -2088,7 +2088,7 @@ export const I18N = {
   },
   en: {
     appTitle: "Inselkronik Studio",
-    versionTag: "v29.0",
+    versionTag: "v30.0",
     worldGenBtn: "World Generator",
     saveBtn: "Save",
     loadBtn: "Load",
@@ -2195,7 +2195,7 @@ export const I18N = {
     loadedToast: "Scenario loaded successfully.",
     loadErrToast: "Invalid scenario file.",
     rebuiltToast: "Generated new world",
-    chronicleStart: "Inselkronik Studio v29.0 ready.",
+    chronicleStart: "Inselkronik Studio v30.0 ready.",
     biomes: ["Deep Sea", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Tundra"],
     goods: {
       food: "Food",

@@ -1,8 +1,10 @@
+import {attachPanelLayout} from "./phase29_layout.js";
 import {createWasmPhase27Adapter} from "./phase27_adapter.js";
 import {t,esc,fmt,normalizeLang,readLang} from "./phase27_i18n.js";
 import {phase26ProvinceName} from "./phase26_overlays.js";
 import {attachPhase27Overlays,PHASE27_LAYERS} from "./phase27_overlays.js";
 import {identityColor} from "./phase27_renderer.js";
+import {identityName} from "./phase29_identity.js";
 export {identityColor};
 
 const DIMS=["culture","religion","ideology"];
@@ -82,9 +84,12 @@ export function attachPhase27ToStudio(ui,sim){
  }
  function groupName(dim,id){
    if(dim==="ideology")return tr("ideology"+id);
-   const e=registry?.[dim==="culture"?"cultures":"religions"]?.[id];
-   const child=e&&e.parent!==null&&e.parent!==undefined;
-   return tr(dim+(child?"Child":"One"),{n:id+1});
+   return identityName(sim,dim,id,{lang,registry});
+ }
+ function groupTip(dim,id){
+   const name=groupName(dim,id);
+   if(dim==="ideology")return name;
+   return name+" ("+tr(dim+"Number",{n:Number(id)+1})+")";
  }
  function options(values,current){
    return values.map(([v,l])=>'<option value="'+esc(v)+'"'+(String(v)===String(current)?" selected":"")+'>'+esc(l)+'</option>').join("");
@@ -102,9 +107,9 @@ export function attachPhase27ToStudio(ui,sim){
    const values=u[dim]||[];
    const groups=values.map((v,id)=>({id,v})).filter(g=>g.v>=state.minimum).sort((a,b)=>b.v-a.v||a.id-b.id);
    const rest=values.reduce((s,v,id)=>s+(v<state.minimum?v:0),0);
-   let bar=groups.map(g=>'<span style="width:'+(g.v*100).toFixed(3)+'%;background:'+identityColor(dim,g.id,registry)+'" title="'+esc(groupName(dim,g.id)+": "+pct(g.v))+'"></span>').join("");
+   let bar=groups.map(g=>'<span style="width:'+(g.v*100).toFixed(3)+'%;background:'+identityColor(dim,g.id,registry)+'" title="'+esc(groupTip(dim,g.id)+": "+pct(g.v))+'"></span>').join("");
    if(rest>1e-9)bar+='<span style="width:'+(rest*100).toFixed(3)+'%;background:#65717e" title="'+esc(tr("others")+": "+pct(rest))+'"></span>';
-   const legend=groups.map(g=>'<li><i style="background:'+identityColor(dim,g.id,registry)+'"></i><span>'+esc(groupName(dim,g.id))+'</span><strong>'+pct(g.v)+'</strong></li>').join("")+
+   const legend=groups.map(g=>'<li><i style="background:'+identityColor(dim,g.id,registry)+'"></i><span title="'+esc(groupTip(dim,g.id))+'">'+esc(groupName(dim,g.id))+'</span><strong>'+pct(g.v)+'</strong></li>').join("")+
      (rest>1e-9?'<li><i style="background:#65717e"></i><span>'+E("others")+'</span><strong>'+pct(rest)+'</strong></li>':"");
    return '<section class="p27-card" data-p27-dim="'+dim+'"><div class="p27-card-head"><h3>'+E(dim)+'</h3></div><div class="p27-bar" role="img" aria-label="'+
      esc(tr(dim)+": "+groups.map(g=>groupName(dim,g.id)+" "+pct(g.v)).concat(rest>1e-9?[tr("others")+" "+pct(rest)]:[]).join(", "))+'" data-sum="'+values.reduce((a,b)=>a+b,0)+'">'+bar+'</div><ul class="p27-legend">'+legend+'</ul></section>';
@@ -206,7 +211,7 @@ export function attachPhase27ToStudio(ui,sim){
      meta+=f(e.followers)+" "+E("followers");
      if(e.extinct_tick!==null&&e.extinct_tick!==undefined)meta+=" · "+E("extinct");
      const kids=(children.get(e.id)||[]).map(node).join("");
-     return '<li data-p27-tree="'+dim+'-'+e.id+'"><div class="p27-tree-node"><i style="background:'+identityColor(dim,e.id,registry)+'"></i><strong>'+esc(groupName(dim,e.id))+'</strong><span class="p27-tree-meta">'+meta+'</span></div>'+(kids?'<ul>'+kids+'</ul>':"")+'</li>';
+     return '<li data-p27-tree="'+dim+'-'+e.id+'"><div class="p27-tree-node"><i style="background:'+identityColor(dim,e.id,registry)+'"></i><strong title="'+esc(groupTip(dim,e.id))+'">'+esc(groupName(dim,e.id))+'</strong><span class="p27-tree-meta">'+meta+'</span></div>'+(kids?'<ul>'+kids+'</ul>':"")+'</li>';
    };
    let items=list.filter(e=>e.parent===null||e.parent===undefined||!byId.has(e.parent)).map(node).join("");
    items+=list.filter(e=>!seen.has(e.id)).map(node).join("");
@@ -242,6 +247,7 @@ export function attachPhase27ToStudio(ui,sim){
      if(b.textContent!==text)b.textContent=text;
    }
  }
+ const panelLayout=attachPanelLayout({doc,win,ui,panel,phase:27,tr,savePreferences});
  function render(){
    for(const [,id,key,opens] of COMMANDS){
      const b=doc.getElementById(id);
@@ -327,6 +333,7 @@ export function attachPhase27ToStudio(ui,sim){
    if(state.error)body='<p class="p27-notice" role="alert">'+E("error")+': '+esc(state.error)+'</p>'+body;
    panel.innerHTML='<header class="p27-head"><div><h2 id="p27Title">'+E("title")+'</h2></div><button type="button" id="p27Close" data-p27-action="close" aria-label="'+E("close")+'">×</button></header><div class="p27-body">'+body+'</div>';
    panel.querySelector(".p27-body").scrollTop=scroll;
+   panelLayout.render();
    if(focusKey)panel.querySelector(focusKey)?.focus({preventScroll:true});
  }
  function refresh(){syncSelection();render();map?.sync(true);}
@@ -334,6 +341,7 @@ export function attachPhase27ToStudio(ui,sim){
    try{ui?.viewport?.loadSnapshot?.(sim.snapshot);ui?.updateLiveViews?.();}catch(e){state.error=String(e?.message||e);}
  }
  function open(view){
+   try{ui?.phase28?.close?.();}catch{}
    try{ui?.phase25?.close?.();}catch{}
    try{ui?.phase26?.close?.();}catch{}
    for(const k of ["phase22","phase23","phase24"])try{ui?.[k]?.closeAll?.();}catch{}
@@ -347,7 +355,7 @@ export function attachPhase27ToStudio(ui,sim){
    const target=view==="tree"?"p27Tree":view==="policy"?"p27Policy":null;
    if(target)doc.getElementById(target)?.scrollIntoView({block:"start"});
  }
- function close(){state.open=false;state.confirmOff=false;panel.hidden=true;render();}
+ function close(){state.open=false;state.confirmOff=false;panel.hidden=true;render();panelLayout.render();}
  function guarded(fn){
    state.error=null;
    try{
@@ -505,8 +513,8 @@ export function attachPhase27ToStudio(ui,sim){
  }
  loadPreferences();render();
  map=attachPhase27Overlays(ui,sim,adapter,{close,refresh:()=>render()});
- const controller={open,close,refresh,setLang,toggle,notify,loadPreferences:()=>{loadPreferences();map?.load(true);render();},adapter,state,map,
-   destroy(){map?.destroy();clearInterval(timer);for(const restore of wrapped)restore();observer.disconnect();closeOnPopulation.disconnect();linkObserver.disconnect();nav.remove();panel.remove();
+ const controller={open,close,refresh,setLang,toggle,notify,loadPreferences:()=>{loadPreferences();panelLayout.load();map?.load(true);render();},adapter,state,map,
+   destroy(){panelLayout.destroy();map?.destroy();clearInterval(timer);for(const restore of wrapped)restore();observer.disconnect();closeOnPopulation.disconnect();linkObserver.disconnect();nav.remove();panel.remove();
      doc.getElementById("p27SocietyOpen")?.remove();doc.getElementById("p27CultureOpen")?.remove();}};
  if(ui)ui.phase27=controller;
  return controller;

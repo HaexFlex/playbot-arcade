@@ -687,6 +687,12 @@ export function attachPhase21ToStudio(studioUi, viewportAdapter) {
   p21.openForProvince = (pid) => {
     if (inspecting) return;
     const data = provinceData(pid);
+    const sidePanel=["p27Panel","p28Panel"].map(id=>document.getElementById(id)).find(e=>e&&!e.hidden&&!e.classList.contains("p29-collapsed"));
+    if(data&&sidePanel){
+      lastSelected=data.id;
+      p21.closeProvinceSpotlight();
+      return;
+    }
     if (!data) return;
     lastSelected = data.id;
     p21.showProvinceSpotlight(data);

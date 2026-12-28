@@ -1,5 +1,6 @@
 // sim_adapter.js — Connects Inselkronik Studio to Weltarchitekt's Rust/WASM core (with deterministic fallback)
 import { parseIKS3 } from "./iks3_parser.js";
+import { rememberOriginCultures } from "./phase29_identity.js";
 import { captureP26Rebuild, applyP26Rebuild, applyP26Replay, p26StepLimit } from "./phase26_adapter.js";
 import { captureP27Rebuild, applyP27Rebuild, applyP27Replay, p27StepLimit } from "./phase27_adapter.js";
 import { captureP28Rebuild, applyP28Rebuild, applyP28Replay, p28StepLimit } from "./phase28_adapter.js";
@@ -1120,6 +1121,7 @@ export class SimAdapter {
     const snapPtr = this.wasm.sim_get_snapshot_ptr(this.handle) >>> 0;
     const snapLen = this.wasm.sim_get_snapshot_len(this.handle) >>> 0;
     this.snapshot = annotateProvinceCrises(parseIKS3(mem, snapPtr, snapLen));
+    if (this.snapshot.tick === 0) rememberOriginCultures(this, this.snapshot);
 
     const jsonPtr = this.wasm.sim_get_metrics_json_ptr(this.handle) >>> 0;
     const jsonLen = this.wasm.sim_get_metrics_json_len(this.handle) >>> 0;
@@ -1312,6 +1314,7 @@ export class SimAdapter {
       nations_summary: nations.map(n => ({ id: n.id, provinces: Math.floor(provCount / nationCount), pop: n.pop, gdp: n.gdp, treasury: n.treasury, debt: 0, inflation: n.inflation, gini: n.gini, epoch: 0, techs: 2 }))
     };
     annotateProvinceCrises(this.snapshot);
+    rememberOriginCultures(this, this.snapshot);
     this._recordHistory();
   }
 

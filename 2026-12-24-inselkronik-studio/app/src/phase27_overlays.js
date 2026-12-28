@@ -3,6 +3,8 @@ import {PHASE27_OVERLAY_IDS,PHASE27_PALETTES,PHASE27_NEUTRAL,PHASE27_DIMS,identi
 import {t,esc,fmt,normalizeLang,readLang} from "./phase27_i18n.js";
 import {setPhase27PickerAvailable} from "./phase20_overlays.js";
 import {phase26ProvinceName} from "./phase26_overlays.js";
+import {identityName} from "./phase29_identity.js";
+import {collectPlaceBoxes} from "./phase29_layout.js";
 import {MapEngine} from "./webgl/map_engine.js";
 
 export const PHASE27_LAYERS=Object.freeze(Object.keys(PHASE27_OVERLAY_IDS));
@@ -85,7 +87,7 @@ export function attachPhase27Overlays(ui,sim,adapter,panelController){
  const LEGEND_KEY="playbot-inselkronik-legend";
  let legendPreference=null;
  try{const saved=win.localStorage.getItem(LEGEND_KEY);if(saved==="collapsed"||saved==="expanded")legendPreference=saved;}catch{}
- const isCollapsed=()=>legendPreference?legendPreference==="collapsed":win.innerWidth<=600;
+ const isCollapsed=()=>legendPreference?legendPreference==="collapsed":win.innerWidth<=760;
  const POSITION_KEY="playbot-inselkronik-p27-legend-position";
  function parsePosition(value){
    try{const p=JSON.parse(value);return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1?{x:p.x,y:p.y}:null;}catch{return null;}
@@ -194,8 +196,7 @@ export function attachPhase27Overlays(ui,sim,adapter,panelController){
 
  function groupName(dim,id){
    if(dim==="ideology")return tr("ideology"+id);
-   const e=registry?.[dim==="culture"?"cultures":"religions"]?.[id];
-   return tr(dim+(e&&e.parent!=null?"Child":"One"),{n:id+1});
+   return identityName(sim,dim,id,{lang,registry});
  }
  function code(dim,id){
    if(dim==="ideology")return tr("mapIdeologyCode"+id);
@@ -348,7 +349,7 @@ export function attachPhase27Overlays(ui,sim,adapter,panelController){
      box.style.top=Math.round(minY+legendPosition.y*(legendBounds.maxY-minY))+"px";
      return;
    }
-   const obstacles=[...doc.querySelectorAll("#bottomBar,.status-strip,.status-pill,.vp-overlay,#vpTopHud,#gfxOverlay,#p4ToolsOverlay,#p24TopbarSlot,.topbar,#p25MapLegend,#p26MapLegend,.hover-pill,[data-uiv22-root] > nav,[data-uiv22-root] > header,[id*='minimap' i],[class*='minimap' i],#zoomOutBtn,#zoomInBtn")]
+   const obstacles=[...doc.querySelectorAll("#p27Panel,#p28Panel,#bottomBar,.status-strip,.status-pill,.vp-overlay,#vpTopHud,#gfxOverlay,#p4ToolsOverlay,#p24TopbarSlot,.topbar,#p25MapLegend,#p26MapLegend,.hover-pill,[data-uiv22-root] > nav,[data-uiv22-root] > header,[id*='minimap' i],[class*='minimap' i],#zoomOutBtn,#zoomInBtn")]
      .map(rect).filter(r=>r&&r.width*r.height<W*H*.6);
    const xs=[minX,Math.max(minX,maxX-w)],ys=[minY,Math.max(minY,maxY-h)];
    for(const r of obstacles){ys.push(r.bottom+gap,r.top-gap-h);xs.push(r.right+gap,r.left-gap-w);}
@@ -443,9 +444,11 @@ export function attachPhase27Overlays(ui,sim,adapter,panelController){
        if(p&&p[0]>12&&p[1]>12&&p[0]<r.width-12&&p[1]<r.height-12)labelPoints.push([i,p]);
      }
    }
-   let key=r.left+"|"+r.top+"|"+r.width+"|"+r.height+"|"+lang+"|"+labels+"|"+state.highlight;
+   let key=r.left+"|"+r.top+"|"+r.width+"|"+r.height+"|"+lang+"|"+labels+"|"+state.highlight+"|"+sim.seedInUse+"|"+sim.worldRevision;
    for(const pair of projected)for(const p of pair)key+=p?"|"+Math.round(p[0]*10)+","+Math.round(p[1]*10):"|-";
    for(const [i,p] of labelPoints)key+="|"+i+":"+Math.round(p[0])+","+Math.round(p[1]);
+   const placeBoxes=labels?collectPlaceBoxes(doc,r):[];
+   for(const b of placeBoxes)key+="|place:"+Math.round(b.left)+","+Math.round(b.top)+","+Math.round(b.right)+","+Math.round(b.bottom);
    if(!force&&key===lastGeometry)return;
    lastGeometry=key;
    Object.assign(svg.style,{display:"block",left:r.left+"px",top:r.top+"px",width:r.width+"px",height:r.height+"px"});
@@ -497,15 +500,44 @@ export function attachPhase27Overlays(ui,sim,adapter,panelController){
      // Show each category at least once before adding further labels.
      const seen=new Set(),first=[],rest=[];
      for(const item of labelPoints){const g=layerData.raw[item[0]];if(!seen.has(g)){seen.add(g);first.push(item);}else rest.push(item);}
-     for(const [i,p] of [...first,...rest]){
+     for(const [i,anchor] of [...first,...rest]){
        if(placed.length>=limit)break;
-       if(placed.some(q=>Math.abs(q[0]-p[0])<(mobile()?27:34)&&Math.abs(q[1]-p[1])<20))continue;
-       if(state.arrows&&geometry.some(g=>g&&g.points.some(q=>Math.abs(q[0]-p[0])<20&&Math.abs(q[1]-p[1])<14)))continue;
-       placed.push(p);
-       const g=layerData.raw[i],text=code(layerData.dim,g),w=Math.max(20,text.length*7+8);
+       const g=layerData.raw[i];
+       const short=code(layerData.dim,g);
+       const named=layerData.dim==="culture"||layerData.dim==="religion";
+       const full=named?identityName(sim,layerData.dim,g,{lang,registry,root:true}):short;
+       const width=(t,small=false)=>Math.max(20,Math.ceil(t.length*(small?5.6:7)+8));
+       const fits=(t,p,small=false,strict=false)=>{
+         const w=width(t,small),h=small?13:16;
+         const left=p[0]-w/2,right=p[0]+w/2,top=p[1]-h/2,bottom=p[1]+h/2;
+         if(strict&&(left<2||right>r.width-2||top<2||bottom>r.height-2))return false;
+         if(placeBoxes.some(b=>left<b.right+2&&right>b.left-2&&top<b.bottom+2&&bottom>b.top-2))return false;
+         if(placed.some(q=>Math.abs(q.p[0]-p[0])<Math.max(mobile()?27:34,(q.w+w)/2+3)&&Math.abs(q.p[1]-p[1])<20))return false;
+         if(state.arrows&&geometry.some(a=>a&&a.points.some(q=>Math.abs(q[0]-p[0])<Math.max(20,w/2)&&Math.abs(q[1]-p[1])<14)))return false;
+         return true;
+       };
+       let choice=null;
+       if(fits(full,anchor,false,named))choice={text:full,p:anchor,small:false};
+       if(!choice&&named){
+         // Keep the full name nearby, preferring a position above the place name.
+         for(const dy of [-22,22,-36,36]){
+           const p=[anchor[0],anchor[1]+dy];
+           if(fits(full,p,false,true)){choice={text:full,p,small:false};break;}
+         }
+         if(!choice&&fits(full,anchor,true,true))choice={text:full,p:anchor,small:true};
+         if(!choice&&full.length>5){
+           const abbreviated=full.slice(0,4)+"…";
+           if(fits(abbreviated,anchor,true,true))choice={text:abbreviated,p:anchor,small:true};
+         }
+       }
+       if(!choice&&short!==full&&fits(short,anchor,false,false))choice={text:short,p:anchor,small:false};
+       if(!choice)continue;
+       const {text,p,small}=choice;
+       const w=width(text,small),h=small?13:16;
+       placed.push({p,w});
        html+='<g class="p27-map-label" data-province="'+i+'" data-group="'+g+'"><title>'+esc(phase26ProvinceName(ui,sim,i,lang)+": "+provinceValue(layerData,i))+'</title>'+
-         '<rect x="'+n(p[0]-w/2)+'" y="'+n(p[1]-8)+'" width="'+w+'" height="16" rx="4" fill="rgba(12,20,30,.82)" stroke="'+identityColor(layerData.dim,g,registry)+'" stroke-width="1.2"/>'+
-         '<text x="'+n(p[0])+'" y="'+n(p[1]+3.5)+'" text-anchor="middle">'+esc(text)+'</text></g>';
+         '<rect x="'+n(p[0]-w/2)+'" y="'+n(p[1]-h/2)+'" width="'+w+'" height="'+h+'" rx="4" fill="rgba(12,20,30,.82)" stroke="'+identityColor(layerData.dim,g,registry)+'" stroke-width="1.2"/>'+
+         '<text x="'+n(p[0])+'" y="'+n(p[1]+3.5)+'" text-anchor="middle"'+(small?' style="font-size:8px"':'')+'>'+esc(text)+'</text></g>';
      }
    }
    svg.innerHTML=html;

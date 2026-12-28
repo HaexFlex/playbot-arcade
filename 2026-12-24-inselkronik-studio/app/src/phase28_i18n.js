@@ -13,6 +13,11 @@ const pairs={
   "Bisheriges Modell (Legacy)",
   "Previous model (Legacy)"
  ],
+ "layoutCollapse": ["Seitenleiste einklappen","Collapse panel"],
+ "layoutExpand": ["Seitenleiste ausklappen","Expand panel"],
+ "layoutSheetExpand": ["Bereich aufziehen","Expand panel"],
+ "layoutSheetShow": ["Bereich ausklappen","Expand panel"],
+ "layoutSheetCollapse": ["Bereich einklappen","Collapse panel"],
  "close": [
   "Schliessen",
   "Close"
@@ -366,16 +371,16 @@ const pairs={
   "Open"
  ],
  "polTip0": [
-  "Geringste Aufnahme fremden Wissens (Faktor 0.35). Über Reichsgrenzen wird nur halb so viel Wissen weitergegeben.",
-  "Lowest uptake of foreign knowledge (factor 0.35). Only half as much knowledge is passed across borders."
+  "Geringste Aufnahme fremden Wissens (Faktor {factor}). Über Reichsgrenzen wird nur halb so viel Wissen weitergegeben.",
+  "Lowest uptake of foreign knowledge (factor {factor}). Only half as much knowledge is passed across borders."
  ],
  "polTip1": [
-  "Mittlere Aufnahme fremden Wissens (Faktor 0.70).",
-  "Moderate uptake of foreign knowledge (factor 0.70)."
+  "Mittlere Aufnahme fremden Wissens (Faktor {factor}).",
+  "Moderate uptake of foreign knowledge (factor {factor})."
  ],
  "polTip2": [
-  "Höchste Aufnahme fremden Wissens (Faktor 1.00).",
-  "Highest uptake of foreign knowledge (factor 1.00)."
+  "Höchste Aufnahme fremden Wissens (Faktor {factor}).",
+  "Highest uptake of foreign knowledge (factor {factor})."
  ],
  "pre0": [
   "Keine",
@@ -758,8 +763,13 @@ export const STRINGS=Object.freeze({
  "de-CH":Object.freeze(Object.fromEntries(Object.entries(pairs).map(([k,v])=>[k,swiss(v[0])]))),
  en:Object.freeze(Object.fromEntries(Object.entries(pairs).map(([k,v])=>[k,v[1]])))
 });
+const POLICY_FACTORS=Object.freeze({polTip0:0.35,polTip1:0.70,polTip2:1.00});
 export function t(lang,key,vars={}){
  const l=normalizeLang(lang)||"de-CH";
+ if(Object.prototype.hasOwnProperty.call(POLICY_FACTORS,key)){
+   const factor=new Intl.NumberFormat(l==="en"?"en":"de-CH",{minimumFractionDigits:2,maximumFractionDigits:2}).format(POLICY_FACTORS[key]);
+   vars={factor:l==="en"?factor:factor.replace(".",","),...vars};
+ }
  return swiss(STRINGS[l][key]??STRINGS["de-CH"][key]??key).replace(/\{(\w+)\}/g,(_,k)=>String(vars[k]??""));
 }
 export {esc,fmt} from "./phase27_i18n.js";

@@ -1,5 +1,6 @@
 // Phase 26 map layers and migration arrows. Uses real simulation data only.
 import { PHASE26_OVERLAY_IDS, PHASE26_PALETTES, PHASE26_NEUTRAL } from "./phase26_renderer.js";
+import {derivedProvinceName} from "./phase29_identity.js";
 import { COHORTS } from "./phase26_adapter.js";
 import { t, esc, fmt, normalizeLang, readLang } from "./phase26_i18n.js";
 import { setPhase26PickerAvailable } from "./phase20_overlays.js";
@@ -89,10 +90,12 @@ export function filterPhase26Flows(flows,options={},mobile=false){
 export function phase26ProvinceName(ui,sim,id,lang){
  const world=ui?.viewport?.world;
  const city=(world?.cities||[]).find(c=>Number(c.province)===Number(id));
- const wp=world?.provinces?.[id];
- const sp=(sim?.snapshot?.provinces||[])[id];
- const name=[sp?.name,city?.name,wp?.name].find(v=>typeof v==="string"&&v.trim());
- return name?name+" (#"+id+")":t(lang,"province")+" #"+id;
+ const wp=(world?.provinces||[]).find(p=>Number(p?.id)===Number(id));
+ const sp=(sim?.snapshot?.provinces||[]).find(p=>Number(p?.id)===Number(id));
+ const name=[sp?.name,city?.name,wp?.name].find(v=>typeof v==="string"&&v.trim())||derivedProvinceName(sim,id,lang);
+ if(!name)return t(lang,"province")+" #"+id;
+ const shown=String(lang||"").toLowerCase().startsWith("en")?name:name.replace(/[\u00df]/g,"ss").replace(/[\u1e9e]/g,"SS");
+ return shown+" (#"+id+")";
 }
 
 export function attachPhase26Overlays(ui,sim,adapter,panelController){

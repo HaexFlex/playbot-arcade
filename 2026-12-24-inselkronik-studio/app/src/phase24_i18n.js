@@ -1,5 +1,6 @@
+import {FAMILY_IDS,familyNameCandidate} from "./phase29_names.js";
 const pairs = {
-brand:["Inselkronik v29.0","Inselkronik v29.0"],
+brand:["Inselkronik v30.0","Inselkronik v30.0"],
 market:["Markt-Monitor","Market Monitor"],
 trade:["Handelsströme","Trade Flows"],
 inspector:["Waren-Inspektor","Goods Inspector"],
@@ -75,8 +76,21 @@ export function pct(v,lang="de",signed=true){
 }
 const DE=["Krone von Valdoria","Republik Aurelia","Bund von Solaria","Mark Nordwacht","Liga von Korinth","Reich Tharion","Herzogtum Caldara","Freistaat Verena","Pakt von Osteria","Fürstentum Alpinia","Hanse von Maris","Union von Belvedere","Dominion Kestrel","Konföderation Silvan","Königreich Montara","Souveränität Eldor"];
 const EN=["Crown of Valdoria","Republic of Aurelia","League of Solaria","March of Northwatch","Corinthian League","Tharion Empire","Duchy of Caldara","Free State Verena","Osteria Pact","Principality of Alpinia","Hanse of Maris","Belvedere Union","Kestrel Dominion","Silvan Confederacy","Kingdom of Montara","Eldor Sovereignty"];
-export function defaultNationName(id,lang){
+export function defaultNationName(id,lang,seed=42001){
  if(id===null || id===undefined || id<0)return t(lang,"unowned");
- const list=normalizeLang(lang)==="en"?EN:DE;
- return list[id%list.length]+(id>=list.length?" "+(Math.floor(id/list.length)+1):"");
+ const en=normalizeLang(lang)==="en";
+ const list=en?EN:DE;
+ if(id<list.length)return list[id];
+ const used=new Set([...DE,...EN].map(x=>x.toLowerCase()));
+ let chosen=null;
+ for(let n=list.length;n<=id;n++){
+   const family=FAMILY_IDS[n%FAMILY_IDS.length];
+   for(let attempt=0;attempt<4000;attempt++){
+     const c=familyNameCandidate(seed,"nation",n,family,attempt);
+     if(!c)continue;
+     const name=(en?"Realm of ":"Reich von ")+c;
+     if(!used.has(name.toLowerCase())){chosen=name;used.add(name.toLowerCase());break;}
+   }
+ }
+ return chosen||list[id%list.length];
 }

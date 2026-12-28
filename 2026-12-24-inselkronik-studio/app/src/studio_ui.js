@@ -4,6 +4,7 @@ import { ALL_LAYERS } from "./viewport_adapter.js";
 import { I18N, saveLang } from "./i18n.js";
 import { saveP26State, compressP26State, prepareP26Load, restoreP26State, setP26Mode, supportsP26 } from "./phase26_adapter.js";
 import { t as t27 } from "./phase27_i18n.js";
+import { identityName, derivedProvinceName, derivedNationName, isGenericNationName } from "./phase29_identity.js";
 import { t as t28 } from "./phase28_i18n.js";
 import { saveP28State, compressP28State, prepareP28Load, restoreP28State, supportsP28, startP28NewWorld } from "./phase28_adapter.js";
 import { saveP27State, compressP27State, prepareP27Load, restoreP27State, supportsP27, startP27NewWorld } from "./phase27_adapter.js";
@@ -35,7 +36,7 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "29.0";
+export const STUDIO_VERSION = "30.0";
 export const STUDIO_UI_VERSION = "UI-v22";
 
 export const PRESETS = {
@@ -80,6 +81,7 @@ export class StudioUI {
     this.schema = schema;
     this.sim = sim;
     this.viewport = viewport;
+    if (viewport && typeof viewport.bindNameSim === "function") viewport.bindNameSim(sim);
     this.audio = audio;
     this.starterScenarios = Array.isArray(starterScenarios) ? starterScenarios : [];
     this.userAudioEnabled = false;
@@ -1317,7 +1319,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v29.0 Scenario",
+        description: "Inselkronik Studio v30.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -2000,6 +2002,15 @@ export class StudioUI {
     this.phase21?.syncSelection();
   }
 
+  _provinceDisplayName(pid) {
+    const world = this.viewport?.world;
+    const wp = world?.provinces?.find?.((p) => Number(p.id) === Number(pid));
+    const sp = this.sim?.snapshot?.provinces?.[pid];
+    const custom = typeof sp?.name === "string" && sp.name.trim() ? sp.name.trim() : null;
+    const name = custom || wp?.name || derivedProvinceName(this.sim, pid, this.lang) || "";
+    return String(this.lang || "").toLowerCase().startsWith("en") ? name : name.replace(/\u00df/g, "ss").replace(/\u1e9e/g, "SS");
+  }
+
   _renderProvinceInspectorContent() {
     const host = document.getElementById("pane-province");
     const s = this.sim.snapshot;
@@ -2021,7 +2032,7 @@ export class StudioUI {
     host.innerHTML = `
       <div class="insp-header">
         <div>
-          <div class="insp-title">${this.t("provLabel")} #${p.id}</div>
+          <div class="insp-title">${this.t("provLabel")} #${p.id}${this._provinceDisplayName(p.id) ? " · " + this._esc(this._provinceDisplayName(p.id)) : ""}</div>
           <div class="insp-sub"><span class="swatch" style="background:${nCol}"></span> ${this.t("ownerLabel")} #${p.owner + 1} · ${biomes[p.biome % biomes.length]}</div>
         </div>
         <div class="insp-tier">T${p.cityLevel}</div>
@@ -2049,7 +2060,8 @@ export class StudioUI {
     host.dataset.provId = String(pid);
     if (typeof window !== "undefined" && window.innerWidth <= 760 && pid !== this._lastMobileInspectorProv) {
       this._lastMobileInspectorProv = pid;
-      if (this.layout.rightCollapsed) {
+      const sidePanelOpen=["p27Panel","p28Panel"].some(id=>{const e=document.getElementById(id);return e&&!e.hidden&&!e.classList.contains("p29-collapsed");});
+      if (this.layout.rightCollapsed && !sidePanelOpen) {
         this.layout.rightCollapsed = false;
         document.getElementById("rightPanel")?.classList.remove("collapsed");
       }
@@ -2912,8 +2924,11 @@ export class StudioUI {
       if (!arr.length) return '<span class="empty-note sm">—</span>';
       return arr.map((c) => {
         const sh = Math.max(0, Math.min(1, Number(c.share) || 0));
-        return '<span class="share-pill ' + cls + '" data-' + cls + '-id="' + Number(c.id) + '" title="' + this._esc(this.t(labelKey)) + ' #' + Number(c.id) + '">' +
-          '<span class="pill-name">' + this._esc(this.t(labelKey)) + ' #' + (Number(c.id) + 1) + '</span>' +
+        const named = cls === "culture" || cls === "religion";
+        const name = named ? identityName(this.sim, cls, c.id, { lang: this.lang }) : this.t(labelKey) + " #" + (Number(c.id) + 1);
+        const tip = named ? name + " (" + this.t(labelKey) + " #" + (Number(c.id) + 1) + ")" : this.t(labelKey) + " #" + Number(c.id);
+        return '<span class="share-pill ' + cls + '" data-' + cls + '-id="' + Number(c.id) + '" title="' + this._esc(tip) + '">' +
+          '<span class="pill-name">' + this._esc(name) + '</span>' +
           '<span class="pill-bar"><span style="width:' + (sh * 100).toFixed(1) + '%"></span></span>' +
           '<span class="pill-pct">' + this.fmtDec(sh * 100, 1) + ' %</span></span>';
       }).join("");
@@ -3425,6 +3440,9 @@ export class StudioUI {
 
   nationName(id) {
     const r = this.viewport.world?.realms?.[id];
+    if (r && r.name && !isGenericNationName(r.name)) return r.name;
+    const generated = derivedNationName(this.sim, id, this.lang);
+    if (generated) return generated;
     return r && r.name ? r.name : "#" + (Number(id) + 1);
   }
 
@@ -3466,12 +3484,13 @@ export class StudioUI {
       const nat = this.nationName(p.owner);
       const biome = biomes[p.biome % biomes.length] || "";
       const city = cityByProv.get(p.id);
-      const label = this.t("qsProvincePrefix") + " #" + p.id + (city ? " · " + city.name : "");
+      const provinceLabel = this._provinceDisplayName(p.id);
+      const label = this.t("qsProvincePrefix") + " #" + p.id + (city ? " · " + city.name : (provinceLabel ? " · " + provinceLabel : ""));
       out.push({
         kind: "province", id: p.id, label,
         sub: nat + " · " + biome + " · " + this.t("popLabel") + " " + this.fmtInt(p.pop),
         color: s.nations[p.owner]?.color ? "rgb(" + s.nations[p.owner].color.join(",") + ")" : null,
-        keys: [this.t("qsProvincePrefix") + " " + p.id, this.t("qsProvincePrefix") + " #" + p.id, "province " + p.id, "prov " + p.id, "#" + p.id, nat, biome, city ? city.name : ""],
+        keys: [this.t("qsProvincePrefix") + " " + p.id, this.t("qsProvincePrefix") + " #" + p.id, "province " + p.id, "prov " + p.id, "#" + p.id, nat, biome, city ? city.name : "", provinceLabel],
         exact: [String(p.id), "#" + p.id],
       });
     });

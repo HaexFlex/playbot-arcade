@@ -82,7 +82,7 @@ export function attachPhase28Overlays(ui,sim,adapter,panelController){
  const LEGEND_KEY="playbot-inselkronik-p28-legend";
  let legendPreference=null;
  try{const saved=win.localStorage.getItem(LEGEND_KEY);if(saved==="collapsed"||saved==="expanded")legendPreference=saved;}catch{}
- const isCollapsed=()=>legendPreference==="collapsed";
+ const isCollapsed=()=>legendPreference?legendPreference==="collapsed":win.innerWidth<=760;
  const POSITION_KEY="playbot-inselkronik-p28-legend-position";
  function parsePosition(value){
    try{const p=JSON.parse(value);return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1?{x:p.x,y:p.y}:null;}catch{return null;}
@@ -331,7 +331,7 @@ export function attachPhase28Overlays(ui,sim,adapter,panelController){
      box.style.top=Math.round(minY+legendPosition.y*(legendBounds.maxY-minY))+"px";
      return;
    }
-   const obstacles=[...doc.querySelectorAll("#bottomBar,.status-strip,.status-pill,.vp-overlay,#vpTopHud,#gfxOverlay,#p4ToolsOverlay,#p24TopbarSlot,.topbar,#p25MapLegend,#p26MapLegend,#p27MapLegend,#p21ProvinceSpotlight,.hover-pill,[data-uiv22-root] > nav,[data-uiv22-root] > header,[id*='minimap' i],[class*='minimap' i],#zoomOutBtn,#zoomInBtn")]
+   const obstacles=[...doc.querySelectorAll("#p27Panel,#p28Panel,#bottomBar,.status-strip,.status-pill,.vp-overlay,#vpTopHud,#gfxOverlay,#p4ToolsOverlay,#p24TopbarSlot,.topbar,#p25MapLegend,#p26MapLegend,#p27MapLegend,#p21ProvinceSpotlight,.hover-pill,[data-uiv22-root] > nav,[data-uiv22-root] > header,[id*='minimap' i],[class*='minimap' i],#zoomOutBtn,#zoomInBtn")]
      .map(rect).filter(r=>r&&r.width*r.height<W*H*.6);
    const xs=[minX,Math.max(minX,maxX-w)],ys=[minY,Math.max(minY,maxY-h)];
    for(const r of obstacles){ys.push(r.bottom+gap,r.top-gap-h);xs.push(r.right+gap,r.left-gap-w);}

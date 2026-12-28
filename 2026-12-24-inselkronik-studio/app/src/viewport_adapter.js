@@ -1,3 +1,4 @@
+import { mapNames, legacyMapNames } from "./phase29_identity.js";
 import { installPhase25Renderer } from "./phase25_renderer.js";
 import { installPhase26Renderer } from "./phase26_renderer.js";
 import { installPhase27Renderer } from "./phase27_renderer.js";
@@ -159,7 +160,16 @@ function ramp3Rgb(a, b, c, t) {
 }
 
 // ------------------------------------------------------------------ IKS3 -> MapEngine Konverter
-function buildWorldFromIKS3(snap, lang = "de-CH") {
+const MAP_LEGACY = {
+  ...legacyMapNames(),
+  province: (id) => cityName(id, false),
+  nation: (id, lang) => nationName(id, lang),
+  repeatedNation: (id) => id >= NATION_NAMES_DE.length,
+  reservedNations: [...NATION_NAMES_DE, ...NATION_NAMES_EN],
+};
+
+function buildWorldFromIKS3(snap, lang = "de-CH", sim = null) {
+  const names = mapNames(sim, snap, lang, MAP_LEGACY);
   const cells = N * N;
   const hmRaw = snap.heightmap;
   const bmRaw = snap.biomemap;
@@ -263,7 +273,7 @@ function buildWorldFromIKS3(snap, lang = "de-CH") {
     else if (n.treasury > n.gdp * 0.55) ideology = 2; // Merchant Guilds
     return {
       id,
-      name: nationName(id, lang),
+      name: names.nations.get(Number(id)) ?? nationName(id, lang),
       color: n.color,
       pop: n.pop,
       gdp: n.gdp,
@@ -281,7 +291,7 @@ function buildWorldFromIKS3(snap, lang = "de-CH") {
     const supply = provSupCnt[p.id] > 0 ? provSupSum[p.id] / provSupCnt[p.id] : clamp(0.65 + p.prosperity * 0.35 - (p.hasFamine ? 0.4 : 0), 0.1, 1.0);
     return {
       id: p.id,
-      name: cityName(p.id, false),
+      name: names.provinces.get(Number(p.id)) ?? cityName(p.id, false),
       realm: p.owner,
       centroid: [p.cx - 127.5, p.cy - 127.5],
       cx: p.cx,
@@ -328,7 +338,7 @@ function buildWorldFromIKS3(snap, lang = "de-CH") {
       level: c.level,
       population: c.pop,
       capital: isCap,
-      name: cityName(c.provId, isCap),
+      name: names.provinces.get(Number(c.provId)) ?? cityName(c.provId, isCap),
     };
   });
 
@@ -711,7 +721,7 @@ export class ViewportAdapter {
     const prevEpoch = this.getEpoch();
     this.lang = lang;
     if (this.snapshot) {
-      this.world = buildWorldFromIKS3(this.snapshot, this.lang);
+      this.world = buildWorldFromIKS3(this.snapshot, this.lang, this._nameSim || this._phase7Sim || null);
       if (this.engine) {
         this.engine.loadWorld(this.world, false);
         if (prevEpoch && typeof this.engine.setEpoch === "function") {
@@ -789,12 +799,24 @@ export class ViewportAdapter {
     this.render();
   }
 
+  bindNameSim(sim) {
+    this._nameSim = sim || null;
+    return this;
+  }
+
   loadSnapshot(snap) {
     this.snapshot = snap;
     const sig = geometrySignature(snap);
     const geoChanged = sig !== this._geoSig;
     this._geoSig = sig;
-    this.world = buildWorldFromIKS3(snap, this.lang);
+    const previousWorld = this.world;
+    this.world = buildWorldFromIKS3(snap, this.lang, this._nameSim || this._phase7Sim || null);
+    const namesChanged = Boolean(previousWorld && (
+      previousWorld.provinces.length !== this.world.provinces.length ||
+      previousWorld.realms.length !== this.world.realms.length ||
+      this.world.provinces.some((p, i) => p.name !== previousWorld.provinces[i]?.name) ||
+      this.world.realms.some((n, i) => n.name !== previousWorld.realms[i]?.name)
+    ));
     if (Array.isArray(this.world.autoSnowTable)) this._autoSnowTable = this.world.autoSnowTable;
 
     if (this.engine) {
@@ -807,7 +829,7 @@ export class ViewportAdapter {
       if (this._phase10Sim) this.syncPhase10State();
       if (this._phase11Sim) this.syncPhase11State();
       if (this._phase12Sim) this.syncPhase12State();
-      if (geoChanged || this._labelPool.length === 0) {
+      if (geoChanged || namesChanged || this._labelPool.length === 0) {
         this._rebuildLabelDOM();
       }
       return;

@@ -1,3 +1,4 @@
+import {attachPanelLayout} from "./phase29_layout.js";
 import {createWasmPhase28Adapter} from "./phase28_adapter.js";
 import {attachPhase28Overlays,PHASE28_LAYERS} from "./phase28_overlays.js";
 import {t,esc,fmt,normalizeLang,readLang} from "./phase28_i18n.js";
@@ -314,6 +315,7 @@ export function attachPhase28ToStudio(ui,sim){
      if(b.textContent!==text)b.textContent=text;
    }
  }
+ const panelLayout=attachPanelLayout({doc,win,ui,panel,phase:28,tr,savePreferences});
  function render(){
    for(const [,id,key] of COMMANDS){
      const b=doc.getElementById(id);
@@ -382,6 +384,7 @@ export function attachPhase28ToStudio(ui,sim){
    if(state.error)body='<p class="p28-notice" role="alert">'+E("error")+': '+esc(state.error)+'</p>'+body;
    panel.innerHTML='<header class="p28-head"><div><h2 id="p28Title">'+E("title")+'</h2></div><button type="button" id="p28Close" data-p28-action="close" aria-label="'+E("close")+'">×</button></header><div class="p28-body">'+body+'</div>';
    panel.querySelector(".p28-body").scrollTop=scroll;
+   panelLayout.render();
    const ts=panel.querySelector(".p28-tree-scroll");if(ts)ts.scrollLeft=treeScroll;
    if(focusKey)panel.querySelector(focusKey)?.focus({preventScroll:true});
  }
@@ -400,7 +403,7 @@ export function attachPhase28ToStudio(ui,sim){
    refresh();
    if(view==="policy")doc.getElementById("p28Policy")?.scrollIntoView({block:"start"});
  }
- function close(){state.open=false;state.confirmOff=false;panel.hidden=true;render();}
+ function close(){state.open=false;state.confirmOff=false;panel.hidden=true;render();panelLayout.render();}
  function guarded(fn){
    state.error=null;
    try{
@@ -569,8 +572,8 @@ export function attachPhase28ToStudio(ui,sim){
  loadPreferences();render();
  map=attachPhase28Overlays(ui,sim,adapter,{close,open:()=>open(),refresh:()=>render(),tech:()=>state.tech,chooseTech,
    techName:(id,l)=>{const key=cat?.technologies?.[id]?.key||adapter.catalog(0).data?.technologies?.[id]?.key;if(!key)return "#"+id;return (I18N[l]?.techNames?.[key]||I18N.en?.techNames?.[key]||key).replace(/\u00df/g,"ss");}});
- const controller={open,close,refresh,setLang,toggle,notify,loadPreferences:()=>{loadPreferences();map?.load(true);render();},adapter,state,map,
-   destroy(){map?.destroy();clearInterval(timer);for(const restore of wrapped)restore();observer.disconnect();linkObserver.disconnect();win.removeEventListener("storage",storage);nav.remove();panel.remove();
+ const controller={open,close,refresh,setLang,toggle,notify,loadPreferences:()=>{loadPreferences();panelLayout.load();map?.load(true);render();},adapter,state,map,
+   destroy(){panelLayout.destroy();map?.destroy();clearInterval(timer);for(const restore of wrapped)restore();observer.disconnect();linkObserver.disconnect();win.removeEventListener("storage",storage);nav.remove();panel.remove();
      doc.getElementById("p28Phase11Open")?.remove();doc.getElementById("p28Phase18Open")?.remove();}};
  if(ui)ui.phase28=controller;
  return controller;
