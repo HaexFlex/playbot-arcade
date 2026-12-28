@@ -6,11 +6,12 @@ import { STRINGS as PHASE24_I18N } from "./phase24_i18n.js";
 import { STRINGS as PHASE25_I18N } from "./phase25_i18n.js";
 import { STRINGS as PHASE26_I18N } from "./phase26_i18n.js";
 import { STRINGS as PHASE27_I18N } from "./phase27_i18n.js";
+import { STRINGS as PHASE28_I18N } from "./phase28_i18n.js";
 
 export const I18N = {
   "de-CH": {
     appTitle: "Inselkronik Studio",
-    versionTag: "v28.0",
+    versionTag: "v29.0",
     worldGenBtn: "Weltgenerator",
     saveBtn: "Speichern",
     loadBtn: "Laden",
@@ -117,7 +118,7 @@ export const I18N = {
     loadedToast: "Szenario erfolgreich geladen.",
     loadErrToast: "Ungültige Szenario-Datei.",
     rebuiltToast: "Neue Welt erzeugt",
-    chronicleStart: "Inselkronik Studio v28.0 bereit.",
+    chronicleStart: "Inselkronik Studio v29.0 bereit.",
     biomes: ["Tiefsee", "Küste", "Grasland", "Wald", "Hügel", "Hochgebirge", "Wüste", "Tundra"],
     goods: {
       food: "Nahrung",
@@ -2087,7 +2088,7 @@ export const I18N = {
   },
   en: {
     appTitle: "Inselkronik Studio",
-    versionTag: "v28.0",
+    versionTag: "v29.0",
     worldGenBtn: "World Generator",
     saveBtn: "Save",
     loadBtn: "Load",
@@ -2194,7 +2195,7 @@ export const I18N = {
     loadedToast: "Scenario loaded successfully.",
     loadErrToast: "Invalid scenario file.",
     rebuiltToast: "Generated new world",
-    chronicleStart: "Inselkronik Studio v28.0 ready.",
+    chronicleStart: "Inselkronik Studio v29.0 ready.",
     biomes: ["Deep Sea", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Tundra"],
     goods: {
       food: "Food",
@@ -4192,6 +4193,14 @@ for (const lang27 of ["de-CH", "en"]) {
   ["culture_dominant", "religion_dominant", "ideology_dominant", "cultural_diversity", "identity_tension", "conversion_rate"].forEach((id27, i) => {
     I18N[lang27]["layer_" + id27] = PHASE27_I18N[lang27]["layer" + (52 + i)];
     I18N[lang27]["layerTip_" + id27] = PHASE27_I18N[lang27]["tip" + (52 + i)];
+  });
+}
+
+for (const lang28 of ["de-CH", "en"]) {
+  Object.assign(I18N[lang28], Object.fromEntries(Object.entries(PHASE28_I18N[lang28]).map(([k, v]) => ["p28_" + k, v])));
+  ["tech_selected", "knowledge_level", "knowledge_epoch", "knowledge_archive", "knowledge_loss", "knowledge_gap"].forEach((id28, i) => {
+    I18N[lang28]["layer_" + id28] = PHASE28_I18N[lang28]["layer" + (58 + i)];
+    I18N[lang28]["layerTip_" + id28] = PHASE28_I18N[lang28]["tip" + (58 + i)];
   });
 }
 

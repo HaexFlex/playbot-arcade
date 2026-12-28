@@ -578,5 +578,5 @@ export function fmt(v,lang="de-CH",digits=0){
  if(v===null||v===undefined||!Number.isFinite(Number(v)))return "—";
  let n=Number(v);
  if(Math.abs(n)<0.5*Math.pow(10,-digits))n=0;
- return new Intl.NumberFormat(lang==="en"?"en":"de-CH",{maximumFractionDigits:digits,minimumFractionDigits:0}).format(n);
+ return new Intl.NumberFormat(lang==="en"?"en":"de-CH",{maximumFractionDigits:digits,minimumFractionDigits:0}).formatToParts(n).map(part=>lang!=="en"&&part.type==="decimal"?",":part.value).join("");
 }

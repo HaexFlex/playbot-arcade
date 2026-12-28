@@ -39,7 +39,7 @@ export const OVERLAY_CATEGORIES = [
   {
     id: "science",
     i18nKey: "p20_cat_science",
-    overlays: ["tech_level", "research_output", "orbital_coverage", "emissions", "grid_stress", "hazard_risk", "disaster_damage", "resilience_index"],
+    overlays: ["tech_level", "research_output", "orbital_coverage", "emissions", "grid_stress", "hazard_risk", "disaster_damage", "resilience_index", "tech_selected", "knowledge_level", "knowledge_epoch", "knowledge_archive", "knowledge_loss", "knowledge_gap"],
   },
 ];
 
@@ -63,8 +63,14 @@ export function setPhase27PickerAvailable(available) {
   phase27PickerAvailable = Boolean(available);
 }
 export function isPhase27PickerAvailable() { return phase27PickerAvailable; }
+const PHASE28_PICKER_LAYERS = ["tech_selected", "knowledge_level", "knowledge_epoch", "knowledge_archive", "knowledge_loss", "knowledge_gap"];
+let phase28PickerAvailable = true;
+export function setPhase28PickerAvailable(available) {
+  phase28PickerAvailable = Boolean(available);
+}
+export function isPhase28PickerAvailable() { return phase28PickerAvailable; }
 function pickerVisible(id) {
-  return (phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)) && (phase27PickerAvailable || !PHASE27_PICKER_LAYERS.includes(id));
+  return (phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)) && (phase27PickerAvailable || !PHASE27_PICKER_LAYERS.includes(id)) && (phase28PickerAvailable || !PHASE28_PICKER_LAYERS.includes(id));
 }
 export function availableOverlayCount() {
   return ALL_44_OVERLAYS.filter(pickerVisible).length;

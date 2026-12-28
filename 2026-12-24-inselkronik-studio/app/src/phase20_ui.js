@@ -3,7 +3,7 @@
 // 100 % rueckwaertskompatibel: alle 44 [data-overlay]-Buttons bleiben im DOM erreichbar.
 
 import { PHASE20_I18N } from "./phase20_i18n.js";
-import { isPhase27PickerAvailable,
+import { isPhase27PickerAvailable, isPhase28PickerAvailable,
   OVERLAY_CATEGORIES,
   ALL_44_OVERLAYS,
   computeCompactVisibleIds,
@@ -131,12 +131,16 @@ export function initPhase20OverlayPicker({
     const fallback27 = document.createElement("div");
     fallback27.id = "p27PickerFallback";
     fallback27.textContent = lang === "en" ? "Cultures & Beliefs: Needs sim Phase 27. Existing views remain available." : "Kulturen & Weltanschauungen: Benötigt Simulation Phase 27. Bestehende Ansichten bleiben nutzbar.";
+    const fallback28 = document.createElement("div");
+    fallback28.id = "p28PickerFallback";
+    fallback28.textContent = lang === "en" ? "Knowledge & Technology: Needs sim Phase 28. Existing views remain available." : "Wissen & Technologie: Benötigt Simulation Phase 28. Bestehende Ansichten bleiben nutzbar.";
     if (filtered.length === 0) {
       const empty = document.createElement("div");
       empty.className = "p20-empty";
       empty.textContent = getP20Text(lang, "p20_overlays_empty");
       catGrid.appendChild(empty);
       if (!isPhase27PickerAvailable()) catGrid.appendChild(fallback27);
+      if (!isPhase28PickerAvailable()) catGrid.appendChild(fallback28);
       return;
     }
     for (const cat of filtered) {
@@ -171,6 +175,7 @@ export function initPhase20OverlayPicker({
       catGrid.appendChild(sec);
     }
     if (!isPhase27PickerAvailable()) catGrid.appendChild(fallback27);
+      if (!isPhase28PickerAvailable()) catGrid.appendChild(fallback28);
   }
 
   function updateTexts() {

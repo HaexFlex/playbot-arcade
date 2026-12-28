@@ -5,11 +5,11 @@ export default {
   "sources": [
     {
       "file": "app/index.html",
-      "sha256": "8b7264df2c2e2e6aac5bdccdedebaa35b7cf72a8f5f3510eb332a1d193ffc017"
+      "sha256": "2dda987158f94c090fba90de3c677f805e55a4fc858953cf0404e79aa444ef66"
     },
     {
       "file": "app/src/i18n.js",
-      "sha256": "09785698b02c553b3403c6beace19088e9c28f5a5f464b752a6a0bb84ea3e21b"
+      "sha256": "c4d710abb3ce99409200b48ded940cf4757f9de6f712a9a772bf1d9c810db729"
     },
     {
       "file": "app/src/iks3_parser.js",
@@ -17,11 +17,11 @@ export default {
     },
     {
       "file": "app/src/main.js",
-      "sha256": "dae3a09aa118db4904a4841a8ec99bbfa27ee4a0c0d8a0451bf1025d2a4a9ed1"
+      "sha256": "08bfac9046560c457dc962af28a761c4eda8ec8d25d91eac296d3d65afe8760a"
     },
     {
       "file": "app/src/phase10_culture_editor.js",
-      "sha256": "2f22bd7c82e84dd9791423c1616315d4bb8eff8fda1ef7897a4611132670e346"
+      "sha256": "bd89735b46f7281a3b54d38e66406a90484f243020d1f2105ab01dbe88089c42"
     },
     {
       "file": "app/src/phase11_finance_tech.js",
@@ -73,11 +73,11 @@ export default {
     },
     {
       "file": "app/src/phase20_overlays.js",
-      "sha256": "bb915ea2a44f75e10460fedfac15c354055f8009ac073493810cbd3ca268231d"
+      "sha256": "1b4ec6df41844b1fc7082a771a9091ac0842766953f63905219cf094da759b53"
     },
     {
       "file": "app/src/phase20_ui.js",
-      "sha256": "ff8499a948f0b797be1a0a7832c1957cf064e46d09a3909d7e9d35ca57a66bf8"
+      "sha256": "dc9f7249b01ac1c4bc2fe17903dc28b9e08d3a3e65ab5543f89ccb5927d54a4f"
     },
     {
       "file": "app/src/phase21_i18n.js",
@@ -149,7 +149,7 @@ export default {
     },
     {
       "file": "app/src/phase24_i18n.js",
-      "sha256": "311737db6d703c59bf1fd14f72772f1cbd471b49085a1e38b0a83ae080fcff18"
+      "sha256": "c5290d633cb3e4b5fe7d00a4c1cc8da0585d91707b7d50c1f96687e64904a8d1"
     },
     {
       "file": "app/src/phase24_market.js",
@@ -209,7 +209,7 @@ export default {
     },
     {
       "file": "app/src/phase27_i18n.js",
-      "sha256": "146ee66b446bcb771249c69cb7dff9a905b830d6aa6256f2fc1d39084410eb8e"
+      "sha256": "b4ab798aa09482b7204e193f0a0b2567f80284c276f9ca789f02a888a4cd16e0"
     },
     {
       "file": "app/src/phase27_overlays.js",
@@ -224,8 +224,28 @@ export default {
       "sha256": "eebfa14b9a8053f9cfeb3bee2ffaf2ba016352afc69357aeb70fe8488c33b45e"
     },
     {
+      "file": "app/src/phase28_adapter.js",
+      "sha256": "b5af7d08f0ff0789438d426e50ae28b52cd758cecca5bc8fe9b1378d16d162b2"
+    },
+    {
+      "file": "app/src/phase28_i18n.js",
+      "sha256": "7772320a48d72703546cb1357d3181987afffa24e5505d49b54f512c8262ef76"
+    },
+    {
+      "file": "app/src/phase28_overlays.js",
+      "sha256": "956ed20e00fb52fbb871e4566bf26fdc8c508a80d590aa31d904e246313bac34"
+    },
+    {
+      "file": "app/src/phase28_renderer.js",
+      "sha256": "02068261f02d159de4528e8ccacfa664ad8a1fd3c3209bd8e239bd427bbffa45"
+    },
+    {
+      "file": "app/src/phase28_ui.js",
+      "sha256": "d89d09e73c67fbe578aa7c534cab454131f05afd295d602b0bd4492038b19de3"
+    },
+    {
       "file": "app/src/phase4_ui.js",
-      "sha256": "d0e3984e8085c659c696fd4e5d2a7789fc68b3c9ce62cbc2f9dab90838b40d67"
+      "sha256": "42c59132438fa257db2095469a170e7ecd286e247e5336766dc61178ac91fb37"
     },
     {
       "file": "app/src/phase5_timeline.js",
@@ -241,7 +261,7 @@ export default {
     },
     {
       "file": "app/src/phase6_scenarios.js",
-      "sha256": "47454827d266b78016182b597efc9c87ae203d30f5203ce50b003f6bfea330ff"
+      "sha256": "8690914b769a293fa4145c338f3cfc7afb6a9ff2a5e6719cd3e9bd2800f29a92"
     },
     {
       "file": "app/src/phase7_world.js",
@@ -257,7 +277,7 @@ export default {
     },
     {
       "file": "app/src/sim_adapter.js",
-      "sha256": "ad9396031097c1ca9865d1bb275a8e888b6d968c722583eb7d9c3c16af5324da"
+      "sha256": "1f727d0292ba34b573a9c36802b4367786a0415117d202114a8593132c14188d"
     },
     {
       "file": "app/src/studio_audio.js",
@@ -265,7 +285,7 @@ export default {
     },
     {
       "file": "app/src/studio_ui.js",
-      "sha256": "fea72ca17ae3a6d2b9b69706d1b738f853c8092506e6e4e238b11240a0b620cd"
+      "sha256": "bb354c6591ce7c64810f3050adf8a6bf73383f640180abe70838659cb47e530c"
     },
     {
       "file": "app/src/timeseries_chart.js",
@@ -285,15 +305,15 @@ export default {
     },
     {
       "file": "app/src/ui_v22_workspaces.js",
-      "sha256": "1ccf8c11171d4bc966027ed374728549901a888aeaacd8f71e84284869945276"
+      "sha256": "454970bdee8b4a2a7ecae36b61850bb22ba8ede03522fbcaca28d7792d143c30"
     },
     {
       "file": "app/src/uiv2_lab.js",
-      "sha256": "bcb0efbcbec5f5765b9b06468eb16ceb4c2c0a6c0bd1679a8d1e00fa85ead436"
+      "sha256": "915826e06741a088c2771b67eab7b33212e645cfb5db4bdc32f2b5dc83108642"
     },
     {
       "file": "app/src/viewport_adapter.js",
-      "sha256": "989eb837f1246a2e87ac5276100ecfaca33349d036ec94e1c54f4b4701731033"
+      "sha256": "a05d10e7bf6e54289a81f489f0d0104f1f717f45a33a0d155063adadfb095e88"
     }
   ],
   "counts": {
@@ -10749,6 +10769,373 @@ export default {
       "i18nKey": null,
       "closesPanel": false,
       "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.open",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28Open",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28Open\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Open knowledge & technology",
+        "de-CH": "Wissen & Technologie öffnen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.tree",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdTree",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdTree\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show technology tree",
+        "de-CH": "Technologiebaum zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.policy",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdPolicy",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdPolicy\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show knowledge and preservation policy",
+        "de-CH": "Wissens- und Erhaltungspolitik zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.mode.toggle",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdToggle"
+      },
+      "selector": "[id=\"p28CmdToggle\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle local knowledge",
+        "de-CH": "Lokales Wissen ein-/ausschalten"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-control",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.province",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdProvince",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdProvince\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Knowledge: show province",
+        "de-CH": "Wissen: Provinz zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.nation",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdNation",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdNation\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Knowledge: show realm",
+        "de-CH": "Wissen: Reich zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.world",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdWorld",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdWorld\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Knowledge: show world",
+        "de-CH": "Wissen: Welt zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.chronicle",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdChronicle",
+        "aria-controls": "p28Panel"
+      },
+      "selector": "[id=\"p28CmdChronicle\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Knowledge: show chronicle",
+        "de-CH": "Wissen: Chronik zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.arrows.toggle",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdArrows"
+      },
+      "selector": "[id=\"p28CmdArrows\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle knowledge arrows",
+        "de-CH": "Wissenspfeile ein-/ausblenden"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.58",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer58"
+      },
+      "selector": "[id=\"p28CmdLayer58\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 58: Selected technology",
+        "de-CH": "Kartenebene 58: Gewählte Technologie"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.59",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer59"
+      },
+      "selector": "[id=\"p28CmdLayer59\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 59: Knowledge",
+        "de-CH": "Kartenebene 59: Wissen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.60",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer60"
+      },
+      "selector": "[id=\"p28CmdLayer60\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 60: Local epoch",
+        "de-CH": "Kartenebene 60: Lokale Epoche"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.61",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer61"
+      },
+      "selector": "[id=\"p28CmdLayer61\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 61: Archives",
+        "de-CH": "Kartenebene 61: Archive"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.62",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer62"
+      },
+      "selector": "[id=\"p28CmdLayer62\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 62: Knowledge loss",
+        "de-CH": "Kartenebene 62: Wissensverlust"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p28.layer.63",
+      "source": "app/src/phase28_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 28,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p28CmdLayer63"
+      },
+      "selector": "[id=\"p28CmdLayer63\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Map layer 63: Knowledge gap",
+        "de-CH": "Kartenebene 63: Wissensgefälle"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
       "location": "panel-trigger",
       "workspace": "world"
     }
