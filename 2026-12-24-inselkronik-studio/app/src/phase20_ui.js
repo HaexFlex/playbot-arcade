@@ -3,7 +3,7 @@
 // 100 % rueckwaertskompatibel: alle 44 [data-overlay]-Buttons bleiben im DOM erreichbar.
 
 import { PHASE20_I18N } from "./phase20_i18n.js";
-import {
+import { isPhase27PickerAvailable,
   OVERLAY_CATEGORIES,
   ALL_44_OVERLAYS,
   computeCompactVisibleIds,
@@ -24,7 +24,7 @@ function getP20Text(lang, key) {
   const deDict = PHASE20_I18N["de-CH"] || PHASE20_I18N.de;
   const dict = lang === "en" ? PHASE20_I18N.en : deDict;
   const value = dict?.[key] ?? deDict?.[key] ?? key;
-  if (key === "p20_overlays_all_btn" || key === "p20_overlays_expand_btn") return value.replace(/\b(?:44|47|52)\b/, String(availableOverlayCount()));
+  if (key === "p20_overlays_all_btn" || key === "p20_overlays_expand_btn") return value.replace(/\b(?:44|47|52|58)\b/, String(availableOverlayCount()));
   return value;
 }
 
@@ -128,11 +128,15 @@ export function initPhase20OverlayPicker({
     const lang = getLang();
     const filtered = filterOverlayCategories(searchQuery, labelFor);
     catGrid.innerHTML = "";
+    const fallback27 = document.createElement("div");
+    fallback27.id = "p27PickerFallback";
+    fallback27.textContent = lang === "en" ? "Cultures & Beliefs: Needs sim Phase 27. Existing views remain available." : "Kulturen & Weltanschauungen: Benötigt Simulation Phase 27. Bestehende Ansichten bleiben nutzbar.";
     if (filtered.length === 0) {
       const empty = document.createElement("div");
       empty.className = "p20-empty";
       empty.textContent = getP20Text(lang, "p20_overlays_empty");
       catGrid.appendChild(empty);
+      if (!isPhase27PickerAvailable()) catGrid.appendChild(fallback27);
       return;
     }
     for (const cat of filtered) {
@@ -166,6 +170,7 @@ export function initPhase20OverlayPicker({
       sec.appendChild(list);
       catGrid.appendChild(sec);
     }
+    if (!isPhase27PickerAvailable()) catGrid.appendChild(fallback27);
   }
 
   function updateTexts() {

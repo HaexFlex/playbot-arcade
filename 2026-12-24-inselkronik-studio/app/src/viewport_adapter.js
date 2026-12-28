@@ -1,5 +1,6 @@
 import { installPhase25Renderer } from "./phase25_renderer.js";
 import { installPhase26Renderer } from "./phase26_renderer.js";
+import { installPhase27Renderer } from "./phase27_renderer.js";
 // viewport_adapter.js — Kopplung von Weltarchitekt IKS3 an Kartenwerk WebGL2-3D (mit 2D-Canvas-Fallback, 11 Layer, 0 Eszett)
 import * as MapEngineModule from "./webgl/map_engine.js";
 const { MapEngine, OVERLAYS, OVERLAY_ALIASES_P10, OVERLAY_ALIASES_P11, BRUSH_TOOLS } = MapEngineModule;
@@ -77,6 +78,7 @@ function settlementTierName(tier, lang) {
 export const ALL_LAYERS = [...OVERLAYS, ...PHASE12_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE13_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE14_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE15_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE16_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE17_OVERLAYS.filter((o) => !OVERLAYS.includes(o)), ...PHASE18_OVERLAYS.filter((o) => !OVERLAYS.includes(o))];
 installPhase25Renderer(ALL_LAYERS);
 installPhase26Renderer(ALL_LAYERS);
+installPhase27Renderer(ALL_LAYERS);
 
 const NATION_NAMES_DE = [
   "Krone von Valdoria",

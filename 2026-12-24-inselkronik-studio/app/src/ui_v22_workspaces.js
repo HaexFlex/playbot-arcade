@@ -3,13 +3,13 @@ import {LANG_KEY,readLang,normalizeLang,translate,swiss} from './ui_v22_i18n.js'
 export {LANG_KEY,readLang};
 export const WORKSPACES=['world','economy','politics','culture','tools'];
 export const LEGACY_TOOLBARS=[
- 'header.topbar > .toolbar-group','#vpTopHud','#p25Nav','#p26Nav',
+ 'header.topbar > .toolbar-group','#vpTopHud','#p25Nav','#p26Nav','#p27Nav',
  '#p23TopbarButtons','#p24TopbarButtons',
  '#p22ChronicleBtn','#p22NationBtn','#p22BookmarksBtn','#p21TourBtn','#uiv2ConfigBtn',
  '.vp-overlay.bottom-left > .seg-bar','.vp-overlay.bottom-left > button'
 ];
 export const SHEET_PANELS=[
- '#p24Panel','#p25Panel','#p26Panel','#p22ChronicleDrawer','#p22NationCard','#p22BookmarksPopover',
+ '#p24Panel','#p25Panel','#p26Panel','#p27Panel','#p22ChronicleDrawer','#p22NationCard','#p22BookmarksPopover',
  '#p20LayersPanel','#p20OverlayPopover','#p21ProvinceSpotlight','#p21TourPopover','#p21TourPanel',
  '#p21OverlayPopover','.p23-panel','#settlementLegendPanel','#p4ToolsOverlay'
 ];

@@ -335,40 +335,150 @@ export async function decodeTradeState(saved){
  }
 }
 
+const HISTORY_SCALES=[1,10,100,1000,10000,100000,1000000];
+const HISTORY_TRANSFORM="province-delta-v1";
+const isRecord=x=>Boolean(x&&typeof x==="object"&&!Array.isArray(x));
+
+/** Lossless: each province is stored as scaled integer differences over time. */
+function encodeDeltaHistory(json){
+ const history=JSON.parse(json);
+ const values=history?.provinces?.values;
+ if(!isRecord(values))return null;
+ const columns=[];
+ let out=new Uint8Array(65536),pos=0;
+ const push=b=>{
+   if(pos===out.length){const next=new Uint8Array(out.length*2);next.set(out);out=next;}
+   out[pos++]=b;
+ };
+ for(const metric of Object.keys(values)){
+   const rows=values[metric];
+   if(!Array.isArray(rows)||!rows.length||!Array.isArray(rows[0])||!rows[0].length)continue;
+   const count=rows.length,cols=rows[0].length;
+   if(!rows.every(r=>Array.isArray(r)&&r.length===cols))continue;
+   let scale=0;
+   const preferred=metric==="pop"||metric==="gdp"?[10,1]:[10000,1];
+   for(const candidate of [...preferred,...HISTORY_SCALES.filter(s=>!preferred.includes(s))]){
+     let ok=true,invalid=false;
+     outer:for(let t=0;t<count;t++){
+       const row=rows[t];
+       for(let p=0;p<cols;p++){
+         const x=row[p];
+         if(typeof x!=="number"||!Number.isFinite(x)){invalid=true;ok=false;break outer;}
+         const n=Math.round(x*candidate);
+         if(Math.abs(n)>1e12||n/candidate!==x){ok=false;break outer;}
+       }
+     }
+     if(invalid)break;
+     if(ok){scale=candidate;break;}
+   }
+   if(!scale)continue;
+   columns.push([metric,count,cols,scale]);
+   for(let p=0;p<cols;p++){
+     let previous=0;
+     for(let t=0;t<count;t++){
+       const n=Math.round(rows[t][p]*scale);
+       const d=n-previous;previous=n;
+       let z=d>=0?d*2:-d*2-1;
+       while(z>=128){push((z%128)+128);z=Math.floor(z/128);}
+       push(z);
+     }
+   }
+   values[metric]=null;
+ }
+ if(!columns.length)return null;
+ const header=new TextEncoder().encode(JSON.stringify({history,columns}));
+ const result=new Uint8Array(4+header.length+pos);
+ new DataView(result.buffer).setUint32(0,header.length,true);
+ result.set(header,4);result.set(out.subarray(0,pos),4+header.length);
+ return result;
+}
+
+function decodeDeltaHistory(bytes){
+ if(bytes.length<4)throw new Error("invalid delta history");
+ const length=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(0,true);
+ if(length>bytes.length-4)throw new Error("invalid delta history header");
+ const header=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(4,4+length)));
+ const history=header?.history,columns=header?.columns;
+ const values=history?.provinces?.values;
+ if(!isRecord(values)||!Array.isArray(columns)||!columns.length)throw new Error("invalid delta history header");
+ let pos=4+length,total=0;
+ const seen=new Set();
+ for(const column of columns){
+   if(!Array.isArray(column)||column.length!==4)throw new Error("invalid delta history column");
+   const [metric,count,cols,scale]=column;
+   if(typeof metric!=="string"||seen.has(metric)||!Object.prototype.hasOwnProperty.call(values,metric)||values[metric]!==null||
+      !Number.isSafeInteger(count)||count<=0||!Number.isSafeInteger(cols)||cols<=0||!HISTORY_SCALES.includes(scale))
+     throw new Error("invalid delta history column");
+   seen.add(metric);
+   const size=count*cols;total+=size;
+   if(!Number.isSafeInteger(size)||size>bytes.length-pos||total>16000000)throw new Error("invalid delta history size");
+   const rows=new Array(count);
+   for(let t=0;t<count;t++)rows[t]=new Array(cols);
+   for(let p=0;p<cols;p++){
+     let previous=0;
+     for(let t=0;t<count;t++){
+       let z=0,factor=1,b;
+       do{
+         if(pos>=bytes.length||factor>2**49)throw new Error("invalid delta history data");
+         b=bytes[pos++];
+         z+=(b&127)*factor;factor*=128;
+       }while(b&128);
+       if(!Number.isSafeInteger(z))throw new Error("invalid delta history data");
+       const d=z%2===0?z/2:-(z+1)/2;
+       const n=previous+d;
+       if(!Number.isSafeInteger(n)||Math.abs(n)>1e12)throw new Error("invalid delta history value");
+       rows[t][p]=n/scale;previous=n;
+     }
+   }
+   values[metric]=rows;
+ }
+ if(pos!==bytes.length)throw new Error("trailing delta history data");
+ return history;
+}
+
 export function isCompressedTimeseries(h){
  return Boolean(h&&typeof h==="object"&&!Array.isArray(h)&&
-   (h.encoding!==undefined||(h.version===2&&h.entries===undefined)));
+   (h.encoding!==undefined||((h.version===2||h.version===3)&&h.entries===undefined)));
 }
 
 /** Serializes synchronously so later simulation steps cannot change the captured history. */
-export async function compressTimeseriesHistory(history){
+export async function compressTimeseriesHistory(history,options={}){
  if(isCompressedTimeseries(history)){
-   await decodeTimeseriesHistory(history);
-   return history;
+   const decoded=await decodeTimeseriesHistory(history);
+   if(!options.upgrade||history.version===3)return history;
+   const upgraded=await compressTimeseriesHistory(decoded);
+   return JSON.stringify(upgraded).length<JSON.stringify(history).length?upgraded:history;
  }
  if(!history||typeof history!=="object"||!Array.isArray(history.entries))return history;
  if(typeof globalThis.CompressionStream!=="function"||typeof globalThis.DecompressionStream!=="function")
    return history;
- const bytes=new TextEncoder().encode(JSON.stringify(history));
+ const json=JSON.stringify(history);
+ const bytes=new TextEncoder().encode(json);
  if(bytes.length>MAX_TRADE_BYTES)return history;
+ const delta=encodeDeltaHistory(json);
+ const deltaEntries=history.entries.length;
+ if(delta&&delta.length<=MAX_TRADE_BYTES){
+   const packed=await transformTradeBytes(delta,new CompressionStream("gzip"));
+   return {version:3,encoding:"gzip+base64",transform:HISTORY_TRANSFORM,rawLength:delta.length,entryCount:deltaEntries,data:encodeBytes(packed)};
+ }
  const packed=await transformTradeBytes(bytes,new CompressionStream("gzip"));
  return {version:2,encoding:"gzip+base64",rawLength:bytes.length,entryCount:history.entries.length,data:encodeBytes(packed)};
 }
 
 export async function decodeTimeseriesHistory(saved){
  if(!isCompressedTimeseries(saved))return saved;
- if(saved.version!==2||saved.encoding!=="gzip+base64")
+ const delta=saved.version===3&&saved.transform===HISTORY_TRANSFORM;
+ if((saved.version!==2&&!delta)||saved.encoding!=="gzip+base64"||!Number.isSafeInteger(saved.rawLength)||saved.rawLength<=0||
+    saved.rawLength>MAX_TRADE_BYTES||!Number.isSafeInteger(saved.entryCount)||saved.entryCount<0||
+    (saved.version===2&&saved.transform!==undefined))
    throw new Error("Unsupported time series history save data");
- if(!Number.isSafeInteger(saved.rawLength)||saved.rawLength<=0||saved.rawLength>MAX_TRADE_BYTES||
-    !Number.isSafeInteger(saved.entryCount)||saved.entryCount<0)
-   throw new Error("Invalid compressed time series history");
  if(typeof globalThis.DecompressionStream!=="function")
    throw new Error("Compressed time series history requires a newer browser");
  try{
    const packed=decodeBytes(saved.data);
    const bytes=await transformTradeBytes(packed,new DecompressionStream("gzip"),saved.rawLength);
    if(bytes.length!==saved.rawLength)throw new Error("length mismatch");
-   const history=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+   const history=delta?decodeDeltaHistory(bytes):JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
    if(!history||typeof history!=="object"||Array.isArray(history)||!Array.isArray(history.entries)||
       history.entries.length!==saved.entryCount||isCompressedTimeseries(history))
      throw new Error("invalid history");

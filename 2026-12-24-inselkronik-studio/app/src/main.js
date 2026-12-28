@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v27.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v28.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -10,7 +10,9 @@ import { attachPhase23ToStudio } from "./phase23_studio.js";
 import { attachPhase24ToStudio } from "./phase24_studio.js";
 import { attachPhase25ToStudio } from "./phase25_ui.js";
 import { attachPhase26ToStudio } from "./phase26_ui.js";
+import { attachPhase27ToStudio } from "./phase27_ui.js";
 import { setP26Mode, supportsP26 } from "./phase26_adapter.js";
+import { startP27NewWorld } from "./phase27_adapter.js";
 
 const consoleErrors = [];
 window.__errors = consoleErrors;
@@ -108,6 +110,8 @@ async function boot() {
   if (typeof viewport.bindPhase18Audio === "function") viewport.bindPhase18Audio(audio);
   // Studio v27.0: new worlds use generations from tick 0.
   if(supportsP26(sim))setP26Mode(sim,1);
+  // Studio v28.0: new worlds use cultural diffusion from tick 0.
+  startP27NewWorld(sim);
   // Step 4 ticks (1 year) at startup so routes & markets are immediately alive
   sim.step(4);
   viewport.loadSnapshot(sim.snapshot);
@@ -121,6 +125,8 @@ async function boot() {
   window.__phase25 = phase25;
   const phase26 = attachPhase26ToStudio(ui, sim);
   window.__phase26 = phase26;
+  const phase27 = attachPhase27ToStudio(ui, sim);
+  window.__phase27 = phase27;
 
   // Tab-Sichtbarkeit: bei verstecktem Tab temporär stummschalten, bei Rückkehr wiederherstellen
   document.addEventListener("visibilitychange", () => {

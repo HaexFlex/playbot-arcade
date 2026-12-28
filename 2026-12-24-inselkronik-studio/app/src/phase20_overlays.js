@@ -24,7 +24,7 @@ export const OVERLAY_CATEGORIES = [
   {
     id: "society",
     i18nKey: "p20_cat_society",
-    overlays: ["population", "culture", "cultural_influence", "literacy", "migration", "health_index", "care_capacity", "human_capital", "age_youth", "age_elderly", "natural_growth", "net_migration_cohorts", "labor_availability"],
+    overlays: ["population", "culture", "cultural_influence", "literacy", "migration", "health_index", "care_capacity", "human_capital", "age_youth", "age_elderly", "natural_growth", "net_migration_cohorts", "labor_availability", "culture_dominant", "religion_dominant", "ideology_dominant", "cultural_diversity", "identity_tension", "conversion_rate"],
   },
   {
     id: "state",
@@ -57,12 +57,21 @@ let phase26PickerAvailable = true;
 export function setPhase26PickerAvailable(available) {
   phase26PickerAvailable = Boolean(available);
 }
+const PHASE27_PICKER_LAYERS = ["culture_dominant", "religion_dominant", "ideology_dominant", "cultural_diversity", "identity_tension", "conversion_rate"];
+let phase27PickerAvailable = true;
+export function setPhase27PickerAvailable(available) {
+  phase27PickerAvailable = Boolean(available);
+}
+export function isPhase27PickerAvailable() { return phase27PickerAvailable; }
+function pickerVisible(id) {
+  return (phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)) && (phase27PickerAvailable || !PHASE27_PICKER_LAYERS.includes(id));
+}
 export function availableOverlayCount() {
-  return ALL_44_OVERLAYS.filter(id => phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)).length;
+  return ALL_44_OVERLAYS.filter(pickerVisible).length;
 }
 
 export function filterOverlayCategories(query, labelFn) {
-  const categories = OVERLAY_CATEGORIES.map(c => ({...c, overlays:c.overlays.filter(id => phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id))}));
+  const categories = OVERLAY_CATEGORIES.map(c => ({...c, overlays:c.overlays.filter(pickerVisible)}));
   const q = String(query || "").trim().toLowerCase();
   if (!q) return categories;
   const out = [];

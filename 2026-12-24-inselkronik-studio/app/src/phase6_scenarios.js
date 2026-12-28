@@ -1,4 +1,5 @@
 import { compressP26State } from "./phase26_adapter.js";
+import { compressP27State } from "./phase27_adapter.js";
 // Phase 6 (Chunk 90): Erweiterte Szenario-Bibliothek & Live-Validator direkt im Weltgenerator.
 // Reines ES-Modul (0 externe Abhängigkeiten, de-CH & EN, 0 Eszett).
 
@@ -144,7 +145,7 @@ export function validateScenarioPayload(data, schema) {
   if (data.timeseries_history !== undefined) {
     const h = data.timeseries_history;
     if (isCompressedTimeseries(h)) {
-      if (h.version !== 2 || h.encoding !== "gzip+base64" || !Number.isSafeInteger(h.rawLength) || h.rawLength <= 0 ||
+      if ((h.version !== 2 && !(h.version === 3 && h.transform === "province-delta-v1")) || (h.version === 2 && h.transform !== undefined) || h.encoding !== "gzip+base64" || !Number.isSafeInteger(h.rawLength) || h.rawLength <= 0 ||
           h.rawLength > 128 * 1024 * 1024 || !Number.isSafeInteger(h.entryCount) || h.entryCount < 0 ||
           typeof h.data !== "string" || !h.data.length || h.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(h.data)) {
         errors.push({ code: "bad_history", key: "timeseries_history" });
@@ -383,12 +384,32 @@ export class Phase6ScenarioHub {
   async _prepareLibraryCompression() {
     const compacted = new Map();
     for (const item of this.customScenarios || []) {
-      const ledger = item?.scenario?.phase23;
-      if (!ledger || typeof ledger !== "object" || Array.isArray(ledger) || !Array.isArray(ledger.entries)) continue;
-      try {
-        const packed = await compressEpochLedger(ledger);
-        if (packed !== ledger) compacted.set(item, { ...item, scenario: { ...item.scenario, phase23: packed } });
-      } catch { /* Älteren Eintrag unverändert behalten. */ }
+      const original = item?.scenario;
+      if (!original || typeof original !== "object" || Array.isArray(original)) continue;
+      let scenario = original;
+      const migrate = async (key, compress) => {
+        const value = original[key];
+        if (!value || typeof value !== "object" || Array.isArray(value)) return;
+        try {
+          const packed = await compress(value);
+          if (packed !== value && (key === "phase23" || JSON.stringify(packed).length < JSON.stringify(value).length)) {
+            scenario = { ...scenario, [key]: packed };
+          }
+        } catch { /* Älteren Block unverändert behalten. */ }
+      };
+      const ledger = original.phase23;
+      if (ledger && typeof ledger === "object" && !Array.isArray(ledger) && Array.isArray(ledger.entries)) {
+        await migrate("phase23", compressEpochLedger);
+      }
+      const history = original.timeseries_history;
+      if (history && (Array.isArray(history.entries) || history.version === 2)) {
+        await migrate("timeseries_history", (value) => compressTimeseriesHistory(value, { upgrade: true }));
+      }
+      for (const [key, compress] of [["phase25", compressTradeState], ["phase26", compressP26State], ["phase27", compressP27State]]) {
+        const value = original[key];
+        if (value && value.version === 1 && value.encoding === "base64") await migrate(key, compress);
+      }
+      if (scenario !== original) compacted.set(item, { ...item, scenario });
     }
     return compacted;
   }
@@ -728,7 +749,8 @@ export class Phase6ScenarioHub {
     try {
       if (scenario.phase25) scenario = { ...scenario, phase25: await compressTradeState(scenario.phase25) };
       if (scenario.phase26 !== undefined) scenario = { ...scenario, phase26: await compressP26State(scenario.phase26) };
-      if (scenario.timeseries_history !== undefined) scenario = { ...scenario, timeseries_history: await compressTimeseriesHistory(scenario.timeseries_history) };
+      if (scenario.phase27 !== undefined) scenario = { ...scenario, phase27: await compressP27State(scenario.phase27) };
+      if (scenario.timeseries_history !== undefined) scenario = { ...scenario, timeseries_history: await compressTimeseriesHistory(scenario.timeseries_history, { upgrade: true }) };
       if (scenario.phase23 !== undefined) scenario = { ...scenario, phase23: await compressEpochLedger(scenario.phase23) };
       compacted = await this._prepareLibraryCompression();
     } catch {

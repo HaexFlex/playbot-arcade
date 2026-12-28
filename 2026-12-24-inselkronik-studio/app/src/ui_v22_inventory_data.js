@@ -5,11 +5,11 @@ export default {
   "sources": [
     {
       "file": "app/index.html",
-      "sha256": "4878b2cad6ac340374cc1a7db392542f6067b90fcdea610cf386090c5c899eb4"
+      "sha256": "8b7264df2c2e2e6aac5bdccdedebaa35b7cf72a8f5f3510eb332a1d193ffc017"
     },
     {
       "file": "app/src/i18n.js",
-      "sha256": "6fc26e503c9d88221d04241c6324c80ca477ca4844a277a8557815ee1c69afc4"
+      "sha256": "09785698b02c553b3403c6beace19088e9c28f5a5f464b752a6a0bb84ea3e21b"
     },
     {
       "file": "app/src/iks3_parser.js",
@@ -17,11 +17,11 @@ export default {
     },
     {
       "file": "app/src/main.js",
-      "sha256": "38786192d9041aec2b89288ac5b253ca286e04ef164fbd5044d9772771db4451"
+      "sha256": "dae3a09aa118db4904a4841a8ec99bbfa27ee4a0c0d8a0451bf1025d2a4a9ed1"
     },
     {
       "file": "app/src/phase10_culture_editor.js",
-      "sha256": "df66ffb15037e86975859c700a2ca2d80e30e775933ac4472073acad32d87b3b"
+      "sha256": "2f22bd7c82e84dd9791423c1616315d4bb8eff8fda1ef7897a4611132670e346"
     },
     {
       "file": "app/src/phase11_finance_tech.js",
@@ -73,15 +73,15 @@ export default {
     },
     {
       "file": "app/src/phase20_overlays.js",
-      "sha256": "b28bcb2f5dcd8b320f113573f14d73a7420c1d1bed25493274cb9dc5dfaf356a"
+      "sha256": "bb915ea2a44f75e10460fedfac15c354055f8009ac073493810cbd3ca268231d"
     },
     {
       "file": "app/src/phase20_ui.js",
-      "sha256": "a60d85d9e705d7350782d39a0f17141acc8a3ca4fe5405997d17eebd937fce15"
+      "sha256": "ff8499a948f0b797be1a0a7832c1957cf064e46d09a3909d7e9d35ca57a66bf8"
     },
     {
       "file": "app/src/phase21_i18n.js",
-      "sha256": "3c8a52127135b18911d4661a9e5a48e8c6d78b7f772e130fc971cfda261e0ccf"
+      "sha256": "e9ea1f32173d2fc004c05a4a600a9c7d358f6aeee7d67e3fc5f93f1edaca2c97"
     },
     {
       "file": "app/src/phase21_spotlight.js",
@@ -149,7 +149,7 @@ export default {
     },
     {
       "file": "app/src/phase24_i18n.js",
-      "sha256": "2723d479953dc430f818cc29604d5f9a6d07d828f116b9d91bc6059a4d4e6d66"
+      "sha256": "311737db6d703c59bf1fd14f72772f1cbd471b49085a1e38b0a83ae080fcff18"
     },
     {
       "file": "app/src/phase24_market.js",
@@ -165,7 +165,7 @@ export default {
     },
     {
       "file": "app/src/phase25_adapter.js",
-      "sha256": "6f4f2fca2f4448f018bd1e5c0ec6cc066dae51830414d05c5f1952ba2d647847"
+      "sha256": "145b5bab6ef41d2df591bbe43fb95807866a73436ccdd60ee55c9e6c7c62c1e7"
     },
     {
       "file": "app/src/phase25_i18n.js",
@@ -184,8 +184,48 @@ export default {
       "sha256": "b82f10e5529c4b8b0815498d8422e7254cdf0568ae9d4fa0d34e2193bf89cb7b"
     },
     {
+      "file": "app/src/phase26_adapter.js",
+      "sha256": "e1e088f8a33c206bdd97ff4c524eff80232ae9fb189ddb162252a493f3549967"
+    },
+    {
+      "file": "app/src/phase26_i18n.js",
+      "sha256": "3d0119d32af969303f84eed33f716e678040641637f7d29ceba4004b123f9a2f"
+    },
+    {
+      "file": "app/src/phase26_overlays.js",
+      "sha256": "37f98477475586ac49bb4b4caced96c158635fbffca0fe027f093567291672d3"
+    },
+    {
+      "file": "app/src/phase26_renderer.js",
+      "sha256": "50ee8645c79b4486496951f60111b5513a23ffbe0553483b68b4d741ba7a5771"
+    },
+    {
+      "file": "app/src/phase26_ui.js",
+      "sha256": "c8611f40af8f7e6926c8cb1d093feaae8c6c261ef3362d4d72f3b50845dc651f"
+    },
+    {
+      "file": "app/src/phase27_adapter.js",
+      "sha256": "72ed0ec19762f1b9409e89457c49055a824b428296ad5aea09b513d4467bb02a"
+    },
+    {
+      "file": "app/src/phase27_i18n.js",
+      "sha256": "146ee66b446bcb771249c69cb7dff9a905b830d6aa6256f2fc1d39084410eb8e"
+    },
+    {
+      "file": "app/src/phase27_overlays.js",
+      "sha256": "1960cb84647ced7440114c40c46683bd88fabff2168b7437505d967fb6511643"
+    },
+    {
+      "file": "app/src/phase27_renderer.js",
+      "sha256": "e9753b837346079b16a8b28b0fa92a72bdc4cb3cc824503745877ab6dd158c9b"
+    },
+    {
+      "file": "app/src/phase27_ui.js",
+      "sha256": "eebfa14b9a8053f9cfeb3bee2ffaf2ba016352afc69357aeb70fe8488c33b45e"
+    },
+    {
       "file": "app/src/phase4_ui.js",
-      "sha256": "405c1131acba40c3c6763db79239cfde8619a5e9cd82947b8161479b655c4fba"
+      "sha256": "d0e3984e8085c659c696fd4e5d2a7789fc68b3c9ce62cbc2f9dab90838b40d67"
     },
     {
       "file": "app/src/phase5_timeline.js",
@@ -201,7 +241,7 @@ export default {
     },
     {
       "file": "app/src/phase6_scenarios.js",
-      "sha256": "e10d3b6e0de5dbba073fd618ede637dad17dfc206957447e7f6d695731e49a33"
+      "sha256": "47454827d266b78016182b597efc9c87ae203d30f5203ce50b003f6bfea330ff"
     },
     {
       "file": "app/src/phase7_world.js",
@@ -217,7 +257,7 @@ export default {
     },
     {
       "file": "app/src/sim_adapter.js",
-      "sha256": "1a6fcd88d83f6069593267eba0cc4266023db63dd2751ba7812046075b55f8f6"
+      "sha256": "ad9396031097c1ca9865d1bb275a8e888b6d968c722583eb7d9c3c16af5324da"
     },
     {
       "file": "app/src/studio_audio.js",
@@ -225,7 +265,7 @@ export default {
     },
     {
       "file": "app/src/studio_ui.js",
-      "sha256": "9103f8478105358a9c0d384ff901e647a717279c08649b1b61daee31ac96ffcd"
+      "sha256": "fea72ca17ae3a6d2b9b69706d1b738f853c8092506e6e4e238b11240a0b620cd"
     },
     {
       "file": "app/src/timeseries_chart.js",
@@ -236,12 +276,24 @@ export default {
       "sha256": "38ff7bc835455a60d14e19e2c1c5ee03b165fb39a14ff3cbc6ce6771562f5c25"
     },
     {
+      "file": "app/src/ui_v22_boot.js",
+      "sha256": "f63183f29635c2b8905837646ce35e50e02148e9e7c904f5958adbd0a54924c2"
+    },
+    {
+      "file": "app/src/ui_v22_i18n.js",
+      "sha256": "f05ec311c415493efaf2846eee99b41de4f37340e0f959b030bb0bb699d54531"
+    },
+    {
+      "file": "app/src/ui_v22_workspaces.js",
+      "sha256": "1ccf8c11171d4bc966027ed374728549901a888aeaacd8f71e84284869945276"
+    },
+    {
       "file": "app/src/uiv2_lab.js",
-      "sha256": "47c4798eaceb7141c2d60f4982298f9a369fcac6f8abc1c67236433bf370984a"
+      "sha256": "bcb0efbcbec5f5765b9b06468eb16ceb4c2c0a6c0bd1679a8d1e00fa85ead436"
     },
     {
       "file": "app/src/viewport_adapter.js",
-      "sha256": "44ef6f5740b938bbb81fe1dce7d1400e8bd6a1afcd40a8b50f8fb45d8ead5261"
+      "sha256": "989eb837f1246a2e87ac5276100ecfaca33349d036ec94e1c54f4b4701731033"
     }
   ],
   "counts": {
@@ -10282,6 +10334,423 @@ export default {
       "opensPanel": true,
       "location": "panel-trigger",
       "workspace": "tools"
+    },
+    {
+      "id": "p27.open",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27Open",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27Open\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Open cultures & beliefs",
+        "de-CH": "Kulturen & Weltanschauungen öffnen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.mode.toggle",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdToggle"
+      },
+      "selector": "[id=\"p27CmdToggle\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle diffusion mode",
+        "de-CH": "Diffusionsmodus umschalten"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.province",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdProvince",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdProvince\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show provincial cultures",
+        "de-CH": "Kulturen der Provinz zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.nation",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdNation",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdNation\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show realm cultures",
+        "de-CH": "Kulturen des Reichs zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.world",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdWorld",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdWorld\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show world cultures",
+        "de-CH": "Kulturen der Welt zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.chronicle",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdChronicle",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdChronicle\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show schisms and new cultures",
+        "de-CH": "Schismen und neue Kulturen zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.tree",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdTree",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdTree\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show cultural and religious family tree",
+        "de-CH": "Stammbaum der Kulturen und Religionen zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.policy",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdPolicy",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CmdPolicy\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show tolerance and mission policy",
+        "de-CH": "Toleranz- und Missionspolitik zeigen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.arrows.toggle",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdArrows"
+      },
+      "selector": "[id=\"p27CmdArrows\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Toggle diffusion arrows",
+        "de-CH": "Ausbreitungspfeile ein-/ausblenden"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.52",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer52"
+      },
+      "selector": "[id=\"p27CmdLayer52\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Cultures",
+        "de-CH": "Kartenebene zeigen: Kulturen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.53",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer53"
+      },
+      "selector": "[id=\"p27CmdLayer53\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Religions",
+        "de-CH": "Kartenebene zeigen: Religionen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.54",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer54"
+      },
+      "selector": "[id=\"p27CmdLayer54\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Ideologies",
+        "de-CH": "Kartenebene zeigen: Ideologien"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.55",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer55"
+      },
+      "selector": "[id=\"p27CmdLayer55\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Cultural diversity",
+        "de-CH": "Kartenebene zeigen: Kulturelle Vielfalt"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.56",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer56"
+      },
+      "selector": "[id=\"p27CmdLayer56\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Identity tension",
+        "de-CH": "Kartenebene zeigen: Identitätsspannung"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.layer.57",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CmdLayer57"
+      },
+      "selector": "[id=\"p27CmdLayer57\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Show map layer: Conversion",
+        "de-CH": "Kartenebene zeigen: Wandel"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": false,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.society",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27SocietyOpen",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27SocietyOpen\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Cultures & Beliefs",
+        "de-CH": "Kulturen & Weltanschauungen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
+    },
+    {
+      "id": "p27.culture",
+      "source": "app/src/phase27_ui.js",
+      "line": 1,
+      "column": 1,
+      "kind": "js-markup",
+      "phase": 27,
+      "phaseSource": "filename",
+      "attributes": {
+        "type": "button",
+        "id": "p27CultureOpen",
+        "aria-controls": "p27Panel"
+      },
+      "selector": "[id=\"p27CultureOpen\"]",
+      "selectorType": "id",
+      "label": {
+        "en": "Cultures & Beliefs",
+        "de-CH": "Kulturen & Weltanschauungen"
+      },
+      "i18nKey": null,
+      "closesPanel": false,
+      "opensPanel": true,
+      "location": "panel-trigger",
+      "workspace": "world"
     }
   ],
   "shortcuts": [
@@ -11005,10 +11474,10 @@ export default {
     },
     {
       "source": "app/src/studio_ui.js",
-      "line": 3178,
-      "endLine": 3218,
+      "line": 3320,
+      "endLine": 3362,
       "handler": "_onPowerKey",
-      "sha256": "1dd7e38278f63d44155d332a4b5581fbcea5eaf34d43b743c9d11dfc6ce5efd6"
+      "sha256": "0301a0c70f24b29ae1c62cfafafbe382ef3635e3625af3e77156ea3659058147"
     },
     {
       "source": "app/src/uiv2_lab.js",
