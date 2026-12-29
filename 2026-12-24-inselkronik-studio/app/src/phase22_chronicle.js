@@ -1,6 +1,7 @@
 // phase22_chronicle.js — Lebendige Meilenstein-Chronik (reines Modul, kein DOM)
 // Erkennt Siedlungs-Aufstiege, Wirtschafts-/Bevoelkerungs-Meilensteine, Diplomatie & Krisen.
 
+import { EVENT_CODES, formatP30Event } from "./phase30_play_data.js";
 import { t22, formatInt22, formatDec22, formatPctDelta22, crisisLabel22, normalizeCrisis22 } from "./phase22_i18n.js";
 
 export const CHRONICLE_CATEGORIES = ["all", "settlement", "economy", "diplomacy", "crisis"];
@@ -71,6 +72,8 @@ export class ChronicleEngine {
   }
 
   reset() {
+    this._p30World = undefined;
+    this._p30Seen = new Map();
     this.entries = [];
     this._seenKeys.clear();
     this._prevProvTier.clear();
@@ -342,6 +345,65 @@ export class ChronicleEngine {
     return added;
   }
 
+  // Synchronise only Phase 30 entries; other chronicle entries keep their existing behaviour.
+  ingestPhase30(events, snapshot, world, ticksPerYear = 4) {
+    if (!Array.isArray(events)) return [];
+    if (!this._p30Seen) this._p30Seen = new Map();
+    const known = events.filter(e => e && EVENT_CODES.includes(e.code));
+    const bySeq = new Map(known.map(e => [String(e.seq), JSON.stringify(e)]));
+    let replace = this._p30World !== undefined && this._p30World !== world;
+    for (const [seq, sig] of bySeq) {
+      if (this._p30Seen.has(seq) && this._p30Seen.get(seq) !== sig) replace = true;
+    }
+    if (replace) {
+      this.entries = this.entries.filter(e => e.kind !== "phase30");
+      for (const key of [...this._seenKeys]) if (key.startsWith("p30:")) this._seenKeys.delete(key);
+      this._p30Seen.clear();
+    }
+    this._p30World = world;
+    const provinces = new Map((snapshot?.provinces || []).map(p => [Number(p.id), p]));
+    const nations = new Map((snapshot?.nations || []).map(n => [Number(n.id), n]));
+    const tpy = Math.max(1, Number(ticksPerYear) || 4);
+    const added = [];
+    for (const e of known) {
+      const seq = String(e.seq);
+      if (this._p30Seen.has(seq)) continue;
+      this._p30Seen.set(seq, bySeq.get(seq));
+      const ids = Array.isArray(e.provinces) ? e.provinces : [];
+      const from = nations.get(Number(e.from)), to = nations.get(Number(e.to));
+      const pname = id => provinces.get(Number(id))?.name || ("#" + id);
+      let provinceId = ids.length ? ids[0] : null;
+      if (provinceId === null) {
+        const capital = from?.capitalId ?? to?.capitalId;
+        if (capital != null && provinces.has(Number(capital))) provinceId = capital;
+        else provinceId = (snapshot?.provinces || []).find(p => Number(p.nationId) === Number(e.from))?.id ?? null;
+      }
+      const currentTick = Number(snapshot?.tick) || 0;
+      const currentYear = Number(snapshot?.year) || Math.floor(currentTick / tpy) + 1;
+      const entry = {
+        category: ["p30_economic_pressure", "p30_purchase", "p30_debt_assumption"].includes(e.code) ? "economy" : "diplomacy",
+        kind: "phase30",
+        tick: e.tick,
+        year: currentYear - (Math.floor(currentTick / tpy) - Math.floor(e.tick / tpy)),
+        provinceId,
+        nationId: e.to,
+        color: to?.color || "#d4b886",
+        data: {
+          seq: e.seq, code: e.code,
+          p: ids.length ? pname(ids[0]) : "—",
+          q: ids.length > 1 ? pname(ids[1]) : "—",
+          fromName: from?.name || ("#" + (Number(e.from) + 1)),
+          toName: to?.name || ("#" + (Number(e.to) + 1)),
+          amount: e.amount,
+          reasons: (e.reasons || []).slice(0, 3).map(r => ({ ...r }))
+        }
+      };
+      if (this._push("p30:" + seq, entry)) added.push(this.entries[0]);
+    }
+    if (added.length) this.entries.sort((a, b) => b.tick - a.tick);
+    return added;
+  }
+
   getEntries(category = "all") {
     if (!category || category === "all") return this.entries.slice();
     return this.entries.filter((e) => e.category === category);
@@ -353,6 +415,8 @@ export class ChronicleEngine {
     const tickLabel = t22(lang, "tickShort", { t: entry.tick });
 
     switch (entry.kind) {
+      case "phase30":
+        return { ...formatP30Event(entry, lang), yearLabel, tickLabel };
       case "upgrade":
         return {
           title: t22(lang, "evUpgradeTitle", { prov: d.prov, tier: t22(lang, tierLabelKey(d.tier)) }),

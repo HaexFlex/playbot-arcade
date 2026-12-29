@@ -1,4 +1,4 @@
-// main.js — Inselkronik Studio v30.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
+// main.js — Inselkronik Studio v31.0 Entry Point (Phase 4 + UI-v2: WASM + WebGL2 + StudioAudio + A/B Lab)
 import { getInitialLang } from "./i18n.js";
 import { SimAdapter } from "./sim_adapter.js";
 import { ViewportAdapter, ALL_LAYERS } from "./viewport_adapter.js";
@@ -13,6 +13,9 @@ import { attachPhase26ToStudio } from "./phase26_ui.js";
 import { attachPhase27ToStudio } from "./phase27_ui.js";
 import { attachPhase28ToStudio } from "./phase28_ui.js";
 import { startP28NewWorld } from "./phase28_adapter.js";
+import { createPhase30Configurator } from "./phase30_ui.js";
+import { createPhase30Play } from "./phase30_play.js";
+import { attachPhase30Overlays } from "./phase30_overlays.js";
 import { setP26Mode, supportsP26 } from "./phase26_adapter.js";
 import { startP27NewWorld } from "./phase27_adapter.js";
 
@@ -132,6 +135,12 @@ async function boot() {
   window.__phase27 = phase27;
   const phase28 = attachPhase28ToStudio(ui, sim);
   window.__phase28 = phase28;
+  ui.phase30Config = createPhase30Configurator(ui);
+  window.__phase30Config = ui.phase30Config;
+  ui.phase30Play = createPhase30Play(ui);
+  window.__phase30Play = ui.phase30Play;
+  ui.phase30Map = attachPhase30Overlays(ui);
+  window.__phase30Map = ui.phase30Map;
 
   // Tab-Sichtbarkeit: bei verstecktem Tab temporär stummschalten, bei Rückkehr wiederherstellen
   document.addEventListener("visibilitychange", () => {

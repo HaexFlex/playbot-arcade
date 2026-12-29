@@ -11,7 +11,7 @@ import { STRINGS as PHASE28_I18N } from "./phase28_i18n.js";
 export const I18N = {
   "de-CH": {
     appTitle: "Inselkronik Studio",
-    versionTag: "v30.0",
+    versionTag: "v31.0",
     worldGenBtn: "Weltgenerator",
     saveBtn: "Speichern",
     loadBtn: "Laden",
@@ -118,7 +118,7 @@ export const I18N = {
     loadedToast: "Szenario erfolgreich geladen.",
     loadErrToast: "Ungültige Szenario-Datei.",
     rebuiltToast: "Neue Welt erzeugt",
-    chronicleStart: "Inselkronik Studio v30.0 bereit.",
+    chronicleStart: "Inselkronik Studio v31.0 bereit.",
     biomes: ["Tiefsee", "Küste", "Grasland", "Wald", "Hügel", "Hochgebirge", "Wüste", "Tundra"],
     goods: {
       food: "Nahrung",
@@ -2088,7 +2088,7 @@ export const I18N = {
   },
   en: {
     appTitle: "Inselkronik Studio",
-    versionTag: "v30.0",
+    versionTag: "v31.0",
     worldGenBtn: "World Generator",
     saveBtn: "Save",
     loadBtn: "Load",
@@ -2195,7 +2195,7 @@ export const I18N = {
     loadedToast: "Scenario loaded successfully.",
     loadErrToast: "Invalid scenario file.",
     rebuiltToast: "Generated new world",
-    chronicleStart: "Inselkronik Studio v30.0 ready.",
+    chronicleStart: "Inselkronik Studio v31.0 ready.",
     biomes: ["Deep Sea", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Tundra"],
     goods: {
       food: "Food",
@@ -4201,6 +4201,16 @@ for (const lang28 of ["de-CH", "en"]) {
   ["tech_selected", "knowledge_level", "knowledge_epoch", "knowledge_archive", "knowledge_loss", "knowledge_gap"].forEach((id28, i) => {
     I18N[lang28]["layer_" + id28] = PHASE28_I18N[lang28]["layer" + (58 + i)];
     I18N[lang28]["layerTip_" + id28] = PHASE28_I18N[lang28]["tip" + (58 + i)];
+  });
+}
+
+import { MAP30_STRINGS } from "./phase30_overlays.js";
+
+// Phase 30 AP5b: Ebenen 64-67 im Atlas-Auswahlmenue.
+for (const lang30 of ["de-CH", "en"]) {
+  [["p30_cultural_pull", 64], ["p30_transfers", 65], ["p30_economic_pressure", 66], ["p30_treaties", 67]].forEach(([id30, n30]) => {
+    I18N[lang30]["layer_" + id30] = MAP30_STRINGS[lang30]["l" + n30];
+    I18N[lang30]["layerTip_" + id30] = MAP30_STRINGS[lang30]["d" + n30];
   });
 }
 

@@ -1,6 +1,7 @@
 import { compressP26State } from "./phase26_adapter.js";
 import { compressP27State } from "./phase27_adapter.js";
 import { compressP28State } from "./phase28_adapter.js";
+import { compressP30State } from "./phase30_adapter.js";
 // phase4_ui.js — Chunk 79: Phase-4-Panels (3D-Handelsfluss-Boegen, Lichtstimmung, Kamera-Lesezeichen,
 // Live-Minimap, Welt- & Szenario-Editor mit Sandbox-Ereignissen, bilaterale Handelsfluesse & Fiskal-Inspektor).
 import { compressTradeState, compressEpochLedger, compressTimeseriesHistory, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
@@ -606,7 +607,7 @@ export class Phase4UI {
     const snap = this.sim.snapshot;
     const provs = snap?.provinces || [];
     const r3 = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1000) / 1000 : null);
-    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v30.0 world editor export (Phase 4)" };
+    payload.meta = { ...payload.meta, name: payload.meta.name + "-edited", description: "Inselkronik Studio v31.0 world editor export (Phase 4)" };
     payload.world_state = {
       tick: snap?.tick ?? 0,
       year: snap?.year ?? 0,
@@ -634,6 +635,7 @@ export class Phase4UI {
       if (payload.phase26 !== undefined) payload.phase26 = await compressP26State(payload.phase26);
       if (payload.phase27 !== undefined) payload.phase27 = await compressP27State(payload.phase27);
       if (payload.phase28 !== undefined) payload.phase28 = await compressP28State(payload.phase28);
+      if (payload.phase30 !== undefined) payload.phase30 = await compressP30State(payload.phase30);
       if (payload.timeseries_history !== undefined) payload.timeseries_history = await history;
       if (payload.phase23 !== undefined) payload.phase23 = await ledger;
     } catch {

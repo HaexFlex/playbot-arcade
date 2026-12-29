@@ -1,6 +1,6 @@
 import {FAMILY_IDS,familyNameCandidate} from "./phase29_names.js";
 const pairs = {
-brand:["Inselkronik v30.0","Inselkronik v30.0"],
+brand:["Inselkronik v31.0","Inselkronik v31.0"],
 market:["Markt-Monitor","Market Monitor"],
 trade:["Handelsströme","Trade Flows"],
 inspector:["Waren-Inspektor","Goods Inspector"],

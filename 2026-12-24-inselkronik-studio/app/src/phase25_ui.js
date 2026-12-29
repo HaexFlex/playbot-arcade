@@ -472,6 +472,20 @@ export function attachPhase25ToStudio(studioUi,sim,{mockFactory=null}={}){
    }
    if(e.target.dataset.field==="search"){state.search=e.target.value;state.routePage=0;render();}
  });
+ // Close the panel with Escape even when focus is outside the panel.
+ const onGlobalEscape=e=>{
+   if(e.key!=="Escape"||e.defaultPrevented||!state.open||panel.hidden||panel.contains(e.target))return;
+   const visible=el=>{
+     if(!el||el.hidden)return false;
+     const cs=win.getComputedStyle(el);
+     return cs.display!=="none"&&cs.visibility!=="hidden"&&el.getClientRects().length>0;
+   };
+   const blockers=[...doc.querySelectorAll('#worldGenModal,#p30Overlay,#p30PlayOverlay,#p30MapChooser,.uiv22-palette-backdrop,.uiv22-menu,#quickSearchOverlay,#p26Panel,#p27Panel,#p28Panel,[aria-modal="true"],dialog[open]')];
+   if(blockers.some(el=>el!==panel&&!panel.contains(el)&&visible(el)))return;
+   if(studioUi?.qsOpen||studioUi?.shortcutsOpen)return;
+   e.preventDefault();e.stopPropagation();close();
+ };
+ doc.addEventListener("keydown",onGlobalEscape);
  // Keep typing and panel controls from triggering global Studio shortcuts.
  panel.addEventListener("keydown",e=>{
    if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();close();return;}
@@ -538,7 +552,7 @@ export function attachPhase25ToStudio(studioUi,sim,{mockFactory=null}={}){
  win.addEventListener("resize",onLayout);
  render();layoutPhase25();
  if(params.get("p25open")==="1")open(params.get("p25view")||"overview");
- const controller={open,close,refresh,setLang,get adapter(){return adapter;},mapOverlays,destroy(){clearInterval(timer);observer.disconnect();layoutObserver?.disconnect();win.removeEventListener("resize",onLayout);mapOverlays?.destroy();nav.remove();panel.remove();}};
+ const controller={open,close,refresh,setLang,get adapter(){return adapter;},mapOverlays,destroy(){doc.removeEventListener("keydown",onGlobalEscape);clearInterval(timer);observer.disconnect();layoutObserver?.disconnect();win.removeEventListener("resize",onLayout);mapOverlays?.destroy();nav.remove();panel.remove();}};
  if(studioUi)studioUi.phase25=controller;
  return controller;
 }

@@ -5,6 +5,7 @@
 import { t22, normalizeCrisis22 } from "./phase22_i18n.js";
 import { ChronicleEngine, CHRONICLE_CATEGORIES, collectCrises22 } from "./phase22_chronicle.js";
 import { buildNationDossier } from "./phase22_nation_card.js";
+import { readP30, nationTraitsHtml } from "./phase30_play_data.js";
 import { AtlasBookmarks, MAX_BOOKMARKS } from "./phase22_bookmarks.js";
 
 function escHtml(s) {
@@ -283,12 +284,17 @@ export class Phase22Controller {
       `</div>` +
       `<div class="p22-section"><div class="p22-label">${escHtml(t22(this.lang, "nationMix"))}</div><div class="p22-mix">${escHtml(d.mixText)}</div></div>` +
       `<div class="p22-section"><div class="p22-label">${escHtml(t22(this.lang, "nationRelations"))}</div><div class="p22-rels">${relHtml}</div></div>` +
+      nationTraitsHtml(d, this.lang) +
       `<footer class="p22-actions">` +
       `<button type="button" class="p22-btn p22-btn-gold" data-p22-zoom-cap>${escHtml(t22(this.lang, "nationZoomCapital"))}</button>` +
       `<button type="button" class="p22-btn" data-p22-inspect-nation>${escHtml(t22(this.lang, "nationOpenInspector"))}</button>` +
       `</footer>`;
 
     this.nationEl.querySelector("[data-p22-close]")?.addEventListener("click", () => this.closeAll());
+    this.nationEl.querySelector("[data-p30-competition]")?.addEventListener("click", () => {
+      this.closeAll();
+      this.onOpenPhase30?.(d.id);
+    });
     this.nationEl.querySelector("[data-p22-zoom-cap]")?.addEventListener("click", () => {
       if (d.capitalId != null) this.onJumpProvince(d.capitalId);
     });
@@ -511,6 +517,8 @@ export function buildPhase22Snapshot(studioUi, viewportAdapter) {
     for (const r of pairStatus.values()) relations.push(r);
   }
 
+  const p30 = readP30(studioUi?.sim);
+  if (p30) return { tick, year, nations, provinces, relations, p30: { traits_enabled: p30.state.traits_enabled, nations: p30.state.nations }, p30Events: p30.events };
   return { tick, year, nations, provinces, relations };
 }
 
@@ -613,6 +621,7 @@ export function attachPhase22ToStudio(studioUi, viewportAdapter) {
   });
 
   // Layout-Engine analog Phase 21: positioniert jedes offene Phase-22-Panel kollisionsfrei in .viewport-wrap
+  p22.onOpenPhase30 = (nationId) => ui.phase30Play?.open(nationId);
   p22.layout = () => {
     const stage = doc.querySelector(".viewport-wrap");
     if (!stage) return;
@@ -790,10 +799,16 @@ export function attachPhase22ToStudio(studioUi, viewportAdapter) {
       snap.nations.map((n) => [n.id, n.crises]),
       snap.provinces.filter((p) => p.crises.length).map((p) => [p.id, p.nationId, p.crises]),
       snap.relations,
+      ...(snap.p30 ? [ui.sim.worldRevision, snap.p30.traits_enabled, snap.p30.nations.map(n => n.traits), snap.p30Events.length, snap.p30Events.at(-1)?.seq ?? 0] : []),
     ]);
     if (force || snap.tick !== lastTick || eventSig !== lastEventSig) {
       lastTick = snap.tick;
       lastEventSig = eventSig;
+      if (snap.p30) {
+        p22.chronicle.ingestPhase30(snap.p30Events, snap, ui.sim.worldRevision, ui.sim.params?.["simulation.ticks_per_year"] || 4);
+      } else if (p22.chronicle._p30World !== undefined) {
+        p22.chronicle.ingestPhase30([], snap, ui.sim.worldRevision);
+      }
       p22.ingestSnapshot(snap);
     }
   };

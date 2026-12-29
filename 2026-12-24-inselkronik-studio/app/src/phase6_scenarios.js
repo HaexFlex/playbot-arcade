@@ -1,6 +1,7 @@
 import { compressP26State } from "./phase26_adapter.js";
 import { compressP27State } from "./phase27_adapter.js";
 import { compressP28State } from "./phase28_adapter.js";
+import { compressP30State } from "./phase30_adapter.js";
 // Phase 6 (Chunk 90): Erweiterte Szenario-Bibliothek & Live-Validator direkt im Weltgenerator.
 // Reines ES-Modul (0 externe Abhängigkeiten, de-CH & EN, 0 Eszett).
 
@@ -406,7 +407,7 @@ export class Phase6ScenarioHub {
       if (history && (Array.isArray(history.entries) || history.version === 2)) {
         await migrate("timeseries_history", (value) => compressTimeseriesHistory(value, { upgrade: true }));
       }
-      for (const [key, compress] of [["phase25", compressTradeState], ["phase26", compressP26State], ["phase27", compressP27State], ["phase28", compressP28State]]) {
+      for (const [key, compress] of [["phase25", compressTradeState], ["phase26", compressP26State], ["phase27", compressP27State], ["phase28", compressP28State], ["phase30", compressP30State]]) {
         const value = original[key];
         if (value && value.version === 1 && value.encoding === "base64") await migrate(key, compress);
       }
@@ -752,6 +753,7 @@ export class Phase6ScenarioHub {
       if (scenario.phase26 !== undefined) scenario = { ...scenario, phase26: await compressP26State(scenario.phase26) };
       if (scenario.phase27 !== undefined) scenario = { ...scenario, phase27: await compressP27State(scenario.phase27) };
       if (scenario.phase28 !== undefined) scenario = { ...scenario, phase28: await compressP28State(scenario.phase28) };
+      if (scenario.phase30 !== undefined) scenario = { ...scenario, phase30: await compressP30State(scenario.phase30) };
       if (scenario.timeseries_history !== undefined) scenario = { ...scenario, timeseries_history: await compressTimeseriesHistory(scenario.timeseries_history, { upgrade: true }) };
       if (scenario.phase23 !== undefined) scenario = { ...scenario, phase23: await compressEpochLedger(scenario.phase23) };
       compacted = await this._prepareLibraryCompression();

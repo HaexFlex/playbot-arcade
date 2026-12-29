@@ -5,11 +5,11 @@ export default {
   "sources": [
     {
       "file": "app/index.html",
-      "sha256": "0290e6988ada9ec7a5dfdc0abf3c03f7bbf237b219ca38224f1dca71cdd1ea64"
+      "sha256": "1fefef434a976f92c2019f0e42815538728eb909c88acfb9aaa080cc6c14e515"
     },
     {
       "file": "app/src/i18n.js",
-      "sha256": "4ea91f405e7329cacaab19a485c2efd681baccbb1c8d6992b22367366c4975b2"
+      "sha256": "defee85d88bea4e0a41f8195a8c6a8f6c55a46016eacc4a43d49a364833536af"
     },
     {
       "file": "app/src/iks3_parser.js",
@@ -17,11 +17,11 @@ export default {
     },
     {
       "file": "app/src/main.js",
-      "sha256": "43bac948d6f41a043a38e33e25cd8788456248945ecdf438deac2bc233d5d7db"
+      "sha256": "30c11873af0ac33349d1b96b9a8b59ec2fd58b2201b4db7b1ed8c02b70154d93"
     },
     {
       "file": "app/src/phase10_culture_editor.js",
-      "sha256": "52347d4fcdea94c1c5104f8309ca9c7e25ce35eb86375285602def46a54cf4bf"
+      "sha256": "8c22a45358aafad389bed6128e852e0660cfa29ed4d0963c6568a55bd2f94c7d"
     },
     {
       "file": "app/src/phase11_finance_tech.js",
@@ -73,7 +73,7 @@ export default {
     },
     {
       "file": "app/src/phase20_overlays.js",
-      "sha256": "1b4ec6df41844b1fc7082a771a9091ac0842766953f63905219cf094da759b53"
+      "sha256": "5ce638e3a641b7b9011c02c3bb5c99676c043c51d36584b3c61325c8c903c37a"
     },
     {
       "file": "app/src/phase20_ui.js",
@@ -105,7 +105,7 @@ export default {
     },
     {
       "file": "app/src/phase22_chronicle.js",
-      "sha256": "ae930c0cd94202b3ce6355344d067abf2df24728ebae0c7b171d3a13a934b674"
+      "sha256": "5057f0a80e712822567bed876d7f4d59b319a82ebc22a56f7832a1b1b703de69"
     },
     {
       "file": "app/src/phase22_i18n.js",
@@ -113,11 +113,11 @@ export default {
     },
     {
       "file": "app/src/phase22_nation_card.js",
-      "sha256": "b1fe08fffbd82626e54db4db658ac49311d1e1e8d313e5d9f76bbad505142acd"
+      "sha256": "8e96a37299ee5cc4392c604c34f521510602ed52f18e4e0d414ff879f1e9cc2a"
     },
     {
       "file": "app/src/phase22_ui.js",
-      "sha256": "76e0cd78aea37576ba1f90cd47f1bd5a907f4685dbb0589f14e05130370c5bbb"
+      "sha256": "88efe6a414bb27f5240abff9e575fa1037e4c4dee60c173c65ae56478c3a2aba"
     },
     {
       "file": "app/src/phase23_compare.js",
@@ -149,7 +149,7 @@ export default {
     },
     {
       "file": "app/src/phase24_i18n.js",
-      "sha256": "729a9d35d533ee5ee66693327765a5693d236645555ecd947a3366065fd54c91"
+      "sha256": "c7a00ff148d2f712bcb9a703006219f75b705fbcaff72298f3654312b3c7ca5e"
     },
     {
       "file": "app/src/phase24_market.js",
@@ -181,7 +181,7 @@ export default {
     },
     {
       "file": "app/src/phase25_ui.js",
-      "sha256": "b82f10e5529c4b8b0815498d8422e7254cdf0568ae9d4fa0d34e2193bf89cb7b"
+      "sha256": "d8ab0345737151a77f4e9b091d7b97e5b08255b2c2976e875086dfbb7915a3b0"
     },
     {
       "file": "app/src/phase26_adapter.js",
@@ -256,8 +256,40 @@ export default {
       "sha256": "6d51f6c8d429bf47f04ab85af650d5a4f1ab63165baf91aa98771a1183b0bc99"
     },
     {
+      "file": "app/src/phase30_adapter.js",
+      "sha256": "ee3a4649dc7f5f0f67ac515cbcf4b926d041e4b6837644552cc089c05854e0a4"
+    },
+    {
+      "file": "app/src/phase30_config.js",
+      "sha256": "ff65f28dc83aa40f45fe77ebb53d55c9023d4f2a72f9e3454e92256d79be6052"
+    },
+    {
+      "file": "app/src/phase30_i18n.js",
+      "sha256": "5a479900125c40f1bdda8f8d442b7735970eaa747b1e26721086dbf5172d0395"
+    },
+    {
+      "file": "app/src/phase30_overlays.js",
+      "sha256": "f5a1967b2dfc46a499764d55815728fc1ad1cedda45f8e436d53135c43c6ae90"
+    },
+    {
+      "file": "app/src/phase30_play.js",
+      "sha256": "c4d78a1f247fe3f2201417e491aed0967eb6c0260c0043b80eafc0d76a15cea1"
+    },
+    {
+      "file": "app/src/phase30_play_data.js",
+      "sha256": "755ecd6cc4c9a2dce43125442ed132bd53ad50d9afb09184c376476ec63759e0"
+    },
+    {
+      "file": "app/src/phase30_renderer.js",
+      "sha256": "ec5b85f396345ebebe6b9af52e1d6485c4f514e4bc2bbb41debe4c60f253b1b5"
+    },
+    {
+      "file": "app/src/phase30_ui.js",
+      "sha256": "e67929e027de6379d6e69bea2ca4287d0256f96a23add3392e690460451c122f"
+    },
+    {
       "file": "app/src/phase4_ui.js",
-      "sha256": "e6020be0213d890440f0590f9b4c81b9ad0714fafc1a2d65f311888a6e25a8d8"
+      "sha256": "27058f336e6349300859a8b76f6c9b5e569b2ad1386a45d26a6466f2cf6a69fa"
     },
     {
       "file": "app/src/phase5_timeline.js",
@@ -273,7 +305,7 @@ export default {
     },
     {
       "file": "app/src/phase6_scenarios.js",
-      "sha256": "8690914b769a293fa4145c338f3cfc7afb6a9ff2a5e6719cd3e9bd2800f29a92"
+      "sha256": "80622968a3dc22f5c1a146bf67b134c6e06fed60ba91c4724bd726e9774cb69d"
     },
     {
       "file": "app/src/phase7_world.js",
@@ -289,7 +321,7 @@ export default {
     },
     {
       "file": "app/src/sim_adapter.js",
-      "sha256": "fc60ecb86ed368cba582e667eb143d7269d0d758de5d5f059322ff52702f0624"
+      "sha256": "0eb566054de3d551b5674db288c60484f9c7900a805828e3919328f54ab5fc34"
     },
     {
       "file": "app/src/studio_audio.js",
@@ -297,7 +329,7 @@ export default {
     },
     {
       "file": "app/src/studio_ui.js",
-      "sha256": "c35cb4ecef3d4299ab2fc1b29fb69cf39a184e46f2de745075fa683ca098691c"
+      "sha256": "91525afd0798e164e4df730827c7a615c483fa2b58b4bcf79ce72e262ff98a60"
     },
     {
       "file": "app/src/timeseries_chart.js",
@@ -321,11 +353,11 @@ export default {
     },
     {
       "file": "app/src/uiv2_lab.js",
-      "sha256": "e3a14e7cefef7d55ce606946ed3a1f13bbe40bfaf4ba3b3b98702fdf8e49ef92"
+      "sha256": "dcd80bd56164cca423ae68de42ed965f09f1288d3abc9bd84caf9d2d37263071"
     },
     {
       "file": "app/src/viewport_adapter.js",
-      "sha256": "063d13fd4aa7e94ec702878ff91a7303ec5c9b302c2e04217606e06fa9d53e01"
+      "sha256": "e87f0584de39092b4efc3ec73eee2fc5b7b72ee32eedb9810c020647d9e5cc04"
     }
   ],
   "counts": {
@@ -379,7 +411,7 @@ export default {
     {
       "id": "b001",
       "source": "app/index.html",
-      "line": 37,
+      "line": 38,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -404,7 +436,7 @@ export default {
     {
       "id": "b002",
       "source": "app/index.html",
-      "line": 45,
+      "line": 46,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -429,7 +461,7 @@ export default {
     {
       "id": "b003",
       "source": "app/index.html",
-      "line": 46,
+      "line": 47,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -454,7 +486,7 @@ export default {
     {
       "id": "b004",
       "source": "app/index.html",
-      "line": 48,
+      "line": 49,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -479,7 +511,7 @@ export default {
     {
       "id": "b005",
       "source": "app/index.html",
-      "line": 52,
+      "line": 53,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -504,7 +536,7 @@ export default {
     {
       "id": "b006",
       "source": "app/index.html",
-      "line": 53,
+      "line": 54,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -529,7 +561,7 @@ export default {
     {
       "id": "b007",
       "source": "app/index.html",
-      "line": 54,
+      "line": 55,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -554,7 +586,7 @@ export default {
     {
       "id": "b008",
       "source": "app/index.html",
-      "line": 55,
+      "line": 56,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -579,7 +611,7 @@ export default {
     {
       "id": "b009",
       "source": "app/index.html",
-      "line": 56,
+      "line": 57,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -604,7 +636,7 @@ export default {
     {
       "id": "b010",
       "source": "app/index.html",
-      "line": 57,
+      "line": 58,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -629,7 +661,7 @@ export default {
     {
       "id": "b011",
       "source": "app/index.html",
-      "line": 62,
+      "line": 63,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -655,7 +687,7 @@ export default {
     {
       "id": "b012",
       "source": "app/index.html",
-      "line": 63,
+      "line": 64,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -681,7 +713,7 @@ export default {
     {
       "id": "b013",
       "source": "app/index.html",
-      "line": 64,
+      "line": 65,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -707,7 +739,7 @@ export default {
     {
       "id": "b014",
       "source": "app/index.html",
-      "line": 72,
+      "line": 73,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -732,7 +764,7 @@ export default {
     {
       "id": "b015",
       "source": "app/index.html",
-      "line": 73,
+      "line": 74,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -759,7 +791,7 @@ export default {
     {
       "id": "b016",
       "source": "app/index.html",
-      "line": 74,
+      "line": 75,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -790,7 +822,7 @@ export default {
     {
       "id": "b017",
       "source": "app/index.html",
-      "line": 76,
+      "line": 77,
       "column": 9,
       "kind": "static-html",
       "phase": null,
@@ -817,7 +849,7 @@ export default {
     {
       "id": "b018",
       "source": "app/index.html",
-      "line": 79,
+      "line": 80,
       "column": 7,
       "kind": "static-html",
       "phase": null,
@@ -841,7 +873,7 @@ export default {
     {
       "id": "b019",
       "source": "app/index.html",
-      "line": 94,
+      "line": 95,
       "column": 9,
       "kind": "static-html",
       "phase": null,
@@ -866,7 +898,7 @@ export default {
     {
       "id": "b020",
       "source": "app/index.html",
-      "line": 110,
+      "line": 111,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -891,7 +923,7 @@ export default {
     {
       "id": "b021",
       "source": "app/index.html",
-      "line": 111,
+      "line": 112,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -916,7 +948,7 @@ export default {
     {
       "id": "b022",
       "source": "app/index.html",
-      "line": 112,
+      "line": 113,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -941,7 +973,7 @@ export default {
     {
       "id": "b023",
       "source": "app/index.html",
-      "line": 113,
+      "line": 114,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -966,7 +998,7 @@ export default {
     {
       "id": "b024",
       "source": "app/index.html",
-      "line": 114,
+      "line": 115,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -991,7 +1023,7 @@ export default {
     {
       "id": "b025",
       "source": "app/index.html",
-      "line": 115,
+      "line": 116,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1016,7 +1048,7 @@ export default {
     {
       "id": "b026",
       "source": "app/index.html",
-      "line": 116,
+      "line": 117,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1041,7 +1073,7 @@ export default {
     {
       "id": "b027",
       "source": "app/index.html",
-      "line": 117,
+      "line": 118,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1066,7 +1098,7 @@ export default {
     {
       "id": "b028",
       "source": "app/index.html",
-      "line": 118,
+      "line": 119,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1091,7 +1123,7 @@ export default {
     {
       "id": "b029",
       "source": "app/index.html",
-      "line": 119,
+      "line": 120,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1116,7 +1148,7 @@ export default {
     {
       "id": "b030",
       "source": "app/index.html",
-      "line": 120,
+      "line": 121,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1141,7 +1173,7 @@ export default {
     {
       "id": "b031",
       "source": "app/index.html",
-      "line": 121,
+      "line": 122,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1167,7 +1199,7 @@ export default {
     {
       "id": "b032",
       "source": "app/index.html",
-      "line": 122,
+      "line": 123,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1193,7 +1225,7 @@ export default {
     {
       "id": "b033",
       "source": "app/index.html",
-      "line": 123,
+      "line": 124,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1219,7 +1251,7 @@ export default {
     {
       "id": "b034",
       "source": "app/index.html",
-      "line": 124,
+      "line": 125,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1245,7 +1277,7 @@ export default {
     {
       "id": "b035",
       "source": "app/index.html",
-      "line": 125,
+      "line": 126,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1271,7 +1303,7 @@ export default {
     {
       "id": "b036",
       "source": "app/index.html",
-      "line": 126,
+      "line": 127,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1297,7 +1329,7 @@ export default {
     {
       "id": "b037",
       "source": "app/index.html",
-      "line": 127,
+      "line": 128,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1323,7 +1355,7 @@ export default {
     {
       "id": "b038",
       "source": "app/index.html",
-      "line": 128,
+      "line": 129,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1349,7 +1381,7 @@ export default {
     {
       "id": "b039",
       "source": "app/index.html",
-      "line": 129,
+      "line": 130,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1375,7 +1407,7 @@ export default {
     {
       "id": "b040",
       "source": "app/index.html",
-      "line": 130,
+      "line": 131,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1401,7 +1433,7 @@ export default {
     {
       "id": "b041",
       "source": "app/index.html",
-      "line": 131,
+      "line": 132,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1427,7 +1459,7 @@ export default {
     {
       "id": "b042",
       "source": "app/index.html",
-      "line": 132,
+      "line": 133,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1453,7 +1485,7 @@ export default {
     {
       "id": "b043",
       "source": "app/index.html",
-      "line": 133,
+      "line": 134,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1479,7 +1511,7 @@ export default {
     {
       "id": "b044",
       "source": "app/index.html",
-      "line": 134,
+      "line": 135,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1505,7 +1537,7 @@ export default {
     {
       "id": "b045",
       "source": "app/index.html",
-      "line": 135,
+      "line": 136,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1531,7 +1563,7 @@ export default {
     {
       "id": "b046",
       "source": "app/index.html",
-      "line": 136,
+      "line": 137,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1557,7 +1589,7 @@ export default {
     {
       "id": "b047",
       "source": "app/index.html",
-      "line": 137,
+      "line": 138,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1583,7 +1615,7 @@ export default {
     {
       "id": "b048",
       "source": "app/index.html",
-      "line": 138,
+      "line": 139,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1609,7 +1641,7 @@ export default {
     {
       "id": "b049",
       "source": "app/index.html",
-      "line": 139,
+      "line": 140,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1635,7 +1667,7 @@ export default {
     {
       "id": "b050",
       "source": "app/index.html",
-      "line": 140,
+      "line": 141,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1661,7 +1693,7 @@ export default {
     {
       "id": "b051",
       "source": "app/index.html",
-      "line": 141,
+      "line": 142,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1687,7 +1719,7 @@ export default {
     {
       "id": "b052",
       "source": "app/index.html",
-      "line": 142,
+      "line": 143,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1713,7 +1745,7 @@ export default {
     {
       "id": "b053",
       "source": "app/index.html",
-      "line": 143,
+      "line": 144,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1739,7 +1771,7 @@ export default {
     {
       "id": "b054",
       "source": "app/index.html",
-      "line": 144,
+      "line": 145,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1765,7 +1797,7 @@ export default {
     {
       "id": "b055",
       "source": "app/index.html",
-      "line": 145,
+      "line": 146,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1791,7 +1823,7 @@ export default {
     {
       "id": "b056",
       "source": "app/index.html",
-      "line": 146,
+      "line": 147,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1817,7 +1849,7 @@ export default {
     {
       "id": "b057",
       "source": "app/index.html",
-      "line": 147,
+      "line": 148,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1843,7 +1875,7 @@ export default {
     {
       "id": "b058",
       "source": "app/index.html",
-      "line": 148,
+      "line": 149,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1869,7 +1901,7 @@ export default {
     {
       "id": "b059",
       "source": "app/index.html",
-      "line": 149,
+      "line": 150,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1895,7 +1927,7 @@ export default {
     {
       "id": "b060",
       "source": "app/index.html",
-      "line": 150,
+      "line": 151,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1921,7 +1953,7 @@ export default {
     {
       "id": "b061",
       "source": "app/index.html",
-      "line": 151,
+      "line": 152,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1947,7 +1979,7 @@ export default {
     {
       "id": "b062",
       "source": "app/index.html",
-      "line": 152,
+      "line": 153,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1973,7 +2005,7 @@ export default {
     {
       "id": "b063",
       "source": "app/index.html",
-      "line": 153,
+      "line": 154,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -1999,7 +2031,7 @@ export default {
     {
       "id": "b064",
       "source": "app/index.html",
-      "line": 154,
+      "line": 155,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -2025,7 +2057,7 @@ export default {
     {
       "id": "b065",
       "source": "app/index.html",
-      "line": 155,
+      "line": 156,
       "column": 11,
       "kind": "static-html",
       "phase": null,
@@ -2051,7 +2083,7 @@ export default {
     {
       "id": "b066",
       "source": "app/index.html",
-      "line": 156,
+      "line": 157,
       "column": 11,
       "kind": "static-html",
       "phase": null,

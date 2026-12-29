@@ -5,6 +5,7 @@ import { captureP26Rebuild, applyP26Rebuild, applyP26Replay, p26StepLimit } from
 import { captureP27Rebuild, applyP27Rebuild, applyP27Replay, p27StepLimit } from "./phase27_adapter.js";
 import { captureP28Rebuild, applyP28Rebuild, applyP28Replay, p28StepLimit } from "./phase28_adapter.js";
 import { applyTradeReplay, tradeStepLimit } from "./phase25_adapter.js";
+import { captureP30Rebuild, applyP30Rebuild, usesMixedReplay, applyMixedReplay, mixedStepLimit, trackJournalWasm, resetP30Order } from "./phase30_adapter.js";
 
 export function paramValueToF64(paramSpec, value) {
   if (paramSpec.type === "bool") return value ? 1 : 0;
@@ -147,6 +148,9 @@ export function normalizePhase4Metrics(metrics) {
 }
 
 export class SimAdapter {
+  get wasm() { return this._wasmExports ?? null; }
+  set wasm(value) { this._wasmExports = value ? trackJournalWasm(this, value) : value; }
+
   constructor(schema) {
     this.schema = schema;
     this.paramByKey = new Map(schema.parameters.map((p) => [p.key, p]));
@@ -256,6 +260,8 @@ export class SimAdapter {
       const p26 = captureP26Rebuild(this);
       const p27 = captureP27Rebuild(this);
       const p28 = captureP28Rebuild(this);
+      const p30 = captureP30Rebuild(this);
+      resetP30Order(this);
       const seed = this.currentSeed();
       if (this.seedInUse !== null && seed !== this.seedInUse && this.handle) {
         this.wasm.sim_destroy(this.handle);
@@ -267,9 +273,10 @@ export class SimAdapter {
       applyP26Rebuild(this, p26);
       applyP27Rebuild(this, p27);
       applyP28Rebuild(this, p28);
+      applyP30Rebuild(this, p30);
       this.lastStepMs = performance.now() - t0;
       this._readState();
-      if (this._p26Import) { applyP26Replay(this); applyTradeReplay(this); applyP27Replay(this); applyP28Replay(this); this._readState(); }
+      if (this._p26Import) { if (!applyMixedReplay(this)) { applyP26Replay(this); applyTradeReplay(this); applyP27Replay(this); applyP28Replay(this); } this._readState(); }
       this._recordHistory();
     } else {
       this._initFallback();
@@ -280,7 +287,18 @@ export class SimAdapter {
   step(ticks = 1) {
     const t0 = performance.now();
     if (this.mode === "wasm") {
-      if (this._p26Import && (this._p26Import.journal.length || this._p26Import.tradeJournal?.length || this._p26Import.p27?.journal.length || this._p26Import.p28?.journal.length)) {
+      if (usesMixedReplay(this)) {
+        let left = ticks;
+        while (left > 0) {
+          const n = mixedStepLimit(this, left);
+          this.wasm.sim_step(this.handle, n);
+          this._readState();
+          applyMixedReplay(this);
+          left -= n;
+        }
+        if (ticks === 0) applyMixedReplay(this);
+        this._readState();
+      } else if (this._p26Import && (this._p26Import.journal.length || this._p26Import.tradeJournal?.length || this._p26Import.p27?.journal.length || this._p26Import.p28?.journal.length)) {
         let left = ticks;
         while (left > 0) {
           const n = p28StepLimit(this, p27StepLimit(this, tradeStepLimit(this, p26StepLimit(this, left))));
@@ -1220,6 +1238,7 @@ export class SimAdapter {
         applyP26Rebuild(clone, captureP26Rebuild(this));
         applyP27Rebuild(clone, captureP27Rebuild(this));
         applyP28Rebuild(clone, captureP28Rebuild(this));
+        applyP30Rebuild(clone, captureP30Rebuild(this));
         clone._readState();
         return clone;
       }

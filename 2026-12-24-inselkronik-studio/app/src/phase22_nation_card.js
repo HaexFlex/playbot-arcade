@@ -84,5 +84,9 @@ export function buildNationDossier(nation, snapshot, lang = "de") {
     mix,
     mixText: mixParts.length ? mixParts.join(" · ") : "—",
     relations: relItems,
+    ...(snapshot?.p30?.nations ? { p30: (() => {
+      const n = snapshot.p30.nations.find(x => String(x.id) === String(nation.id));
+      return n && Array.isArray(n.traits) ? { enabled: Boolean(snapshot.p30.traits_enabled), values: n.traits.slice(0, 9) } : null;
+    })() } : {}),
   };
 }

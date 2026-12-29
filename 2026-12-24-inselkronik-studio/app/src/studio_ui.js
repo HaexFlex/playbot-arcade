@@ -7,6 +7,9 @@ import { t as t27 } from "./phase27_i18n.js";
 import { identityName, derivedProvinceName, derivedNationName, isGenericNationName } from "./phase29_identity.js";
 import { t as t28 } from "./phase28_i18n.js";
 import { saveP28State, compressP28State, prepareP28Load, restoreP28State, supportsP28, startP28NewWorld } from "./phase28_adapter.js";
+import { createPhase30Configurator } from "./phase30_ui.js";
+import { applyStartConfig } from "./phase30_config.js";
+import { supportsP30, p30UnavailableMessage, saveP30State, compressP30State, prepareP30Load, attachP30Replay, restoreP30State } from "./phase30_adapter.js";
 import { saveP27State, compressP27State, prepareP27Load, restoreP27State, supportsP27, startP27NewWorld } from "./phase27_adapter.js";
 import { saveTradeState, validateTradeJournal, restoreTradeState, compressTradeState, compressEpochLedger, decodeTradeState, compressTimeseriesHistory, decodeTimeseriesHistory, decodeEpochLedger, isCompressedEpochLedger, isCompressedTimeseries, scenarioStorageMessage, showScenarioWarning, scenarioSaveError } from "./phase25_adapter.js";
 import { initPhase20UI } from "./phase20_ui.js";
@@ -36,7 +39,7 @@ import { Phase17Justice } from "./phase17_justice.js";
 import { Phase18Science } from "./phase18_science.js";
 import { PROVINCE_METRICS, LAW_CATEGORIES, DIPLOMACY_ACTIONS, DIPLOMACY_ACTION_NAMES, STRATA_KEYS, UNREST_FACTOR_KEYS, DISTRICT_TYPES, districtBuildCost } from "./sim_adapter.js";
 
-export const STUDIO_VERSION = "30.0";
+export const STUDIO_VERSION = "31.0";
 export const STUDIO_UI_VERSION = "UI-v22";
 
 export const PRESETS = {
@@ -1108,7 +1111,7 @@ export class StudioUI {
       this._populateWorldGenFields();
       modal.hidden = false;
     };
-    const close = () => { modal.hidden = true; };
+    const close = () => { modal.hidden = true; this.phase30Config?.discard(); };
     document.getElementById("worldGenBtn").addEventListener("click", open);
     document.getElementById("wgCancelBtn").addEventListener("click", close);
     document.getElementById("wgCloseX").addEventListener("click", close);
@@ -1117,6 +1120,8 @@ export class StudioUI {
       document.getElementById("wgSeed").value = String(rnd);
     });
     document.getElementById("wgCreateBtn").addEventListener("click", () => {
+      const config30 = this.phase30Config ? this.phase30Config.prepare() : null;
+      if (config30 === false) return;
       const updates = {
         "world.seed": Number(document.getElementById("wgSeed").value) || 42001,
         "world.topology": document.getElementById("wgTopology").value,
@@ -1134,7 +1139,9 @@ export class StudioUI {
       const knowledgeMode = knowledgeSelect && knowledgeSelect.value === "0" ? 0 : 1;
       const previousDisable28 = this.sim._p28Disable;
       const previousDisable = this.sim._p27Disable;
+      const previousDisable30 = this.sim._p30Disable;
       try {
+        if (config30) this.sim._p30Disable = true;
         if (cultureMode === 0 && supportsP27(this.sim)) this.sim._p27Disable = true;
         if (knowledgeMode === 0 && supportsP28(this.sim)) this.sim._p28Disable = true;
         if (supportsP26(this.sim) && mode === 0 && !this.sim._p26Import) {
@@ -1149,9 +1156,15 @@ export class StudioUI {
       } finally {
         this.sim._p27Disable = previousDisable;
         this.sim._p28Disable = previousDisable28;
+        this.sim._p30Disable = previousDisable30;
       }
       startP27NewWorld(this.sim, cultureMode);
       startP28NewWorld(this.sim, knowledgeMode);
+      if (config30) {
+        try { applyStartConfig(this.sim, config30); }
+        catch (error) { this.phase30Config.reportError(error); this.reloadWorldView({ epoch: updates["tech.starting_epoch"] }); return; }
+        this.phase30Config.finish();
+      }
       this.reloadWorldView({ epoch: updates["tech.starting_epoch"] });
       this.phase26?.refresh();
       this.phase27?.refresh();
@@ -1191,6 +1204,7 @@ export class StudioUI {
     setRange("wgRichness", "world.resource_richness");
     this._syncWorldGenPopulation();
     this.renderStarterScenarios();
+    this.phase30Config?.begin();
   }
 
   _syncWorldGenPopulation(reset = true) {
@@ -1255,6 +1269,20 @@ export class StudioUI {
     knowledge.options[0].disabled = !supported28;
     if (!supported28) knowledge.value = "0";
     else if (reset) knowledge.value = "1";
+
+    let notice30 = document.getElementById("wgP30Notice");
+    if (!supportsP30(this.sim)) {
+      if (!notice30) {
+        notice30 = document.createElement("div");
+        notice30.id = "wgP30Notice"; notice30.className = "wg-row";
+        notice30.setAttribute("role", "status");
+        knowledgeRow.after(notice30);
+      }
+      notice30.textContent = p30UnavailableMessage(this.lang);
+      notice30.hidden = false;
+    } else if (notice30) {
+      notice30.hidden = true;
+    }
   }
 
   renderStarterScenarios() {
@@ -1319,7 +1347,7 @@ export class StudioUI {
       schema_version: "3.0.0",
       meta: {
         name: `Inselkronik-${this.sim.params["world.topology"]}-Seed${this.sim.params["world.seed"]}`,
-        description: "Inselkronik Studio v30.0 Scenario",
+        description: "Inselkronik Studio v31.0 Scenario",
         created_at: new Date().toISOString(),
         lang: this.lang,
       },
@@ -1340,7 +1368,8 @@ export class StudioUI {
     const phase26 = saveP26State(this.sim);
     const phase27 = saveP27State(this.sim);
     const phase28 = saveP28State(this.sim);
-    if (phase25 && (phase26?.mode === 1 || phase27?.mode === 1 || phase28?.mode === 1) && this.sim._tradeJournal?.length) {
+    const phase30 = saveP30State(this.sim);
+    if (phase25 && (phase26?.mode === 1 || phase27?.mode === 1 || phase28?.mode === 1 || phase30) && this.sim._tradeJournal?.length) {
       phase25.tradeJournal = this.sim._tradeJournal.map(e => ({ ...e }));
     }
     if (phase26) {
@@ -1354,6 +1383,10 @@ export class StudioUI {
     if (phase28) {
       payload.phase28 = phase28;
       if (phase28.mode === 1) payload.meta.min_studio_version = "29.0";
+    }
+    if (phase30) {
+      payload.phase30 = phase30;
+      payload.meta.min_studio_version = "31.0";
     }
     this.lastScenarioJson = JSON.stringify(payload, null, 2);
     return payload;
@@ -1372,10 +1405,13 @@ export class StudioUI {
     p27Packed?.catch(() => {});
     const p28Packed = payload.phase28 ? compressP28State(payload.phase28) : null;
     p28Packed?.catch(() => {});
+    const p30Packed = payload.phase30 ? compressP30State(payload.phase30) : null;
+    p30Packed?.catch(() => {});
     if (payload.phase25) payload.phase25 = await compressTradeState(payload.phase25);
     if (p26Packed) payload.phase26 = await p26Packed;
     if (p27Packed) payload.phase27 = await p27Packed;
     if (p28Packed) payload.phase28 = await p28Packed;
+    if (p30Packed) payload.phase30 = await p30Packed;
     payload.timeseries_history = await history;
     if (payload.phase23 !== undefined) payload.phase23 = await ledger;
     this.lastScenarioJson = JSON.stringify(payload, null, 2);
@@ -1395,6 +1431,17 @@ export class StudioUI {
    * options.restoreProgress überschreibt die Checkbox.
    */
   async importScenario(data, sourceName = "", options = {}) {
+    const info = await this._importScenarioWithPhase30(data, sourceName, options);
+    // Loading keeps the saved configuration and never opens the start configurator.
+    if (this.phase30Config?.draft) {
+      this.phase30Config.discard();
+      const modal = document.getElementById("worldGenModal");
+      if (modal) modal.hidden = true;
+    }
+    return info;
+  }
+
+  async _importScenarioWithPhase30(data, sourceName = "", options = {}) {
     const restore = options.restoreProgress ?? this.restoreProgressEnabled();
     // Validate and decompress before changing the current world.
     const phase25 = data?.phase25;
@@ -1409,6 +1456,11 @@ export class StudioUI {
     const plan26 = await prepareP26Load(this.sim, data, Boolean(restore));
     const plan27 = await prepareP27Load(this.sim, data, Boolean(restore));
     const plan28 = await prepareP28Load(this.sim, data, Boolean(restore));
+    const plan30 = await prepareP30Load(this.sim, data, Boolean(restore));
+    if (plan26 && plan30) {
+      const checkPlan = { ...plan26, tradeJournal: restore ? tradeJournal : [], p27: plan27, p28: plan28, p30: plan30 };
+      attachP30Replay(checkPlan);
+    }
     if (!plan26) {
       const info = await this._importScenarioBeforePhase25(data, sourceName, { ...options, restoreProgress: restore });
       const status = restoreTradeState(this.sim, phase25, Boolean(restore), decoded);
@@ -1423,14 +1475,16 @@ export class StudioUI {
     }
     if (plan27) plan26.p27 = plan27;
     if (plan28) plan26.p28 = plan28;
+    if (plan30) plan26.p30 = plan30;
     sim26._p26Import = plan26;
-    let info, status, status26, status27, status28;
+    let info, status, status26, status27, status28, status30;
     try {
       info = await this._importScenarioBeforePhase25(data, sourceName, { ...options, restoreProgress: restore });
       status = restoreTradeState(this.sim, phase25, Boolean(restore), decoded);
       status26 = restoreP26State(this.sim, plan26, Boolean(restore), options);
       status27 = restoreP27State(this.sim, plan27, Boolean(restore), options);
       status28 = restoreP28State(this.sim, plan28, Boolean(restore), options);
+      status30 = restoreP30State(this.sim, plan30, Boolean(restore));
     } finally {
       sim26._p26Import = null;
     }
@@ -1455,7 +1509,7 @@ export class StudioUI {
     if (status27 === "migrated") this.phase27?.notify("migrated");
     if (status26 === "migrated") this.phase26?.notify("migrated");
     if (this.sim.phase26LoadStatus?.mismatches > 0) this.phase26?.notify("mismatches");
-    return { ...info, phase25: status, phase26: status26, ...(plan27 ? { phase27: status27 } : {}), ...(plan28 ? { phase28: status28 } : {}) };
+    return { ...info, phase25: status, phase26: status26, ...(plan27 ? { phase27: status27 } : {}), ...(plan28 ? { phase28: status28 } : {}), ...(plan30 && !plan30.legacy ? { phase30: status30 } : {}) };
   }
   async _importScenarioBeforePhase25(data, sourceName = "", options = {}) {
     const p24 = this.phase24Attachment;
@@ -1520,6 +1574,10 @@ export class StudioUI {
           this.viewport.setOverlay(ALL_LAYERS.includes("politics") ? "politics" : "terrain");
         } else if (typeof lay.overlay === "string" && ["tech_selected", "knowledge_level", "knowledge_epoch", "knowledge_archive", "knowledge_loss", "knowledge_gap"].includes(lay.overlay) && !supportsP28(this.sim)) {
           this.viewport.setOverlay(ALL_LAYERS.includes("politics") ? "politics" : "terrain");
+        } else if ((typeof lay.overlay === "string" && lay.overlay.startsWith("p30_") || typeof lay.overlay === "number" && lay.overlay >= 64 && lay.overlay <= 67) && !supportsP30(this.sim)) {
+          this.viewport.setOverlay("politics");
+        } else if (typeof lay.overlay === "number" && (!Number.isInteger(lay.overlay) || lay.overlay < 0 || lay.overlay >= ALL_LAYERS.length)) {
+          this.viewport.setOverlay("politics");
         } else if (typeof lay.overlay === "string" && !ALL_LAYERS.includes(lay.overlay) && !this.viewport.engine?._p13ResolveOverlay?.(lay.overlay)) {
           this.viewport.setOverlay(ALL_LAYERS.includes("politics") ? "politics" : "terrain");
         } else this.viewport.setOverlay(lay.overlay);
@@ -1595,6 +1653,8 @@ export class StudioUI {
     this.phase27?.setLang(this.lang);
     this.phase28?.setLang(this.lang);
     if (document.getElementById("wgP26Row")) this._syncWorldGenPopulation(false);
+    this.phase30Config?.refresh();
+    this.phase30Play?.refresh();
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = this.t(el.dataset.i18n);
     });
@@ -1762,6 +1822,8 @@ export class StudioUI {
     this.uiv2?.onWorldReloaded();
     this.phase5?.onWorldReloaded();
     this.phase6?.onWorldReloaded();
+    this.phase22?.syncFromStudio?.(true);
+    this.phase30Play?.worldChanged();
     this.phase23?.syncFromStudio(true);
     if (this.phase24Attachment) {
       if (this.phase24Attachment.ui.data?.worldRevision !== this.sim.worldRevision) this.phase24Attachment.resetWorld();

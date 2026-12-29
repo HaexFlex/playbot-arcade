@@ -34,7 +34,7 @@ export const OVERLAY_CATEGORIES = [
   {
     id: "security",
     i18nKey: "p20_cat_security",
-    overlays: ["military", "supply_lines", "unrest", "social_unrest", "info_security", "epidemic_risk"],
+    overlays: ["military", "supply_lines", "unrest", "social_unrest", "info_security", "epidemic_risk", "p30_cultural_pull", "p30_transfers", "p30_economic_pressure", "p30_treaties"],
   },
   {
     id: "science",
@@ -69,7 +69,14 @@ export function setPhase28PickerAvailable(available) {
   phase28PickerAvailable = Boolean(available);
 }
 export function isPhase28PickerAvailable() { return phase28PickerAvailable; }
+const PHASE30_PICKER_LAYERS = ["p30_cultural_pull", "p30_transfers", "p30_economic_pressure", "p30_treaties"];
+let phase30PickerAvailable = true;
+export function setPhase30PickerAvailable(available) {
+  phase30PickerAvailable = Boolean(available);
+}
+export function isPhase30PickerAvailable() { return phase30PickerAvailable; }
 function pickerVisible(id) {
+  if (!phase30PickerAvailable && PHASE30_PICKER_LAYERS.includes(id)) return false;
   return (phase26PickerAvailable || !PHASE26_PICKER_LAYERS.includes(id)) && (phase27PickerAvailable || !PHASE27_PICKER_LAYERS.includes(id)) && (phase28PickerAvailable || !PHASE28_PICKER_LAYERS.includes(id));
 }
 export function availableOverlayCount() {
